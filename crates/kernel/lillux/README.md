@@ -20,7 +20,7 @@ directory durability is currently stronger on Unix than on non-Unix systems.
 
 ## Attachment-before-execution API
 
-RyeOS uses Lillux's Rust process API to make durable process ownership precede
+Ryeos uses Lillux's Rust process API to make durable process ownership precede
 target execution:
 
 ```rust
@@ -42,7 +42,7 @@ group leader until exact target exit, group quiescence, and leader reap are
 proven. This lifecycle primitive does not require or select an isolation
 backend.
 
-See the RyeOS knowledge entry
+See the ryeos knowledge entry
 `knowledge:ryeos/core/execution/attachment-before-execution` for the durable
 daemon contract layered on this primitive.
 
@@ -95,7 +95,7 @@ lillux time after --ms 1000
 
 ## Architecture
 
-Lillux is intentionally minimal — a single static binary with no runtime dependencies. Objects are stored with sharded paths (`root/objects/ab/cd/<hash>.json`), blobs separately (`root/blobs/ab/cd/<hash>`). JSON objects use the RyeOS canonical encoding before SHA-256 hashing: compact JSON, decoded object keys in lexicographic order, lowercase `\u` escapes for every non-ASCII scalar, and the exact `serde_json::Number` rendering. These bytes are an immutable persistence protocol, not RFC 8785/JCS; another implementation must reproduce them exactly rather than substituting its platform's default serializer.
+Lillux is intentionally minimal — a single static binary with no runtime dependencies. Objects are stored with sharded paths (`root/objects/ab/cd/<hash>.json`), blobs separately (`root/blobs/ab/cd/<hash>`). JSON objects use the ryeos canonical encoding before SHA-256 hashing: compact JSON, decoded object keys in lexicographic order, lowercase `\u` escapes for every non-ASCII scalar, and the exact `serde_json::Number` rendering. These bytes are an immutable persistence protocol, not RFC 8785/JCS; another implementation must reproduce them exactly rather than substituting its platform's default serializer.
 
 Cross-platform: Unix (setsid for daemon spawning, SIGTERM/SIGKILL) and Windows (CREATE_NEW_PROCESS_GROUP, TerminateProcess).
 

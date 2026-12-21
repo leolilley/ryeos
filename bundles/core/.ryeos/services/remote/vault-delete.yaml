@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:f06af2fd7ed9116eb97402bcf42abea532e3f4f69b16fe2e9681f00190d02c14:QXaFSqmObDf0T2Gj7Pb7Xv1hNSQxna4Ey9rAsudF9nACOwyoyRDMQIVizwCN/9Q7ZG4/Xm+YmQ1G2T/9+6h0Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:f06af2fd7ed9116eb97402bcf42abea532e3f4f69b16fe2e9681f00190d02c14:ed25519.hxyGzcP+IZQWRnsMi4Vcbk4bOWUNtMHh3qLHf3jSfcJCjltIbm+rQ5Sn0CoJgy2MFMEI/NMNgR+veM+l0bZBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.vault-delete

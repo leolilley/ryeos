@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-06T01:55:09Z:e160792e048844496a4ea32e12dd0e6d7d357041b1f3577a3fa445077ef31b2e:TCtrq81UVambG3auHfPNwnFJ+Ewqq5Vn4w2PApGTtVh8QVe3/VNtqjO3CNjrPdZs/SskmKulRM0AXuHZLLH0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:e160792e048844496a4ea32e12dd0e6d7d357041b1f3577a3fa445077ef31b2e:ed25519.cp/JaH8PWpMatbLo6CtwUn6AAKvMC+8ka2Fn4l/oIDalE5+U+Uzl55KMeVcrti4vqUrePOTQEEFkxnUjQOJrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, architecture, parse, compose, execute]

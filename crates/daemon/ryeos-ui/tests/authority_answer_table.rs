@@ -15,34 +15,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
 
-use axum::body::Body;
-use axum::extract::State;
-use axum::http::{Method, Request};
-use lillux::crypto::SigningKey;
 use ryeos_api::api_state::ApiState;
-use ryeos_api::routes::dispatcher::route_dispatcher;
-use ryeos_api::routes::response_modes::ResponseModeRegistry;
-use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
-use ryeos_app::state::AppState;
-use ryeos_engine::route_raw::RawRouteSpec;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
+#[path = "authority_tables/route.rs"]
+mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
+use route::{api_state, call, placeholder_params, plant_thread, request_body};
 use shapes::{
     EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
-    repo, signers,
+    register_project, repo, signers,
 };
 
 const TABLE: &str = "tests/authority_answer_table.yaml";
 const BEGIN: &str = "----- BEGIN authority_answer_table.yaml -----";
 const END: &str = "----- END authority_answer_table.yaml -----";
-/// How long one call may take before it is recorded as `stopped:timeout`.
-const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// Threads of the node's operator that a row's `params` may name; the second
 /// is for the row that cancels a thread.
 const PLANTED_THREADS: [&str; 2] = [
@@ -103,6 +93,8 @@ struct Service {
     id: String,
     /// `None` when the item has no `required_caps` line.
     required_caps: Option<Vec<String>>,
+    /// Whether the item declares an owner (any `owner` but `none`).
+    owned: bool,
     schema: Value,
 }
 
@@ -134,9 +126,13 @@ fn services() -> Vec<Service> {
                     .map(|cap| cap.as_str().expect("a capability string").to_owned())
                     .collect()
             });
+            let owned = body
+                .get("owner")
+                .is_some_and(|owner| owner.get("none").and_then(Value::as_bool) != Some(true));
             found.push(Service {
                 id,
                 required_caps,
+                owned,
                 schema: body.get("schema").cloned().unwrap_or(Value::Null),
             });
         }
@@ -159,228 +155,53 @@ fn gap_of(service: &Service) -> String {
     }
 }
 
-/// Placeholder parameters built from the item's own `schema`: every required
-/// field gets a value of its declared type; optional fields are left out.
-fn placeholder_params(schema: &Value) -> Value {
-    let mut params = serde_json::Map::new();
-    if let Some(fields) = schema.as_object() {
-        for (name, kind) in fields {
-            let Some(kind) = kind.as_str() else {
-                params.insert(name.clone(), json!({}));
-                continue;
-            };
-            if kind.ends_with('?') {
-                continue;
-            }
-            let value = match kind.split('|').next().unwrap_or(kind) {
-                "string" => json!("answer-table"),
-                "integer" | "number" => json!(1),
-                "boolean" => json!(false),
-                "array" | "string[]" | "object[]" => json!([]),
-                _ => json!({}),
-            };
-            params.insert(name.clone(), value);
-        }
-    }
-    Value::Object(params)
+/// The values a row's `params` may name that only the run knows.
+struct RunValues {
+    /// The operator's principal id.
+    operator: String,
+    /// The path of the checkout registered to the first identity.
+    checkout: String,
 }
 
 /// A `params` string naming a value the run decides: `$operator` (the
 /// operator's principal id), `$exact_grant` (the fingerprint of shape g02's
-/// planted key) or `$ui_binding_contract_revision`.
-fn substitute(value: &mut Value, operator: &str) {
+/// planted key), `$first_checkout` (the path of the checkout registered to
+/// the first identity) or `$ui_binding_contract_revision`.
+fn substitute(value: &mut Value, run: &RunValues) {
     match value {
-        Value::String(text) if text == "$operator" => *text = operator.to_owned(),
+        Value::String(text) if text == "$operator" => *text = run.operator.clone(),
+        Value::String(text) if text == "$first_checkout" => *text = run.checkout.clone(),
         Value::String(text) if text == "$exact_grant" => *text = fingerprint(&key(EXACT_SEED)),
         Value::String(text) if text == "$ui_binding_contract_revision" => {
             *text = ryeos_ui::UI_BINDING_CONTRACT_REVISION.to_owned()
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| substitute(item, operator)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|field| substitute(field, operator)),
+        Value::Array(items) => items.iter_mut().for_each(|item| substitute(item, run)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| substitute(field, run)),
         _ => {}
     }
 }
 
-/// A directive thread of `owner`, recorded through the state store's test
-/// path (no runtime behind it).
-fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
-    use ryeos_state::objects::{
-        CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
-        CapturedThreadHistoryPolicy, EnvironmentAuthority, ExecutionProjectAuthority,
-        PinnedProjectRealization, PinnedTerminalPublication, ThreadHistoryRetention,
-    };
-    let hash = "a".repeat(64);
-    let base = "b".repeat(64);
-    let project_authority = ExecutionProjectAuthority::pinned(
-        "d".repeat(64),
-        None,
-        base.clone(),
-        PinnedProjectRealization::Cow {
-            terminal_publication: PinnedTerminalPublication::RetainResult,
-        },
-        EnvironmentAuthority::None,
-        Vec::new(),
-    )
-    .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&ryeos_app::state_store::NewThreadRecord {
-            thread_id: thread_id.to_owned(),
-            chain_root_id: thread_id.to_owned(),
-            kind: "directive".to_owned(),
-            item_ref: "directive:answer-table/item".to_owned(),
-            executor_ref: "native:answer-table".to_owned(),
-            backend_kind: None,
-            launch_mode: "wait".to_owned(),
-            current_site_id: "site:answer-table".to_owned(),
-            origin_site_id: "site:answer-table".to_owned(),
-            upstream_thread_id: None,
-            requested_by: Some(owner.to_owned()),
-            project_root: None,
-            project_authority,
-            base_project_snapshot_hash: Some(base),
-            usage_subject: None,
-            usage_subject_asserted_by: None,
-            captured_history_policy: Some(CapturedThreadHistoryPolicy {
-                retention: ThreadHistoryRetention::Durable,
-                canonical_item_ref: "directive:answer-table/item".to_owned(),
-                item_content_hash: hash.clone(),
-                item_signer_fingerprint: Some(hash.clone()),
-                item_trust_class: CapturedItemTrustClass::Trusted,
-                kind_schema_content_hash: hash,
-                resolved_from: CapturedPolicyProvenance::NodeDefault {
-                    node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
-                },
-            }),
-            owner: state
-                .engine
-                .trust_store
-                .owner_for(owner)
-                .ok()
-                .map(|owner| owner.principal),
-        })
-        .unwrap();
-}
-
-/// The `/execute` body for `service`. A forwarded request (`origin`) also
-/// carries the origin site it was forwarded from, as a forwarding node signs
-/// it into the request.
+/// The `/execute` body for `service`: the row's `params`, else placeholders
+/// from the item's schema.
 fn execute_body(
     service: &Service,
     params: Option<&Value>,
-    operator: &str,
+    run: &RunValues,
     origin: Option<&str>,
 ) -> Vec<u8> {
     let parameters = match params {
         Some(params) => {
             let mut params = params.clone();
-            substitute(&mut params, operator);
+            substitute(&mut params, run);
             params
         }
         None => placeholder_params(&service.schema),
     };
-    let mut body = json!({
-        "item_ref": format!("service:{}", service.id),
-        "ref_bindings": {},
-        "parameters": parameters,
-        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
-            ryeos_app::execution_policy::ExecutionResponse::Wait,
-        ),
-    });
-    if let Some(origin) = origin {
-        body["required_origin_site_id"] = json!(origin);
-    }
-    serde_json::to_vec(&body).unwrap()
-}
-
-/// One call through the real route, as the cell text: `admit` for a 2xx
-/// answer, `refuse:<code>` for a 401 or 403, `stopped:<code>` for any other
-/// answer (past the request's authentication, refused later), and
-/// `stopped:timeout` when no answer came within [`CALL_LIMIT`]. The second
-/// value is the start of the answer's body, for reading a stopped call.
-async fn call(
-    api: &ApiState,
-    signer: Option<&SigningKey>,
-    forwarder: Option<&SigningKey>,
-    body: &[u8],
-) -> (String, String) {
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri("/execute")
-        .header("content-type", "application/json");
-    if let Some(key) = signer {
-        let audience = api.app.identity.principal_id();
-        let mut headers = ryeos_api::test_support::signed_request_headers(
-            key, &audience, "POST", "/execute", body,
-        );
-        if let Some(forwarder) = forwarder {
-            let proof = ryeos_api::test_support::forwarding_proof_headers(
-                &headers,
-                forwarder,
-                ORIGIN_SITE,
-                &audience,
-                "POST",
-                "/execute",
-                body,
-            );
-            headers.extend(proof);
-        }
-        for (name, value) in headers {
-            builder = builder.header(name, value);
-        }
-    }
-    let request = builder.body(Body::from(body.to_vec())).unwrap();
-    let response =
-        match tokio::time::timeout(CALL_LIMIT, route_dispatcher(State(api.clone()), request)).await
-        {
-            Ok(response) => response,
-            Err(_) => return ("stopped:timeout".to_owned(), String::new()),
-        };
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
-        .await
-        .unwrap_or_default();
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let code = body
-        .get("code")
-        .or_else(|| body.get("error_code"))
-        .or_else(|| body.pointer("/error/code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            body.get("error")
-                .and_then(Value::as_str)
-                .and_then(leading_code)
-        })
-        .unwrap_or_else(|| format!("status_{}", status.as_u16()));
-    // A handler's own refusal carries its rule after `refused: `; the cell
-    // names that rule too (its code, or its words as a slug), so two handler
-    // checks with one code stay apart.
-    let code = match body.to_string().split_once("refused: ") {
-        Some((_, reason)) if code == "service_refused" => {
-            let rule = leading_code(reason).unwrap_or_else(|| slug(reason));
-            format!("{code}/{rule}")
-        }
-        _ => code,
-    };
-    let detail: String = body.to_string().chars().take(DETAIL_CHARS).collect();
-    let cell = if status.is_success() {
-        "admit".to_owned()
-    } else if status.as_u16() == 401 || status.as_u16() == 403 {
-        format!("refuse:{code}")
-    } else {
-        format!("stopped:{code}")
-    };
-    (cell, detail)
+    request_body(&service.id, parameters, origin)
 }
 
 /// How many refusals with no code the run shows the body of.
 const BARE_SHOWN: usize = 12;
-
-/// How much of a stopped answer's body the failure output shows.
-const DETAIL_CHARS: usize = 400;
 
 /// A row is not reached when both the full grant (g01) and the grant holding
 /// exactly the service's capabilities (g02) stop past authentication: no
@@ -393,67 +214,6 @@ fn not_reached(row: &Row) -> bool {
             .get(*shape)
             .is_some_and(|cell| cell.starts_with("stopped:"))
     })
-}
-
-/// A refusal's words as a cell: lowercase letters and digits joined by `_`,
-/// up to the first quote or 60 characters.
-fn slug(reason: &str) -> String {
-    let words: Vec<String> = reason
-        .split('"')
-        .next()
-        .unwrap_or_default()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let mut out = String::new();
-    for word in words {
-        if out.len() + word.len() + 1 > 60 {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('_');
-        }
-        out.push_str(&word);
-    }
-    out
-}
-
-/// The code a refusal's text leads with (`unauthorized: ...` gives
-/// `unauthorized`): a lowercase snake-case word followed at once by `:`.
-/// Prose that does not lead with a code gives none.
-fn leading_code(text: &str) -> Option<String> {
-    let (word, _) = text.split_once(':')?;
-    (!word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
-    .then(|| word.to_owned())
-}
-
-/// The shipped `/execute` route, compiled as the node compiles it.
-fn execute_route(state: &AppState) -> ryeos_api::routes::RouteTable {
-    let path = repo().join("bundles/core/.ryeos/node/routes/execute.yaml");
-    let mut raw: RawRouteSpec = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    raw.source_file = path;
-    let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
-    ryeos_api::routes::build_route_table(&[raw], &modes)
-        .unwrap_or_else(|errors| panic!("compile the execute route: {errors:?}"))
-}
-
-fn api_state(state: AppState) -> ApiState {
-    let table = execute_route(&state);
-    let (mut composition, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
-    composition.arm_from_app_generation(&state).unwrap();
-    let publication = composition.publication(Arc::new(state)).unwrap();
-    ApiState {
-        app: publication.app().clone(),
-        route_table: Arc::new(table),
-        publication: Some(publication),
-        webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
-    }
 }
 
 /// Services one planted node answers before the next family starts on a
@@ -469,32 +229,33 @@ const SERVICES_PER_NODE: usize = 80;
 struct Node {
     api: ApiState,
     keys: Keys,
-    operator_id: String,
+    run: RunValues,
+    _checkout: tempfile::TempDir,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
 
 /// A fresh node with every shape planted but the per-service grants.
-fn plant_node(services: &[Service]) -> Node {
-    let every_cap: Vec<&str> = services
-        .iter()
-        .flat_map(|service| service.required_caps.iter().flatten())
-        .map(String::as_str)
-        .collect();
+fn plant_node() -> Node {
     let Planted {
         _tmp,
         _owner,
         state,
         keys,
         operator_id,
-    } = planted_node(&every_cap);
+    } = planted_node();
     for thread in PLANTED_THREADS {
         plant_thread(&state, thread, &operator_id);
     }
+    let (checkout, checkout_path) = register_project(&state, &keys.operator, "answer-table");
     Node {
         api: api_state(state),
         keys,
-        operator_id,
+        run: RunValues {
+            operator: operator_id,
+            checkout: checkout_path,
+        },
+        _checkout: checkout,
         _owner,
         _tmp,
     }
@@ -506,7 +267,7 @@ async fn live_rows(
     checked_in: Option<&Table>,
     details: &mut BTreeMap<String, String>,
 ) -> Vec<Row> {
-    let mut node = plant_node(services);
+    let mut node = plant_node();
     let mut served = 0;
     let mut family = String::new();
 
@@ -518,24 +279,19 @@ async fn live_rows(
             // One native test state per thread at a time: the old node goes
             // before the next opens.
             drop(node);
-            node = plant_node(services);
+            node = plant_node();
             served = 0;
         }
         served += 1;
         this_family.clone_into(&mut family);
-        let Node {
-            api,
-            keys,
-            operator_id,
-            ..
-        } = &node;
+        let Node { api, keys, run, .. } = &node;
         let caps = service.required_caps.clone().unwrap_or_default();
-        plant_grants(&api.app, keys, &caps);
+        plant_grants(&api.app, keys, &caps, service.owned);
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
-        let body = execute_body(service, params.as_ref(), operator_id, None);
-        let forwarded = execute_body(service, params.as_ref(), operator_id, Some(ORIGIN_SITE));
+        let body = execute_body(service, params.as_ref(), run, None);
+        let forwarded = execute_body(service, params.as_ref(), run, Some(ORIGIN_SITE));
         let mut today = BTreeMap::new();
         for ((shape, _), signer) in SHAPES.iter().zip(signers(keys)) {
             let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
@@ -606,17 +362,20 @@ fn header() -> String {
     }
     text.push_str(
         "#\n\
-         # The `after` column judges each capability with its scope: g01_full,\n\
-         # g02_exact, g05_second_key, g06_remote_principal and g08_class at scope\n\
-         # own of the first identity, the owner of every object the table plants;\n\
-         # g04_other at scope own of the second identity; g07_remote_node as its\n\
-         # grant states, scope own of the remote node's own identity. The table\n\
-         # plants no object of another identity, so a wider g01_full scope would\n\
-         # change no cell. A shape whose scope does not reach an object's owner\n\
-         # gets the answer a missing object gets. Each differing row's `why` names\n\
-         # its rule: a node object with no owner, an object of the first identity,\n\
-         # an owned object the row names none of, a list, an object made for the\n\
-         # caller, or input refused before the owner is read.\n",
+         # Each shape but g01_full and g03_none holds a capability at scope any\n\
+         # where its service item declares no owner and at scope own of the\n\
+         # shape's identity where it declares one. g02_exact, g05_second_key,\n\
+         # g06_remote_principal and g08_class act for the first identity, the\n\
+         # owner of every object the table plants, through its pinned principal\n\
+         # record; g04_other and g07_remote_node act for their own identities.\n\
+         # g01_full holds `*` at scope any. The `after` column judges with the\n\
+         # same scopes. The table plants no object of another identity, so a\n\
+         # wider g01_full scope would change no cell. A shape whose scope does\n\
+         # not reach an object's owner gets the answer a missing object gets.\n\
+         # Each differing row's `why` names its rule: a node object with no\n\
+         # owner, an object of the first identity, an owned object the row\n\
+         # names none of, a list, an object made for the caller, or input\n\
+         # refused before the owner is read.\n",
     );
     text
 }

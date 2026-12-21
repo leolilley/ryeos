@@ -665,7 +665,7 @@ pub struct LaunchPrepareSuccess {
     pub execution_dependencies: BTreeMap<String, LaunchExecutionDependencyRequestWire>,
     // Do not add deferred/child execution contexts here. A launch preparer
     // describes the program this managed runtime is admitting now. Later
-    // child dispatches are ordinary RyeOS executions with their own resolved
+    // child dispatches are ordinary ryeos executions with their own resolved
     // effective program, external realizations, capsule, and isolation
     // authority. Retaining those here would create a parallel child-admission
     // authority inside the parent capsule.

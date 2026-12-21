@@ -1,4 +1,4 @@
-"""Bounded probe-runner checks; no Docker, RyeOS node or model execution."""
+"""Bounded probe-runner checks; no Docker, ryeos node or model execution."""
 
 import importlib.util
 from pathlib import Path

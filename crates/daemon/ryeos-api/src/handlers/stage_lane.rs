@@ -361,7 +361,7 @@ pub(crate) fn applied_lane_report(lane: &LaneInstall) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use lillux::signature::compute_fingerprint;
     use ryeos_engine::trust::{
         PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest, SignerRecord,
@@ -369,12 +369,12 @@ mod tests {
     };
     use ryeos_node_runtime::node_policy::NodePolicySnapshot;
 
-    fn node_verifying_key() -> lillux::crypto::VerifyingKey {
-        SigningKey::from_bytes(&[7; 32]).verifying_key()
+    fn node_verifying_key() -> lillux::crypto::PublicKey {
+        Ed25519SigningKey::from_seed(&[7; 32]).public_key()
     }
 
-    fn publisher_key() -> lillux::crypto::VerifyingKey {
-        SigningKey::from_bytes(&[11; 32]).verifying_key()
+    fn publisher_key() -> lillux::crypto::PublicKey {
+        Ed25519SigningKey::from_seed(&[11; 32]).public_key()
     }
 
     fn publisher_manifest() -> PublicationManifest {

@@ -525,12 +525,7 @@ fn import_workspace_output_product(
         &capture.partition.project_snapshot_policy_hash,
     )?
     .context("workspace-output capture policy is unavailable")?;
-    let node_bounds = ryeos_state::LargeContentCaptureBounds {
-        max_depth: policy.limits.max_depth,
-        max_entries: policy.limits.max_entries,
-        max_file_bytes: policy.limits.max_file_bytes,
-        max_total_bytes: policy.limits.max_total_bytes,
-    };
+    let node_bounds = policy.capture_bounds(product.storage);
     let Some(selected) = RetainedWorkspaceOutputContent::select(
         &cas,
         &capture,
@@ -701,6 +696,7 @@ mod tests {
                 storage: ProductStorage::Content,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: vec![declaration],
             partition_identity: "c".repeat(64),

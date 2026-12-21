@@ -230,7 +230,7 @@ pub struct ExclusivePersistentSessionIdentity {
 }
 
 /// Typed evidence for the caller that a start failure crossed process
-/// creation and RyeOS could not prove cleanup. The caller must preserve the
+/// creation and ryeos could not prove cleanup. The caller must preserve the
 /// durable worker/profile fence instead of terminalizing the session.
 #[derive(Debug)]
 pub struct ExclusiveWorkerCleanupUnproved;
@@ -406,6 +406,18 @@ impl AdmittedSessionPublications {
     }
 }
 
+/// Who a launch acts for, as its one check judges it: the acting key, the
+/// live request's context when one reaches the launch, and the launch's
+/// threads (the launched thread, then its parent) whose stamp names the owner.
+pub(crate) struct LaunchAuthority<'a> {
+    pub acting_principal: &'a str,
+    pub handler_context: Option<&'a ryeos_app::handler_context::HandlerContext>,
+    pub threads: &'a [&'a str],
+    /// The capability list the launch's principal carries, which a route
+    /// invoker's extra capabilities are judged against.
+    pub route_capabilities: &'a [String],
+}
+
 /// Resolve invocation-supplied bundle-event attachments into exact retained
 /// launch bindings. Authorization and identity verification happen here,
 /// before any persistent worker can be admitted or spawned. The returned CAS
@@ -414,7 +426,7 @@ impl AdmittedSessionPublications {
 pub(crate) fn prepare_or_verify_evidence_attachments(
     state: &AppState,
     policy: &ryeos_engine::runtime_registry::LaunchEvidenceAttachmentPolicy,
-    principal: &EffectivePrincipal,
+    launch: &LaunchAuthority<'_>,
     parameters: &Value,
     prepared: &mut PreparedRuntimeLaunch,
     recovered: bool,
@@ -432,8 +444,6 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
         .unwrap_or_default();
     validate_evidence_request_shape(policy, &requests, prepared)?;
 
-    let scopes = super::launch_preparation::principal_scopes(principal);
-    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     authority.ensure_guard(&guard)?;
@@ -446,12 +456,15 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
             &request.bundle_id,
             &request.event_kind,
         );
-        authorizer
-            .authorize(
-                &scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
-            )
-            .with_context(|| {
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            state,
+            launch.acting_principal,
+            launch.handler_context,
+            launch.threads,
+            std::slice::from_ref(&required),
+            launch.route_capabilities,
+        )
+        .with_context(|| {
                 format!(
                     "evidence attachment `{}` is not authorized for exact bundle-event scan `{required}`",
                     request.binding_id
@@ -3293,7 +3306,7 @@ fn start_capsule_process(
     })
 }
 
-/// Create a daemon-owned execution view under RyeOS's code-enforced
+/// Create a daemon-owned execution view under ryeos's code-enforced
 /// `.ryeos/cache` snapshot exclusion. Disabled-isolation launches can materialize
 /// immutable runtime inputs here without adding them to the project candidate.
 pub(crate) fn create_node_owned_runtime_view(workspace: &Path) -> Result<lillux::PinnedDirectory> {
@@ -5375,6 +5388,7 @@ mod tests {
                 storage,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -6269,7 +6283,7 @@ mod tests {
     /// A session capsule whose retained protocol document is signed by `key`,
     /// requires `required` and retains `depths` as the executor declarations.
     fn depth_session_capsule(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         required: &str,
         depths: &[(&str, &str)],
     ) -> AdmittedPersistentSessionCapsule {
@@ -6285,7 +6299,7 @@ channel: inherited_unix_socket\n  channel_env: RYEOS_SESSION_FD\n  framing: u32_
 wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
         );
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
         let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
             protocol_ref,
@@ -6342,14 +6356,14 @@ wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
     /// before the holding and process-control checks are reached.
     #[test]
     fn a_retained_session_without_the_required_depth_is_refused_with_the_typed_code() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let root = tempfile::tempdir().unwrap();
         let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         state.engine = Arc::new((*state.engine).clone().with_node_trust_store(
             ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                    verifying_key: key.public_key(),
                     label: None,
                 },
             ]),

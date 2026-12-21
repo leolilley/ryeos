@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T18:06:16Z:3733b6a8e634f8eda221d7b67010e9a19f5a513fd3f61ce331014ce51a8e02bc:jK+goWsOM9emQrgGaF3xqdj8IWvHMzZRkpb0kN8G95VU9w3XSL09s3gUV797rp2Yvd4jI3sBDKSEs50YcoM9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T17:55:52Z:718c273dbcb321767eaca2f4e0e55570268fb90de40188e10f12d18667e3a2a1:ed25519.ZwauWc1eSY7tOP4qPTvzoYDvFl8jfajz9EriNc/1BSeJy+nDR0k3WBL+g/9iDziXsIPeba64zbr2efq6neERBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -41,10 +41,10 @@ glibc is older than the binaries need is stopped by the dynamic loader before
 `ryeos` runs, which is why the installer checks first.
 
 The init system is reported as found (runit, systemd or none) in the
-`host_floor` doctor row. Only runit has a host-service adapter today: where a
+`host_floor` doctor row. runit and systemd each have a host-service adapter: where a
 host class needs a host service on another init system, `ryeos init` warns,
 and `ryeos node host setup` and `ryeos start` refuse it with
-`host_service_init_unsupported`. This holds until systemd has an adapter.
+`host_service_init_unsupported`.
 
 The supported Linux node requires kernel 6.9 or newer, including
 `PIDFD_SIGNAL_PROCESS_GROUP` (Linux 6.9) and `SO_PEERPIDFD` (Linux 6.5). Node
@@ -72,6 +72,19 @@ captures with that code.
 Setuid, setgid, and file-capability executables are refused before RyeOS copies
 the verified bytes into an immutable private capture. See [Execution
 Isolation](node/execution-isolation.md).
+
+## Native host service
+
+A standard node on a bare machine runs under a native host service
+(`ryeos node host setup`). The service manager is probed, never configured, and `ryeos node doctor` reports it in its `host_service_manager` row:
+
+| Service manager | Support | Requirements |
+|---|---|---|
+| runit | Supported | the runit service and activation directories, `svlogd` and `chpst`, and a root-owned `runsvdir` supervising `/etc/runit/runsvdir/default` (directly or through a link). It is chosen even when systemd is PID 1. |
+| systemd (PID 1, no supervising runit) | Supported | systemd 254 or newer (`DelegateSubgroup=`), the cgroup-v2 unified hierarchy, and polkit 0.106 or newer, which evaluates `rules.d` rules. Debian 12 (systemd 252) is refused with `systemd_delegate_subgroup_unsupported`. |
+| neither | Refused | `host_service_manager_unsupported` |
+
+Host setup prints the manager it uses and why.
 
 ## Compatibility boundaries
 

@@ -1043,6 +1043,7 @@ pub(crate) fn timeline_layout_for(
 ) -> TimelineLayout {
     let older = response.get("older").and_then(Value::as_u64).unwrap_or(0);
     let mut lead = Vec::new();
+    lead.extend(super::status_words::status_entry(response));
     if older > 0 {
         lead.push(older_entry(
             older,
@@ -1756,6 +1757,9 @@ pub fn timeline_text(response: &Value) -> TimelineText {
         };
         lead.push(line("summary", &entry, 0, "summary".to_string(), false));
     }
+    if let Some(status) = super::status_words::status_entry(response) {
+        lead.push(line("status", &status, 0, "status".to_string(), false));
+    }
     let older = response.get("older").and_then(Value::as_u64).unwrap_or(0);
     if older > 0 {
         lead.push(line(
@@ -2380,6 +2384,42 @@ mod tests {
     }
 
     #[test]
+    fn the_web_layout_leads_with_the_status_the_definition_worded() {
+        let with_summary = |summary: Value| {
+            let response = json!({
+                "older": 0, "summary": summary,
+                "items": [entry("p", "prose", json!({"body": "x"}))]
+            });
+            timeline_layout_for(&window_binding(None), &response, &instance(), "view:t")
+        };
+        let done = with_summary(json!({
+            "status": "completed", "status_label": "Completed", "status_tone": "good",
+            "unworded": false, "item_ref": "directive:ops/scan"
+        }));
+        assert_eq!(done.entries.len(), 2);
+        assert!(matches!(
+            &done.entries[0],
+            RyeosTimelineEntryVm::Line { primary, tone: RyeosTone::Good, .. }
+                if primary == "Completed: directive:ops/scan"
+        ));
+        let odd = with_summary(json!({
+            "status": "exploded", "status_label": "exploded", "status_tone": null,
+            "unworded": true, "item_ref": "directive:ops/scan"
+        }));
+        assert!(matches!(
+            &odd.entries[0],
+            RyeosTimelineEntryVm::Line { primary, meta: Some(meta), tone: RyeosTone::Neutral, .. }
+                if primary == "exploded" && meta == "unworded"
+        ));
+        let unworded_by_service = with_summary(json!({"status": "running"}));
+        assert_eq!(
+            unworded_by_service.entries.len(),
+            1,
+            "no words, no status line"
+        );
+    }
+
+    #[test]
     fn the_summary_is_a_usage_line_and_not_a_feed_entry() {
         let binding = window_binding(None);
         let response = json!({
@@ -2898,6 +2938,40 @@ mod tests {
                 .iter()
                 .any(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. })),
             "a durable tail frame must refetch the timeline source; got {effects:?}"
+        );
+    }
+
+    /// A frame that arrives after the thread's terminal frame is keyed by its
+    /// thread like any other: the refetch the terminal frame asked for names
+    /// the thread's chain, never a project, and the late frame arriving while
+    /// that fetch is pending adds no fetch for any other chain or project.
+    #[test]
+    fn a_tail_frame_after_the_terminal_frame_refetches_the_thread_chain() {
+        let mut core = timeline_core();
+        let fetches = |effects: &[RyeosEffect]| {
+            effects
+                .iter()
+                .filter(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
+                .map(|effect| format!("{effect:?}"))
+                .collect::<Vec<_>>()
+        };
+        let terminal = fetches(&core.dispatch(RyeosEvent::ThreadTail {
+            thread_id: "T-1".to_string(),
+            event_type: "thread_completed".to_string(),
+            payload: json!({"payload": {}}),
+        }));
+        assert_eq!(terminal.len(), 1, "{terminal:?}");
+        assert!(terminal[0].contains("C-1"), "{}", terminal[0]);
+        assert!(!terminal[0].contains("project"), "{}", terminal[0]);
+        let late = fetches(&core.dispatch(RyeosEvent::ThreadTail {
+            thread_id: "T-1".to_string(),
+            event_type: "hosted_candidate.captured".to_string(),
+            payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
+        }));
+        assert!(
+            late.iter()
+                .all(|fetch| fetch.contains("C-1") && !fetch.contains("project")),
+            "{late:?}"
         );
     }
 

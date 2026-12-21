@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:bf051517c8831b0c97080057ae02f7df2fb32a2b512b8558eedb224983308dce:7Pv+IqbN2nKRbzAqvSFSwvD9RZ5W21vqueTKyi9oCfB7l8oFQPko+iGqx1a69LOoVG45wEhjqrlAa92YVJYlCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:bf051517c8831b0c97080057ae02f7df2fb32a2b512b8558eedb224983308dce:ed25519.VvruUqAzzm4wm4nl+aiNmPoX1yc6IpWPTftCiyatAxkgFTy0O/tjFD047AFl19rDGWPXG5UOneSz8soWKHdHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.settle-unknown-allocation
 owner:

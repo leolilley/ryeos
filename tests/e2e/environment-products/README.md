@@ -49,7 +49,7 @@ The runtime preserves an executable `bin/program` as portable mode 0755, the
 contained relative symlink `current -> bin/program`, and a truly empty child
 directory. The producer writes `distribution/NOTICE` as 0640 and scratch state
 as 0600 so the source fixture checks its intended inputs; lossless capture
-normalizes those non-executable files to portable mode 0644. RyeOS does not
+normalizes those non-executable files to portable mode 0644. Ryeos does not
 claim to persist arbitrary host owner/group metadata.
 
 The generated distribution manifest is canonical

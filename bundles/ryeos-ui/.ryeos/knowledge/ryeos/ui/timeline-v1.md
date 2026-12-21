@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-10T08:53:38Z:2d1c07d4b015d3fece02d4e2b7196495fec47a0822a7bcd2a374c530e8807753:O8B8HDcaE6N+jUnEI7c0gkhd956J7sUW/y5sFzv7SWyM5AeKpSzuUqqGTnA4CO5+JqCrcD8jo5UkAWWphJjXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:03Z:2d1c07d4b015d3fece02d4e2b7196495fec47a0822a7bcd2a374c530e8807753:ed25519.XsuvXhv9W/tFRxEgsw1QIAI4VqKUIwiKYvtrIa7JeW/I4OSBkw5K4imDVpCUBVJg42OyWHyLhDaBl8cGDqdnCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "timeline-v1"

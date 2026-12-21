@@ -667,10 +667,8 @@ pub(crate) async fn spawn_detached_child(
                 let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
                     state,
                     &child_thread_id,
-                    json!({
-                        "code": "child_link_failed",
-                        "reason": format!("{error:#}"),
-                    }),
+                    "child_link_failed",
+                    &format!("{error:#}"),
                 );
                 match cleanup {
                     Ok(outcome) if outcome.is_settled() => {
@@ -893,7 +891,8 @@ fn settle_detached_pre_handoff_failure(
     let outcome = crate::dispatch::finalize_child_link_failure_if_current(
         state,
         child_thread_id,
-        json!({ "code": code, "reason": reason }),
+        code,
+        reason,
     )?;
     if outcome.is_settled() {
         crate::execution::launch::kick_launch_window_for_terminal(state, child_thread_id);

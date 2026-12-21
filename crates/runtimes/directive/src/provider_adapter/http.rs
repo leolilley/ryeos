@@ -41,7 +41,7 @@ pub enum ProviderUsageSource {
 #[serde(rename_all = "snake_case")]
 pub enum UsageComparability {
     /// No declared tokenizer/modality contract proves that provider-native
-    /// usage is comparable to RyeOS-observed semantic output.
+    /// usage is comparable to ryeos-observed semantic output.
     #[default]
     NotComparable,
 }

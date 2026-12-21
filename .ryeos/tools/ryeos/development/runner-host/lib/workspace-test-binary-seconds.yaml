@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T23:09:16Z:fe1c7e697d321982696069ea178857bae7f78ed4579cde0eb0b87364d16f1c99:z1Q8k2OovvtaB+k41zYxnrFhjbJuOUqmGBpzKpDzOW3Kc08OdwId4s8g6kQ9FxNPtkjY/YxeH2msRGH7rKp6Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T20:06:26Z:b3ce331e13fb3b177139498b5beb05443d8e346a2308939e2304427c6d5769da:ed25519.6Ch2WMa62W2NFo0rvxJDtLvUDWImVBWf61lExjUVFK20d988HLkruj1n3BlyWQqsDhYTQFdyiJ28P5TmUrE9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -16,52 +16,14 @@ seconds:
   modal-guest-launcher::bin/ryeos-modal-guest-launcher: 0.2
   ryeos-accounting: 0.3
   ryeos-api: 446.1
-  ryeos-api::act_before_refusal: 13.7
-  ryeos-api::admission: 70.4
-  ryeos-api::bundle_verify: 6.4
-  ryeos-api::chain_replay_event_owner: 16.8
-  ryeos-api::client_address_dispatch: 7.9
-  ryeos-api::command_admission: 49.4
-  ryeos-api::credential_profiles_list: 13.2
-  ryeos-api::disclosure_class: 8.0
-  ryeos-api::endorsements_list_owner: 7.0
-  ryeos-api::external_channel_stream_route: 3.3
-  ryeos-api::external_content_activate_authority: 11.4
-  ryeos-api::external_content_activation_read: 15.2
-  ryeos-api::external_content_products: 78.4
-  ryeos-api::external_content_retained_binding: 35.5
-  ryeos-api::external_execution_status: 6.1
-  ryeos-api::hosted_command_terminal_replay: 86.1
-  ryeos-api::items_effective: 15.8
-  ryeos-api::keyless_answers: 11.6
-  ryeos-api::launch_wrong_method_redaction: 5.1
+  ryeos-api::authority: 303.4
+  ryeos-api::external_content: 149.9
   ryeos-api::ledger_file_modes: 0.0
-  ryeos-api::local_grant_reconciliation: 15.2
-  ryeos-api::local_only_services: 0.4
-  ryeos-api::objects_closure: 36.2
-  ryeos-api::offline_stop_scope: 32.9
-  ryeos-api::path_services_admission: 30.4
-  ryeos-api::peer_read_roundtrip: 0.1
-  ryeos-api::pinned_consumer_head_gate: 4.7
-  ryeos-api::pinned_validation: 5.9
-  ryeos-api::project_mint_judgement: 10.1
-  ryeos-api::project_snapshot_status: 7.0
-  ryeos-api::provider_setup_composition: 0.0
   ryeos-api::registry_file_modes: 0.0
-  ryeos-api::remote_descriptor_admission_e2e: 72.0
-  ryeos-api::remote_import_e2e: 39.3
-  ryeos-api::remote_ingest_rules_missing: 3.9
-  ryeos-api::remote_node_signing_operator_only: 15.3
+  ryeos-api::remote: 165.8
   ryeos-api::service_disclosure_inventory: 7.3
   ryeos-api::service_path_fields_guard: 0.3
-  ryeos-api::service_recording_authority: 27.1
-  ryeos-api::staged_install_docs: 0.2
-  ryeos-api::sync_jobs_operator_only: 8.8
-  ryeos-api::thread_live_input_channel: 3.4
-  ryeos-api::thread_retained_result_projection: 8.4
-  ryeos-api::threads_diagnostics: 5.5
-  ryeos-api::threads_result: 3.6
-  ryeos-api::yaml_golden_types: 0.0
+  ryeos-api::threads: 172.6
   ryeos-app: 2755.2
   ryeos-app::app_state_tasks_guard: 3.0
   ryeos-app::bundle_release_feature_admission: 0.1
@@ -179,41 +141,13 @@ seconds:
   ryeos-ui-presentation-contract: 0.5
   ryeos-ui::authority_answer_table: 182.7
   ryeos-ui::authority_gate_table: 19.7
-  ryeos-ui::collection_kind_schema: 0.1
   ryeos-ui::live_path_sites_guard: 32.8
-  ryeos-ui::live_project_path: 19.0
+  ryeos-ui::project: 225.2
   ryeos-ui::project_identity_sites_guard: 8.2
-  ryeos-ui::resume_readmission: 21.3
-  ryeos-ui::service_document_parity: 0.2
-  ryeos-ui::session_surface_policy: 31.9
+  ryeos-ui::seat: 258.3
+  ryeos-ui::session: 278.7
   ryeos-ui::signature_wording_guard: 0.0
-  ryeos-ui::surface_ceilings_guard: 0.4
-  ryeos-ui::thread_reader_origin: 6.0
-  ryeos-ui::transfer_store: 58.3
-  ryeos-ui::ui_art: 41.2
-  ryeos-ui::ui_attention_acknowledge: 5.9
-  ryeos-ui::ui_field_auth: 17.8
-  ryeos-ui::ui_field_sources: 14.8
-  ryeos-ui::ui_files_non_operator: 8.9
-  ryeos-ui::ui_hardening: 43.3
-  ryeos-ui::ui_invocations_dispatch: 22.2
-  ryeos-ui::ui_launch: 25.6
-  ryeos-ui::ui_machines: 0.5
-  ryeos-ui::ui_presentation_chain: 90.6
-  ryeos-ui::ui_principals: 44.1
-  ryeos-ui::ui_project_authority: 61.4
-  ryeos-ui::ui_project_item_shadowing: 1.2
-  ryeos-ui::ui_projects_seat: 22.6
-  ryeos-ui::ui_seat: 155.2
-  ryeos-ui::ui_seat_launcher_reads: 11.0
-  ryeos-ui::ui_seat_read_policy: 25.1
-  ryeos-ui::ui_seat_records: 0.3
-  ryeos-ui::ui_session_attachments: 18.0
-  ryeos-ui::ui_session_current: 36.6
-  ryeos-ui::ui_session_lifecycle: 19.0
-  ryeos-ui::ui_stream_policy: 74.4
-  ryeos-ui::ui_thread_hints: 17.8
-  ryeos-ui::ui_view_sets: 51.6
+  ryeos-ui::view: 184.1
   ryeos-vault: 0.3
   ryeos-web-tools: 0.3
   ryeosd: 174.4
@@ -231,6 +165,7 @@ seconds:
   ryeosd::graph: 1719.6
   ryeosd::graph_crash_recovery_e2e: 298.9
   ryeosd::launch: 1626.2
+  ryeosd::launch_thread_acts_e2e: 60.0
   ryeosd::launch_trust_scheduler_e2e: 71.6
   ryeosd::leased_session_startup_e2e: 61.9
   ryeosd::node_misc: 3029.1

@@ -578,7 +578,7 @@ pub struct ReleasedGuestMountedSandbox {
 }
 
 /// Terminal proof for the sole native supervisor target. A code-zero target
-/// with an applied-launch receipt is still not an authenticated RyeOS Ready,
+/// with an applied-launch receipt is still not an authenticated ryeos Ready,
 /// completed channel transcript, frozen candidate, or provider termination.
 #[derive(Debug)]
 pub struct GuestSupervisorNaturalExit {

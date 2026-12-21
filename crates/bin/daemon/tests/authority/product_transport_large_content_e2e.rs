@@ -27,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -85,29 +85,29 @@ const PULL_SCOPES: &[&str] = &[
     "ryeos.execute.service.admission/status",
 ];
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[71_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[71_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[72_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[72_u8; 32])
 }
 
 /// A second remote operator, admitted on HOSTED for ORIGIN's site, standing
 /// for a different principal speaking for the same origin.
-fn second_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[73_u8; 32])
+fn second_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[73_u8; 32])
 }
 
-fn puller_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[74_u8; 32])
+fn puller_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[74_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -126,18 +126,21 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
 fn remote_config(
     name: &str,
     url: String,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(node_key.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().raw_bytes());
     ryeos_api::remote::config::RemoteConfig {
         name: name.to_owned(),
         url: Some(url),
@@ -178,10 +181,10 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 /// admits it as an operator when it arrives as an origin-bound remote
 /// principal. Only the configured operator key or an Operator signer here is
 /// an operator; another key of HOSTED's operator's principal is not.
-fn register_hosted_operator(state_path: &Path, added: &SigningKey) -> Result<()> {
+fn register_hosted_operator(state_path: &Path, added: &Ed25519SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
-        &added.verifying_key(),
+        &added.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
@@ -197,12 +200,12 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_remote_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -223,18 +226,30 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            // The identity the registry gives the key once it is pinned, so a
+            // grant it passes on is judged as its holder's.
+            ryeos_engine::trust::TrustStore::load_node_registry(state_path)
+                .ok()
+                .and_then(|trust| {
+                    ryeos_node_runtime::identity::identity_of_key(
+                        &trust,
+                        &fingerprint(remote_principal),
+                    )
+                    .ok()
+                })
+                .unwrap_or_else(ryeos_node_runtime::grant_body::test_identity),
             "product-transport-operator",
             &scope_strings(scopes),
         ),
@@ -450,7 +465,7 @@ struct Origin {
 /// Start ORIGIN on the standard fixture keys, publish the product while the
 /// daemon is stopped (a running daemon owns its store), optionally admit a
 /// pulling node, and bring it back up.
-async fn start_origin(pulling_node: Option<&SigningKey>) -> Result<Origin> {
+async fn start_origin(pulling_node: Option<&Ed25519SigningKey>) -> Result<Origin> {
     let (mut harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
     harness.kill_daemon().await?;
     if let Some(node) = pulling_node {
@@ -547,8 +562,8 @@ async fn start_pair() -> Result<Pair> {
 /// A request signer for HOSTED: the operator signs, ORIGIN's node key
 /// co-signs as the forwarding authority.
 struct HostedClient {
-    operator: SigningKey,
-    origin_node: SigningKey,
+    operator: Ed25519SigningKey,
+    origin_node: Ed25519SigningKey,
     origin_site_id: String,
     audience: String,
     base: String,
@@ -569,8 +584,8 @@ impl HostedClient {
             self.audience
         );
         let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-        let signature = lillux::crypto::Signer::sign(&self.operator, content_hash.as_bytes());
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = self.operator.sign(content_hash.as_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(&self.operator));
         let forwarding_key_id = format!("fp:{}", fingerprint(&self.origin_node));
         let forwarded = format!(
@@ -578,8 +593,7 @@ impl HostedClient {
             self.audience, self.origin_site_id
         );
         let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-        let forwarding_signature =
-            lillux::crypto::Signer::sign(&self.origin_node, forwarded_hash.as_bytes());
+        let forwarding_signature = self.origin_node.sign(forwarded_hash.as_bytes());
         let response = self
             .http
             .post(format!("{}{path}", self.base))
@@ -592,7 +606,7 @@ impl HostedClient {
             .header("x-ryeos-forwarding-site-id", &self.origin_site_id)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(body_bytes)
             .send()
@@ -610,7 +624,7 @@ impl HostedClient {
 }
 
 impl Pair {
-    fn client(&self, operator: SigningKey) -> HostedClient {
+    fn client(&self, operator: Ed25519SigningKey) -> HostedClient {
         HostedClient {
             operator,
             origin_node: common::fast_fixture::node_signing_key(),
@@ -1047,6 +1061,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
             "remote admission attestation issuer mismatch",
             "admission signed by an unpinned key",
         );
+        assert_refused(
+            status,
+            &text,
+            "origin_admission_unverified",
+            "admission signed by an unpinned key: its code",
+        );
     }
 
     // The honest offer opens the stage the remaining refusals address.
@@ -1067,8 +1087,18 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        &format!("large-object chunk is out of order: expected offset 0, got {out_of_order}"),
+        "large-object chunk is out of order",
         "chunk past the staged length",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_out_of_order",
+        "chunk past the staged length: its code",
+    );
+    assert!(
+        !text.contains(&format!("got {out_of_order}")),
+        "the offsets belong in the node log, not the answer: {text}"
     );
 
     // A manifest the stage does not protect is refused.
@@ -1080,6 +1110,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "was not uploaded under this staging capability",
         "manifest the stage does not protect",
+    );
+    assert_refused(
+        status,
+        &text,
+        "publication_root_not_staged",
+        "manifest the stage does not protect: its code",
     );
 
     // Another principal cannot reopen the stage.
@@ -1095,6 +1131,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "durable CAS upload capability belongs to another principal",
         "stage reopened by a different owner",
+    );
+    assert_refused(
+        status,
+        &text,
+        "upload_capability_other_principal",
+        "stage reopened by a different owner: its code",
     );
 
     // Accepting while the large object is still absent is refused.
@@ -1116,8 +1158,14 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        "chunk 0 of the large object failed its hash",
+        "a chunk of the large object failed its hash",
         "tampered chunk",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_hash_mismatch",
+        "tampered chunk: its code",
     );
     let after = pair.offer_progress(&client, &record, &staging_id).await?;
     assert_eq!(after["large_objects"][0]["staged_bytes"], 0);
@@ -1145,6 +1193,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         "same configured operator",
         "offer from a different operator principal",
     );
+    assert_refused(
+        status,
+        &text,
+        "product_transfer_other_operator",
+        "offer from a different operator principal: its code",
+    );
     Ok(())
 }
 
@@ -1154,7 +1208,7 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
 /// POST to `origin` signed by the pulling node's key.
 async fn post_as_puller(
     origin: &Origin,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> Result<(reqwest::StatusCode, String)> {
@@ -1447,7 +1501,7 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(node.public_key().raw_bytes())
             ),
             fingerprint,
         },
@@ -1493,6 +1547,8 @@ fn deliver_to_inbox(
                 .collect(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::read(hosted_state)?
+                .context("the hosted node records offline limits")?,
             lifetime_minutes: None,
             remote: Some(ryeos_node::offline_operation::sign::RemoteSigner {
                 grant_digest: lillux::sha256_hex(&grant),
@@ -1518,6 +1574,27 @@ fn deliver_to_inbox(
 
 /// Restart HOSTED so its startup applies the inbox, then stop it again, and
 /// return the request digests in its ledger.
+/// The refusal receipts the node wrote, for a failure message.
+fn refusal_receipts(state_path: &Path) -> String {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".refusal.json") {
+                out.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&state_path.join(ryeos_engine::AI_DIR), &mut out);
+    walk(&state_path.join("state"), &mut out);
+    out.join("\n")
+}
+
 async fn apply_at_restart(hosted: &mut DaemonHarness) -> Result<Vec<String>> {
     hosted.respawn_with(|_| {}).await?;
     hosted.kill_daemon().await?;
@@ -1534,8 +1611,18 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         hosted_node_key(),
         hosted_operator_key(),
         |state_path, _, _| {
-            authorize_remote_principal(state_path, &origin_operator, &origin_site, WIRING_SCOPES)?;
-            register_hosted_operator(state_path, &origin_operator)
+            // A delegated signer passes on only what it holds: the wiring
+            // operations plus every scope it grants.
+            let held: Vec<&str> = WIRING_SCOPES
+                .iter()
+                .chain(ORIGIN_NODE_SCOPES)
+                .chain(PUSH_SCOPES)
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            register_hosted_operator(state_path, &origin_operator)?;
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, &held)
         },
         |_| {},
     )
@@ -1545,8 +1632,8 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
 
     let origin = start_origin(None).await?;
     let origin_url = format!("http://{}", origin.harness.bind);
-    let encode = |key: &SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    let encode = |key: &Ed25519SigningKey| {
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     };
 
     // 1. Pin ORIGIN from its descriptor, without HOSTED contacting it.
@@ -1576,7 +1663,34 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         }),
         &[],
     )?;
-    assert!(apply_at_restart(&mut hosted).await?.contains(&node_grant));
+    let applied = apply_at_restart(&mut hosted).await?;
+    assert!(
+        applied.contains(&node_grant),
+        "refusals: {} / pass-on judged directly: {:?}",
+        refusal_receipts(&hosted.state_path),
+        {
+            let node = ryeos_node_runtime::identity::NodeIdentity::load(
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )?;
+            ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+                &hosted.state_path,
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/auth/authorized_keys"),
+                &node,
+                lillux::time::unix_secs_now(),
+                &lillux::signature::compute_fingerprint(&origin_operator.public_key()),
+                &ORIGIN_NODE_SCOPES
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    );
 
     // 3. Add the push scopes to ORIGIN's operator's own grant.
     let operator_grant = deliver_to_inbox(

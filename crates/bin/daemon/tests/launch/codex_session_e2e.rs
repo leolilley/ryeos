@@ -189,7 +189,10 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
         .with_context(|| format!("load daemon identity {}", identity_path.display()))?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 

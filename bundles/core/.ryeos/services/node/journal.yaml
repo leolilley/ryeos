@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:fdd1c3962a92f9212c66abdebbe884539a6024e44cd0e4465a7b45d042b337da:r9ywm/AAvxsw6wpe/W0rhSJpERQgsmdOB4of6SPgnrVuYVbGCRLgvh3R6cXtDRjMNZ4rmtRXtU7EC4e1j/oVBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:46Z:fdd1c3962a92f9212c66abdebbe884539a6024e44cd0e4465a7b45d042b337da:ed25519.WRUVqzVLj4MoVMTeKwA2l1Lx4558k4SsKjWC2JFAqubU8RXaJwGC65itd1Hdwgr9+Os9GBKhqvbgJmC+W5JDCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.journal
 owner:

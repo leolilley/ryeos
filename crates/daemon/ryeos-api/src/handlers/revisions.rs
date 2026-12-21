@@ -48,18 +48,6 @@ pub struct GetRequest {
     pub include_unverified: bool,
 }
 
-fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
-    state
-        .authorizer
-        .authorize(
-            &ctx.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
-                super::records::INCLUDE_UNVERIFIED_CAP,
-            ),
-        )
-        .is_ok()
-}
-
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> HandlerResult<T> + Send + 'static,
 ) -> HandlerResult<T> {
@@ -99,7 +87,10 @@ fn read_item_chain(
     let item_directory: PathBuf = project_root
         .join(ryeos_engine::AI_DIR)
         .join(&schema.directory);
-    let heads = RevisionHeads::for_reader(&state.config.app_root, *state.identity.verifying_key());
+    let heads = RevisionHeads::for_reader(
+        &state.config.app_root,
+        state.identity.verifying_key().clone(),
+    );
     read_chain(
         &project_root,
         &item_directory,
@@ -214,7 +205,7 @@ pub async fn get(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
-    let may_inspect_unverified = holds_unverified_cap(&ctx, &state);
+    let may_inspect_unverified = super::records::holds_unverified_cap(&ctx, &state);
     if req.include_unverified && !may_inspect_unverified {
         return Err(HandlerError::Forbidden(format!(
             "records_unverified_requires_capability: reading an unverified record needs {}",

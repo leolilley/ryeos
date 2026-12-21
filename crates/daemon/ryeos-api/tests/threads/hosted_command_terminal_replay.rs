@@ -1,0 +1,2414 @@
+use ryeos_api::test_support as test_state;
+use ryeos_api::test_support::dedicated_session_fixtures::{
+    PendingTurnFixture, ReservedApproval, command_fact, create_pending_approval,
+    fixture_approval_replies, project_turn_start, reserve_approval, root_thread,
+    seed_pending_turn_fixture, seed_pending_turn_fixture_with_schema, store_capsule_with_contract,
+    store_structured_session_capsule, turn_start_fact,
+};
+
+use ryeos_app::process::{ExecutionProcessIdentity, PROCESS_IDENTITY_SCHEMA_VERSION};
+use ryeos_app::runtime_db::{
+    DedicatedCandidateDisposition, NewCredentialProfile, NewDedicatedSession,
+    NewRuntimeWorkspaceOperation, RuntimeActionMode, RuntimeWorkspaceBinding,
+    RuntimeWorkspaceOperationPhase, WorkerProcessRecord, WorkerProcessState, WorkspaceBinding,
+    WorkspaceState,
+};
+use ryeos_app::state_store::{FinalizeThreadRecord, NewDedicatedSessionCommand};
+use serde_json::{Value, json};
+
+struct CompletedTurnFixture {
+    fence: ryeos_app::dedicated_session_service::HostedCommandCompletionFence,
+    worker_instance_id: String,
+    command_payload: Value,
+    request_digest: String,
+}
+
+fn seed_completed_turn_fixture(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+) -> CompletedTurnFixture {
+    seed_completed_turn_fixture_with_progress(state, root, false)
+}
+
+fn seed_completed_turn_fixture_with_progress(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    early_progress: bool,
+) -> CompletedTurnFixture {
+    let pending = seed_pending_turn_fixture(state, root, early_progress);
+    let PendingTurnFixture {
+        worker_instance_id,
+        command_payload,
+        request_digest,
+        sequence,
+        turn_id,
+        result,
+    } = pending;
+    append_final_turn_batch(state, root, sequence, &request_digest, &result);
+    let response_digest = ryeos_state::objects::canonical_value_digest(&result).unwrap();
+    state.state_store.append_events(root, root, &[command_fact(
+        root, "hosted_command.settled", sequence, &request_digest, 1,
+        json!({"schema":1,"origin":"daemon_observed_io", "response_digest":response_digest,"succeeded":true}),
+    )]).unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(root, sequence, 1, true, &result)
+        .unwrap();
+    project_turn_start(state, root, &turn_id);
+    complete_turn(state, root, &turn_id);
+    let observation =
+        ryeos_app::dedicated_session_service::command_observation(state, root, sequence).unwrap();
+    CompletedTurnFixture {
+        fence: serde_json::from_value(observation["completion_fence"].clone()).unwrap(),
+        worker_instance_id,
+        command_payload,
+        request_digest,
+    }
+}
+
+fn append_final_turn_batch(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    sequence: u64,
+    request_digest: &str,
+    result: &Value,
+) {
+    state.state_store.append_events(root, root, &[command_fact(
+        root, "hosted_worker_command_observation_batch", sequence, request_digest, 1,
+        json!({"schema":1,"origin":"daemon_observed_io",
+            "response_digest":ryeos_state::objects::canonical_value_digest(result).unwrap(),
+            "succeeded":result["response"].get("error").is_none(),
+            "canonical_batch":{"events":result["events"],"session_observations":result["session_observations"]}}),
+    )]).unwrap();
+}
+
+fn complete_turn(state: &ryeos_app::state::AppState, root: &str, turn_id: &str) {
+    let mut terminal_batch = json!({
+        "first_sequence":1,
+        "count":1,
+        "previous_digest":null,
+        "events":[{"event_type":"turn.completed","payload":{"turn_id":turn_id}}],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"turn_running",
+            "next":"idle",
+            "completed_turn_id":turn_id,
+        }],
+    });
+    terminal_batch["batch_digest"] =
+        Value::String(ryeos_state::objects::canonical_value_digest(&terminal_batch).unwrap());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(state, root, 1, terminal_batch)
+        .unwrap();
+}
+
+fn settle_pending_turn(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    pending: &PendingTurnFixture,
+) {
+    append_final_turn_batch(
+        state,
+        root,
+        pending.sequence,
+        &pending.request_digest,
+        &pending.result,
+    );
+    let response_digest = ryeos_state::objects::canonical_value_digest(&pending.result).unwrap();
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[command_fact(
+                root,
+                "hosted_command.settled",
+                pending.sequence,
+                &pending.request_digest,
+                1,
+                json!({"schema":1,"origin":"daemon_observed_io","response_digest":response_digest,"succeeded":true}),
+            )],
+        )
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(root, pending.sequence, 1, true, &pending.result)
+        .unwrap();
+    project_turn_start(state, root, &pending.turn_id);
+}
+
+fn seed_workload_child(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    worker_instance_id: &str,
+    upstream_session_id: &str,
+    turn_id: &str,
+    call_id: &str,
+    child_thread_id: &str,
+    child_owner: &str,
+) {
+    seed_workspace_child(
+        state,
+        root,
+        worker_instance_id,
+        ryeos_runtime::workload_client::WorkloadInvocationSource::StructuredSession {
+            upstream_session_id: upstream_session_id.to_owned(),
+            operation_id: turn_id.to_owned(),
+            call_id: call_id.to_owned(),
+        },
+        child_thread_id,
+        root,
+        child_owner,
+    );
+}
+
+fn seed_workspace_child(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    worker_instance_id: &str,
+    invocation: ryeos_runtime::workload_client::WorkloadInvocationSource,
+    child_thread_id: &str,
+    child_chain_root_id: &str,
+    child_owner: &str,
+) {
+    let session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    let worker = state
+        .state_store
+        .worker_process(worker_instance_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(worker.placement_thread_id, root);
+    assert_eq!(worker.boot_epoch, 1);
+    assert_eq!(
+        worker.daemon_generation_id,
+        ryeos_app::runtime_db::daemon_generation_id()
+    );
+    assert_eq!(worker.session_capsule_hash, session.admitted_capsule_hash);
+    assert_eq!(worker.state, WorkerProcessState::Live);
+    assert_eq!(worker.cleanup_state, "owned");
+    let grant_digest = "d".repeat(64);
+    let operation_id = invocation.runtime_operation_id(&grant_digest).unwrap();
+    let project_authority_digest = "e".repeat(64);
+    state
+        .state_store
+        .reserve_runtime_action_intent_with_workspace(
+            &operation_id,
+            root,
+            RuntimeActionMode::Inline,
+            &"f".repeat(64),
+            child_thread_id,
+            None,
+            &NewRuntimeWorkspaceOperation {
+                workspace_id: &session.workspace_id,
+                access: ryeos_engine::kind_registry::WorkspaceAccess::ImmutableCurrentGeneration,
+                worker_instance_id,
+                worker_boot_epoch: 1,
+                worker_boot_identity_hash: &worker.boot_identity_hash,
+                project_authority_digest: &project_authority_digest,
+                workload_client_grant_digest: &grant_digest,
+                invocation,
+            },
+        )
+        .unwrap();
+    state
+        .state_store
+        .transition_runtime_workspace_operation(
+            &operation_id,
+            &[RuntimeWorkspaceOperationPhase::Reserved],
+            RuntimeWorkspaceOperationPhase::Quiescing,
+        )
+        .unwrap();
+    state
+        .state_store
+        .bind_runtime_workspace_input_generation(
+            &operation_id,
+            &ryeos_state::objects::WorkspaceGenerationPair {
+                snapshot_hash: "a".repeat(64),
+                output_capture_hash: None,
+            },
+        )
+        .unwrap();
+    state
+        .state_store
+        .transition_runtime_workspace_operation(
+            &operation_id,
+            &[RuntimeWorkspaceOperationPhase::Quiesced],
+            RuntimeWorkspaceOperationPhase::ChildRunning,
+        )
+        .unwrap();
+    let mut child = root_thread(child_thread_id, child_owner);
+    child.chain_root_id = child_chain_root_id.to_owned();
+    if child_chain_root_id != child_thread_id {
+        child.upstream_thread_id = Some(root.to_owned());
+        child.captured_history_policy = None;
+    }
+    state.state_store.create_thread_for_test(&child).unwrap();
+    state
+        .state_store
+        .mark_thread_running(child_thread_id, None)
+        .unwrap();
+    state
+        .state_store
+        .finalize_thread(
+            child_thread_id,
+            &FinalizeThreadRecord {
+                status: "completed".to_owned(),
+                outcome_code: None,
+                result_json: Some(json!({"child_thread_id":child_thread_id,"ok":true})),
+                error_json: None,
+                artifacts: vec![],
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        state
+            .state_store
+            .settle_runtime_workspace_operation(&operation_id)
+            .unwrap()
+    );
+}
+
+fn seed_nonworkload_child(state: &ryeos_app::state::AppState, root: &str, child_thread_id: &str) {
+    state
+        .state_store
+        .reserve_runtime_action_intent(
+            &ryeos_state::objects::canonical_value_digest(&json!({
+                "kind":"non-workload-fixture",
+                "child_thread_id":child_thread_id,
+            }))
+            .unwrap(),
+            root,
+            RuntimeActionMode::Inline,
+            &"4".repeat(64),
+            child_thread_id,
+            None,
+        )
+        .unwrap();
+    state
+        .state_store
+        .create_thread_for_test(&root_thread(child_thread_id, "fp:test-operator"))
+        .unwrap();
+    state
+        .state_store
+        .mark_thread_running(child_thread_id, None)
+        .unwrap();
+    state
+        .state_store
+        .finalize_thread(
+            child_thread_id,
+            &FinalizeThreadRecord {
+                status: "completed".to_owned(),
+                outcome_code: None,
+                result_json: Some(json!({"child_thread_id":child_thread_id,"ok":true})),
+                error_json: None,
+                artifacts: vec![],
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn command_observation_projects_only_children_of_its_exact_turn() {
+    let (tmp, state_owner, state) = test_state::build_test_state();
+    let root = "T-exact-turn-children";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    settle_pending_turn(&state, root, &pending);
+    for (call_id, child) in [("call-one", "T-child-one"), ("call-two", "T-child-two")] {
+        seed_workload_child(
+            &state,
+            root,
+            &pending.worker_instance_id,
+            "upstream-thread",
+            &pending.turn_id,
+            call_id,
+            child,
+            "fp:test-operator",
+        );
+    }
+    seed_workspace_child(
+        &state,
+        root,
+        &pending.worker_instance_id,
+        ryeos_runtime::workload_client::WorkloadInvocationSource::Cli {
+            external_request_id: "cli-other".to_owned(),
+        },
+        "T-child-cli",
+        "T-child-cli",
+        "fp:test-operator",
+    );
+    seed_nonworkload_child(&state, root, "T-child-nonworkload");
+
+    // Model a retained callback from another upstream session using the
+    // production reservation path, then restore the current session
+    // coordinate. This is deliberately a projection-corruption fixture: the
+    // normal admission path would refuse such a callback while this turn is
+    // current, but observation must still exclude it if retained state ever
+    // contains it.
+    state
+        .state_store
+        .with_runtime_sql_for_test(|projection| {
+            projection.execute(
+                "UPDATE dedicated_session SET remote_thread_id='other-upstream', current_turn_id='other-turn' WHERE placement_thread_id=?1",
+                [root],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    seed_workload_child(
+        &state,
+        root,
+        &pending.worker_instance_id,
+        "other-upstream",
+        "other-turn",
+        "call-other-session",
+        "T-child-other-session",
+        "fp:test-operator",
+    );
+    state
+        .state_store
+        .with_runtime_sql_for_test(|projection| {
+            projection.execute(
+                "UPDATE dedicated_session SET remote_thread_id='upstream-thread', current_turn_id=?2 WHERE placement_thread_id=?1",
+                rusqlite::params![root, pending.turn_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let running_session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    let running_command = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    let running_history = serde_json::to_value(
+        state
+            .state_store
+            .get_authoritative_root_thread_snapshot(root)
+            .unwrap(),
+    )
+    .unwrap();
+    let running =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap();
+    assert_eq!(running["operation"]["state"], "running");
+    assert!(running.get("completion_fence").is_none());
+    assert!(running.get("child_executions").is_none());
+    assert_eq!(
+        state.state_store.dedicated_session(root).unwrap().unwrap(),
+        running_session
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_command(root, pending.sequence)
+            .unwrap()
+            .unwrap(),
+        running_command
+    );
+    assert_eq!(
+        serde_json::to_value(
+            state
+                .state_store
+                .get_authoritative_root_thread_snapshot(root)
+                .unwrap()
+        )
+        .unwrap(),
+        running_history
+    );
+    complete_turn(&state, root, &pending.turn_id);
+
+    let before_session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    let before_command = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    let before_history = serde_json::to_value(
+        state
+            .state_store
+            .get_authoritative_root_thread_snapshot(root)
+            .unwrap(),
+    )
+    .unwrap();
+    let before_intents = state.state_store.runtime_action_intents().unwrap().len();
+    let first =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap();
+    let children = first["child_executions"].as_array().unwrap();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0]["invocation"]["call_id"], "call-one");
+    assert_eq!(children[1]["invocation"]["call_id"], "call-two");
+    assert_eq!(
+        state.state_store.dedicated_session(root).unwrap().unwrap(),
+        before_session
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_command(root, pending.sequence)
+            .unwrap()
+            .unwrap(),
+        before_command
+    );
+    assert_eq!(
+        serde_json::to_value(
+            state
+                .state_store
+                .get_authoritative_root_thread_snapshot(root)
+                .unwrap()
+        )
+        .unwrap(),
+        before_history
+    );
+    assert_eq!(
+        state.state_store.runtime_action_intents().unwrap().len(),
+        before_intents
+    );
+
+    state
+        .state_store
+        .observe_dedicated_session_state(root, 1, "idle", "turn_running", None, Some("later-turn"))
+        .unwrap();
+    seed_workload_child(
+        &state,
+        root,
+        &pending.worker_instance_id,
+        first["child_executions"][0]["invocation"]["upstream_session_id"]
+            .as_str()
+            .unwrap(),
+        "later-turn",
+        "later-call",
+        "T-child-later",
+        "fp:test-operator",
+    );
+    let replay =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap();
+    assert_eq!(replay["child_executions"], first["child_executions"]);
+    assert_eq!(
+        state.state_store.runtime_action_intents().unwrap().len(),
+        before_intents + 1
+    );
+
+    drop(state);
+    // Close the first Store and release its operator lock before reopening.
+    drop(state_owner);
+    let (_reopened_owner, reopened) = test_state::reopen_test_state(&tmp);
+    let reconstructed = ryeos_app::dedicated_session_service::command_observation(
+        &reopened,
+        root,
+        pending.sequence,
+    )
+    .unwrap();
+    assert_eq!(reconstructed["child_executions"], first["child_executions"]);
+    assert_eq!(reconstructed["completion_fence"], first["completion_fence"]);
+}
+
+#[test]
+fn command_observation_refuses_a_child_with_contradictory_owner() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-contradictory-child-owner";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    settle_pending_turn(&state, root, &pending);
+    let upstream = state
+        .state_store
+        .dedicated_session(root)
+        .unwrap()
+        .unwrap()
+        .remote_thread_id
+        .unwrap();
+    seed_workload_child(
+        &state,
+        root,
+        &pending.worker_instance_id,
+        &upstream,
+        &pending.turn_id,
+        "call-wrong-owner",
+        "T-child-wrong-owner",
+        "fp:other-owner",
+    );
+    complete_turn(&state, root, &pending.turn_id);
+    let error =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("contradicts its placement ownership"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn command_observation_refuses_a_child_with_contradictory_root() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-contradictory-child-root";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    settle_pending_turn(&state, root, &pending);
+    // The intent is inline, so its child belongs in the placement's chain;
+    // this one is its own chain root instead.
+    seed_workspace_child(
+        &state,
+        root,
+        &pending.worker_instance_id,
+        ryeos_runtime::workload_client::WorkloadInvocationSource::StructuredSession {
+            upstream_session_id: "upstream-thread".to_owned(),
+            operation_id: pending.turn_id.clone(),
+            call_id: "call-wrong-root".to_owned(),
+        },
+        "T-child-wrong-root",
+        "T-child-wrong-root",
+        "fp:test-operator",
+    );
+    complete_turn(&state, root, &pending.turn_id);
+    let error =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap_err();
+    assert!(
+        error.to_string().contains("has no authoritative snapshot"),
+        "{error:#}"
+    );
+}
+
+#[tokio::test]
+async fn terminal_predecessor_command_history_refuses_with_schema_cutover() {
+    let root = "T-terminal-predecessor";
+    // The process admits one live Store at a time: this first node closes
+    // before the separate placement below opens its own.
+    {
+        let (_tmp, _state_owner, state) = test_state::build_test_state();
+        let pending = seed_pending_turn_fixture_with_schema(
+            &state,
+            root,
+            false,
+            json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION - 1),
+        );
+        // Neither a live placement nor an unproved cleanup is historical authority.
+        assert!(ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).is_err());
+        state
+            .state_store
+            .settle_worker_process(&pending.worker_instance_id, root, 1, "unproved", "fixture")
+            .unwrap();
+        assert!(ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).is_err());
+        state
+            .state_store
+            .settle_worker_process(&pending.worker_instance_id, root, 1, "reaped", "fixture")
+            .unwrap();
+        // Use the normal terminal transition, then restart fencing is deliberately
+        // not sufficient: this still-attached terminal must not take the opaque path.
+        state
+            .state_store
+            .terminalize_dedicated_session(root, &pending.worker_instance_id, 1, "fixture")
+            .unwrap();
+        finalize_fixture_thread(&state, root);
+        assert!(ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).is_err());
+    }
+
+    // A separate placement exercises the exact installed failure: its prior
+    // worker was fenced and detached before the session/root became terminal.
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let pending = seed_pending_turn_fixture_with_schema(
+        &state,
+        root,
+        false,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION - 1),
+    );
+    retire_fixture_session(&state, root, &pending);
+    let session_before =
+        serde_json::to_value(state.state_store.dedicated_session(root).unwrap()).unwrap();
+    let command_before = serde_json::to_value(
+        state
+            .state_store
+            .dedicated_session_command(root, pending.sequence)
+            .unwrap(),
+    )
+    .unwrap();
+    let history_before = serde_json::to_value(
+        state
+            .state_store
+            .get_authoritative_root_thread_snapshot(root)
+            .unwrap(),
+    )
+    .unwrap();
+    // A predecessor capsule is not decoded as history: command recovery
+    // refuses, naming the schema cutover reset, and changes nothing.
+    for _ in 0..2 {
+        let error =
+            ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains(ryeos_app::execution_history_reset::OBJECT_SCHEMA_CUTOVER_COMMAND),
+            "{error:#}"
+        );
+        assert_eq!(
+            serde_json::to_value(state.state_store.dedicated_session(root).unwrap()).unwrap(),
+            session_before
+        );
+        assert_eq!(
+            serde_json::to_value(
+                state
+                    .state_store
+                    .dedicated_session_command(root, pending.sequence)
+                    .unwrap()
+            )
+            .unwrap(),
+            command_before
+        );
+        assert_eq!(
+            serde_json::to_value(
+                state
+                    .state_store
+                    .get_authoritative_root_thread_snapshot(root)
+                    .unwrap()
+            )
+            .unwrap(),
+            history_before
+        );
+        assert!(
+            ryeos_app::dedicated_session_service::command_observation(
+                &state,
+                root,
+                pending.sequence
+            )
+            .is_err()
+        );
+    }
+}
+
+fn finalize_fixture_thread(state: &ryeos_app::state::AppState, root: &str) {
+    state
+        .state_store
+        .finalize_thread(
+            root,
+            &FinalizeThreadRecord {
+                status: "failed".to_owned(),
+                outcome_code: None,
+                result_json: None,
+                error_json: Some(json!({"fixture":"retired"})),
+                artifacts: vec![],
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .unwrap();
+}
+
+fn retire_fixture_session(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    pending: &PendingTurnFixture,
+) {
+    state
+        .state_store
+        .fence_abandoned_worker_process(&pending.worker_instance_id, root, 1, "reaped")
+        .unwrap();
+    state
+        .state_store
+        .terminalize_unattached_dedicated_session(root, "fixture")
+        .unwrap();
+    finalize_fixture_thread(state, root);
+}
+
+#[tokio::test]
+async fn terminal_history_does_not_hide_malformed_or_future_session_capsules() {
+    for schema in [
+        Value::Null,
+        json!(0),
+        json!(-1),
+        json!("10"),
+        json!(1.5),
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION + 1),
+    ] {
+        let (_tmp, _state_owner, state) = test_state::build_test_state();
+        let root = "T-invalid-terminal-capsule";
+        let pending = seed_pending_turn_fixture_with_schema(&state, root, false, schema);
+        retire_fixture_session(&state, root, &pending);
+        assert!(ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).is_err());
+    }
+}
+
+#[tokio::test]
+async fn command_progress_recovery_preserves_the_exact_crash_frontier() {
+    for (label, projected, completed, final_batch) in [
+        ("before-projection", false, false, false),
+        ("before-ack", true, false, false),
+        ("before-settlement", true, false, true),
+        ("completion-before-settlement", true, true, true),
+    ] {
+        let (_tmp, _state_owner, state) = test_state::build_test_state();
+        let root = format!("T-progress-{label}");
+        let pending = seed_pending_turn_fixture(&state, &root, true);
+        if projected {
+            project_turn_start(&state, &root, &pending.turn_id);
+        }
+        if completed {
+            complete_turn(&state, &root, &pending.turn_id);
+        }
+        if final_batch {
+            append_final_turn_batch(
+                &state,
+                &root,
+                pending.sequence,
+                &pending.request_digest,
+                &pending.result,
+            );
+        }
+        for _ in 0..2 {
+            ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap();
+            let command = state
+                .state_store
+                .dedicated_session_command(&root, pending.sequence)
+                .unwrap()
+                .unwrap();
+            let session = state.state_store.dedicated_session(&root).unwrap().unwrap();
+            assert_eq!(
+                command.state,
+                if final_batch {
+                    "completed"
+                } else {
+                    "outcome_unknown"
+                },
+                "{label}"
+            );
+            if completed {
+                assert_eq!(session.state, "idle", "{label}");
+                assert!(session.current_turn_id.is_none());
+                let observed = ryeos_app::dedicated_session_service::command_observation(
+                    &state,
+                    &root,
+                    pending.sequence,
+                )
+                .unwrap();
+                assert_eq!(observed["completion_fence"]["turn_id"], pending.turn_id);
+            } else {
+                assert_eq!(
+                    session.current_turn_id.as_deref(),
+                    Some(pending.turn_id.as_str()),
+                    "{label}"
+                );
+                assert_eq!(
+                    session.state,
+                    if final_batch {
+                        "turn_running"
+                    } else {
+                        "outcome_unknown"
+                    },
+                    "{label}"
+                );
+            }
+            if final_batch {
+                assert_eq!(
+                    command.result.as_ref().unwrap()["response_digest"],
+                    ryeos_state::objects::canonical_value_digest(&pending.result).unwrap()
+                );
+            }
+        }
+        let replay = state
+            .state_store
+            .replay_events(&root, Some(&root), None, 128, 1024 * 1024)
+            .unwrap();
+        let starts = replay
+            .events
+            .iter()
+            .filter(|event| event.event_type == "hosted_session.turn_started")
+            .collect::<Vec<_>>();
+        assert_eq!(starts.len(), 1, "{label}");
+        assert_eq!(starts[0].payload["source"]["kind"], "command_progress");
+    }
+}
+
+#[tokio::test]
+async fn fenced_worker_command_settles_from_testimony_without_replaying_observations() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-fenced-enrollment";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let result = json!({
+        "events":[],
+        "session_observations":[{
+            "kind":"credential_enrollment_started",
+            "login_id":"login-fenced",
+            "ttl_seconds":60,
+        }],
+    });
+    append_final_turn_batch(
+        &state,
+        root,
+        pending.sequence,
+        &pending.request_digest,
+        &result,
+    );
+    state
+        .state_store
+        .fence_abandoned_worker_process(&pending.worker_instance_id, root, 1, "reaped")
+        .unwrap();
+    let session_before = state.state_store.dedicated_session(root).unwrap().unwrap();
+    assert!(session_before.worker_instance_id.is_none());
+    assert!(session_before.worker_boot_epoch.is_none());
+    let profile_before = state
+        .state_store
+        .credential_profile(&session_before.credential_profile_id)
+        .unwrap()
+        .unwrap();
+
+    ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap();
+
+    let command = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.state, "completed");
+    assert_eq!(
+        command.result.as_ref().unwrap()["recovered_from_root_chain"],
+        true
+    );
+    let session_after = state.state_store.dedicated_session(root).unwrap().unwrap();
+    assert_eq!(session_after.state, session_before.state);
+    assert!(session_after.worker_instance_id.is_none());
+    assert!(session_after.worker_boot_epoch.is_none());
+    let profile_after = state
+        .state_store
+        .credential_profile(&session_before.credential_profile_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(profile_after.state, profile_before.state);
+    assert_eq!(
+        profile_after.active_login_id,
+        profile_before.active_login_id
+    );
+    assert_eq!(profile_after.login_epoch, profile_before.login_epoch);
+    assert_eq!(
+        profile_after.authority_revision,
+        profile_before.authority_revision
+    );
+    // A second pass finds no unsettled command and stays quiet.
+    ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap();
+}
+
+#[tokio::test]
+async fn workload_error_response_recovers_as_a_contacted_failed_command() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-route-error";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    // A workload that was contacted and answered with a JSON-RPC error
+    // refused the command: it is settled, but not successful.
+    let result = json!({
+        "response":{"error":{"code":-32000,"message":"refused"}},
+        "events":[],
+        "session_observations":[],
+    });
+    append_final_turn_batch(
+        &state,
+        root,
+        pending.sequence,
+        &pending.request_digest,
+        &result,
+    );
+    state
+        .state_store
+        .fence_abandoned_worker_process(&pending.worker_instance_id, root, 1, "reaped")
+        .unwrap();
+
+    ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap();
+
+    let command = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.state, "failed");
+    let observation =
+        ryeos_app::dedicated_session_service::command_observation(&state, root, pending.sequence)
+            .unwrap();
+    assert_eq!(observation["command_state"], "failed");
+    // The failed projection is idempotent across further recovery passes.
+    ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).unwrap();
+    let again = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.state, "failed");
+}
+
+#[tokio::test]
+async fn command_progress_recovery_refuses_a_conflicting_final_start() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-progress-conflicting-final";
+    let pending = seed_pending_turn_fixture(&state, root, true);
+    project_turn_start(&state, root, &pending.turn_id);
+    let mut bad_result = pending.result.clone();
+    bad_result["session_observations"][0]["turn_id"] = json!("different-turn");
+    append_final_turn_batch(
+        &state,
+        root,
+        pending.sequence,
+        &pending.request_digest,
+        &bad_result,
+    );
+    assert!(ryeos_app::dedicated_session_service::reconcile_command_outboxes(&state).is_err());
+    let command = state
+        .state_store
+        .dedicated_session_command(root, pending.sequence)
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.state, "dispatched");
+    let session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    assert_eq!(
+        session.current_turn_id.as_deref(),
+        Some(pending.turn_id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn completed_command_retains_its_early_progress_start_authority() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-progress-completed-fence";
+    let fixture = seed_completed_turn_fixture_with_progress(&state, root, true);
+    let observed = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        fixture.fence.command_sequence,
+    )
+    .unwrap();
+    assert_eq!(observed["operation"]["state"], "completed");
+    assert_eq!(
+        observed["completion_fence"],
+        serde_json::to_value(&fixture.fence).unwrap()
+    );
+    let replay = state
+        .state_store
+        .replay_events(root, Some(root), None, 128, 1024 * 1024)
+        .unwrap();
+    let starts = replay
+        .events
+        .iter()
+        .filter(|event| event.event_type == "hosted_session.turn_started")
+        .collect::<Vec<_>>();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].payload["source"]["kind"], "command_progress");
+}
+
+#[tokio::test]
+async fn completed_termination_requires_the_exact_immutable_turn_fence_and_frontier() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-completed-fence";
+    let fixture = seed_completed_turn_fixture(&state, root);
+
+    ryeos_app::dedicated_session_service::terminate_session(&state, root, "completed", None)
+        .await
+        .expect_err("mutable idle state cannot replace an exact completed-turn fence");
+
+    let mut mutations = Vec::new();
+    let mut changed = fixture.fence.clone();
+    changed.placement_thread_id = "T-other-placement".to_owned();
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.admitted_capsule_hash = "0".repeat(64);
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.worker_boot_epoch = 2;
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.command_sequence += 1;
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.request_digest = "0".repeat(64);
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.turn_id = "turn-other".to_owned();
+    mutations.push(changed);
+    let mut changed = fixture.fence.clone();
+    changed.completion_operation_id = "0".repeat(64);
+    mutations.push(changed);
+    for changed in mutations {
+        ryeos_app::dedicated_session_service::terminate_session(
+            &state,
+            root,
+            "completed",
+            Some(&changed),
+        )
+        .await
+        .expect_err("mutated completion fence must fail closed");
+    }
+    ryeos_app::dedicated_session_service::terminate_session(
+        &state,
+        root,
+        "cancelled",
+        Some(&fixture.fence),
+    )
+    .await
+    .expect_err("cancelled termination cannot claim completed-turn authority");
+
+    let completed = ryeos_app::dedicated_session_service::terminate_session(
+        &state,
+        root,
+        "completed",
+        Some(&fixture.fence),
+    )
+    .await
+    .unwrap();
+    assert_eq!(completed["state"], "terminal");
+    let retry = ryeos_app::dedicated_session_service::terminate_session(
+        &state,
+        root,
+        "completed",
+        Some(&fixture.fence),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retry["idempotent"], true);
+
+    let frontier_root = "T-completed-fence-frontier";
+    let frontier = seed_completed_turn_fixture(&state, frontier_root);
+    let later_payload = json!({"route_id":"test.later","payload":{}});
+    let later_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":later_payload,
+    }))
+    .unwrap();
+    let later = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: frontier_root,
+            idempotency_key: "later-route",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &later_digest,
+            payload: &later_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(frontier_root, later.command_sequence, 1)
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(
+            frontier_root,
+            later.command_sequence,
+            1,
+            true,
+            &json!({"value":"later route settled"}),
+        )
+        .unwrap();
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session(frontier_root)
+            .unwrap()
+            .unwrap()
+            .state,
+        "idle"
+    );
+    let error = ryeos_app::dedicated_session_service::terminate_session(
+        &state,
+        frontier_root,
+        "completed",
+        Some(&frontier.fence),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("completed termination command frontier has advanced"),
+        "{error:#}"
+    );
+
+    let recovered_root = "T-completed-fence-recovered";
+    let recovered = seed_completed_turn_fixture(&state, recovered_root);
+    state
+        .state_store
+        .fence_abandoned_worker_process(&recovered.worker_instance_id, recovered_root, 1, "reaped")
+        .unwrap();
+    let recovered_worker = format!("worker-{recovered_root}-epoch-2");
+    state
+        .state_store
+        .acquire_credential_profile(
+            &format!("P-{recovered_root}"),
+            "fp:test-operator",
+            &recovered_worker,
+        )
+        .unwrap();
+    assert_eq!(
+        state
+            .state_store
+            .prepare_dedicated_session_recovery(
+                recovered_root,
+                1,
+                &recovered_worker,
+                &format!("W-{recovered_root}")
+            )
+            .unwrap(),
+        2
+    );
+    let now = lillux::time::timestamp_millis() as i64;
+    state
+        .state_store
+        .attach_worker_process(&WorkerProcessRecord {
+            worker_instance_id: recovered_worker.clone(),
+            boot_identity_hash: "d".repeat(64),
+            session_capsule_hash: recovered.fence.admitted_capsule_hash.clone(),
+            boot_epoch: 2,
+            lifecycle_generation: 2,
+            process_identity: ExecutionProcessIdentity {
+                schema_version: PROCESS_IDENTITY_SCHEMA_VERSION,
+                process_scope: None,
+                boot_id: "test-boot-recovered-2".to_owned(),
+                target_pid: 102,
+                target_start_time_ticks: 20,
+                group_leader_pid: 102,
+                group_leader_start_time_ticks: 20,
+                pid_namespace: lillux::current_pid_namespace().unwrap(),
+                resource_selections: Vec::new(),
+                resource_settlement_authority: None,
+                resource_operations: Vec::new(),
+                resource_allocation_limit: None,
+                resource_occupancy_start: None,
+                resource_occupancy_limit: None,
+                resource_cleanup_allowance_ms: None,
+            },
+            control_channel_identity: "fd:recovered-2".to_owned(),
+            state: WorkerProcessState::Attached,
+            daemon_generation_id: "daemon-test-2".to_owned(),
+            placement_thread_id: recovered_root.to_owned(),
+            cleanup_state: "owned".to_owned(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        })
+        .unwrap();
+    state
+        .state_store
+        .complete_worker_binding(&recovered_worker, recovered_root, 2)
+        .unwrap();
+    let reattach_payload = json!({"upstream_session_id":"upstream-thread"});
+    let reattach = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: recovered_root,
+            idempotency_key: "reattach-recovered-2",
+            worker_boot_epoch: 2,
+            command_kind: "reattach",
+            request_digest: &"e".repeat(64),
+            payload: &reattach_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(recovered_root, reattach.command_sequence, 2)
+        .unwrap();
+    state
+        .state_store
+        .settle_recovered_dedicated_command(
+            recovered_root,
+            reattach.command_sequence,
+            2,
+            true,
+            &json!({"redacted":true}),
+        )
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_remote_recovery_status(recovered_root, 2, "upstream-thread", "safe_idle")
+        .unwrap();
+    assert_eq!(
+        ryeos_app::dedicated_session_service::command_observation(
+            &state,
+            recovered_root,
+            recovered.fence.command_sequence,
+        )
+        .unwrap()["completion_fence"]["worker_boot_epoch"],
+        1
+    );
+    let historical = ryeos_app::dedicated_session_service::terminate_session(
+        &state,
+        recovered_root,
+        "completed",
+        Some(&recovered.fence),
+    )
+    .await
+    .unwrap();
+    assert_eq!(historical["state"], "terminal");
+
+    assert_eq!(fixture.command_payload["route_id"], "test.route");
+    assert!(lillux::valid_hash(&fixture.request_digest));
+}
+
+#[tokio::test]
+async fn terminal_root_replays_only_exact_authoritatively_settled_command() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-terminal-hosted-replay";
+    let owner = "fp:test-operator";
+    let (capsule_hash, protocol_profile_hash, protocol_schema_hashes) =
+        store_structured_session_capsule(&state);
+    let launch_claim = state
+        .state_store
+        .reserve_fresh_thread_launch_active(root, "claim-terminal-hosted-replay", "daemon-test")
+        .unwrap()
+        .unwrap();
+    state
+        .state_store
+        .create_thread_for_test(&root_thread(root, owner))
+        .unwrap();
+    state.state_store.mark_thread_running(root, None).unwrap();
+    state
+        .state_store
+        .reserve_execution_workspace(
+            "W-terminal-hosted-replay",
+            &"f".repeat(64),
+            "/tmp/W-terminal-hosted-replay",
+        )
+        .unwrap();
+    state
+        .state_store
+        .transition_execution_workspace(
+            "W-terminal-hosted-replay",
+            &[WorkspaceState::Reserved],
+            WorkspaceState::Constructing,
+            None,
+        )
+        .unwrap();
+    state
+        .state_store
+        .claim_execution_workspace_construction(
+            "W-terminal-hosted-replay",
+            root,
+            &launch_claim.claimed_by,
+        )
+        .unwrap();
+    state
+        .state_store
+        .prepare_execution_workspace_backend(
+            "W-terminal-hosted-replay",
+            root,
+            &launch_claim.claimed_by,
+            "test-backend",
+            "1",
+        )
+        .unwrap();
+    state
+        .state_store
+        .bind_execution_workspace(WorkspaceBinding {
+            workspace_id: "W-terminal-hosted-replay",
+            workspace_output_partition_identity: None,
+            base_output_capture_hash: None,
+            thread_id: root,
+            launch_owner: Some(&launch_claim.claimed_by),
+            backend_id: Some("test-backend"),
+            backend_version: Some("1"),
+            pinned_root_identities: Some("{}"),
+            mount_identity: Some("test-mount"),
+        })
+        .unwrap();
+    state
+        .state_store
+        .bind_thread_workspace(
+            root,
+            &RuntimeWorkspaceBinding {
+                workspace_id: "W-terminal-hosted-replay".to_owned(),
+                view_identity: "test-mount".to_owned(),
+                borrower_launch_owner: launch_claim.owner.clone(),
+            },
+        )
+        .unwrap();
+    state
+        .state_store
+        .create_credential_profile(NewCredentialProfile {
+            activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
+            profile_id: "P-terminal-hosted-replay",
+            owner_principal: owner,
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .map(|resolved| resolved.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
+            home_id: "home-terminal-hosted-replay",
+        })
+        .unwrap();
+    state
+        .state_store
+        .admit_dedicated_session(NewDedicatedSession {
+            placement_thread_id: root,
+            chain_root_id: root,
+            owner_principal: owner,
+            admitted_capsule_hash: &capsule_hash,
+            workspace_id: "W-terminal-hosted-replay",
+            candidate_required: false,
+            candidate_disposition: DedicatedCandidateDisposition::OwnerDecision,
+            credential_profile_id: "P-terminal-hosted-replay",
+            credential_generation: 1,
+            credential_lock_owner: "worker-terminal-hosted-replay",
+        })
+        .unwrap();
+    let now = lillux::time::timestamp_millis() as i64;
+    state
+        .state_store
+        .attach_worker_process(&WorkerProcessRecord {
+            worker_instance_id: "worker-terminal-hosted-replay".to_owned(),
+            boot_identity_hash: "c".repeat(64),
+            session_capsule_hash: capsule_hash.clone(),
+            boot_epoch: 1,
+            lifecycle_generation: 1,
+            process_identity: ExecutionProcessIdentity {
+                schema_version: PROCESS_IDENTITY_SCHEMA_VERSION,
+                process_scope: None,
+                boot_id: "test-boot".to_owned(),
+                target_pid: 101,
+                target_start_time_ticks: 10,
+                group_leader_pid: 101,
+                group_leader_start_time_ticks: 10,
+                pid_namespace: lillux::current_pid_namespace().unwrap(),
+                resource_selections: Vec::new(),
+                resource_settlement_authority: None,
+                resource_operations: Vec::new(),
+                resource_allocation_limit: None,
+                resource_occupancy_start: None,
+                resource_occupancy_limit: None,
+                resource_cleanup_allowance_ms: None,
+            },
+            control_channel_identity: "fd:test".to_owned(),
+            state: WorkerProcessState::Attached,
+            daemon_generation_id: "daemon-test".to_owned(),
+            placement_thread_id: root.to_owned(),
+            cleanup_state: "owned".to_owned(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        })
+        .unwrap();
+    state
+        .state_store
+        .complete_worker_binding("worker-terminal-hosted-replay", root, 1)
+        .unwrap();
+    state
+        .state_store
+        .bind_dedicated_remote_thread(
+            root,
+            "worker-terminal-hosted-replay",
+            1,
+            "upstream-terminal-hosted-replay",
+        )
+        .unwrap();
+    let command_payload = json!({"route_id":"test.route","payload":{"value":1}});
+    let request_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":command_payload,
+    }))
+    .unwrap();
+    let settled = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: root,
+            idempotency_key: "settled-key",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &request_digest,
+            payload: &command_payload,
+        })
+        .unwrap();
+    let turn_id = "turn-terminal-hosted-replay";
+    let result = json!({
+        "events":[],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"idle",
+            "next":"turn_running",
+            "turn_id":turn_id,
+        }],
+        "value":"retained",
+    });
+    let response_digest = ryeos_state::objects::canonical_value_digest(&result).unwrap();
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[
+                command_fact(
+                    root,
+                    "hosted_command.committed",
+                    settled.command_sequence,
+                    &request_digest,
+                    1,
+                    json!({
+                        "schema":1,
+                        "origin":"daemon_observed_io",
+                        "command_kind":"route",
+                        "route_id":"test.route",
+                        "idempotency_key":"settled-key",
+                        "canonical_command":command_payload,
+                        "admitted_session_capsule_hash":capsule_hash,
+                        "protocol_profile_hash":protocol_profile_hash.clone(),
+                        "protocol_schema_hashes":protocol_schema_hashes.clone(),
+                    }),
+                ),
+                command_fact(
+                    root,
+                    "hosted_worker_command_observation_batch",
+                    settled.command_sequence,
+                    &request_digest,
+                    1,
+                    json!({
+                        "schema":1,
+                        "origin":"daemon_observed_io",
+                        "response_digest":response_digest,
+                        "succeeded":true,
+                        "canonical_batch":{
+                            "events":result["events"],
+                            "session_observations":result["session_observations"],
+                        },
+                    }),
+                ),
+                turn_start_fact(root, settled.command_sequence, &request_digest, 1, turn_id),
+                command_fact(
+                    root,
+                    "hosted_command.settled",
+                    settled.command_sequence,
+                    &request_digest,
+                    1,
+                    json!({
+                        "schema":1,
+                        "origin":"daemon_observed_io",
+                        "response_digest":response_digest,
+                        "succeeded":true,
+                    }),
+                ),
+            ],
+        )
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(root, settled.command_sequence, 1)
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(root, settled.command_sequence, 1, true, &result)
+        .unwrap();
+    state
+        .state_store
+        .observe_dedicated_session_state(root, 1, "idle", "turn_running", None, Some(turn_id))
+        .unwrap();
+    let running_observation = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        settled.command_sequence,
+    )
+    .unwrap();
+    assert_eq!(running_observation["operation"]["id"], turn_id);
+    assert_eq!(running_observation["operation"]["state"], "running");
+    assert!(running_observation.get("completion_fence").is_none());
+
+    let mut terminal_batch = json!({
+        "first_sequence":1,
+        "count":1,
+        "previous_digest":null,
+        "events":[{
+            "event_type":"turn.completed",
+            "payload":{"turn_id":turn_id,"status":"completed"},
+        }],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"turn_running",
+            "next":"idle",
+            "completed_turn_id":turn_id,
+        }],
+    });
+    let terminal_batch_digest =
+        ryeos_state::objects::canonical_value_digest(&terminal_batch).unwrap();
+    terminal_batch["batch_digest"] = Value::String(terminal_batch_digest.clone());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(&state, root, 1, terminal_batch)
+        .unwrap();
+    let observation = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        settled.command_sequence,
+    )
+    .unwrap();
+    assert_eq!(observation["chain_root_id"], root);
+    assert_eq!(observation["placement_thread_id"], root);
+    assert_eq!(observation["admitted_capsule_hash"], capsule_hash);
+    assert_eq!(observation["command_state"], "completed");
+    assert_eq!(observation["idempotency_key"], "settled-key");
+    assert_eq!(observation["route_id"], "test.route");
+    assert_eq!(observation["request_digest"], request_digest);
+    assert_eq!(observation["response_digest"], response_digest);
+    assert_eq!(observation["worker_boot_epoch"], 1);
+    assert_eq!(observation["operation"]["id"], turn_id);
+    assert_eq!(observation["operation"]["state"], "completed");
+    assert_eq!(
+        observation["completion_fence"]["command_sequence"],
+        settled.command_sequence
+    );
+    assert_eq!(observation["completion_fence"]["placement_thread_id"], root);
+    assert_eq!(
+        observation["completion_fence"]["admitted_capsule_hash"],
+        capsule_hash
+    );
+    assert_eq!(observation["completion_fence"]["worker_boot_epoch"], 1);
+    assert_eq!(
+        observation["completion_fence"]["request_digest"],
+        request_digest
+    );
+    assert_eq!(observation["completion_fence"]["turn_id"], turn_id);
+    assert!(
+        observation["completion_fence"]["completion_operation_id"]
+            .as_str()
+            .is_some_and(lillux::valid_hash)
+    );
+
+    // A completion that is not admissible from the current state must not
+    // publish orphan root testimony. Starting and completing the same turn ID
+    // later produces exactly one ordered accepted completion, not a reusable
+    // predecessor fact.
+    let orphan_turn = "turn-orphan-before-start";
+    let mut rejected_completion = json!({
+        "first_sequence":2,
+        "count":1,
+        "previous_digest":terminal_batch_digest,
+        "events":[{"event_type":"turn.completed","payload":{"turn_id":orphan_turn}}],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"turn_running",
+            "next":"idle",
+            "completed_turn_id":orphan_turn,
+        }],
+    });
+    let rejected_digest =
+        ryeos_state::objects::canonical_value_digest(&rejected_completion).unwrap();
+    rejected_completion["batch_digest"] = Value::String(rejected_digest);
+    assert!(
+        ryeos_app::dedicated_session_service::ingest_observation_batch(
+            &state,
+            root,
+            1,
+            rejected_completion,
+        )
+        .is_err()
+    );
+    let before_accepted = state
+        .state_store
+        .replay_events(root, Some(root), None, 256, 1024 * 1024)
+        .unwrap()
+        .events;
+    assert!(!before_accepted.iter().any(|event| {
+        event.event_type == "hosted_session.turn_completed"
+            && event.payload["turn_id"] == orphan_turn
+    }));
+
+    let mut accepted_start = json!({
+        "first_sequence":2,
+        "count":1,
+        "previous_digest":terminal_batch_digest,
+        "events":[{"event_type":"turn.started","payload":{"turn_id":orphan_turn}}],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"idle",
+            "next":"turn_running",
+            "turn_id":orphan_turn,
+        }],
+    });
+    let accepted_start_digest =
+        ryeos_state::objects::canonical_value_digest(&accepted_start).unwrap();
+    accepted_start["batch_digest"] = Value::String(accepted_start_digest.clone());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(&state, root, 1, accepted_start)
+        .unwrap();
+    let mut accepted_completion = json!({
+        "first_sequence":3,
+        "count":1,
+        "previous_digest":accepted_start_digest,
+        "events":[{"event_type":"turn.completed","payload":{"turn_id":orphan_turn}}],
+        "session_observations":[{
+            "kind":"state",
+            "expected":"turn_running",
+            "next":"idle",
+            "completed_turn_id":orphan_turn,
+        }],
+    });
+    let accepted_completion_digest =
+        ryeos_state::objects::canonical_value_digest(&accepted_completion).unwrap();
+    accepted_completion["batch_digest"] = Value::String(accepted_completion_digest);
+    ryeos_app::dedicated_session_service::ingest_observation_batch(
+        &state,
+        root,
+        1,
+        accepted_completion,
+    )
+    .unwrap();
+    let accepted_events = state
+        .state_store
+        .replay_events(root, Some(root), None, 256, 1024 * 1024)
+        .unwrap()
+        .events;
+    let accepted_start_seq = accepted_events
+        .iter()
+        .find(|event| {
+            event.event_type == "hosted_session.turn_started"
+                && event.payload["turn_id"] == orphan_turn
+        })
+        .unwrap()
+        .chain_seq;
+    let accepted_completion = accepted_events
+        .iter()
+        .filter(|event| {
+            event.event_type == "hosted_session.turn_completed"
+                && event.payload["turn_id"] == orphan_turn
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(accepted_completion.len(), 1);
+    assert!(accepted_start_seq < accepted_completion[0].chain_seq);
+
+    // Model the projection-first crash gap: a settled SQLite row without the
+    // matching root fact must never become replay authority.
+    let unproved_payload = json!({"route_id":"test.unproved","payload":{}});
+    let unproved_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":unproved_payload,
+    }))
+    .unwrap();
+    let unproved = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: root,
+            idempotency_key: "unproved-settled-key",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &unproved_digest,
+            payload: &unproved_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(root, unproved.command_sequence, 1)
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(
+            root,
+            unproved.command_sequence,
+            1,
+            true,
+            &json!({"unproved":true}),
+        )
+        .unwrap();
+
+    // A failure fact cannot authorize a contradictory completed projection.
+    let contradictory_payload = json!({"route_id":"test.contradictory","payload":{}});
+    let contradictory_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":contradictory_payload,
+    }))
+    .unwrap();
+    let contradictory = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: root,
+            idempotency_key: "contradictory-state-key",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &contradictory_digest,
+            payload: &contradictory_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[
+                command_fact(
+                    root,
+                    "hosted_command.committed",
+                    contradictory.command_sequence,
+                    &contradictory_digest,
+                    1,
+                    json!({
+                        "schema":1,
+                        "origin":"daemon_observed_io",
+                        "command_kind":"route",
+                        "route_id":"test.contradictory",
+                        "idempotency_key":"contradictory-state-key",
+                        "canonical_command":contradictory_payload,
+                        "admitted_session_capsule_hash":capsule_hash,
+                        "protocol_profile_hash":protocol_profile_hash.clone(),
+                        "protocol_schema_hashes":protocol_schema_hashes.clone(),
+                    }),
+                ),
+                command_fact(
+                    root,
+                    "hosted_command.failed_uncontacted",
+                    contradictory.command_sequence,
+                    &contradictory_digest,
+                    1,
+                    json!({
+                        "schema":1,
+                        "origin":"daemon_verified_process",
+                        "retryable_uncontacted":true,
+                    }),
+                ),
+            ],
+        )
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(root, contradictory.command_sequence, 1)
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(
+            root,
+            contradictory.command_sequence,
+            1,
+            true,
+            &json!({
+                "error":"worker epoch ended before contact",
+                "retryable_uncontacted":true,
+            }),
+        )
+        .unwrap();
+
+    // A syntactically valid but different protocol-profile digest cannot
+    // replace the profile identity sealed by the session capsule.
+    let profile_mismatch_payload = json!({"route_id":"test.profile-mismatch","payload":{}});
+    let profile_mismatch_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":profile_mismatch_payload,
+    }))
+    .unwrap();
+    let profile_mismatch = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: root,
+            idempotency_key: "profile-mismatch-key",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &profile_mismatch_digest,
+            payload: &profile_mismatch_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[command_fact(
+                root,
+                "hosted_command.committed",
+                profile_mismatch.command_sequence,
+                &profile_mismatch_digest,
+                1,
+                json!({
+                    "schema":1,
+                    "origin":"daemon_observed_io",
+                    "command_kind":"route",
+                    "route_id":"test.profile-mismatch",
+                    "idempotency_key":"profile-mismatch-key",
+                    "canonical_command":profile_mismatch_payload,
+                    "admitted_session_capsule_hash":capsule_hash,
+                    "protocol_profile_hash":"0".repeat(64),
+                    "protocol_schema_hashes":protocol_schema_hashes.clone(),
+                }),
+            )],
+        )
+        .unwrap();
+    state
+        .state_store
+        .mark_dedicated_command_contacted(root, profile_mismatch.command_sequence, 1)
+        .unwrap();
+    state
+        .state_store
+        .settle_dedicated_command(
+            root,
+            profile_mismatch.command_sequence,
+            1,
+            true,
+            &json!({"mismatch":true}),
+        )
+        .unwrap();
+    let error = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        profile_mismatch.command_sequence,
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("exact command contract"));
+
+    let unsettled_payload = json!({"route_id":"test.pending","payload":{}});
+    let unsettled_digest = ryeos_state::objects::canonical_value_digest(&json!({
+        "command_kind":"route",
+        "payload":unsettled_payload,
+    }))
+    .unwrap();
+    let unsettled = state
+        .state_store
+        .reserve_dedicated_session_command(NewDedicatedSessionCommand {
+            placement_thread_id: root,
+            idempotency_key: "unsettled-key",
+            worker_boot_epoch: 1,
+            command_kind: "route",
+            request_digest: &unsettled_digest,
+            payload: &unsettled_payload,
+        })
+        .unwrap();
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[command_fact(
+                root,
+                "hosted_command.committed",
+                unsettled.command_sequence,
+                &unsettled_digest,
+                1,
+                json!({
+                    "schema":1,
+                    "origin":"daemon_observed_io",
+                    "command_kind":"route",
+                    "route_id":"test.pending",
+                    "idempotency_key":"unsettled-key",
+                    "canonical_command":unsettled_payload,
+                    "admitted_session_capsule_hash":capsule_hash,
+                    "protocol_profile_hash":protocol_profile_hash,
+                    "protocol_schema_hashes":protocol_schema_hashes,
+                }),
+            )],
+        )
+        .unwrap();
+    let error = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        unsettled.command_sequence,
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("command is not authoritatively settled"));
+    state
+        .state_store
+        .finalize_thread(
+            root,
+            &FinalizeThreadRecord {
+                status: "completed".to_owned(),
+                outcome_code: None,
+                result_json: Some(json!({"ok":true})),
+                error_json: None,
+                artifacts: vec![],
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .unwrap();
+
+    let terminal_observation = ryeos_app::dedicated_session_service::command_observation(
+        &state,
+        root,
+        settled.command_sequence,
+    )
+    .unwrap();
+    assert_eq!(terminal_observation["operation"]["state"], "completed");
+
+    let before_events = state
+        .state_store
+        .replay_events(root, Some(root), None, 128, 1024 * 1024)
+        .unwrap()
+        .events
+        .len();
+    let before_processes = state.state_store.live_worker_processes().unwrap();
+    let before_outbox = state
+        .state_store
+        .dedicated_command_outbox_records()
+        .unwrap();
+    let replay = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "settled-key",
+        "route",
+        command_payload.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay["state"], "completed");
+    assert_eq!(replay["result"], result);
+    assert_eq!(
+        state
+            .state_store
+            .replay_events(root, Some(root), None, 128, 1024 * 1024)
+            .unwrap()
+            .events
+            .len(),
+        before_events
+    );
+    assert_eq!(
+        state.state_store.live_worker_processes().unwrap(),
+        before_processes
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_command_outbox_records()
+            .unwrap(),
+        before_outbox
+    );
+
+    let changed = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "settled-key",
+        "route",
+        json!({"route_id":"test.route","payload":{"value":2}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(changed.to_string().contains("different authority"));
+    let absent = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "absent-key",
+        "route",
+        json!({"route_id":"test.absent","payload":{}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        absent.to_string().contains("not durably appendable"),
+        "{absent:#}"
+    );
+    let unproved = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "unproved-settled-key",
+        "route",
+        unproved_payload,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        unproved.to_string().contains("not durably appendable"),
+        "{unproved:#}"
+    );
+    let contradictory = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "contradictory-state-key",
+        "route",
+        contradictory_payload,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        contradictory
+            .to_string()
+            .contains("projection is not failed"),
+        "{contradictory:#}"
+    );
+    let unsettled = ryeos_app::dedicated_session_service::execute_command(
+        &state,
+        root,
+        "unsettled-key",
+        "route",
+        unsettled_payload,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        unsettled.to_string().contains("not durably appendable"),
+        "{unsettled:#}"
+    );
+}
+
+/// The daemon decides whether an owner's accept is taken from the admitted,
+/// frozen profile, not from the worker's report: a worker that marks a
+/// deny-only class acceptable is refused; the worker's own report can only
+/// narrow what the profile allows.
+#[test]
+fn a_worker_claiming_accept_for_a_deny_only_method_or_the_wrong_class_is_refused_by_the_frozen_profile()
+ {
+    use ryeos_app::dedicated_session_service::{AcceptRefusal, check_accept};
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let (capsule, _profile, _schemas) = store_capsule_with_contract(
+        &state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": "item/commandExecution/requestApproval",
+             "operation_class": "command_execution", "deny_only": true},
+            {"method": "item/fileChange/requestApproval",
+             "operation_class": "file_change"},
+        ]}),
+    );
+    let claims = |method: &str, allowed: bool| json!({"request_id": "r", "method": method, "accept_allowed": allowed});
+    let exec = "item/commandExecution/requestApproval";
+    let file = "item/fileChange/requestApproval";
+
+    // The worker says accept is fine for a deny-only method: refused.
+    assert_eq!(
+        check_accept(&state, &capsule, "command_execution", &claims(exec, true)).unwrap(),
+        Some(AcceptRefusal::RefusedByProfile {
+            operation_class: "command_execution".to_owned()
+        })
+    );
+    // A method the profile names without deny_only passes the profile, but the
+    // shipped node policy lists no class `allow`, so the node refuses it.
+    assert_eq!(
+        check_accept(&state, &capsule, "file_change", &claims(file, true)).unwrap(),
+        Some(AcceptRefusal::RefusedByNodePolicy {
+            operation_class: "file_change".to_owned()
+        })
+    );
+    assert_eq!(
+        check_accept(&state, &capsule, "file_change", &claims(file, false)).unwrap(),
+        Some(AcceptRefusal::NotOffered)
+    );
+    // The class is the method's rule's: a worker cannot move a deny-only
+    // method into an acceptable class by reporting another class.
+    assert_eq!(
+        check_accept(&state, &capsule, "file_change", &claims(exec, true)).unwrap(),
+        Some(AcceptRefusal::ClassMismatch {
+            profile_class: "command_execution".to_owned()
+        })
+    );
+    // A method the profile does not name, or a request without one, is refused.
+    assert_eq!(
+        check_accept(
+            &state,
+            &capsule,
+            "file_change",
+            &claims("invented/method", true)
+        )
+        .unwrap(),
+        Some(AcceptRefusal::UnnamedMethod)
+    );
+    assert_eq!(
+        check_accept(
+            &state,
+            &capsule,
+            "file_change",
+            &json!({"request_id": "r", "accept_allowed": true})
+        )
+        .unwrap(),
+        Some(AcceptRefusal::UnnamedMethod)
+    );
+}
+
+/// The worker's pushed `approval.expired` observation, ingested and therefore
+/// acknowledged. Returns the batch digest.
+fn ingest_approval_expiry(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    turn_id: &str,
+    first_sequence: u64,
+    previous_digest: Option<&str>,
+    upstream_request_id: &Value,
+    request_digest: &str,
+) -> String {
+    let mut batch = json!({
+        "first_sequence":first_sequence,
+        "count":1,
+        "previous_digest":previous_digest,
+        "events":[{"event_type":"approval.expired","payload":{
+            "request_id":upstream_request_id,
+            "operation_class":"command_execution",
+            "upstream_session_id":"upstream-thread",
+            "operation_id":turn_id,
+            "request_digest":request_digest,
+            "reply_digest":fixture_approval_replies()["expire"]["reply_digest"],
+            "worker_option_label":"decline",
+            "worker_option_scope":"once",
+        }}],
+        "session_observations":[],
+    });
+    let digest = ryeos_state::objects::canonical_value_digest(&batch).unwrap();
+    batch["batch_digest"] = Value::String(digest.clone());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(state, root, 1, batch).unwrap();
+    digest
+}
+
+fn explain_absent(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    approval: &ReservedApproval,
+    worker_boot_epoch: u64,
+    upstream_request_id: &Value,
+) -> Option<ryeos_app::dedicated_session_service::ObservedApprovalExpiry> {
+    let session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    ryeos_app::dedicated_session_service::observed_expiry_explaining_absent_delivery(
+        state,
+        &session,
+        &approval.approval_id,
+        worker_boot_epoch,
+        &approval.request_digest,
+        &approval.reservation_token,
+        &approval.decision_digest,
+        upstream_request_id,
+    )
+    .unwrap()
+}
+
+fn worker_state(
+    state: &ryeos_app::state::AppState,
+    worker_instance_id: &str,
+) -> WorkerProcessState {
+    state
+        .state_store
+        .worker_process(worker_instance_id)
+        .unwrap()
+        .unwrap()
+        .state
+}
+
+#[tokio::test]
+async fn absent_delivery_after_an_acknowledged_expiry_settles_as_expired() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-absent-explained";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+
+    // The owner reserves while the approval is still pending.
+    let approval = reserve_approval(&state, root, &pending, "approval-one");
+    // The worker then expires it and ryeos records and acknowledges that
+    // expiry before the reserved decision reaches the worker.
+    let batch_digest = ingest_approval_expiry(
+        &state,
+        root,
+        &pending.turn_id,
+        1,
+        None,
+        &approval.upstream_request_id,
+        &approval.request_digest,
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_approval(root, &approval.approval_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "expired"
+    );
+
+    // The worker has forgotten the acknowledged expiry and answers `absent`.
+    // That answer is explained by the recorded expiry, which the resolver
+    // cites by its exact observation sequence instead of fencing the worker.
+    assert_eq!(
+        explain_absent(&state, root, &approval, 1, &approval.upstream_request_id),
+        Some(
+            ryeos_app::dedicated_session_service::ObservedApprovalExpiry {
+                batch_digest,
+                first_sequence: 1,
+                through_sequence: 1,
+                event_sequence: 1,
+                reply_digest: fixture_approval_replies()["expire"]["reply_digest"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+                worker_option_label: "decline".to_owned(),
+                worker_option_scope: "once".to_owned(),
+            }
+        )
+    );
+    assert_eq!(
+        worker_state(&state, &pending.worker_instance_id),
+        WorkerProcessState::Live
+    );
+}
+
+#[tokio::test]
+async fn absent_delivery_without_its_own_recorded_expiry_stays_unexplained() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-absent-unexplained";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+
+    // No expiry was ever recorded for this reserved decision.
+    let unexpired = reserve_approval(&state, root, &pending, "approval-unexpired");
+    assert_eq!(
+        explain_absent(&state, root, &unexpired, 1, &unexpired.upstream_request_id),
+        None
+    );
+
+    // An expiry recorded for a different request does not explain it either.
+    let other = reserve_approval(&state, root, &pending, "approval-other");
+    ingest_approval_expiry(
+        &state,
+        root,
+        &pending.turn_id,
+        1,
+        None,
+        &other.upstream_request_id,
+        &other.request_digest,
+    );
+    assert_eq!(
+        explain_absent(&state, root, &unexpired, 1, &unexpired.upstream_request_id),
+        None
+    );
+    // The recorded expiry is only for its exact request id and incarnation.
+    assert_eq!(
+        explain_absent(&state, root, &other, 1, &unexpired.upstream_request_id),
+        None
+    );
+    assert_eq!(
+        explain_absent(&state, root, &other, 2, &other.upstream_request_id),
+        None
+    );
+    assert!(explain_absent(&state, root, &other, 1, &other.upstream_request_id).is_some());
+}
+
+fn structured_refusal(error: &ryeos_app::handler_error::HandlerError) -> (&str, u16) {
+    match error {
+        ryeos_app::handler_error::HandlerError::Structured { code, status, .. } => {
+            (code.as_str(), *status)
+        }
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}
+
+/// A decision must name the option set the approval recorded when it
+/// arrived; one naming any other set is refused, typed, before anything is
+/// reserved.
+#[tokio::test]
+async fn a_decision_naming_a_different_option_set_is_refused() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-option-set";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+    let approval = create_pending_approval(&state, root, &pending, "approval-one");
+    assert_eq!(
+        approval.option_set_digest,
+        ryeos_app::dedicated_session_service::approval_option_set_digest(&approval.replies)
+            .unwrap()
+    );
+    assert!(
+        ryeos_api::handlers::dedicated_sessions::approval_option_set_refusal(
+            &approval,
+            &approval.option_set_digest,
+        )
+        .is_none()
+    );
+    let refusal = ryeos_api::handlers::dedicated_sessions::approval_option_set_refusal(
+        &approval,
+        &"e".repeat(64),
+    )
+    .expect("a different option set is refused");
+    assert_eq!(
+        structured_refusal(&refusal),
+        ("approval_option_set_mismatch", 409)
+    );
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_approval(root, &approval.approval_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "pending"
+    );
+}
+
+/// The decision sent to the worker and the decision fact both carry the
+/// option set, the digest of the reply fixed for the chosen option when the
+/// request arrived, and the worker's own label for it.
+#[tokio::test]
+async fn the_decision_fact_records_the_chosen_reply_digest_and_the_worker_label() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-approval-decision-reply";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    project_turn_start(&state, root, &pending.turn_id);
+    let approval = create_pending_approval(&state, root, &pending, "approval-one");
+    let replies = fixture_approval_replies();
+    for (accept, choice) in [(true, "accept"), (false, "decline")] {
+        let decision = ryeos_api::handlers::dedicated_sessions::approval_decision_control(
+            &approval,
+            accept,
+            "reservation-one",
+        )
+        .unwrap();
+        assert_eq!(decision["decision"], choice);
+        assert_eq!(decision["option_set_digest"], approval.option_set_digest);
+        assert_eq!(decision["reply_digest"], replies[choice]["reply_digest"]);
+        assert_eq!(
+            decision["worker_option_label"],
+            replies[choice]["worker_option_label"]
+        );
+        assert_eq!(
+            decision["worker_option_scope"],
+            replies[choice]["worker_option_scope"]
+        );
+        let decision_digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
+        let fact = ryeos_api::handlers::dedicated_sessions::decision_reserved_fact_payload(
+            root,
+            &approval,
+            &decision,
+            &decision_digest,
+            "fp:test-operator",
+        )
+        .unwrap();
+        assert_eq!(fact["decision"], choice);
+        assert_eq!(fact["decision_digest"], decision_digest);
+        assert_eq!(fact["option_set_digest"], approval.option_set_digest);
+        assert_eq!(fact["reply_digest"], replies[choice]["reply_digest"]);
+        assert_eq!(
+            fact["worker_option_label"],
+            replies[choice]["worker_option_label"]
+        );
+        assert_eq!(
+            fact["worker_option_scope"],
+            replies[choice]["worker_option_scope"]
+        );
+    }
+
+    // The reserved decision the store retains carries the same binding.
+    let reserved = reserve_approval(&state, root, &pending, "approval-two");
+    let retained = state
+        .state_store
+        .dedicated_session_approval(root, &reserved.approval_id)
+        .unwrap()
+        .unwrap();
+    let decision = retained.decision.unwrap();
+    assert_eq!(decision["reply_digest"], replies["decline"]["reply_digest"]);
+    assert_eq!(decision["worker_option_label"], "decline");
+    assert_eq!(decision["worker_option_scope"], "once");
+    assert_eq!(decision["option_set_digest"], retained.option_set_digest);
+}
+
+/// An accept of a request the worker did not offer as acceptable is refused
+/// with a stable code, like every other accept refusal.
+#[test]
+fn a_decision_for_an_approval_not_offered_is_refused_typed() {
+    use ryeos_app::dedicated_session_service::{AcceptRefusal, check_accept};
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let (capsule, _profile, _schemas) = store_capsule_with_contract(
+        &state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": "item/fileChange/requestApproval",
+             "operation_class": "file_change"},
+        ]}),
+    );
+    let refusal = check_accept(
+        &state,
+        &capsule,
+        "file_change",
+        &json!({
+            "request_id": "r",
+            "method": "item/fileChange/requestApproval",
+            "accept_allowed": false,
+        }),
+    )
+    .unwrap()
+    .expect("an accept the worker did not offer is refused");
+    assert_eq!(refusal, AcceptRefusal::NotOffered);
+    let error = ryeos_api::handlers::dedicated_sessions::accept_refusal_error(refusal);
+    assert_eq!(structured_refusal(&error), ("approval_not_offered", 403));
+}

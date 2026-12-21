@@ -55,5 +55,20 @@ tempfile = { workspace = true }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 
+# Integration tests live in family directories (guards, commands), each one
+# binary with a main.rs. The files below stay their own binaries.
+
+# The scheduler-compositions job runs it with default features off and again
+# with `model-provider-setup`, so it cannot share a binary with tests that need
+# the default feature set.
+[[test]]
+name = "provider_setup_composition"
+path = "tests/provider_setup_composition.rs"
+
+# Asserts the engine's once-per-process test app root, which is process-global.
+[[test]]
+name = "test_app_root_guard"
+path = "tests/test_app_root_guard.rs"
+
 [lints]
 workspace = true

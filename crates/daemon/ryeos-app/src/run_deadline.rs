@@ -200,6 +200,17 @@ pub fn ended_at_deadline_result(
     result
 }
 
+/// Mark a deadline result of a thread whose project snapshot write was still
+/// running when its run ended. The write is not cut by the run's end; its
+/// outcome is the project head, readable with the named commands.
+pub fn mark_snapshot_in_progress(result: &mut Value) {
+    result["snapshot_in_progress"] = json!({
+        "code": "snapshot_in_progress",
+        "how_to_read": "the snapshot write continues after the run ended; \
+            read the project head with `ryeos snapshot status` or `ryeos snapshot log`",
+    });
+}
+
 fn elapsed_result(reason: &str, end_at_ms: i64, settled_at_ms: i64) -> Value {
     json!({
         "outcome": DEADLINE_OUTCOME,

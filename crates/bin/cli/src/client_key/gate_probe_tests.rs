@@ -26,9 +26,9 @@ fn recorded() -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-fn record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "operator",
         SignerRole::Operator,
         SignerScope::operator_default(),
@@ -55,16 +55,16 @@ fn cell(result: Result<(), CliError>) -> String {
 
 #[test]
 fn the_operator_key_check_answers_as_the_gate_table_records() {
-    let node = lillux::crypto::SigningKey::from_bytes(&[1; 32]);
-    let operator = lillux::crypto::SigningKey::from_bytes(&[2; 32]);
-    let other = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+    let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1; 32]);
+    let operator = lillux::crypto::Ed25519SigningKey::from_seed(&[2; 32]);
+    let other = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
     let trust = TrustStore::from_registry(
-        node.verifying_key(),
+        node.public_key(),
         vec![record(&operator, SignerStatus::Active)],
     )
     .unwrap();
-    let fp = |key: &lillux::crypto::SigningKey| {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    let fp = |key: &lillux::crypto::Ed25519SigningKey| {
+        lillux::signature::compute_fingerprint(&key.public_key())
     };
     let mut live = BTreeMap::from([
         (

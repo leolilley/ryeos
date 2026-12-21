@@ -35,7 +35,7 @@ coverage of retained evidence.
 ## The one claim
 
 Making measurement procedures explicit and content-addressed makes evaluation
-easier to inspect, reproduce where supported, and compare. RyeOS can connect
+easier to inspect, reproduce where supported, and compare. Ryeos can connect
 these procedures to exact execution subjects without embedding a universal
 quality judgment in the substrate.
 

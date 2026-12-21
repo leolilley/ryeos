@@ -23,10 +23,10 @@ use std::path::Path;
 use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
-    write_authorized_key_with_scopes,
+    write_authorized_key_with_own_scopes,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// The published directive that runs: it declares no capability and no spend
@@ -44,15 +44,15 @@ const LIST_CAP: &str = "ryeos.execute.service.threads/list";
 /// route ($0.72768), and the bound a maker's silence does not lift.
 const NODE_CEILING_NANOS: i64 = 1_000_000_000;
 
-fn fingerprint_hex(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint_hex(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
         .trim_start_matches("fp:")
         .to_owned()
 }
 
 /// The node's own config: the route the mock provider answers, and the ceiling
 /// no directive's declared limit may pass.
-fn plant_node_config(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn plant_node_config(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let runtime = state_path.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&runtime)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
@@ -73,7 +73,7 @@ fn plant_node_config(state_path: &Path, node: &SigningKey) -> anyhow::Result<()>
 /// A request signed by `key` instead of the harness's own client key.
 async fn post_json_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> (reqwest::StatusCode, Value) {
@@ -94,7 +94,10 @@ async fn post_json_as(
 }
 
 /// The threads `key` may read: its own. A principal does not list another's.
-async fn threads_listed_to(h: &DaemonHarness, key: &SigningKey) -> Vec<common::ListedThread> {
+async fn threads_listed_to(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+) -> Vec<common::ListedThread> {
     let (status, body) = post_json_as(
         h,
         key,
@@ -125,8 +128,8 @@ fn launch_body(item_ref: &str, parameters: Value) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_clamped_account() {
-    let covered = SigningKey::from_bytes(&[0x37u8; 32]);
-    let uncovered = SigningKey::from_bytes(&[0x38u8; 32]);
+    let covered = Ed25519SigningKey::from_seed(&[0x37u8; 32]);
+    let uncovered = Ed25519SigningKey::from_seed(&[0x38u8; 32]);
     let mock = MockProvider::start(vec![MockResponse::ToolCall {
         id: "w".to_string(),
         name: "directive_return".to_string(),
@@ -148,13 +151,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
                 },
             )?;
             plant_node_config(state_path, &fixture.node)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &covered_plant,
                 &fixture.node,
                 &[PUBLISHED_CAP, LIST_CAP],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &uncovered_plant,
                 &fixture.node,

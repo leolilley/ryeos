@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T09:59:46Z:985b53cdcf07697fcaeaa8365a10904a0b35cc713f9a28295f7b911b8702f4d2:J62zOmwEqqQWpZs7rFjbE4v/WG8jtsyW+95iZVOOgshJLMwOY3CGiNVNY4xL/sqhUDd5j8lyILcKfZCTen13Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:985b53cdcf07697fcaeaa8365a10904a0b35cc713f9a28295f7b911b8702f4d2:ed25519.K7t5DE/ZciaXNMDyHBPMZG3nIam9CN9jFtmnWysdltKtdMBl7L5CxQroSRgQYxQHqV6qHENq21FRwl3hkajxBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, observe-runtime-snapshot-qualification]
 description: Observe whether an exact restored qualification Sandbox is running before its verifier runs
 forms:

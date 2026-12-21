@@ -197,7 +197,7 @@ fn accepted_result_closure_retains_product_bytes_not_historical_capture() {
 fn accepted_result_refuses_wrong_node_owner_and_unsigned_dto_changes() {
     let signer = TestSigner::new();
     let witness = witness(&signer);
-    let other_node = lillux::crypto::SigningKey::from_bytes(&[43; 32]).verifying_key();
+    let other_node = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key();
     assert!(
         ProductBuildAcceptedResult::from_authenticated_products(
             &witness.evidence.owner_principal,

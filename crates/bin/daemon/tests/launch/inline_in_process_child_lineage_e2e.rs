@@ -13,7 +13,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// Plant a graph whose single action node calls an in-process service inline.
@@ -26,7 +26,7 @@ const UNRECORDED_SERVICE: &str = "health/status";
 
 fn plant_in_process_service_graph(
     project_dir: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     service: &str,
 ) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");

@@ -2,7 +2,7 @@
 //!
 //! Unlike the buffered subprocess runner, this capability does not create or
 //! control a process group. It owns one direct child, its standard streams,
-//! exact-child cooperative cancellation and reap. The enclosing RyeOS process
+//! exact-child cooperative cancellation and reap. The enclosing ryeos process
 //! authority remains responsible for descendant containment and cleanup.
 
 use std::io::{Read, Write};
@@ -261,7 +261,7 @@ impl SubordinateProcess {
 
     /// The executable path is an inherited descriptor spelling, not a
     /// reopened staged pathname. `fchdir` selects the exact pinned cwd inside
-    /// the child before exec. The enclosing RyeOS authority must still own
+    /// the child before exec. The enclosing ryeos authority must still own
     /// descendants and settlement; this method owns only the direct child.
     pub fn spawn_pinned(mut request: PinnedSubordinateProcessRequest) -> Result<Self, String> {
         request

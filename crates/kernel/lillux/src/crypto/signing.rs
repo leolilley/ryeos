@@ -9,17 +9,20 @@ use std::fmt;
 use super::key::{Fingerprint, KeySignature, PublicKey};
 
 /// An Ed25519 signing key. No node holds a P-256 private key, so there is no
-/// other algorithm here.
+/// other algorithm here. A copy is the same key and is zeroed on drop too.
+#[derive(Clone)]
 pub struct Ed25519SigningKey(ed25519_dalek::SigningKey);
 
 impl Ed25519SigningKey {
     /// A new key from the platform CSPRNG.
     pub fn generate() -> Self {
-        Ed25519SigningKey(super::generate_signing_key())
+        Ed25519SigningKey(super::generate_raw_signing_key())
     }
 
     /// The key a 32-byte seed names: the same key the library derives from
     /// the same bytes, so stored and fixed-seed keys keep their identity.
+    /// Outside Lillux its production callers are pinned by name and reason in
+    /// `crypto_library_types_guard`; the rest are test fixtures.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         Ed25519SigningKey(ed25519_dalek::SigningKey::from_bytes(seed))
     }
@@ -50,6 +53,18 @@ impl Ed25519SigningKey {
             .to_pkcs8_pem(Default::default())
             .map_err(|error| anyhow::anyhow!("failed to serialize signing key: {error}"))?;
         Ok(zeroize::Zeroizing::new(pem.to_string()))
+    }
+
+    /// The PKCS#8 DER bytes, for a library that loads a key in that form (the
+    /// loopback TLS provider) or a child process handed the key: the same
+    /// secret as the PEM, zeroed on drop.
+    pub fn to_pkcs8_der(&self) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
+        use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+        let der = self
+            .0
+            .to_pkcs8_der()
+            .map_err(|error| anyhow::anyhow!("failed to serialize signing key: {error}"))?;
+        Ok(zeroize::Zeroizing::new(der.as_bytes().to_vec()))
     }
 
     /// A key from PKCS#8 PEM text.
@@ -116,7 +131,7 @@ mod tests {
         );
         assert_eq!(
             key.fingerprint().to_hex(),
-            super::super::fingerprint(&library.verifying_key())
+            super::super::raw_fingerprint(&library.verifying_key())
         );
     }
 

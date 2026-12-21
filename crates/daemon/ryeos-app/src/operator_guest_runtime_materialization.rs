@@ -230,7 +230,7 @@ fn signed_recipe_source_set_digest(sources: &[CapturedSignedBundleItemSource]) -
     for source in sources {
         ensure!(
             lillux::sha256_hex(&source.signed_bytes) == source.source_content_digest,
-            "materialization signed recipe source bytes differ from verified identity"
+            "materialization signed recipe source bytes differ from the admitted content digest"
         );
         let ItemSourceRoot::Bundle { name: bundle_name } = &source.source_root else {
             anyhow::bail!("materialization signed recipe source is not Bundle content");
@@ -402,7 +402,7 @@ fn verify_retained_executor_source(
     let signed_ref = std::str::from_utf8(signed_manifest_ref)?;
     let verified_ref = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         signed_ref,
-        |fingerprint| (fingerprint == signer.signer_fingerprint).then_some(key),
+        |fingerprint| (fingerprint == signer.signer_fingerprint).then_some(key.clone()),
         TrustClass::TrustedBundle,
     )?;
     ensure!(
@@ -606,7 +606,7 @@ pub fn prepare_current_guest_owner_runtime(
                     verifying_key: format!(
                         "ed25519:{}",
                         base64::engine::general_purpose::STANDARD
-                            .encode(key.verifying_key.to_bytes())
+                            .encode(key.verifying_key.raw_bytes())
                     ),
                 })
             })
@@ -705,26 +705,25 @@ pub fn prepare_current_guest_owner_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_state::Signer as _;
 
     struct FixtureNodeSigner {
-        key: SigningKey,
+        key: Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl ryeos_state::Signer for FixtureNodeSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.key.sign(data).to_bytes().to_vec()
+            self.key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.key.public_key()
         }
     }
 
@@ -813,15 +812,15 @@ mod tests {
     fn source_evidence_joins_selected_executor_and_root_recipe() {
         let mut source = fixture_source();
         let node_signer = FixtureNodeSigner {
-            key: SigningKey::from_bytes(&[7u8; 32]),
+            key: Ed25519SigningKey::from_seed(&[7u8; 32]),
             fingerprint: lillux::crypto::fingerprint(
-                &SigningKey::from_bytes(&[7u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[7u8; 32]).public_key(),
             ),
         };
         source.node_site_id = format!("site:{}", node_signer.fingerprint);
         source.operator_authority.origin_site_id = source.node_site_id.clone();
-        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
-        let verifier = signing_key.verifying_key();
+        let signing_key = Ed25519SigningKey::from_seed(&[11u8; 32]);
+        let verifier = signing_key.public_key();
         let payload = b"exact owner bytes";
         source.owner_executable_sha256 = lillux::sha256_hex(payload);
         source.recipe_publisher_fingerprint = lillux::crypto::fingerprint(&verifier);
@@ -829,7 +828,7 @@ mod tests {
             signer_fingerprint: source.recipe_publisher_fingerprint.clone(),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
         }];
         let recipe_body = "kind: config\nguest_owner_materialization: exact\n";
@@ -1145,7 +1144,7 @@ mod tests {
             retained::verify_testimony(
                 &cas,
                 &attestation,
-                &SigningKey::from_bytes(&[9u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[9u8; 32]).public_key(),
             )
             .is_err()
         );
@@ -1218,8 +1217,8 @@ mod tests {
 
     #[test]
     fn retained_recipe_rechecks_exact_signature_without_live_bundle() {
-        let key = SigningKey::from_bytes(&[21u8; 32]);
-        let verifier = key.verifying_key();
+        let key = Ed25519SigningKey::from_seed(&[21u8; 32]);
+        let verifier = key.public_key();
         let body = "kind: config\nvalue: exact\n";
         let signed =
             lillux::signature::sign_content_at(body, &key, "#", None, "2026-09-29T00:00:00Z");
@@ -1227,7 +1226,7 @@ mod tests {
             signer_fingerprint: lillux::crypto::fingerprint(&verifier),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
         };
         let item = RetainedSignedBundleItem {
@@ -1297,7 +1296,7 @@ mod tests {
 
     #[test]
     fn retained_referenced_source_verifies_after_shebang_envelope() {
-        let key = SigningKey::from_bytes(&[22u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[22u8; 32]);
         let body = "#!/usr/bin/env python3\nprint('bounded')\n";
         let signed = lillux::signature::sign_content_at_with_options(
             body,
@@ -1308,10 +1307,10 @@ mod tests {
             true,
         );
         let signer = RetainedBundleSignerKey {
-            signer_fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            signer_fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
             ),
         };
         let item = RetainedSignedBundleItem {

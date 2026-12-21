@@ -1,0 +1,75 @@
+//! The roles the core bundle ships, read through the live role reader.
+
+use ryeos_api::test_support as test_state;
+use ryeos_node_runtime::condition::{Condition, KeyCustody};
+use ryeos_node_runtime::grant_body::GrantScope;
+use ryeos_node_runtime::role::Role;
+
+#[test]
+fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_store() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let role = Role::read_live(&state.engine, "full", state.identity.fingerprint())
+        .expect("the shipped full role verifies under the core signer and loads");
+    assert_eq!(
+        role.capabilities.len(),
+        2,
+        "the wildcard entry and the stop name its wildcard never carries"
+    );
+    let wildcard = &role.capabilities[0];
+    assert_eq!(wildcard.name, "*");
+    assert_eq!(wildcard.scope, GrantScope::Any);
+    assert_eq!(
+        wildcard.conditions,
+        vec![Condition::Custody {
+            accepted: vec![
+                KeyCustody::File,
+                KeyCustody::HardwareStore,
+                KeyCustody::NodeVolumeFile,
+            ],
+        }],
+        "every custody but a browser's non-extractable store"
+    );
+    assert!(
+        wildcard.pass_on,
+        "a holder of the full role may pass on what it holds"
+    );
+    assert_eq!(wildcard.max_hops, None);
+    // The stop holds under the same custody rule and is not passed on.
+    let stop = &role.capabilities[1];
+    assert_eq!(stop.name, ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE);
+    assert_eq!(stop.scope, GrantScope::Any);
+    assert_eq!(stop.conditions, wildcard.conditions);
+    assert!(!stop.pass_on, "a full-role holder cannot hand the stop on");
+    assert!(!role.expiry_required);
+    assert!(role.limits.is_empty());
+}
+
+#[test]
+fn the_shipped_node_own_role_holds_only_the_node_acts_on_itself() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let role = Role::read_live(&state.engine, "node-own", state.identity.fingerprint())
+        .expect("the shipped node-own role verifies under the core signer and loads");
+    let names: Vec<&str> = role
+        .capabilities
+        .iter()
+        .map(|capability| capability.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["ryeos.execute.service.maintenance/gc"],
+        "the node's own maintenance fire, and no wildcard"
+    );
+    let gc = &role.capabilities[0];
+    assert_eq!(gc.scope, GrantScope::Any);
+    assert_eq!(
+        gc.conditions,
+        vec![Condition::Custody {
+            accepted: vec![KeyCustody::NodeVolumeFile],
+        }],
+        "only a key held on the node's own volume"
+    );
+    assert!(!role.expiry_required);
+    assert!(role.limits.is_empty());
+}

@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -43,26 +43,26 @@ const PROJECT_ITEMS: &[&str] = &["alpha", "beta", "field-notes"];
 const MAX_PAGES: usize = 50;
 
 /// P2: a second key of the operator's principal, added by its pinned record.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x63_u8; 32])
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x63_u8; 32])
 }
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x64_u8; 32])
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x64_u8; 32])
 }
 
-fn principal_of(key: &SigningKey) -> String {
+fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
 /// Plant a signed knowledge item at `<root>/.ryeos/knowledge/<NAMESPACE>/<leaf>.md`.
 /// Its front matter carries an authored `title`, which a kind that declares
 /// no display name never shows.
-fn plant_knowledge(root: &Path, leaf: &str, signer: &SigningKey) -> PathBuf {
+fn plant_knowledge(root: &Path, leaf: &str, signer: &Ed25519SigningKey) -> PathBuf {
     let path = root.join(format!(".ryeos/knowledge/{NAMESPACE}/{leaf}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))
         .expect("create the knowledge directory");
@@ -88,7 +88,7 @@ fn plant_knowledge(root: &Path, leaf: &str, signer: &SigningKey) -> PathBuf {
 fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
@@ -103,9 +103,9 @@ fn add_to_operator_record(
 /// The running node and its three keys, with P1's registered checkout.
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
     project: tempfile::TempDir,
     /// The project's identity, `pid:v1:<owner>/<name>`.
     identity: String,
@@ -161,7 +161,7 @@ async fn start() -> World {
 }
 
 /// The identity a checkout registered by `key` under [`PROJECT_NAME`] has.
-fn project_identity(state_path: &Path, key: &SigningKey) -> String {
+fn project_identity(state_path: &Path, key: &Ed25519SigningKey) -> String {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
         .unwrap_or_else(|error| panic!("load the node registry: {error}"));
     let owner = trust
@@ -176,7 +176,11 @@ fn project_identity(state_path: &Path, key: &SigningKey) -> String {
 }
 
 /// A signed `/execute` call as `key`.
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -198,7 +202,7 @@ async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (Status
 }
 
 /// `service:items/list` as `key` with `params`.
-async fn list_as(w: &World, key: &SigningKey, params: Value) -> (StatusCode, Value) {
+async fn list_as(w: &World, key: &Ed25519SigningKey, params: Value) -> (StatusCode, Value) {
     execute_as(
         &w.h,
         key,
@@ -253,7 +257,7 @@ fn total_of(body: &Value) -> u64 {
 
 /// Every row `params` admits, read at the largest page size, with the total
 /// the first page stated. Fails the test if paging never ends.
-async fn list_all(w: &World, key: &SigningKey, params: Value) -> (Vec<Value>, u64) {
+async fn list_all(w: &World, key: &Ed25519SigningKey, params: Value) -> (Vec<Value>, u64) {
     let mut all = Vec::new();
     let mut cursor: Option<String> = None;
     let mut total = None;
@@ -490,7 +494,7 @@ async fn a_name_is_read_only_from_a_trusted_item_of_a_kind_that_declares_one() {
     let stray = plant_knowledge(
         w.project.path(),
         "stray-notes",
-        &SigningKey::from_bytes(&[0x65_u8; 32]),
+        &Ed25519SigningKey::from_seed(&[0x65_u8; 32]),
     );
     assert!(stray.exists());
 

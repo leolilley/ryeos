@@ -1074,7 +1074,7 @@ mod tests {
     use crate::parsers::descriptor::ParserDescriptor;
     use crate::test_support::load_live_handler_registry;
     use crate::trust::{TrustStore, TrustedSigner, compute_fingerprint};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_handler_protocol::{ComposerFieldRequirement, ComposerFieldSemantics};
     use serde_json::Value;
     use std::fs;
@@ -1132,12 +1132,12 @@ mod tests {
         dir
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[11u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[11u8; 32])
     }
 
-    fn trust_store(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: compute_fingerprint(&vk),
             verifying_key: vk,
@@ -1145,7 +1145,7 @@ mod tests {
         }])
     }
 
-    fn write_directive_kind(root: &std::path::Path, parser_ref: &str, sk: &SigningKey) {
+    fn write_directive_kind(root: &std::path::Path, parser_ref: &str, sk: &Ed25519SigningKey) {
         let yaml = format!(
             "\
 location:
@@ -1188,7 +1188,7 @@ composed_value_contract:
         root: &std::path::Path,
         parser_ref: &str,
         contract_yaml_indented: &str,
-        sk: &SigningKey,
+        sk: &Ed25519SigningKey,
     ) {
         let yaml = format!(
             "\
@@ -1505,7 +1505,7 @@ composed_value_contract:
         );
     }
 
-    fn write_parser_kind(root: &std::path::Path, parser_ref: &str, sk: &SigningKey) {
+    fn write_parser_kind(root: &std::path::Path, parser_ref: &str, sk: &Ed25519SigningKey) {
         let yaml = format!(
             "\
 location:

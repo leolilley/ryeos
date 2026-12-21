@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-10T09:10:40Z:d81f5e69b011ea8e4b499df54add4882a7f8eb6ebdb8515f4e6ffb7663f24292:RfJJbTq1G8wG5g9gXMN3f6B/Ez9RpFz/vtFBWUQdvCoMmPWgolEJp+Qab/alllEtDZRTpoK7u6kimgBPjfK3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:12Z:d81f5e69b011ea8e4b499df54add4882a7f8eb6ebdb8515f4e6ffb7663f24292:ed25519.0yGVgNqxJXQoCfmkw4GxeUpWWYOxsnCDruuwBoSUrgPDV884l/QlxjyuNO8eOEy+B0jfr4bCXEZJnerqsmyrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Web fetch config — system defaults for tool:rye/web/fetch.
 # A node overrides it only with a node-space config/web/fetch.yaml signed by a
 # key the node trusts for node config; a project file is never read, and an

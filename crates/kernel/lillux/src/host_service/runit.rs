@@ -381,7 +381,7 @@ fn canonical_launch(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
     Ok(crate::canonical_json(&serde_json::to_value(launch)?)?.into_bytes())
 }
 
-fn validate_launch_program(launch: &HostServiceLaunch) -> Result<()> {
+pub(super) fn validate_launch_program(launch: &HostServiceLaunch) -> Result<()> {
     if !launch.executable.is_absolute() {
         bail!("host executable must be an absolute path");
     }
@@ -649,7 +649,7 @@ fn build_staged_service(
     let logger = directory.open_or_create_child(OsStr::new(LOG_SERVICE), 0o755)?;
     logger.require_owner(0)?;
     ensure_root_regular(&logger, RUN_PROGRAM, &log_program(name, launch)?, 0o755)?;
-    // This is the native *boot* disposition, not RyeOS's desired lifecycle
+    // This is the native *boot* disposition, not ryeos's desired lifecycle
     // state. It leaves a newly associated service inert across a host reboot;
     // `sv up` may start the current supervisor instance without removing the
     // marker. The client-owned desired record remains the authority for
@@ -881,7 +881,7 @@ fn require_service_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn permission_denied(error: &anyhow::Error) -> bool {
+pub(super) fn permission_denied(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()

@@ -65,6 +65,11 @@ pub struct ResumeState {
     /// Whether an empty-reply correction no later reply has answered is still
     /// in the rebuilt conversation.
     pub carries_empty_correction: bool,
+    /// Kinds of empty-reply corrections a later reply answered whose
+    /// `cognition_input_dropped` record is not yet in the thread, in the order
+    /// the corrections were recorded. A run writes one record for each, so a
+    /// resumed run writes only what a stop left unwritten.
+    pub unrecorded_answered_corrections: Vec<String>,
     /// Finishes a signed finish check rejected so far in this thread: the
     /// number of finish-check inputs the thread recorded. A total for the
     /// run, never reset.
@@ -246,8 +251,9 @@ const MAX_CONTINUATION_PATH: usize = 10_000;
 /// The event types a recovery reads. Everything else a thread records, such
 /// as launch audit and accounting transitions, is neither fetched nor counted
 /// against the replay budget.
-const RECOVERY_EVENT_TYPES: [&str; 8] = [
+const RECOVERY_EVENT_TYPES: [&str; 9] = [
     "cognition_compaction",
+    "cognition_input_dropped",
     "cognition_frame",
     "cognition_in",
     "cognition_out",
@@ -384,6 +390,7 @@ pub async fn load_resume_state(
     let trailing_empty_replies = trailing_empty_replies(&events[own_start..])?;
     let trailing_zero_token_empties = trailing_zero_token_empties(&events[own_start..])?;
     let carries_empty_correction = carries_empty_correction(&events[own_start..])?;
+    let unrecorded_answered_corrections = unrecorded_answered_corrections(&events[own_start..])?;
     let finish_check_rejections = count_inputs(&events[own_start..], |kind| {
         ryeos_runtime::cognition::finish_check_of_kind(kind).is_some()
     });
@@ -515,6 +522,7 @@ pub async fn load_resume_state(
         trailing_empty_replies,
         trailing_zero_token_empties,
         carries_empty_correction,
+        unrecorded_answered_corrections,
         finish_check_rejections,
         tool_required_after_rejection,
         notices_given,
@@ -1297,6 +1305,38 @@ fn carries_empty_correction(events: &[ReplayedEventRecord]) -> Result<bool> {
             Some((ryeos_runtime::cognition::ReplyCorrection::Empty, _, _))
         ) && !answered.contains(&index)
     }))
+}
+
+/// The kinds of the empty-reply corrections a later reply answered whose drop
+/// is not recorded. The answered set is the fold's own
+/// ([`answered_empty_corrections`]); a recorded `cognition_input_dropped`
+/// names a kind and takes it out. One entry per kind.
+fn unrecorded_answered_corrections(events: &[ReplayedEventRecord]) -> Result<Vec<String>> {
+    let corrected = corrected_replies(events)?;
+    let answered = answered_empty_corrections(events, &corrected)?;
+    let mut recorded = std::collections::HashSet::new();
+    for event in events {
+        if event.event_type == "cognition_input_dropped" {
+            let dropped = ryeos_runtime::cognition_dropped::CognitionInputDropped::from_payload(
+                &event.payload,
+            )
+            .context("resume: cognition_input_dropped is not a recorded drop")?;
+            recorded.insert(dropped.kind);
+        }
+    }
+    let mut kinds: Vec<String> = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        if !answered.contains(&index) {
+            continue;
+        }
+        let Some(kind) = event.payload.get("kind").and_then(Value::as_str) else {
+            continue;
+        };
+        if !recorded.contains(kind) && !kinds.iter().any(|seen| seen == kind) {
+            kinds.push(kind.to_owned());
+        }
+    }
+    Ok(kinds)
 }
 
 /// How many of the newest replies in a row were empty normal stops with zero
@@ -5395,6 +5435,86 @@ mod tests {
         // The newest empty reply is still awaiting its own correction, so it
         // is in the fold (it has no text).
         assert_eq!(texts_of(&open), vec!["Do task", "answer or call", ""]);
+    }
+
+    fn dropped_record(kind: &str) -> ReplayedEventRecord {
+        ReplayedEventRecord {
+            event_type: "cognition_input_dropped".to_string(),
+            payload: json!({"kind": kind, "reason": "answered"}),
+            chain_seq: 0,
+        }
+    }
+
+    fn answered_streak() -> Vec<ReplayedEventRecord> {
+        vec![
+            ReplayedEventRecord {
+                event_type: "cognition_in".to_string(),
+                payload: input("Do task"),
+                chain_seq: 0,
+            },
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+            reasoning_only(2, "stop"),
+            empty_correction(2, 2),
+            ReplayedEventRecord {
+                event_type: "cognition_out".to_string(),
+                payload: out(3, "the answer"),
+                chain_seq: 0,
+            },
+        ]
+    }
+
+    #[test]
+    fn an_answered_correction_owes_one_drop_record_each_and_a_written_one_is_not_owed_again() {
+        let mut events = answered_streak();
+        let first = ryeos_runtime::cognition::empty_reply_kind(1, 1);
+        let second = ryeos_runtime::cognition::empty_reply_kind(2, 2);
+        assert_eq!(
+            unrecorded_answered_corrections(&events).unwrap(),
+            vec![first.clone(), second.clone()]
+        );
+        // The stop came after the first record was written: only the second is owed.
+        events.push(dropped_record(&first));
+        assert_eq!(
+            unrecorded_answered_corrections(&events).unwrap(),
+            vec![second.clone()]
+        );
+        // The stop came after both were written: nothing is written twice.
+        events.push(dropped_record(&second));
+        assert!(unrecorded_answered_corrections(&events).unwrap().is_empty());
+        // The record is not a conversation input: the fold is unchanged by it.
+        assert_eq!(texts_of(&events), vec!["Do task", "the answer"]);
+    }
+
+    #[test]
+    fn a_correction_the_fold_still_carries_owes_no_drop_record() {
+        let refusal = ReplayedEventRecord {
+            event_type: "cognition_out".to_string(),
+            payload: json!({
+                "turn": 3,
+                "parts": text_parts("refused"),
+                "finish": format!("{}_content_policy", ryeos_runtime::cognition::FINISH_PROVIDER_REFUSED),
+            }),
+            chain_seq: 0,
+        };
+        let mut events = answered_streak();
+        events.pop();
+        events.push(refusal);
+        assert!(unrecorded_answered_corrections(&events).unwrap().is_empty());
+        // Unanswered, with only an empty reply after it.
+        let open = vec![
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+            reasoning_only(2, "stop"),
+        ];
+        assert!(unrecorded_answered_corrections(&open).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_drop_record_that_fits_no_correction_is_refused() {
+        let mut events = answered_streak();
+        events.push(dropped_record("loop_warning_x"));
+        assert!(unrecorded_answered_corrections(&events).is_err());
     }
 
     #[test]

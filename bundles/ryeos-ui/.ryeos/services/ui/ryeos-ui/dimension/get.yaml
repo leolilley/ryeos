@@ -1,11 +1,15 @@
-# ryeos:signed:2026-12-13T08:01:12Z:a6d06d396aed5d59cbf1527f3edbf6c038963668000c4f97268663417d2c9cb2:BOPCnmYiPPhhFhNiRaseE8dNqhoJ1GO9Z8pSpMdyUSea5uZC2ZpdGGs/SeN43iWjn724YTYU0w0c3f1jx5CtBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:0d6fac73a35d49759246990cd2fdb8d556122b8b2e8847f4627b6e185fb32e8f:ed25519.gIN2RBkartP9flqyQpHxBuHHdDr/VAiPv3bqpvTNFt8KRaHtuwgliKj/KQCySXW5/+yUdYTTCXe200R2HJ6pCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/dimension/get"]
 name: ryeos-ui/dimension/get
 version: "1.0.0"
 description: Returns the RyeOS UI Dimension projection — node identity, health, spaces, bundles, remotes, threads, schedules, and GC state.
 endpoint: ui.ryeos.dimension.get
 owner:
-  none: true
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

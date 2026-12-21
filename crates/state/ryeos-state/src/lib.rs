@@ -1,4 +1,4 @@
-//! ryeos-state — CAS-as-truth persistence plane for RyeOS.
+//! ryeos-state — CAS-as-truth persistence plane for ryeos.
 //!
 //! This crate owns the answer to "what happened and how to prove it."
 //! It provides CAS object type definitions, chain operations, signed ref
@@ -14,6 +14,7 @@ pub mod admission;
 pub mod backend_stamp;
 pub mod bundle_events;
 pub mod bundle_outbox;
+pub mod caller_refusal;
 pub mod capability;
 pub mod chain;
 pub mod event_types;

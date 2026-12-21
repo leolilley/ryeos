@@ -451,7 +451,9 @@ pub mod test_support {
             &policy,
             &ryeos_runtime::grant_check::Target::undeclared(),
         ) {
-            Ok(proof) => (descriptor.handler)(params, ctx, proof, state),
+            Ok(proof) => {
+                (descriptor.handler)(params, ctx.with_gate_proof(proof.clone()), proof, state)
+            }
             Err(refusal) => {
                 let service_ref = descriptor.service_ref;
                 Box::pin(async move {
@@ -482,7 +484,7 @@ pub mod test_support {
         build_with_bundle_admission(root, |identity| {
             let mut signers = vec![ryeos_engine::trust::TrustedSigner {
                 fingerprint: identity.fingerprint().to_owned(),
-                verifying_key: *identity.verifying_key(),
+                verifying_key: identity.verifying_key().clone(),
                 label: Some("test node identity".into()),
             }];
             signers.extend(publisher);
@@ -501,7 +503,10 @@ pub mod test_support {
             &identity,
         ));
         let mut head_trust = ryeos_state::refs::TrustStore::new();
-        head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        head_trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let write_barrier = crate::write_barrier::WriteBarrier::new();
         let store_owner = TestStateStore::open_with_bundle_admission_trust(
             root,
@@ -666,6 +671,7 @@ pub mod test_support {
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                     ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
                     ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
+                    Arc::new(ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord::test_record()),
                 ]),
             ),
             vault: Arc::new(crate::vault::EmptyVault),

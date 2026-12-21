@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:50818d91b1a924aefd9a19b5ad12172c048f50fc5ad0b24141b3934f139a24f0:LnlYhdDzETWIrrGf7dPcEaEisSAewvTQYNrw8tlC3WXsAcW2XRiNmCYEH2eHoYlBy+ealFQO1f5mUIJ6Ef9zBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:50818d91b1a924aefd9a19b5ad12172c048f50fc5ad0b24141b3934f139a24f0:ed25519.AwIizUoROGZvHnhav87GlUR2MVyDJh4K40eiIdrSWcVnUy19nZ/8alsIUcIX2rJFfph4mLiyQNoufYHKAA3dAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Future: Tool Runtime Authority Advanced Path
 
 ## Status

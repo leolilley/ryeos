@@ -104,11 +104,11 @@ async fn standalone_service_under_the_full_role_is_admitted_by_custody() {
         ryeos_node_runtime::identity::GrantContent::for_tests("operator-full-role", &[]);
     content.capabilities.clear();
     content.roles = vec!["full".to_owned()];
-    let node_fp = lillux::signature::compute_fingerprint(&harness.fixture.node.verifying_key());
+    let node_fp = lillux::signature::compute_fingerprint(&harness.fixture.node.public_key());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &harness.app_root.join(".ryeos/node/auth/authorized_keys"),
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &content,
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {

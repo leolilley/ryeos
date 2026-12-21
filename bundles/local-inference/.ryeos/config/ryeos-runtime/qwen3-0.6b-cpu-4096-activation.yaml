@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-02T13:27:39Z:02178a587669f52f5d827ebd45d997fc67be13b32eadddfcf25b1d4ef0f19d7a:SWwSQz6HwjteuJqeYI2Hhn6cOOs6sXKFwgd+4c2AcjMHHj6WXrEGGXtplcHKmjIuCRUd7C4LM1XLeTWhB3qXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:56Z:02178a587669f52f5d827ebd45d997fc67be13b32eadddfcf25b1d4ef0f19d7a:ed25519.YI9LyrEMPa3nB0oUuLABbyLrgcbFX4le1SMSOa27CU/tlnifttXxF7Sd9VpZFJyYAWx87xK+NrwuvuLj969XDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime"
 schema: ryeos.external_content_activation.v3
 consumer_ref: worker:local-inference/qwen3-0.6b-cpu-4096

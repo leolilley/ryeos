@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:cacc8a5cd9410652f93ebe11e5ed1dd9110f64205f2be9c7c1cec721c78838f7:DUrreWaMsgFDaY6ZGZQlMeIX5iNXn9Mqu+ztAFGos/Cd7yyihZqu/rPFHyi7427Bw95r/HBz7MpRChkPRrRtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:cacc8a5cd9410652f93ebe11e5ed1dd9110f64205f2be9c7c1cec721c78838f7:ed25519.aEv9ekz2+x6QJK8GogiMh92tp7sQt29tduM0UDAGEAwv7MZkefs1/dGXmzs3DCItBX1ZSMLCgaowKZdMjsI5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: start-candidate-evaluation
 kind: service

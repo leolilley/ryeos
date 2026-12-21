@@ -29,7 +29,7 @@
 #     ./scripts/gate.sh --crash-archive FILE          # build the crash-qualification archive + CLI
 #     ./scripts/gate.sh --crash-run-archive FILE --crash-phase NAME [--crash-partition M/N]
 #                                                     # one serial crash phase from that archive
-#   NAME: directive | handoff | schedule-deploy | reset-scheduler | child-lineage
+#   NAME: directive | handoff | schedule-deploy | reset-scheduler | child-lineage | pending-removal
 #
 # CI/release jobs that need regenerated bundle binaries/manifests must pass
 # --refresh-bundles explicitly. Local UI/dev loops should not.
@@ -343,24 +343,28 @@ gate_unpack_extras() {
     tar --zstd -xf "$extras" -C "$archive_extract_dir/target"
 }
 
-# One serial crash-qualification phase. Each phase is a single test binary run
-# on one test thread; in the archive modes each runs in its own job.
+# One serial crash-qualification phase. Each phase is one or more test binaries
+# run on one test thread; in the archive modes each runs in its own job.
 crash_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
 crash_phase_test() {
     case "$1" in
         directive) echo directive_crash_recovery_e2e ;;
+        compaction) echo directive_compaction_crash_e2e ;;
         handoff) echo handoff_crash_recovery_e2e ;;
         schedule-deploy) echo project_schedule_deploy_e2e ;;
         reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
         child-lineage) echo child_lineage_crash_e2e ;;
+        pending-removal) echo pending_removal_crash_e2e ;;
         *) return 1 ;;
     esac
 }
 
 if [[ -n "$crash_archive" ]]; then
     crash_tests=()
-    for phase in directive handoff schedule-deploy reset-scheduler child-lineage; do
-        crash_tests+=(--test "$(crash_phase_test "$phase")")
+    for phase in directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal; do
+        for crash_binary in $(crash_phase_test "$phase"); do
+            crash_tests+=(--test "$crash_binary")
+        done
     done
     gate_info "cargo nextest archive crash qualification (build_jobs=${build_jobs})"
     "$CARGO" nextest archive -p ryeosd --features "$crash_features" \
@@ -383,15 +387,19 @@ if [[ -n "$crash_run_archive" ]]; then
         gate_fail "unknown crash phase: $crash_phase"
         exit 2
     }
+    phase_filter=""
+    for crash_binary in $phase_test; do
+        phase_filter="${phase_filter:+$phase_filter | }binary($crash_binary)"
+    done
     gate_unpack_extras "${crash_run_archive}.extras.tar.zst"
     partition_args=()
     [[ -z "$crash_partition" ]] || partition_args=(--partition "$crash_partition")
     run_phase=("$CARGO" nextest run --archive-file "$crash_run_archive"
         --extract-to "$archive_extract_dir" --extract-overwrite --workspace-remap "$ROOT"
-        -E "binary($phase_test)" "${partition_args[@]}" --test-threads 1)
+        -E "$phase_filter" "${partition_args[@]}" --test-threads 1)
     gate_info "qualifying crash phase $crash_phase${crash_partition:+ (partition $crash_partition)}"
     case "$crash_phase" in
-        directive|child-lineage)
+        directive|compaction|child-lineage|pending-removal)
             "${run_phase[@]}"
             ;;
         schedule-deploy|reset-scheduler)
@@ -584,6 +592,7 @@ if [[ "$refresh_bundles" == "1" \
         "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test directive_crash_recovery_e2e \
+        --test directive_compaction_crash_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 
     gate_info "qualifying explicit cross-site worker handoff crash cuts"
@@ -638,5 +647,11 @@ if [[ "$refresh_bundles" == "1" \
     "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test child_lineage_crash_e2e \
+        "${cargo_jobs_args[@]}" --test-threads 1
+
+    gate_info "qualifying pending-transition quarantine crash cut"
+    "$CARGO" nextest run -p ryeosd \
+        --features "$crash_qualification_features" \
+        --test pending_removal_crash_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 fi

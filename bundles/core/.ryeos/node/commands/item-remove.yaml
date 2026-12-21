@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-20T23:17:05Z:de7966f33e42812b20979f586e1ddb8c5316f52a2661419207beaec9a16c3b66:wFQW1LG5F/Sf0O/3TXWaQD5argmUh+7t3bMiseqGF7ZE8kGZSfRQOlI299whL6cXm6M5cA1oyJFMPAJpubcODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:35Z:de7966f33e42812b20979f586e1ddb8c5316f52a2661419207beaec9a16c3b66:ed25519.e7babvOCC8PeetQKjZNmj2I0DgYWobWWjceXUP+KeJw/8q//1yoEVw7mRGmRBqUzIpB4ShNV46O3/fkbgS2bBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [item, remove]
 description: Remove a project item with your operator key, in this CLI, and record the removal as a signed tombstone revision
 help:

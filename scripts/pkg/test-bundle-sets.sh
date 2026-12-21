@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T15:55:44Z:45927004765fdaa85413ceb17da871ede6b96b303c577fbebe23ad4dfbb50fb8:uyYWILKZ/5GRoG/hRIfgGzN/sEJsB8mws/bIVGsrqcv+9SUxL87ArqVNmkh670Ixjgn6T9uElo3zkp9szmX8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T18:59:28Z:40f78e1d59a93ddcc13ba5ce6b566a9d5e10debd3d715b4994ef0c9991637396:ed25519.2iFS9xDDaDufYQMW4y80sGanCB9vg0vO2/czHhI+nT9lug8cCP52iz6MroQ0Y4LcjECqnK20ZOD9CeQuBhsyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -36,7 +36,7 @@ assert_rejected() {
 
 verify_dev_signed_profile() (
   set -euo pipefail
-  local profile_file="$1" tmp key expected_fp header claimed_hash signature signer_fp actual_hash
+  local profile_file="$1" tmp key expected_fp header signed_at claimed_hash signature signer_fp actual_hash
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   key="$ROOT/.dev-keys/PUBLISHER_DEV.pem"
@@ -49,15 +49,18 @@ verify_dev_signed_profile() (
   )"
   [[ "$(grep -c '^# ryeos:signed:' "$profile_file")" -eq 1 ]]
   header="$(head -n 1 "$profile_file")"
-  [[ "$header" =~ ^#\ ryeos:signed:.+:([0-9a-f]{64}):([^:]+):([0-9a-f]{64})$ ]]
-  claimed_hash="${BASH_REMATCH[1]}"
-  signature="${BASH_REMATCH[2]}"
-  signer_fp="${BASH_REMATCH[3]}"
+  [[ "$header" =~ ^#\ ryeos:signed:(.+):([0-9a-f]{64}):ed25519\.([^:]+):([0-9a-f]{64})$ ]]
+  signed_at="${BASH_REMATCH[1]}"
+  claimed_hash="${BASH_REMATCH[2]}"
+  signature="${BASH_REMATCH[3]}"
+  signer_fp="${BASH_REMATCH[4]}"
   [[ "$signer_fp" == "$expected_fp" ]]
   sed '/^# ryeos:signed:/d' "$profile_file" > "$tmp/body"
   actual_hash="$(sha256sum "$tmp/body" | cut -d' ' -f1)"
   [[ "$actual_hash" == "$claimed_hash" ]]
-  printf '%s' "$claimed_hash" > "$tmp/hash"
+  # The signature covers the digest of a domain-framed payload.
+  printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$signed_at" "$claimed_hash" "$signer_fp" > "$tmp/payload"
+  sha256sum "$tmp/payload" | cut -d' ' -f1 | tr -d '\n' > "$tmp/hash"
   printf '%s' "$signature" | base64 -d > "$tmp/signature"
   [[ "$(wc -c < "$tmp/signature")" -eq 64 ]]
   openssl pkey -in "$key" -pubout -out "$tmp/public.pem" 2>/dev/null

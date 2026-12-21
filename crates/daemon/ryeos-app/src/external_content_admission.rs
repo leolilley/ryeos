@@ -537,7 +537,7 @@ pub(crate) fn preview_external_content_declarations(
         .kinds
         .get(kind)
         .and_then(|schema| schema.external_content_contract());
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = launch_capture_budget(state)?;
     let mut sink = DigestOnlyExternalContentSink;
     let mut previews = Vec::with_capacity(declarations.len());
     let mut ready_for_admission = true;
@@ -701,6 +701,36 @@ pub fn preview_portable_content_dependency_with_realizations(
     })
 }
 
+/// The ordinary-content tier's figures from the node's policy: where content
+/// first arrives for a launch, a file, an entry count or an aggregate above the
+/// tier is refused, naming the policy field.
+fn content_tier(
+    state: &AppState,
+) -> anyhow::Result<ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits>
+{
+    Ok(state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord>()?
+        .content_tier)
+}
+
+fn launch_capture_budget(state: &AppState) -> anyhow::Result<LaunchCaptureBudget> {
+    let record = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord>()?;
+    let tier = &record.content_tier;
+    Ok(LaunchCaptureBudget::bounded(
+        record.limits.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH),
+        tier.max_entries,
+        tier.max_file_bytes,
+        tier.max_total_bytes,
+    )?
+    .naming_bound_fields(
+        Some("content_tier.max_file_bytes"),
+        Some("content_tier.max_total_bytes"),
+    ))
+}
+
 /// Check storage-tier grants without changing the exact consumer binding.
 /// Also used for the aggregate content supplied to a prepared execution target.
 pub fn validate_retained_declaration_totals(
@@ -712,13 +742,19 @@ pub fn validate_retained_declaration_totals(
     let guard = authority.acquire_shared_guard()?;
     authority.ensure_guard(&guard)?;
     let cas = authority.cas_store()?;
-    validate_retained_declaration_totals_with_cas(&cas, contract, declarations)
+    validate_retained_declaration_totals_with_cas(
+        &cas,
+        contract,
+        declarations,
+        content_tier(state)?.max_total_bytes,
+    )
 }
 
 fn validate_retained_declaration_totals_with_cas(
     cas: &lillux::CasStore,
     contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
     declarations: &[ExternalContentDeclaration],
+    ordinary_total_bound: u64,
 ) -> anyhow::Result<()> {
     let mut ordinary_total = 0u64;
     let mut large_total = 0u64;
@@ -743,9 +779,9 @@ fn validate_retained_declaration_totals_with_cas(
                     .ok_or_else(|| {
                         anyhow::anyhow!("external-content realization byte total overflow")
                     })?;
-                if ordinary_total > ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES {
+                if ordinary_total > ordinary_total_bound {
                     anyhow::bail!(
-                        "retained content realizations exceed the content-tier launch bound"
+                        "retained content realizations exceed content_tier.max_total_bytes"
                     );
                 }
             }
@@ -1194,7 +1230,7 @@ fn admit_declarations_in_publication(
         .as_mut()
         .expect("external admission initialized its publication")
         .staged_roots_mut();
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = launch_capture_budget(state)?;
     let mut realized =
         Vec::with_capacity(declarations.len() + inherited.map(|set| set.iter().len()).unwrap_or(0));
     let mut sink = GuardedCasBlobSink {
@@ -1574,8 +1610,8 @@ fn seal_pinned_content_realization(
     *content_total = content_total
         .checked_add(manifest.total_bytes)
         .ok_or_else(|| anyhow::anyhow!("external-content realization byte total overflow"))?;
-    if *content_total > ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES {
-        anyhow::bail!("retained content realizations exceed the content-tier launch bound");
+    if *content_total > content_tier(state)?.max_total_bytes {
+        anyhow::bail!("retained content realizations exceed content_tier.max_total_bytes");
     }
     authority.ensure_guard(guard)?;
     sink.staged_roots.protect_cas_closure_admitted(
@@ -2244,19 +2280,30 @@ mod content_contract_tests {
         };
         let own = declaration("own");
         let contributed = declaration("contributed");
-        validate_retained_declaration_totals_with_cas(&cas, None, std::slice::from_ref(&own))
-            .unwrap();
+        validate_retained_declaration_totals_with_cas(
+            &cas,
+            None,
+            std::slice::from_ref(&own),
+            256 * 1024 * 1024,
+        )
+        .unwrap();
         validate_retained_declaration_totals_with_cas(
             &cas,
             None,
             std::slice::from_ref(&contributed),
+            256 * 1024 * 1024,
         )
         .unwrap();
         assert!(
-            validate_retained_declaration_totals_with_cas(&cas, None, &[own, contributed])
-                .unwrap_err()
-                .to_string()
-                .contains("content-tier launch bound")
+            validate_retained_declaration_totals_with_cas(
+                &cas,
+                None,
+                &[own, contributed],
+                256 * 1024 * 1024,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("content_tier.max_total_bytes")
         );
     }
 
@@ -2289,7 +2336,12 @@ mod content_contract_tests {
         };
         let check = |contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
                      declarations: &[ExternalContentDeclaration]| {
-            validate_retained_declaration_totals_with_cas(&cas, contract, declarations)
+            validate_retained_declaration_totals_with_cas(
+                &cas,
+                contract,
+                declarations,
+                256 * 1024 * 1024,
+            )
         };
         assert!(
             check(None, std::slice::from_ref(&first))

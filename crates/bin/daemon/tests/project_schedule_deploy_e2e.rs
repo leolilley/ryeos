@@ -348,6 +348,7 @@ async fn core_refuses_a_push_declaring_schedules() -> Result<()> {
         !status.is_success(),
         "Core must refuse a deploy declaring schedules; got {status}: {body}"
     );
+    assert_eq!(body["code"], "project_schedules_need_scheduler", "{body}");
     assert!(
         body.to_string()
             .contains("declares schedules but the selected composition has no scheduler service"),

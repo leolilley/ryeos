@@ -139,7 +139,7 @@ pub fn open_own_sibling_bundle_publisher() -> Result<lillux::PinnedRegularFile> 
     open_sibling_bundle_publisher(&own)
 }
 
-/// Which RyeOS service one native association supervises.
+/// Which ryeos service one native association supervises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostServiceKind {
     /// The node daemon: `host-service --app-root <root>`.
@@ -433,6 +433,7 @@ pub fn provision_host_service(
     account: lillux::ControllerAccount,
     node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
+    restart_prevent_exit_statuses: Vec<u8>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
     node_resources
@@ -498,14 +499,23 @@ pub fn provision_host_service(
     daemon.require_owner(0)?;
     daemon.require_executable()?;
 
-    let process_scopes =
-        lillux::ProcessScopeConfiguration::provision_host_delegation(&association_name)
-            .map_err(anyhow::Error::msg)?;
+    // One manager for the association, read from its records or probed once
+    // when it has none; the publisher's delegation and provision go through
+    // the same one, and a publisher recorded under the other is refused.
+    let manager = lillux::host_service_manager_for(&association_name)?;
+    let process_scopes = lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+        manager,
+        &association_name,
+    )
+    .map_err(anyhow::Error::msg)?;
     let publisher_name = publisher_service_name(&association_name);
     let bundle_publisher_process_scopes = match &bundle_publisher {
         Some(_) => Some(
-            lillux::ProcessScopeConfiguration::provision_host_delegation(&publisher_name)
-                .map_err(anyhow::Error::msg)?,
+            lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+                manager,
+                &publisher_name,
+            )
+            .map_err(anyhow::Error::msg)?,
         ),
         None => None,
     };
@@ -526,16 +536,33 @@ pub fn provision_host_service(
     };
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
-    lillux::provision_host_service(&association_name, &launch)?;
+    lillux::provision_host_service(
+        manager,
+        &association_name,
+        &launch,
+        &lillux::HostServicePolicy {
+            resources: node_resources.envelope(),
+            restart_prevent_exit_statuses,
+        },
+    )?;
     let installation = lillux::discover_host_service(&association_name)?
         .context("published host service disappeared")?;
     publish_service_state(&installation.state_directory, &binding)?;
     // The publisher association matches the binding just published: present
     // with exactly its derived launch, or absent.
     let publisher = match &binding.bundle_publisher {
-        Some(_) => {
-            lillux::provision_host_service(&publisher_name, &expected_publisher_launch(&binding))
-        }
+        // The publisher runs within the node's resource envelope and has no
+        // exit status that must not be restarted: a failed launch is retried
+        // as on runit.
+        Some(_) => lillux::provision_host_service(
+            manager,
+            &publisher_name,
+            &expected_publisher_launch(&binding),
+            &lillux::HostServicePolicy {
+                resources: node_resources.envelope(),
+                restart_prevent_exit_statuses: Vec::new(),
+            },
+        ),
         None => retire_recorded_association(&publisher_name),
     };
     if let Err(error) = publisher {
@@ -567,9 +594,9 @@ fn retire_recorded_association(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Publish RyeOS's generic lifecycle state into the opaque state directory
+/// Publish ryeos's generic lifecycle state into the opaque state directory
 /// returned by Lillux. The service manager never parses this record, and
-/// RyeOS never names a native service-manager path.
+/// Ryeos never names a native service-manager path.
 fn publish_service_state(directory: &PinnedDirectory, binding: &HostServiceBinding) -> Result<()> {
     directory.require_owner(0)?;
     let expected = lillux::canonical_json(&serde_json::to_value(binding)?)?.into_bytes();
@@ -660,7 +687,7 @@ fn expected_native_launch(binding: &HostServiceBinding) -> lillux::HostServiceLa
             "--app-root".to_owned(),
             binding.runtime.app_root.to_string_lossy().into_owned(),
         ],
-        // RyeOS bootstrap configuration is complete before host setup. The
+        // Ryeos bootstrap configuration is complete before host setup. The
         // node service therefore has no ambient HOME, PATH, XDG, or login-
         // session dependency. This remains explicit launch data at Lillux's
         // generic native-service boundary.
@@ -939,22 +966,22 @@ fn read_launch_failure_in(
     Ok(Some(failure))
 }
 
-/// Native associations RyeOS host setup names `ryeos-<digest>`.
+/// Native associations ryeos host setup names `ryeos-<digest>`.
 const HOST_SERVICE_PREFIX: &str = "ryeos-";
 
-/// One native host-service association named like a RyeOS node service, read
+/// One native host-service association named like a ryeos node service, read
 /// from its recorded launch only. Nothing here loads node configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeHostService {
     pub name: String,
-    /// Which RyeOS service the recorded launch is, when it is one.
+    /// Which ryeos service the recorded launch is, when it is one.
     pub kind: Option<HostServiceKind>,
-    /// The app root the recorded launch serves, when it is a RyeOS node or
+    /// The app root the recorded launch serves, when it is a ryeos node or
     /// publisher launch for exactly this association name.
     pub app_root: Option<PathBuf>,
     /// Whether the native service manager is set to supervise it.
     pub activated: bool,
-    /// Why this association is not a RyeOS node service, when it is not.
+    /// Why this association is not a ryeos node service, when it is not.
     pub problem: Option<String>,
     /// What is wrong with the association's log directory, when it is
     /// absent or not exactly as host setup creates it.
@@ -1013,7 +1040,7 @@ impl NodeHostService {
         match (&self.launch, &self.problem) {
             (Some(launch), None) => Ok(launch),
             (_, Some(problem)) => bail!(
-                "host service {} is not a RyeOS node service; refusing to retire it: {problem}",
+                "host service {} is not a ryeos node service; refusing to retire it: {problem}",
                 self.name
             ),
             (None, None) => bail!("host service {} has no recorded launch", self.name),
@@ -1021,7 +1048,7 @@ impl NodeHostService {
     }
 }
 
-/// A RyeOS node service records exactly `host-service --app-root <root>`,
+/// A ryeos node service records exactly `host-service --app-root <root>`,
 /// and its name is the digest of that root. A node's publisher service
 /// records exactly `publisher-service --app-root <root>` under the node's
 /// name with the publisher suffix.
@@ -1030,12 +1057,12 @@ fn recorded_app_root(
     launch: &lillux::HostServiceLaunch,
 ) -> Result<(HostServiceKind, PathBuf)> {
     let [verb, flag, root] = launch.arguments.as_slice() else {
-        bail!("recorded launch is not a RyeOS node host-service launch");
+        bail!("recorded launch is not a ryeos node host-service launch");
     };
     let kind = match (verb.as_str(), flag.as_str()) {
         ("host-service", "--app-root") => HostServiceKind::Node,
         ("publisher-service", "--app-root") => HostServiceKind::Publisher,
-        _ => bail!("recorded launch is not a RyeOS node host-service launch"),
+        _ => bail!("recorded launch is not a ryeos node host-service launch"),
     };
     let root = PathBuf::from(root);
     let node_name = service_name(&root)?;
@@ -1052,7 +1079,7 @@ fn recorded_app_root(
     Ok((kind, root))
 }
 
-/// Every native association named like a RyeOS node service. `None` means
+/// Every native association named like a ryeos node service. `None` means
 /// this host has no native service directory readable by the caller.
 pub fn host_services() -> Result<Option<Vec<NodeHostService>>> {
     Ok(
@@ -1065,7 +1092,7 @@ pub fn host_services() -> Result<Option<Vec<NodeHostService>>> {
     )
 }
 
-/// RyeOS node services whose recorded app root no longer exists.
+/// Ryeos node services whose recorded app root no longer exists.
 pub fn orphaned_host_services() -> Result<Option<Vec<NodeHostService>>> {
     Ok(host_services()?.map(|services| {
         services
@@ -1146,7 +1173,7 @@ pub fn retire_host_service(app_root: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Administrator-only sweep: retire every RyeOS node or publisher service
+/// Administrator-only sweep: retire every ryeos node or publisher service
 /// whose recorded app root no longer exists, publishers first, re-checking
 /// each root just before retiring it. Returns the associations retired.
 pub fn retire_orphaned_host_services() -> Result<Vec<NodeHostService>> {
@@ -2193,7 +2220,7 @@ mod tests {
         assert!(!renamed.orphaned());
         assert!(renamed.retirable_launch().is_err());
 
-        // Not a RyeOS node host-service launch at all.
+        // Not a ryeos node host-service launch at all.
         let mut foreign = association(&gone);
         foreign.launch = Ok(node_launch(&["qualification", "--arg", "/gone"]));
         let foreign = NodeHostService::from_association(foreign);

@@ -1,13 +1,13 @@
 use super::*;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fp(key: &SigningKey) -> String {
+fn fp(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+        ryeos_engine::trust::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -17,7 +17,10 @@ fn identity(digit: char) -> PrincipalId {
         .unwrap()
 }
 
-fn genesis(node: &SigningKey, holders: &[(&SigningKey, char, KeyCustody)]) -> NodeGenesis {
+fn genesis(
+    node: &Ed25519SigningKey,
+    holders: &[(&Ed25519SigningKey, char, KeyCustody)],
+) -> NodeGenesis {
     NodeGenesis {
         schema: NODE_GENESIS_SCHEMA.to_owned(),
         node: GenesisNode {
@@ -57,12 +60,12 @@ fn the_record_round_trips_under_the_node_key_and_names_two_holders() {
         ],
     );
     write_node_genesis(root.path(), &node, &written).unwrap();
-    let read = read_node_genesis(root.path(), &node.verifying_key())
+    let read = read_node_genesis(root.path(), &node.public_key())
         .unwrap()
         .unwrap();
     assert_eq!(read, written);
     assert!(
-        read_node_genesis(root.path(), &key(9).verifying_key()).is_err(),
+        read_node_genesis(root.path(), &key(9).public_key()).is_err(),
         "a genesis is read only under the node key that signed it"
     );
 }
@@ -104,7 +107,7 @@ fn the_same_genesis_again_is_kept_and_a_different_one_is_refused() {
     .unwrap_err();
     assert_eq!(code(&error), "genesis_mismatch");
     assert_eq!(
-        read_node_genesis(root.path(), &node.verifying_key())
+        read_node_genesis(root.path(), &node.public_key())
             .unwrap()
             .unwrap(),
         first
@@ -130,9 +133,10 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
     write_genesis_grants(
         &dir,
         &written,
-        &[a.verifying_key(), b.verifying_key()],
+        &[a.public_key(), b.public_key()],
         Some(&rule),
         &node,
+        &[],
     )
     .unwrap();
     let node_identity =
@@ -141,7 +145,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         (&a, KeyCustody::NodeVolumeFile),
         (&b, KeyCustody::HardwareStore),
     ] {
-        let hex = ryeos_engine::trust::compute_fingerprint(&holder.verifying_key());
+        let hex = ryeos_engine::trust::compute_fingerprint(&holder.public_key());
         let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &hex,
             &dir,
@@ -161,7 +165,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         );
         assert_eq!(grant.expires_at, GrantExpiry::None);
     }
-    let node_hex = ryeos_engine::trust::compute_fingerprint(&node.verifying_key());
+    let node_hex = ryeos_engine::trust::compute_fingerprint(&node.public_key());
     let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
         &node_hex,
         &dir,
@@ -181,9 +185,10 @@ fn a_public_key_that_is_not_the_holders_is_refused() {
     let error = write_genesis_grants(
         &root.path().join("authorized_keys"),
         &genesis(&node, &[(&a, 'a', KeyCustody::NodeVolumeFile)]),
-        &[b.verifying_key()],
+        &[b.public_key()],
         None,
         &node,
+        &[],
     )
     .unwrap_err();
     assert_eq!(code(&error), "genesis_invalid");
@@ -211,4 +216,36 @@ fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
     );
     let error = first_holder_custody_rule(&two).unwrap_err();
     assert_eq!(code(&error), "profile_genesis_role_custody_ambiguous");
+}
+
+#[test]
+fn a_first_holder_entry_needs_the_local_socket_exactly_when_the_table_says_so() {
+    use ryeos_node_runtime::condition::Condition;
+    let capabilities = super::first_holder_offline_capabilities();
+    for spec in crate::offline_operation::table::operations() {
+        let entries: Vec<_> = capabilities
+            .iter()
+            .filter(|capability| capability.name == spec.scope())
+            .collect();
+        assert_eq!(entries.len(), 1, "one entry for {}", spec.id);
+        let entry = entries[0];
+        assert_eq!(
+            entry.conditions,
+            if spec.local_socket_only {
+                vec![Condition::LocalSocket {}]
+            } else {
+                Vec::new()
+            },
+            "{}",
+            spec.id
+        );
+        assert_eq!(entry.pass_on, !spec.local_socket_only, "{}", spec.id);
+    }
+    let unlock: Vec<_> = capabilities
+        .iter()
+        .filter(|capability| capability.name == super::KEY_UNLOCK_SCOPE)
+        .collect();
+    assert_eq!(unlock.len(), 1);
+    assert_eq!(unlock[0].conditions, vec![Condition::LocalSocket {}]);
+    assert!(!unlock[0].pass_on);
 }

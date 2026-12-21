@@ -90,6 +90,33 @@ fn unwrap_result(status: reqwest::StatusCode, body: &Value, ctx: &str) -> Value 
         .unwrap_or_else(|| panic!("{ctx}: response had no `result` field; body={body}"))
 }
 
+/// Register an `at` schedule whose time is read from the clock at the moment
+/// of registration. A loaded runner can spend longer than `margin_ms` between
+/// reading the clock and the daemon judging the time, and the daemon then
+/// refuses it as `schedule_timestamp_past`; that refusal is the one case
+/// retried, with a fresh time, up to four times.
+async fn register_at(
+    h: &DaemonHarness,
+    margin_ms: i64,
+    mut params: Value,
+) -> (reqwest::StatusCode, Value) {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        params["expression"] = Value::String(
+            ryeos_effect_contract::rfc3339::format_unix_millis(
+                lillux::time::timestamp_millis() + margin_ms,
+            )
+            .unwrap(),
+        );
+        let (status, body) = exec(h, "service:scheduler/register", params.clone()).await;
+        if attempt < 4 && body.to_string().contains("schedule_timestamp_past") {
+            continue;
+        }
+        return (status, body);
+    }
+}
+
 // ── Register + List ────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]
@@ -483,23 +510,15 @@ async fn scheduler_at_schedule_fires() {
         .await
         .expect("start daemon");
 
-    // Compute a timestamp 6 seconds from now (generous margin for
-    // daemon startup + timer loop initialization)
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
-    )
-    .unwrap();
-
     // Register at-schedule
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        6_000,
         json!({
             "schedule_id": "at-fire-test",
             "item_ref": "directive:test/hello",
             "ref_bindings": {"model": "directive:test/hello"},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {},
             "timezone": "UTC",
             "misfire_policy": "skip",
@@ -549,19 +568,14 @@ async fn scheduler_explain_fire_reports_the_recorded_fire() {
     let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start daemon");
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
-    )
-    .unwrap();
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        6_000,
         json!({
             "schedule_id": "explain-fire-test",
             "item_ref": "directive:test/hello",
             "ref_bindings": {"model": "directive:test/hello"},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {},
             "timezone": "UTC",
             "misfire_policy": "skip",
@@ -842,20 +856,15 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
     let project_root_text = project_root.display().to_string();
     // This is the exact registered Core path under the daemon's selected app root.
     let core_registry_root = h.state_path.join(".ryeos/bundles/core");
-    let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
-    )
-    .unwrap();
 
-    let (status, body) = exec(
+    let (status, body) = register_at(
         &h,
-        "service:scheduler/register",
+        8_000,
         json!({
             "schedule_id": "core-doctor-authenticated-fire",
             "item_ref": "tool:ryeos/core/node/doctor",
             "ref_bindings": {},
             "schedule_type": "at",
-            "expression": fire_at_str,
             "params": {
                 // The admitted plan refuses any parameter that embeds its
                 // project root, so the source is named relative to it.

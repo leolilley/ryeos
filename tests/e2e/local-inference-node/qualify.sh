@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Qualify the exact local-inference artifact contract through a fresh
-# disposable RyeOS node. Acquisition is explicit: `--online` proves the
+# disposable ryeos node. Acquisition is explicit: `--online` proves the
 # publisher's configured HTTPS distribution, while `--archive-root` proves the
 # generic node-admitted offline archive path. Neither mode falls back to the
 # other. Both exercise the installed bundle contract, managed activation, the
@@ -187,14 +187,14 @@ bounds = [item["bounds"] for item in realizations]
 archive_root = sys.argv[3]
 minimum_free_bytes = int(sys.argv[4])
 if minimum_free_bytes > 2**63 - 1:
-    raise SystemExit("minimum-free-bytes exceeds RyeOS's signed integer policy range")
+    raise SystemExit("minimum-free-bytes exceeds ryeos's signed integer policy range")
 # The node measures a declared root at initialization and records the
 # filesystem's own identity; this script never computes one.
 declared_roots = {}
 if archive_root:
     declared_roots["local-inference-archives"] = {"path": archive_root}
 external = {
-    "schema": 3,
+    "schema": 4,
     "roots": {},
     "declared_roots": declared_roots,
     "limits": {
@@ -204,6 +204,12 @@ external = {
         "max_total_bytes": max(item["maximum_total_bytes"] for item in bounds),
         "store_budget_bytes": 4 * 1024**3,
         "minimum_free_bytes": minimum_free_bytes,
+    },
+    "content_tier": {
+        "max_entries": 10000,
+        "max_file_bytes": 32 * 1024**2,
+        "max_total_bytes": 256 * 1024**2,
+        "max_manifest_bytes": 1024**2,
     },
     "managed_activation": {
         "enabled": True,
@@ -238,7 +244,7 @@ PY
 # is signed by the disposable node's operator below and then captured through
 # the ordinary project authority. The model worker never receives this path or
 # any of these tool executables; the directive dispatches each tool as a
-# separately admitted RyeOS child.
+# separately admitted ryeos child.
 python3 - "$project_root" <<'PY'
 from pathlib import Path
 import sys
@@ -348,7 +354,7 @@ for name, content in tools.items():
 
 (root / ".ryeos/directives/qualification/live_tool_loop.md").write_text(
     '''---
-description: "Bounded live Qwen fixture for directive-native RyeOS tool execution."
+description: "Bounded live Qwen fixture for directive-native ryeos tool execution."
 version: "1.0.0"
 model:
   provider: qwen3-0.6b-cpu-4096
@@ -376,7 +382,7 @@ requires:
 
 Run this exact three-step qualification. The exposed function names include the
 `qualification_` prefix. Propose the three calls in the exact order below;
-RyeOS is configured to dispatch and settle only one call at a time, in order.
+Ryeos is configured to dispatch and settle only one call at a time, in order.
 
 1. Call `qualification_read` with `{}`.
 2. Call `qualification_mutate` with `{}`.
@@ -666,7 +672,7 @@ wait_activation_terminal() {
     local job_id="$1"
     local evidence_file="$2"
     # This bounded read-only observer belongs only to the disposable release
-    # qualifier. RyeOS itself owns activation through the durable sync-job
+    # qualifier. Ryeos itself owns activation through the durable sync-job
     # recovery loop and does not poll its status table as a runtime controller.
     python3 - "$node_root/.ryeos/state/operational.sqlite3" \
         "$job_id" "$evidence_file" <<'PY'

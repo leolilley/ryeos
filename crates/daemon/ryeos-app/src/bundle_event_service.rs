@@ -432,7 +432,11 @@ fn authorize_bundle_event(
 ) -> anyhow::Result<()> {
     let required = bundle_event_cap(op, bundle_id, event_kind);
     authorizer
-        .authorize(effective_caps, &AuthorizationPolicy::require(&required))
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
+            &AuthorizationPolicy::require(&required),
+        )
+        .map(|_| ())
         .with_context(|| {
             format!(
                 "missing required capability: {required} — bundle-event access is runtime \

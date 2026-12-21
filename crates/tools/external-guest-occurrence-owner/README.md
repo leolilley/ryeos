@@ -1,6 +1,6 @@
 # External guest occurrence owner
 
-This executable is the dedicated, one-shot process beneath RyeOS's existing
+This executable is the dedicated, one-shot process beneath ryeos's existing
 external Worker. It takes only a bounded canonical base64url
 controller-signed assignment on `--assignment-b64`; the assignment names the
 controller key it verifies under, so the runtime product carries no trust root

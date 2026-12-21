@@ -64,7 +64,7 @@ pub async fn handle(
         .get_spec(&req.schedule_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let ScheduleExecutionAuthority::Authenticated {
         principal_class,
@@ -122,20 +122,35 @@ pub async fn handle(
             }),
         ));
     }
-    let uncovered: Vec<&String> = spec
-        .execution
-        .capabilities
-        .iter()
-        .filter(|capability| {
-            state
-                .authorizer
-                .authorize(
-                    &ctx.scopes,
-                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
-                )
-                .is_err()
-        })
-        .collect();
+    // Judged as a fire judges it: the one check of the registrant key's live
+    // grant at the schedule's owner, over the capabilities the schedule
+    // carries that a grant can hold, with this request's facts.
+    let mut uncovered: Vec<String> = Vec::new();
+    for capability in
+        ryeos_app::launch_authority::delegated_capabilities(&spec.execution.capabilities)
+    {
+        let inputs = ryeos_app::launch_authority::LaunchInputs {
+            acting_principal: spec.execution.principal_id().to_owned(),
+            capabilities: vec![capability.clone()],
+            owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                spec.execution.owner.clone(),
+            )),
+            request_facts: (ctx.verified && ctx.signed_request_digest.is_some())
+                .then(|| ctx.facts.clone()),
+        };
+        match ryeos_app::launch_authority::admit_launch(state.as_ref(), &inputs) {
+            Ok(()) => {}
+            Err(ryeos_app::launch_authority::LaunchRefusal::Refused { .. }) => {
+                uncovered.push(capability);
+            }
+            Err(ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason)) => {
+                return Err(HandlerError::Internal(format!(
+                    "judge schedule {}'s capabilities: {reason}",
+                    req.schedule_id
+                )));
+            }
+        }
+    }
     if !uncovered.is_empty() {
         return Err(refusal(
             "schedule_reauthorize_not_covered",

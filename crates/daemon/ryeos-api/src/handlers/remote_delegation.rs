@@ -349,7 +349,7 @@ mod tests {
     use base64::Engine as _;
 
     fn pinned_remote(inbound_only: bool) -> config::RemoteConfig {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         config::RemoteConfig {
             name: "nat".to_owned(),
             url: (!inbound_only).then(|| "https://nat.example".to_owned()),
@@ -360,11 +360,11 @@ mod tests {
             },
             principal_id: format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
+                lillux::signature::compute_fingerprint(&key.public_key())
             ),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
             ),
             site_id: "site:nat".to_owned(),
             vault_fingerprint: "sha256:vault".to_owned(),

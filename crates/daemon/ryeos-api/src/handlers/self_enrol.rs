@@ -176,78 +176,6 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
     Some(grant.gate_scopes())
 }
 
-/// The membership classes `principal` holds or ever held: the class of every
-/// key an admission token admitted for `principal` (the principal recorded at
-/// admission), and of every admitted key whose owner is now `principal`, read
-/// from the durable admitted-member records, never from the key's current
-/// grant. A grant that was revoked, removed or can no longer be read leaves
-/// the class in force, and so does retiring the admitted key from the
-/// principal's record: the class stays with the principal. `Err` when the
-/// records cannot be judged, or a member key's owner is ambiguous; either
-/// refuses the enrolment.
-fn member_classes_of(state: &AppState, principal: &str) -> Result<Vec<String>, String> {
-    use ryeos_engine::trust::OwnerRefusal;
-    let members = ryeos_node_runtime::admission_token::admitted_members(
-        &state.config.app_root,
-        &state.identity,
-    )?;
-    let mut classes = Vec::new();
-    for (fingerprint, class, admitted_for) in members {
-        if admitted_for == principal && !classes.contains(&class) {
-            classes.push(class.clone());
-        }
-        match state.engine.trust_store.owner_for(&fingerprint) {
-            Ok(owner) if owner.principal.to_string() == principal => {
-                if !classes.contains(&class) {
-                    classes.push(class);
-                }
-            }
-            Ok(_) => {}
-            // A stopped key owns nothing now; the principal it was admitted
-            // for, recorded above, keeps its class.
-            Err(OwnerRefusal::KeyNotActive { .. }) => {}
-            Err(other) => return Err(other.code().to_owned()),
-        }
-    }
-    Ok(classes)
-}
-
-/// When the owner `principal` holds a membership class, every enrolled scope
-/// must sit inside that class's scope ceiling; otherwise the key is not
-/// eligible. The scope list is never narrowed to fit.
-fn member_ceilings_hold(
-    state: &AppState,
-    principal: &str,
-    scopes: &[String],
-) -> Result<(), &'static str> {
-    use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
-    // A snapshot with no membership policy cannot say what a member may hold:
-    // refuse, never pass.
-    let Ok(policy) = state.node_policy.require::<MembershipPolicy>() else {
-        return Err("the node's membership policy is missing");
-    };
-    let classes = member_classes_of(state, principal)
-        .map_err(|_| "the owner's membership class cannot be established")?;
-    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
-    for class in classes {
-        let Some(class) = policy.classes.get(&class) else {
-            return Err("the owner's membership class is not in the membership policy");
-        };
-        for scope in scopes {
-            let inside = authorizer
-                .authorize(
-                    &class.scope_ceiling,
-                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(scope),
-                )
-                .is_ok();
-            if !inside {
-                return Err("a policy scope is beyond the owner's membership class ceiling");
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Judge the key named by the request. Every refusal is [`not_eligible`]; the
 /// reason is logged, never returned.
 fn eligibility(
@@ -262,20 +190,10 @@ fn eligibility(
     if !ctx.verified {
         return Err(refuse("the request is not signed"));
     }
-    let key_b64 = request
-        .public_key
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| HandlerError::BadRequest("public_key must be `ed25519:<base64>`".into()))?;
-    let key_bytes = base64::engine::general_purpose::STANDARD
-        .decode(key_b64)
-        .map_err(|error| {
-            HandlerError::BadRequest(format!("invalid base64 in public_key: {error}"))
+    let public_key =
+        lillux::crypto::PublicKey::parse_ed25519(&request.public_key).map_err(|error| {
+            HandlerError::BadRequest(format!("public_key must be `ed25519:<base64>`: {error}"))
         })?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| HandlerError::BadRequest("an ed25519 public key is 32 bytes".into()))?;
-    let public_key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
     let fingerprint = lillux::signature::compute_fingerprint(&public_key);
     // The signer must be the key being enrolled: one key cannot enrol another.
     if ctx
@@ -325,12 +243,21 @@ fn eligibility(
     admitted
         .recheck(&facts)
         .map_err(|refusal| refuse(refusal.code()))?;
-    // Never grant what an admitted member of the owner's class could not hold.
-    member_ceilings_hold(state, &principal, &admitted.policy().scopes).map_err(&refuse)?;
+    // Never grant what the owner's own grants do not hold.
+    let held = ryeos_app::launch_authority::identity_holds(
+        state,
+        &owner.principal,
+        &admitted.policy().scopes,
+        Some(&fingerprint),
+    )
+    .map_err(|_| refuse("the owner's grants cannot be read"))?;
+    if !held {
+        return Err(refuse("a policy scope is beyond the owner's own grants"));
+    }
 
     Ok(Eligible {
         fingerprint,
-        public_key_b64: key_b64.to_owned(),
+        public_key_b64: base64::engine::general_purpose::STANDARD.encode(public_key.raw_bytes()),
         evidence: EnrolmentEvidence {
             owner: principal,
             policy_generation: state.node_policy.generation_digest().to_owned(),
@@ -600,18 +527,18 @@ mod tests {
     use super::*;
     use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentPolicy;
 
-    fn key(byte: u8) -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fingerprint(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
-    fn public_key_text(key: &lillux::crypto::SigningKey) -> String {
+    fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     }
 
@@ -628,9 +555,9 @@ mod tests {
         operator: ryeos_node_runtime::identity::NodeIdentity,
         owner: String,
         /// Keys added to the operator's pinned principal record, in order.
-        added: Vec<lillux::crypto::SigningKey>,
+        added: Vec<lillux::crypto::Ed25519SigningKey>,
         /// Keys the record then retired, in order.
-        retired: Vec<lillux::crypto::SigningKey>,
+        retired: Vec<lillux::crypto::Ed25519SigningKey>,
         _store: ryeos_app::test_support::TestStateStore,
         _tmp: tempfile::TempDir,
     }
@@ -642,12 +569,24 @@ mod tests {
         )
         .unwrap();
         let operator_b64 =
-            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes());
+        let owner_principal = state
+            .engine
+            .trust_store
+            .owner_for(operator.fingerprint())
+            .unwrap()
+            .principal;
+        // The genesis grant is held by the operator's own identity: a genesis
+        // grant naming another holder is refused as moved.
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
             &operator_b64,
-            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_owned()]),
+            &ryeos_node_runtime::identity::GrantContent::direct_any(
+                owner_principal.clone(),
+                "operator",
+                &["*".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms {
                 expires_at: GrantExpiry::None,
@@ -660,13 +599,7 @@ mod tests {
             WildcardPolicy::AllowBootstrap,
         )
         .unwrap();
-        let owner = state
-            .engine
-            .trust_store
-            .owner_for(operator.fingerprint())
-            .unwrap()
-            .principal
-            .to_string();
+        let owner = owner_principal.to_string();
         let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
             schema: 1,
             principals: vec![owner.clone()],
@@ -677,8 +610,7 @@ mod tests {
         state.node_policy = Arc::new(
             (*state.node_policy)
                 .clone()
-                .with_test_record(Arc::new(record.clone()))
-                .with_test_record(crate::test_support::empty_membership_record()),
+                .with_test_record(Arc::new(record.clone())),
         );
         state
             .extensions
@@ -715,14 +647,8 @@ mod tests {
     /// Add `added` to the operator's principal record (an inception and one
     /// `add_key` event per added key), pin the record, and rebuild the state's
     /// owner graph from the pins.
-    fn add_to_record(node: &mut Node, added: &lillux::crypto::SigningKey) {
+    fn add_to_record(node: &mut Node, added: &lillux::crypto::Ed25519SigningKey) {
         node.added.push(added.clone());
-        pin_record(node);
-    }
-
-    /// Retire `retired` in the operator's record and pin it again.
-    fn retire_in_record(node: &mut Node, retired: &lillux::crypto::SigningKey) {
-        node.retired.push(retired.clone());
         pin_record(node);
     }
 
@@ -754,12 +680,12 @@ mod tests {
         engine.trust_store = engine.trust_store.clone().with_principal_records(pins);
     }
 
-    fn caller(key: &lillux::crypto::SigningKey) -> HandlerContext {
+    fn caller(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
         HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
             .with_signed_request_digest(Some("b".repeat(64)))
     }
 
-    fn request(key: &lillux::crypto::SigningKey) -> Request {
+    fn request(key: &lillux::crypto::Ed25519SigningKey) -> Request {
         Request {
             public_key: public_key_text(key),
         }
@@ -774,7 +700,7 @@ mod tests {
 
     fn grant_of(
         node: &Node,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) -> Option<ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant> {
         ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &fingerprint(key),
@@ -877,13 +803,7 @@ mod tests {
         // Request authentication gives it exactly its enrolment's scopes: the
         // policy's scope, not the operator's wildcard.
         let grant = grant_of(&node, &laptop).expect("the grant was written");
-        let (_class, effective) = ryeos_app::membership_judgement::judge_membership(
-            &node.state,
-            &grant,
-            &fingerprint(&laptop),
-            grant.gate_scopes(),
-        )
-        .expect("an enrolled grant is judged");
+        let effective = grant.gate_scopes();
         assert_eq!(effective, vec![SCOPE.to_owned()]);
 
         // The configured operator key still passes the same judge.
@@ -941,14 +861,14 @@ mod tests {
             let engine = Arc::make_mut(&mut state.engine);
             let records = vec![
                 ryeos_engine::trust::SignerRecord::new(
-                    &authoring.verifying_key(),
+                    &authoring.public_key(),
                     "authoring",
                     ryeos_engine::trust::SignerRole::Authoring,
                     ryeos_engine::trust::SignerScope::authoring_default(),
                     ryeos_engine::trust::SignerStatus::Active,
                 ),
                 ryeos_engine::trust::SignerRecord::new(
-                    &retired.verifying_key(),
+                    &retired.public_key(),
                     "retired",
                     ryeos_engine::trust::SignerRole::Operator,
                     ryeos_engine::trust::SignerScope::operator_default(),
@@ -956,7 +876,7 @@ mod tests {
                 ),
             ];
             engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 records,
             )
             .unwrap()
@@ -1151,209 +1071,6 @@ mod tests {
         assert_eq!(code_of(last.unwrap()), ATTEMPTS_EXCEEDED);
     }
 
-    /// Make the operator's owner a member of class `guest` whose ceiling is
-    /// `ceiling`, by an admitted key added to that owner's record.
-    fn make_member_owner(node: &mut Node, ceiling: &[&str]) {
-        let member = key(110);
-        add_to_record(node, &member);
-        set_member_ceiling(node, ceiling);
-        crate::test_support::admit_key_into_class(&node.state, &member, "guest", &[SCOPE]);
-    }
-
-    fn set_member_ceiling(node: &mut Node, ceiling: &[&str]) {
-        let state = Arc::get_mut(&mut node.state).expect("the state is not shared");
-        crate::test_support::set_membership_classes(state, &[("guest", ceiling)]);
-    }
-
-    #[tokio::test]
-    async fn self_enrol_refuses_when_the_owners_member_class_ceiling_is_below_the_scopes() {
-        let mut node = node();
-        let laptop = key(111);
-        add_to_record(&mut node, &laptop);
-        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
-        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(error), NOT_ELIGIBLE);
-        assert!(grant_of(&node, &laptop).is_none());
-    }
-
-    #[tokio::test]
-    async fn self_enrol_refuses_when_the_membership_policy_is_missing_from_the_snapshot() {
-        let mut node = node();
-        let laptop = key(114);
-        add_to_record(&mut node, &laptop);
-        {
-            let state = Arc::get_mut(&mut node.state).unwrap();
-            state.node_policy = Arc::new(
-                ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
-                    Arc::new(SelfEnrolmentRecord::Absent),
-                ]),
-            );
-        }
-        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(error), NOT_ELIGIBLE);
-    }
-
-    #[tokio::test]
-    async fn self_enrol_a_former_member_keeps_its_class_ceiling_after_its_admission_is_revoked() {
-        let mut node = node();
-        let laptop = key(115);
-        add_to_record(&mut node, &laptop);
-        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
-        // The member's admission grant is revoked and removed.
-        let member = key(110);
-        ryeos_node_runtime::identity::revoke_authorized_key(
-            &node.state.config.authorized_keys_dir,
-            &fingerprint(&member),
-            "membership ended",
-            node.operator.fingerprint(),
-            &node.state.identity,
-        )
-        .unwrap();
-        assert!(grant_of(&node, &member).is_none());
-        // The durable admission record still names the class.
-        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(error), NOT_ELIGIBLE);
-        assert!(grant_of(&node, &laptop).is_none());
-    }
-
-    /// The member's admitted key is retired from the owner's record and a new
-    /// key joins it. The class stays with the principal: the new key enrols
-    /// only within the class ceiling.
-    #[tokio::test]
-    async fn self_enrol_a_rotated_member_keeps_its_class_ceiling_for_the_new_key() {
-        let mut node = node();
-        // The admitted key (110) is added to the record and admitted into
-        // `guest`, whose ceiling is below the policy's scope.
-        make_member_owner(&mut node, &["ryeos.fetch.item.*"]);
-        let admitted = key(110);
-        let rotated = key(121);
-        add_to_record(&mut node, &rotated);
-        retire_in_record(&mut node, &admitted);
-
-        let refused = handle(request(&rotated), caller(&rotated), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(refused), NOT_ELIGIBLE);
-        assert!(grant_of(&node, &rotated).is_none());
-
-        // Within the ceiling the same key enrols.
-        set_member_ceiling(&mut node, &[SCOPE]);
-        handle(request(&rotated), caller(&rotated), node.state.clone())
-            .await
-            .expect("the scopes are within the member class ceiling");
-        assert!(grant_of(&node, &rotated).is_some());
-    }
-
-    #[tokio::test]
-    async fn self_enrol_renew_after_a_rotation_keeps_the_member_class_ceiling() {
-        let mut node = node();
-        make_member_owner(&mut node, &[SCOPE]);
-        let admitted = key(110);
-        let rotated = key(122);
-        add_to_record(&mut node, &rotated);
-        handle(request(&rotated), caller(&rotated), node.state.clone())
-            .await
-            .expect("within the ceiling");
-        // The admitted key is retired, the class is narrowed, and the grant is
-        // brought into its renewal window.
-        retire_in_record(&mut node, &admitted);
-        set_member_ceiling(&mut node, &["ryeos.fetch.item.*"]);
-        let existing = grant_of(&node, &rotated).unwrap();
-        let near_end = GrantTerms {
-            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            authorized_by: existing.authorized_by.clone(),
-            issued: existing.issued.clone(),
-        };
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
-            &node.state.config.authorized_keys_dir,
-            &fingerprint(&rotated),
-            &public_key_text(&rotated)["ed25519:".len()..],
-            &existing.content,
-            &existing.created_at,
-            &near_end,
-            &node.state.identity,
-            WildcardPolicy::Reject,
-            false,
-            None,
-            false,
-        )
-        .unwrap();
-        let refused = handle_renew(request(&rotated), caller(&rotated), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(refused), NOT_ELIGIBLE);
-    }
-
-    #[tokio::test]
-    async fn self_enrol_an_unreadable_admission_record_refuses_eligibility() {
-        let mut node = node();
-        let laptop = key(116);
-        add_to_record(&mut node, &laptop);
-        let dir =
-            ryeos_node_runtime::admission_token::admission_members_dir(&node.state.config.app_root);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{}.toml", "a".repeat(64))), "garbage").unwrap();
-        let error = handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(error), NOT_ELIGIBLE);
-    }
-
-    #[tokio::test]
-    async fn self_enrol_enrols_a_member_owners_key_when_the_scopes_are_within_the_ceiling() {
-        let mut node = node();
-        let laptop = key(112);
-        add_to_record(&mut node, &laptop);
-        make_member_owner(&mut node, &[SCOPE]);
-        handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .expect("every scope is within the class ceiling");
-        assert_eq!(grant_of(&node, &laptop).unwrap().gate_scopes(), vec![SCOPE]);
-    }
-
-    #[tokio::test]
-    async fn self_enrol_renew_refuses_when_the_member_class_ceiling_no_longer_covers_the_scopes() {
-        let mut node = node();
-        let laptop = key(113);
-        add_to_record(&mut node, &laptop);
-        make_member_owner(&mut node, &[SCOPE]);
-        handle(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap();
-        // The class is narrowed, and the grant is brought into its window.
-        set_member_ceiling(&mut node, &["ryeos.fetch.item.*"]);
-        let existing = grant_of(&node, &laptop).unwrap();
-        let near_end = GrantTerms {
-            expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
-            authorized_by: existing.authorized_by.clone(),
-            issued: existing.issued.clone(),
-        };
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
-            &node.state.config.authorized_keys_dir,
-            &fingerprint(&laptop),
-            &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.content,
-            &existing.created_at,
-            &near_end,
-            &node.state.identity,
-            WildcardPolicy::Reject,
-            false,
-            None,
-            false,
-        )
-        .unwrap();
-        let refused = handle_renew(request(&laptop), caller(&laptop), node.state.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(code_of(refused), NOT_ELIGIBLE);
-    }
-
     /// Until a role says what an enrolled key may do, the node's own admission
     /// of the policy turns every scope away, each with its typed code.
     #[test]
@@ -1401,71 +1118,5 @@ mod tests {
             .admit(&facts, &|_| ScopeSubject::Service)
             .unwrap_err();
         assert_eq!(refusal.code(), SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE);
-    }
-
-    /// The authority gate table's probe of the membership ceiling scope test:
-    /// each case is an owner and the policy scopes judged against it; the
-    /// answers must equal the check's `today` cells in the gate table. The
-    /// caller refuses every failed case with [`NOT_ELIGIBLE`].
-    #[tokio::test]
-    async fn the_member_ceiling_scope_test_answers_as_the_gate_table_records() {
-        const GATE_TABLE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.yaml";
-        const CALLEE: &str = "self_enrol::member_ceilings_hold";
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .join(GATE_TABLE);
-        let table: serde_yaml::Value =
-            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let recorded: std::collections::BTreeMap<String, String> = table["probes"]
-            .as_sequence()
-            .into_iter()
-            .flatten()
-            .find(|probe| probe["callee"].as_str() == Some(CALLEE))
-            .map(|probe| serde_yaml::from_value(probe["today"].clone()).unwrap())
-            .unwrap_or_default();
-        let cell = |result: Result<(), &'static str>| match result {
-            Ok(()) => "admit".to_owned(),
-            Err(_) => format!("refuse:{NOT_ELIGIBLE}"),
-        };
-        let scopes = [SCOPE.to_owned()];
-        let mut live = std::collections::BTreeMap::new();
-        let fixture = node();
-        live.insert(
-            "owner_in_no_class".to_owned(),
-            cell(member_ceilings_hold(
-                &fixture.state,
-                &fixture.owner,
-                &scopes,
-            )),
-        );
-        drop(fixture);
-        let mut fixture = node();
-        make_member_owner(&mut fixture, &[SCOPE]);
-        live.insert(
-            "owner_class_ceiling_holds_the_scopes".to_owned(),
-            cell(member_ceilings_hold(
-                &fixture.state,
-                &fixture.owner,
-                &scopes,
-            )),
-        );
-        drop(fixture);
-        let mut fixture = node();
-        make_member_owner(&mut fixture, &["ryeos.fetch.item.*"]);
-        live.insert(
-            "owner_class_ceiling_below_the_scopes".to_owned(),
-            cell(member_ceilings_hold(
-                &fixture.state,
-                &fixture.owner,
-                &scopes,
-            )),
-        );
-        drop(fixture);
-        assert_eq!(
-            recorded,
-            live,
-            "the gate table's cells for {CALLEE} differ; live cells:\n{}",
-            serde_yaml::to_string(&live).unwrap()
-        );
     }
 }

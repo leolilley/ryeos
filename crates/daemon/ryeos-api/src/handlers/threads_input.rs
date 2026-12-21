@@ -270,13 +270,20 @@ fn authorize_execution_refs(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<(), HandlerError> {
-    authorize_execution_refs_for(item_ref, ref_bindings, &ctx.scopes, &state.authorizer)
+    authorize_execution_refs_for(
+        item_ref,
+        ref_bindings,
+        &ctx.grant_at_gate(),
+        &state.authorizer,
+    )
 }
 
+/// Each ref the input launches needs its execute capability, judged by the
+/// one check at the new thread the launch makes for the caller's identity.
 fn authorize_execution_refs_for(
     item_ref: &str,
     ref_bindings: &BTreeMap<String, String>,
-    scopes: &[String],
+    grant: &ryeos_runtime::grant_check::CallerGrant,
     authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> Result<(), HandlerError> {
     ryeos_executor::execution::launch_preparation::validate_ref_bindings(ref_bindings)
@@ -294,7 +301,8 @@ fn authorize_execution_refs_for(
             "execute",
         );
         let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        authorizer.authorize(scopes, &policy).map_err(|_| {
+        let target = ryeos_runtime::grant_check::Target::caller_owned(Some(grant));
+        authorizer.check(grant, &policy, &target).map_err(|_| {
             HandlerError::Forbidden(format!("missing required capability: {required}"))
         })?;
     }
@@ -788,15 +796,7 @@ pub async fn handle(
             .get_thread(&thread_id)
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(
-            &state.engine.trust_store,
-            ryeos_app::record_owner::thread_owner(
-                &state,
-                &detail.chain_root_id,
-                &detail.thread_id,
-            )?
-            .as_ref(),
-        )?;
+        crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
 
         // A rebind is judged by the names it asks to replace, first of all:
         // what the thread's sealed contract declares for each name decides
@@ -834,9 +834,20 @@ pub async fn handle(
                 "execution": exec_facts(&detail.kind),
             }));
         }
+        // A kind that reads its acts from the item answers with the same typed
+        // refusal as an interrupt: the code and the sealed mode, not a kind
+        // sentence.
+        if let Some(refusal) = state
+            .threads
+            .follow_up_refusal_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
+        {
+            return Err(refusal.into_handler_error());
+        }
         if !state
             .threads
-            .supports_operator_followup_for_kind(&detail.kind)
+            .supports_operator_followup_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
         {
             return Ok(json!({
                 "thread_id": Value::Null,
@@ -1587,13 +1598,10 @@ mod tests {
         let item = "directive:test/item";
         let item_cap = "ryeos.execute.directive.test/item".to_string();
 
-        let error = authorize_execution_refs_for(
-            item,
-            &rebind,
-            std::slice::from_ref(&item_cap),
-            &authorizer,
-        )
-        .expect_err("the caller cannot execute the new binding");
+        let only_item =
+            ryeos_runtime::grant_check::CallerGrant::at_gate(None, std::slice::from_ref(&item_cap));
+        let error = authorize_execution_refs_for(item, &rebind, &only_item, &authorizer)
+            .expect_err("the caller cannot execute the new binding");
         match error {
             HandlerError::Forbidden(message) => assert!(
                 message.contains("ryeos.execute.directive.test/models/second"),
@@ -1602,16 +1610,15 @@ mod tests {
             other => panic!("expected a forbidden refusal, got {other:?}"),
         }
 
-        authorize_execution_refs_for(
-            item,
-            &rebind,
+        let both = ryeos_runtime::grant_check::CallerGrant::at_gate(
+            None,
             &[
                 item_cap,
                 "ryeos.execute.directive.test/models/second".to_string(),
             ],
-            &authorizer,
-        )
-        .expect("a caller holding both capabilities may rebind");
+        );
+        authorize_execution_refs_for(item, &rebind, &both, &authorizer)
+            .expect("a caller holding both capabilities may rebind");
     }
 
     #[test]

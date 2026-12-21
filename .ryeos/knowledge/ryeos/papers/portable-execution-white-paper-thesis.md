@@ -3,11 +3,11 @@ category: ryeos/papers
 tags: [white-paper, portable-execution, cryptographic-identity, architecture]
 version: "0.4.0"
 description: >
-  Working notes for the RyeOS white paper thesis: portable verified execution
+  Working notes for the ryeos white paper thesis: portable verified execution
   through cryptographic identity. This is reference material, not a draft.
 ---
 
-# RyeOS white paper notes: portable verified execution
+# Ryeos white paper notes: portable verified execution
 
 These notes capture the core thesis and surrounding ideas from the white paper
 discussion. This is intentionally not a polished white paper draft. It is a
@@ -24,18 +24,18 @@ application.
 
 Short version:
 
-> RyeOS is portable verified execution: cryptographic identity gives execution
+> Ryeos is portable verified execution: cryptographic identity gives execution
 > both properties in one act.
 
 Portable identity and verifiable provenance are deliberately integrated.
 Hashes identify content across sites, and signatures support attribution under
 explicit trust assumptions. Neither supplies runtime compatibility, custody,
-availability or permission to execute. The fused property is RyeOS's design
+availability or permission to execute. The fused property is ryeos's design
 objective, not a proof that all portability requires this architecture.
 
 Expanded version:
 
-> RyeOS is a signed, content-addressed substrate for portable verified
+> Ryeos is a signed, content-addressed substrate for portable verified
 > execution. It gives cryptographic identity to executable capability and
 > runtime history, allowing tools, commands, runtimes, workflows, services,
 > authority, events, snapshots, and refs to be inspected, verified, moved,
@@ -44,7 +44,7 @@ Expanded version:
 
 Possible title:
 
-> RyeOS: Portable Verified Execution
+> Ryeos: Portable Verified Execution
 
 Possible subtitle:
 
@@ -55,7 +55,7 @@ Possible subtitle:
 
 Do not say merely:
 
-> RyeOS makes computation into data.
+> Ryeos makes computation into data.
 
 That is the mechanism, not the headline. Everything-is-data is how
 cryptographic identity reaches execution at all; the property to lead with is
@@ -67,14 +67,14 @@ stress test, but they are not the thesis.
 The general systems conclusion is:
 
 > Existing systems made source code, packages, containers, and data portable.
-> RyeOS targets execution itself: executable capability plus operational history.
+> Ryeos targets execution itself: executable capability plus operational history.
 
 ## Why combine portability and verification?
 
 When work leaves its original process or trust domain, a recipient needs
 evidence of what it is and a policy for deciding what may happen next.
 
-RyeOS binds executable content, invocation authority and recorded consequence
+Ryeos binds executable content, invocation authority and recorded consequence
 through hashes, signatures and typed contracts. This makes evidence portable
 without requiring the recipient to equate a network address with authority.
 
@@ -98,7 +98,7 @@ The idea began with portable context in Context Kiwi:
 5. The key leap was applying the same hash/signature idea to tools.
 6. Signed tools are portable executable capability, not just portable context.
 7. Portable executable capability forces the need for a real execution substrate.
-8. RyeOS is that substrate.
+8. Ryeos is that substrate.
 
 Condensed lineage:
 
@@ -109,7 +109,7 @@ portable context
   -> apply same idea to tools
   -> portable capability
   -> portable execution
-  -> RyeOS node, bundles, CAS, refs, runtimes, commands, threads
+  -> Ryeos node, bundles, CAS, refs, runtimes, commands, threads
 ```
 
 Useful phrase:
@@ -119,7 +119,7 @@ Useful phrase:
 
 ## What "execution" means here
 
-Avoid implying that RyeOS hashes a single magical thing called "execution."
+Avoid implying that ryeos hashes a single magical thing called "execution."
 Execution is represented as an object graph whose components and history have
 cryptographic identity.
 
@@ -144,7 +144,7 @@ The graph can include:
 
 Precise formulation:
 
-> RyeOS represents the components and history of execution as a signed,
+> Ryeos represents the components and history of execution as a signed,
 > content-addressed object graph.
 
 ## What cryptographic identity provides
@@ -175,7 +175,7 @@ authorization, isolationing, and deterministic replay.
 
 ## Adjacent systems and distinction
 
-RyeOS is not novel because it uses hashes, signatures, registries, bundles, or
+Ryeos is not novel because it uses hashes, signatures, registries, bundles, or
 runtimes. The novelty is the layer where those primitives are applied.
 
 Reproduction, attribution and evaluation answer different questions.
@@ -192,7 +192,7 @@ Useful positioning:
 
 > Git gave content identity to source history. Nix gave stronger identity to
 > build inputs and outputs. Docker gave portable process environments.
-> Capability systems modeled authority. RyeOS combines these lines at a
+> Capability systems modeled authority. Ryeos combines these lines at a
 > different layer: it gives cryptographic identity to executable capability and
 > runtime history, so execution can move across machines, sessions, projects,
 > and vendors while remaining inspectable and verifiable.
@@ -228,14 +228,14 @@ Comparison notes:
 
 Short differentiator:
 
-> RyeOS is portable executable capability plus portable execution history.
+> Ryeos is portable executable capability plus portable execution history.
 
 ## White paper structure idea
 
 ### 1. Abstract
 
 State the thesis directly: execution remains trapped even though source,
-packages, containers, and data have portability models. RyeOS gives execution
+packages, containers, and data have portability models. Ryeos gives execution
 cryptographic identity by representing executable artifacts, authority, runtime
 state, and history as signed, content-addressed objects.
 
@@ -267,7 +267,7 @@ Existing systems often fail to answer:
 Discuss Git, package managers, Nix, Docker/OCI, CAS/IPFS, capability systems,
 and provenance/signature systems. The transition should be:
 
-> RyeOS adopts proven primitives, but applies them to executable capability and
+> Ryeos adopts proven primitives, but applies them to executable capability and
 > runtime history.
 
 ### 4. Core model: cryptographic identity for execution
@@ -290,7 +290,7 @@ People and models both make judgment-bearing choices. Some outputs have exact
 task checks; others need partial or contested evaluation. Neither repeating a
 computation nor identifying its signer automatically establishes correctness.
 
-### 5. RyeOS object model
+### 5. Ryeos object model
 
 Explain objects such as signed items, kind schemas, tools, commands, services,
 runtimes, workflows/graphs, bundles, refs, CAS objects, threads, events,
@@ -298,7 +298,7 @@ snapshots, registries, and trust/provenance records.
 
 Key sentence:
 
-> A RyeOS execution is not one object. It is a graph: what was invoked, by whom,
+> A ryeos execution is not one object. It is a graph: what was invoked, by whom,
 > under what authority, using which runtime, with which inputs, producing which
 > outputs, emitting which events, and resulting in which snapshots.
 
@@ -376,7 +376,7 @@ Potential application areas:
 Agent framing:
 
 > AI agents benefit because they are heavy users of tools, context, authority,
-> and long-running execution histories. But RyeOS is not an agent OS; agents are
+> and long-running execution histories. But ryeos is not an agent OS; agents are
 > one class of clients.
 
 ### 10. Limitations and future work
@@ -433,14 +433,14 @@ Evaluation dimensions:
 
 ## Lillux and why the microkernel exists
 
-The white paper should also explain why RyeOS has Lillux beneath it. Lillux is
+The white paper should also explain why ryeos has Lillux beneath it. Lillux is
 not an incidental implementation detail. It is the small native substrate that
 keeps portable execution grounded in a minimal set of stable OS-level
 primitives.
 
 Current Lillux framing:
 
-> Microkernel for RyeOS — Execute, Memory, Identity, Time.
+> Microkernel for ryeos — Execute, Memory, Identity, Time.
 
 Lillux provides four primitives:
 
@@ -459,18 +459,18 @@ high-level registry or daemon protocol. Eventually it bottoms out in host facts:
 - a timestamp was recorded;
 - a child process was killed or timed out.
 
-Lillux is the boundary where RyeOS stops being a symbolic execution substrate
+Lillux is the boundary where ryeos stops being a symbolic execution substrate
 and touches the host OS. Keeping that boundary small matters.
 
 Possible thesis:
 
-> Lillux is the execution microkernel for RyeOS: the minimal native layer that
+> Lillux is the execution microkernel for ryeos: the minimal native layer that
 > turns portable execution objects into real host effects while preserving the
 > cryptographic and content-addressed invariants above them.
 
 Another formulation:
 
-> RyeOS needs a microkernel because verifiable portable execution cannot depend
+> Ryeos needs a microkernel because verifiable portable execution cannot depend
 > on ambient host behavior scattered across shell scripts, Python packages, and
 > runtime conventions. The primitive operations — execute, store, sign, seal,
 > and timestamp — need a narrow, auditable, native implementation.
@@ -488,7 +488,7 @@ is not just performance. Portable execution needs a systems substrate with:
 - cryptographic key handling;
 - sealed secret envelopes below the higher-level runtime;
 - fewer ambient dependency and interpreter hazards;
-- a small surface that can be audited independently of higher-level RyeOS logic.
+- a small surface that can be audited independently of higher-level ryeos logic.
 
 The paper should avoid making Lillux sound like a full kernel. It is a
 microkernel in the architectural sense: a deliberately small primitive layer
@@ -499,7 +499,7 @@ under a larger signed/content-addressed execution system.
 Useful stack:
 
 ```text
-RyeOS forms/registries/runtimes/threads
+Ryeos forms/registries/runtimes/threads
   -> execution planning and policy
   -> Lillux primitives: Execute, Memory, Identity, Time
   -> host OS processes, files, clocks, keys
@@ -509,7 +509,7 @@ Or:
 
 ```text
 portable execution object graph
-  -> RyeOS node evaluates and records
+  -> Ryeos node evaluates and records
   -> Lillux performs primitive host effects
   -> OS provides actual process/filesystem/time
 ```
@@ -535,16 +535,16 @@ execution thesis.
 Money line:
 
 > A signed tool without history is a package. A history without signed capability
-> is a log. RyeOS connects capability and consequence into a portable execution
+> is a log. Ryeos connects capability and consequence into a portable execution
 > graph.
 
 Another compact phrasing:
 
-> RyeOS makes capability and consequence portable together.
+> Ryeos makes capability and consequence portable together.
 
 Or:
 
-> RyeOS makes execution portable by giving cryptographic identity to both what
+> Ryeos makes execution portable by giving cryptographic identity to both what
 > can be done and what was done.
 
 Most systems separate these two sides:
@@ -554,7 +554,7 @@ what can be done  = code, tools, APIs, binaries, scripts, permissions
 what was done     = logs, audit trails, shell history, metrics, database rows
 ```
 
-RyeOS tries to connect both sides in one signed/content-addressed object model:
+Ryeos tries to connect both sides in one signed/content-addressed object model:
 
 ```text
 capability object -> this can be invoked
@@ -615,13 +615,13 @@ Logs and audit trails often say only that something named `deploy`, `build`, or
 - resulting state refs.
 
 History without signed capability is weak evidence. It may help forensics, but
-it is not strongly computational. RyeOS history should point back to exact
+it is not strongly computational. Ryeos history should point back to exact
 capability objects, making it inspectable, resumable, replayable where possible,
 and portable across contexts.
 
 ### Capability provenance -> invocation provenance -> state provenance
 
-RyeOS can represent a stronger provenance chain:
+Ryeos can represent a stronger provenance chain:
 
 ```text
 capability provenance
@@ -684,7 +684,7 @@ accepted world/head
 ```
 
 Without refs, the system has a pile of immutable objects. Without CAS, refs are
-mutable pointers with weak history. Together they let RyeOS answer:
+mutable pointers with weak history. Together they let ryeos answer:
 
 ```text
 what can be done now?
@@ -715,7 +715,7 @@ Lillux provides the primitive verbs needed to turn capability into consequence:
 Clean role split:
 
 ```text
-RyeOS decides what execution means.
+Ryeos decides what execution means.
 Lillux makes primitive execution happen.
 CAS, refs, events, and snapshots remember what happened.
 ```
@@ -731,28 +731,28 @@ microkernel.
 - Execution as the bridge between what can be done and what was done.
 - Lillux is the primitive layer where capability becomes consequence.
 - A signed tool without history is a package; a history without signed
-  capability is a log; RyeOS connects them into an execution graph.
+  capability is a log; ryeos connects them into an execution graph.
 
 ## Guardrails for future writing
 
-- Do not frame RyeOS primarily as an AI agent OS.
+- Do not frame ryeos primarily as an AI agent OS.
 - Agent consequences (identity, standing, governance) belong to the paper
   series (`the-corporate-agent.md`), not this document; keep agents in the
   applications section here.
 - Do not say cryptographic identity alone means safe execution.
 - Do not overstate deterministic replay.
-- Do not reduce RyeOS to a package manager, tool registry, or plugin system.
+- Do not reduce ryeos to a package manager, tool registry, or plugin system.
 - Do not present "computation as data" / "everything is data" as the thesis
   itself: it is the mechanism — how cryptographic identity reaches execution
   at all — not the headline property.
 - Always distinguish identity, trust, authorization, isolationing, and execution.
 - Emphasize the layer distinction: source, packages, containers, and data are
-  adjacent portability layers; RyeOS targets executable capability and runtime
+  adjacent portability layers; ryeos targets executable capability and runtime
   history.
 
 ## Best current formulation
 
-> RyeOS is a signed, content-addressed substrate for portable verified
+> Ryeos is a signed, content-addressed substrate for portable verified
 > execution. It gives cryptographic identity to executable capability and
 > runtime history, allowing tools, commands, runtimes, workflows, services,
 > authority, events, snapshots, and refs to be inspected, verified, moved,
@@ -761,7 +761,7 @@ microkernel.
 
 Short public version:
 
-> RyeOS is portable verified execution.
+> Ryeos is portable verified execution.
 
 Longer public version:
 

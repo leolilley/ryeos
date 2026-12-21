@@ -67,7 +67,7 @@ pub(super) fn append_indexed(
 }
 
 pub(super) fn rooted_bundle_proof_fixture(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     fingerprint: &str,
 ) -> ryeos_state::objects::AdmittedLaunchCapsule {
     use ryeos_state::objects::{
@@ -198,13 +198,13 @@ pub(super) fn rooted_bundle_proof_fixture(
 }
 
 pub(super) fn bundle_admission_trust_for(
-    keys: &[&lillux::crypto::SigningKey],
+    keys: &[&lillux::crypto::Ed25519SigningKey],
 ) -> BundleAdmissionTrust {
     BundleAdmissionTrust::bound(ryeos_engine::trust::TrustStore::from_signers(
         keys.iter()
             .map(|key| ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::crypto::fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             })
             .collect(),
@@ -260,7 +260,7 @@ pub(super) fn test_store() -> TestStateStore {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     TestStateStore::open(&tmp, signer, Arc::new(head_trust)).expect("state store")
 }
@@ -523,7 +523,7 @@ pub(super) fn direct_owner_test_reservation(
         capacity_owner: binding.capacity_owner().into(),
         channel_authority_generation: "3".repeat(64),
         channel_owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[19; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]).public_key(),
         )
         .unwrap(),
         channel_bootstrap_capability_hash: "4".repeat(64),

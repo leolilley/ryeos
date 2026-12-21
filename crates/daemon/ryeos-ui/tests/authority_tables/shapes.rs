@@ -8,14 +8,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeySubject, GrantExpiry, GrantTerms, WildcardPolicy,
 };
 
 pub const ORIGIN_SITE: &str = "site:answer-table-origin";
-pub const PLANTED_CLASS: &str = "answer-table-class";
 /// Seed of shape g02's key, whose grant a row's `params` may name.
 pub const EXACT_SEED: u8 = 0xa2;
 
@@ -49,7 +48,7 @@ pub const SHAPES: [(&str, &str); 10] = [
     ),
     (
         "g08_class",
-        "a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02",
+        "a grant admitted by token holding every capability under test but the launch ones, what a retired membership class gave, shape g02",
     ),
     (
         "g09_lapsed",
@@ -62,17 +61,17 @@ pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-pub fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+pub fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-pub fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+pub fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-pub fn public_b64(key: &SigningKey) -> String {
+pub fn public_b64(key: &Ed25519SigningKey) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
@@ -89,20 +88,20 @@ pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
 /// The keys of the planted shapes. The operator key is the node's own
 /// fixture operator.
 pub struct Keys {
-    pub operator: SigningKey,
-    pub exact: SigningKey,
-    pub none: SigningKey,
-    pub other: SigningKey,
-    pub second: SigningKey,
-    pub remote_principal: SigningKey,
-    pub remote_node: SigningKey,
-    pub class: SigningKey,
-    pub lapsed: SigningKey,
+    pub operator: Ed25519SigningKey,
+    pub exact: Ed25519SigningKey,
+    pub none: Ed25519SigningKey,
+    pub other: Ed25519SigningKey,
+    pub second: Ed25519SigningKey,
+    pub remote_principal: Ed25519SigningKey,
+    pub remote_node: Ed25519SigningKey,
+    pub class: Ed25519SigningKey,
+    pub lapsed: Ed25519SigningKey,
     /// A remote node of the origin site that forwards g06's requests.
-    pub forwarder: SigningKey,
+    pub forwarder: Ed25519SigningKey,
 }
 
-pub fn remove_grant(state: &AppState, key: &SigningKey) {
+pub fn remove_grant(state: &AppState, key: &Ed25519SigningKey) {
     let path = state
         .config
         .authorized_keys_dir
@@ -114,14 +113,19 @@ pub fn remove_grant(state: &AppState, key: &SigningKey) {
     }
 }
 
-pub fn local_grant(state: &AppState, key: &SigningKey, scopes: &[String], expiry: GrantExpiry) {
+pub fn local_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    scopes: &[String],
+    expiry: GrantExpiry,
+) {
     let content = ryeos_node_runtime::identity::GrantContent::for_tests("answer-table", scopes);
-    write_local_grant(state, key, &content, expiry);
+    write_grant(state, key, &content, expiry);
 }
 
 /// The operator's full grant, held by the identity that owns the operator
 /// key, so what the operator passes on is judged against it.
-pub fn operator_grant(state: &AppState, key: &SigningKey) {
+pub fn operator_grant(state: &AppState, key: &Ed25519SigningKey) {
     let identity = state
         .engine
         .trust_store
@@ -133,12 +137,59 @@ pub fn operator_grant(state: &AppState, key: &SigningKey) {
         "answer-table",
         &["*".to_owned()],
     );
-    write_local_grant(state, key, &content, GrantExpiry::None);
+    write_grant(state, key, &content, GrantExpiry::None);
 }
 
-fn write_local_grant(
+/// A grant held by the identity `key` acts for, giving each of `caps`
+/// directly at `scope`, so what the gate judges by owner is judged against
+/// that identity.
+pub fn scoped_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: ryeos_node_runtime::identity::GrantScope,
+) {
+    scoped_grant_until(state, key, caps, scope, GrantExpiry::None);
+}
+
+/// [`scoped_grant`] with an end: a lane that honours a grant without one
+/// only for the operator reads this one.
+pub fn scoped_grant_until(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: ryeos_node_runtime::identity::GrantScope,
+    expiry: GrantExpiry,
+) {
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the key's identity")
+        .principal;
+    let content = ryeos_node_runtime::identity::GrantContent {
+        identity,
+        label: "family-test".to_owned(),
+        roles: Vec::new(),
+        capabilities: caps
+            .iter()
+            .map(|name| ryeos_node_runtime::identity::GrantCapability {
+                name: name.clone(),
+                scope: scope.clone(),
+                resources: None,
+                pass_on: false,
+                conditions: Vec::new(),
+            })
+            .collect(),
+        conditions: Vec::new(),
+    };
+    write_grant(state, key, &content, expiry);
+}
+
+/// Write `content` as a local-client grant of `key`, signed by the node.
+pub fn write_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
     content: &ryeos_node_runtime::identity::GrantContent,
     expiry: GrantExpiry,
 ) {
@@ -157,7 +208,7 @@ fn write_local_grant(
 
 pub fn remote_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[String],
     subject: AuthorizedKeySubject<'_>,
 ) {
@@ -175,34 +226,153 @@ pub fn remote_grant(
     .expect("write a remote grant");
 }
 
-/// Write every planted grant for one service's capabilities.
-pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
+/// The scope a shape holds a service's capabilities at: any where the
+/// service item declares no owner, own of the shape's identity where it
+/// declares one.
+pub fn shape_scope(owned: bool) -> ryeos_node_runtime::identity::GrantScope {
+    if owned {
+        ryeos_node_runtime::identity::GrantScope::Own
+    } else {
+        ryeos_node_runtime::identity::GrantScope::Any
+    }
+}
+
+/// A grant held by the identity `key` acts for, giving each of `caps`
+/// directly at `scope`, passable on as a bootstrap grant's are.
+fn shape_content(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: &ryeos_node_runtime::identity::GrantScope,
+) -> ryeos_node_runtime::identity::GrantContent {
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the shape key's identity")
+        .principal;
+    ryeos_node_runtime::identity::GrantContent {
+        identity,
+        label: "answer-table".to_owned(),
+        roles: Vec::new(),
+        capabilities: caps
+            .iter()
+            .map(|name| ryeos_node_runtime::identity::GrantCapability {
+                name: name.clone(),
+                scope: scope.clone(),
+                resources: None,
+                pass_on: true,
+                conditions: Vec::new(),
+            })
+            .collect(),
+        conditions: Vec::new(),
+    }
+}
+
+fn shape_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: &ryeos_node_runtime::identity::GrantScope,
+    expiry: GrantExpiry,
+) {
+    write_grant(state, key, &shape_content(state, key, caps, scope), expiry);
+}
+
+fn remote_shape_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: &ryeos_node_runtime::identity::GrantScope,
+    subject: AuthorizedKeySubject<'_>,
+) {
+    remove_grant(state, key);
+    ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &public_b64(key),
+        &shape_content(state, key, caps, scope),
+        "2026-01-01T00:00:00Z",
+        &terms(GrantExpiry::At(4_102_444_800)),
+        state.identity.signing_key(),
+        subject,
+    )
+    .expect("write a remote grant");
+}
+
+/// Write every planted grant for one service's capabilities, each held at
+/// [`shape_scope`] of whether the service declares an owner.
+pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String], owned: bool) {
     let far = || GrantExpiry::At(4_102_444_800);
+    let scope = shape_scope(owned);
     operator_grant(state, &keys.operator);
-    local_grant(state, &keys.exact, caps, far());
+    shape_grant(state, &keys.exact, caps, &scope, far());
     local_grant(state, &keys.none, &[], far());
-    local_grant(state, &keys.other, caps, far());
-    local_grant(state, &keys.second, caps, far());
-    remote_grant(
+    shape_grant(state, &keys.other, caps, &scope, far());
+    shape_grant(state, &keys.second, caps, &scope, far());
+    remote_shape_grant(
         state,
         &keys.remote_principal,
         caps,
+        &scope,
         AuthorizedKeySubject::RemotePrincipal {
             origin_site_id: ORIGIN_SITE,
         },
     );
-    remote_grant(
+    remote_shape_grant(
         state,
         &keys.remote_node,
         caps,
+        &scope,
         AuthorizedKeySubject::RemoteNode {
             origin_site_id: ORIGIN_SITE,
         },
     );
     remove_grant(state, &keys.class);
-    let scopes: Vec<&str> = caps.iter().map(String::as_str).collect();
-    ryeos_api::test_support::admit_key_into_class(state, &keys.class, PLANTED_CLASS, &scopes);
-    local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
+    let class_caps: Vec<String> = caps
+        .iter()
+        .filter(|cap| {
+            !ryeos_node_runtime::node_policy::sections::self_enrolment::names_launch_capability(cap)
+        })
+        .cloned()
+        .collect();
+    admitted_grant(state, &keys.class, &class_caps, &scope);
+    shape_grant(
+        state,
+        &keys.lapsed,
+        caps,
+        &scope,
+        GrantExpiry::At(1_000_000_000),
+    );
+}
+
+/// g08's grant: admitted by a claimed token, as a retired membership class
+/// was, holding `caps` at `scope`.
+fn admitted_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    caps: &[String],
+    scope: &ryeos_node_runtime::identity::GrantScope,
+) {
+    let fp = fingerprint(key);
+    let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fp,
+        &public_b64(key),
+        &shape_content(state, key, caps, scope),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                "admission:{}",
+                &hash[..12]
+            )),
+            ..GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        WildcardPolicy::AllowBootstrap,
+    )
+    .expect("an admitted grant");
 }
 
 /// Add to the engine every bundle under `bundles/` that ships a service item
@@ -264,9 +434,8 @@ pub struct Planted {
     pub operator_id: String,
 }
 
-/// Build the planted node. `every_cap` is every capability under test; the
-/// planted membership class's ceiling lists those a class may hold.
-pub fn planted_node(every_cap: &[&str]) -> Planted {
+/// Build the planted node.
+pub fn planted_node() -> Planted {
     let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles_and(
         install_every_service_bundle,
     );
@@ -286,17 +455,23 @@ pub fn planted_node(every_cap: &[&str]) -> Planted {
         lapsed: key(0xa9),
         forwarder: key(0xaa),
     };
-    let class_caps: Vec<&str> = every_cap
-        .iter()
-        .copied()
-        .filter(|cap| {
-            !ryeos_node_runtime::node_policy::sections::membership::names_launch_capability(cap)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    ryeos_api::test_support::set_membership_classes(&mut state, &[(PLANTED_CLASS, &class_caps)]);
-    ryeos_api::test_support::add_key_to_operator_record(&mut state, &keys.second);
+    // g02, g05, g06 and g08 act for the operator's identity: their keys are
+    // added to its principal record, as a node joins a key to its owner.
+    let engine = Arc::make_mut(&mut state.engine);
+    if engine.trust_store.succession().is_none() {
+        engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    }
+    engine.trust_store = engine.trust_store.clone().with_pinned_record_for_tests(
+        ryeos_engine::trust::principal_pin_for_tests(
+            operator.signing_key(),
+            &[
+                &keys.second,
+                &keys.exact,
+                &keys.remote_principal,
+                &keys.class,
+            ],
+        ),
+    );
     let operator_id = operator.principal_id();
     remote_grant(
         &state,
@@ -316,7 +491,7 @@ pub fn planted_node(every_cap: &[&str]) -> Planted {
 }
 
 /// The shapes' signers in [`SHAPES`] order; g10 signs nothing.
-pub fn signers(keys: &Keys) -> [Option<&SigningKey>; 10] {
+pub fn signers(keys: &Keys) -> [Option<&Ed25519SigningKey>; 10] {
     [
         Some(&keys.operator),
         Some(&keys.exact),
@@ -329,4 +504,39 @@ pub fn signers(keys: &Keys) -> [Option<&SigningKey>; 10] {
         Some(&keys.lapsed),
         None,
     ]
+}
+
+/// A checkout registered on the node for the identity `key` acts for, as
+/// `node.project.register` registers one, with its canonical path.
+pub fn register_project(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    name: &str,
+) -> (tempfile::TempDir, String) {
+    let checkout = tempfile::tempdir().expect("a checkout");
+    let canonical = checkout.path().canonicalize().expect("canonical checkout");
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
+    std::fs::write(
+        canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        format!("name: {name}\n"),
+    )
+    .expect("declare the project name");
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the key's identity")
+        .principal;
+    let identity =
+        ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse().expect("a name"));
+    ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"0".repeat(64),
+        path: &canonical,
+        identity: &identity,
+    })
+    .expect("register the checkout");
+    let path = canonical.to_str().expect("a UTF-8 path").to_owned();
+    (checkout, path)
 }

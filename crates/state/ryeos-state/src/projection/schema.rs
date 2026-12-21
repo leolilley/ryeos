@@ -359,7 +359,7 @@ CREATE TABLE IF NOT EXISTS provider_call_observation_once (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_call_observation_event_hash
     ON provider_call_observation_once(event_hash);
 
--- App-level usage attribution asserted by an authorized RyeOS principal at
+-- App-level usage attribution asserted by an authorized ryeos principal at
 -- root launch time. Keyed by chain root so child/continuation usage can join
 -- back to the root app subject.
 CREATE TABLE IF NOT EXISTS thread_usage_subjects (

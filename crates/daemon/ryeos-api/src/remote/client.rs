@@ -21,31 +21,7 @@ const HASH_REQUEST_BODY_BUDGET_BYTES: usize = 900 * 1024;
 const HASH_REQUEST_MAX_ENTRIES: usize = 1024;
 pub const DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION: u64 = 2;
 
-/// HTTP error from a remote-node call, carrying the status code and the **full
-/// request URL** so callers can react to a specific failure — and so an operator
-/// can see *which host* answered. A bare path hides the most common cause of a
-/// confusing 404: the remote URL in config points at the wrong node, so the
-/// route truly isn't there at that URL even though it exists on the real node.
-#[derive(Debug)]
-pub struct RemoteHttpError {
-    pub method: &'static str,
-    /// Full URL hit (base_url + path), e.g. `https://node.example.com/project/apply-snapshot`.
-    pub url: String,
-    pub status: reqwest::StatusCode,
-    pub body: String,
-}
-
-impl std::fmt::Display for RemoteHttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} {} returned {}: {}",
-            self.method, self.url, self.status, self.body
-        )
-    }
-}
-
-impl std::error::Error for RemoteHttpError {}
+pub use ryeos_app::remote_http_error::RemoteHttpError;
 
 /// Preserve an authenticated remote node's bounded HTTP failure at the local
 /// service boundary. A remote 4xx is not a local 500, and callers need the
@@ -57,35 +33,9 @@ pub fn map_remote_call_error(
     context: impl Into<String>,
 ) -> crate::handler_error::HandlerError {
     let context = context.into();
-    let Some(http) = error.downcast_ref::<RemoteHttpError>() else {
-        return crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}"));
-    };
-    let status = http.status.as_u16();
-    let remote_body = serde_json::from_str::<Value>(&http.body)
-        .unwrap_or_else(|_| Value::String(http.body.clone()));
-    // The remote's own typed refusal says whether reissuing can succeed; the
-    // wrapper follows it. Only a body that does not say falls back to the
-    // status class.
-    let retryable = remote_body
-        .get("retryable")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| {
-            http.status.is_server_error() || http.status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        });
-    crate::handler_error::HandlerError::Structured {
-        code: "remote_http_error".to_owned(),
-        status,
-        body: serde_json::json!({
-            "code":"remote_http_error",
-            "error":format!("{context}: remote node returned HTTP {status}"),
-            "remote":{
-                "method":http.method,
-                "url":http.url,
-                "status":status,
-                "body":remote_body,
-            },
-            "retryable":retryable,
-        }),
+    match error.downcast_ref::<RemoteHttpError>() {
+        Some(http) => ryeos_app::remote_http_error::remote_http_handler_error(http, &context),
+        None => crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}")),
     }
 }
 
@@ -434,7 +384,7 @@ pub struct RemoteClient {
     /// Ordinary node-key clients remain compatible with existing direct grants
     /// and do not add this narrowing assertion.
     required_forwarding_origin_site_id: Option<String>,
-    /// Source RyeOS node identity that co-signs delegated requests. The target
+    /// Source ryeos node identity that co-signs delegated requests. The target
     /// admits this key independently as `remote_node`; its proof is what turns
     /// the source site into transport provenance.
     forwarding_identity: Option<Arc<NodeIdentity>>,
@@ -1539,7 +1489,7 @@ impl RemoteClient {
         prefix: &str,
         limit: Option<usize>,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadsListResponse> {
         let mut body = serde_json::json!({ "prefix": prefix });
         if let Some(limit) = limit {
@@ -1560,7 +1510,7 @@ impl RemoteClient {
         &self,
         chain_root_id: &str,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadRemoteRecord> {
         let body = serde_json::json!({ "chain_root_id": chain_root_id });
         let resp = self.signed_post("/federation/heads/list", &body).await?;
@@ -1995,12 +1945,12 @@ impl RemoteClient {
             &scopes,
             signed_at,
             &nonce,
+            None,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
-        let signature =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
+        let signature = self.identity.signing_key().sign(content_hash.as_bytes());
         let mut body = serde_json::json!({
-            "protocol_version": 3,
+            "protocol_version": 4,
             "principal_class": "remote_node",
             "token": token,
             "public_key": public_key,
@@ -2008,7 +1958,7 @@ impl RemoteClient {
             "scopes": scopes,
             "signed_at": signed_at,
             "nonce": nonce,
-            "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         });
         if let Some(label) = label {
             body["label"] = Value::String(label.to_string());
@@ -2310,9 +2260,8 @@ impl RemoteClient {
             &nonce,
             &self.audience,
         );
-        let sig =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = self.identity.signing_key().sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let key_id = self.identity.principal_id();
         let forwarding = match (
@@ -2333,15 +2282,14 @@ impl RemoteClient {
                     &forwarding_key_id,
                     forwarding_site_id,
                 );
-                let signature = lillux::crypto::Signer::sign(
-                    forwarding_identity.signing_key(),
-                    forwarding_content_hash.as_bytes(),
-                );
+                let signature = forwarding_identity
+                    .signing_key()
+                    .sign(forwarding_content_hash.as_bytes());
                 Some(ForwardingHeaders {
                     key_id: forwarding_key_id,
                     site_id: forwarding_site_id.to_string(),
                     signature: base64::engine::general_purpose::STANDARD
-                        .encode(signature.to_bytes()),
+                        .encode(signature.as_bytes()),
                 })
             }
             (None, None) => None,
@@ -2576,7 +2524,7 @@ pub struct PublicKeyResponse {
 }
 
 impl PublicKeyResponse {
-    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::VerifyingKey> {
+    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::PublicKey> {
         let key = super::config::decode_signing_key(&self.signing_key)
             .context("invalid remote signing_key from /public-key")?;
         let actual_fingerprint = lillux::crypto::fingerprint(&key);
@@ -2609,7 +2557,7 @@ impl PublicKeyResponse {
     pub fn validate_configured_identity(
         &self,
         configured: &super::config::RemoteConfig,
-    ) -> Result<lillux::crypto::VerifyingKey> {
+    ) -> Result<lillux::crypto::PublicKey> {
         let live_key = self.validate_identity_binding()?;
         let pinned_key = configured
             .pinned_signing_key()
@@ -4095,7 +4043,7 @@ impl FederationHeadsListResponse {
     pub fn verify_signed_refs(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         for head in &self.heads {
             head.signed_ref
@@ -4198,7 +4146,7 @@ impl RemoteSignedRef {
     pub fn verify_with_key(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         self.validate()?;
         if self.signer != expected_signer {
@@ -4217,20 +4165,16 @@ impl RemoteSignedRef {
             "signer": self.signer,
         });
         let canonical = lillux::canonical_json(&unsigned)?;
-        crate::signature_check::verify_ed25519_base64(
-            verifying_key,
-            canonical.as_bytes(),
-            &self.signature,
-        )
-        .map_err(|refusal| {
-            anyhow::anyhow!(
-                "{}",
-                refusal.text(
-                    "failed to decode signed ref signature",
-                    "signed ref signature verification failed",
+        crate::signature_check::verify_base64(verifying_key, canonical.as_bytes(), &self.signature)
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "{}",
+                    refusal.text(
+                        "failed to decode signed ref signature",
+                        "signed ref signature verification failed",
+                    )
                 )
-            )
-        })
+            })
     }
 }
 
@@ -5176,15 +5120,15 @@ mod tests {
     }
 
     fn public_key_response(seed: u8) -> PublicKeyResponse {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let verifying_key = signing_key.public_key();
         let fingerprint = lillux::crypto::fingerprint(&verifying_key);
         PublicKeyResponse {
             principal_id: format!("fp:{fingerprint}"),
             fingerprint,
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             vault_fingerprint: "sha256:vault".into(),
             site_id: "site:test".into(),
@@ -5247,13 +5191,11 @@ mod tests {
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&proof.signature)
             .unwrap();
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
-        lillux::crypto::verify_ed25519(
-            forwarding.verifying_key(),
-            content_hash.as_bytes(),
-            &signature,
-        )
-        .expect("source-node proof must cover the exact primary request authorization");
+        let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes).unwrap();
+        forwarding
+            .verifying_key()
+            .verify(content_hash.as_bytes(), &signature)
+            .expect("source-node proof must cover the exact primary request authorization");
     }
 
     #[test]
@@ -6284,12 +6226,12 @@ mod tests {
         ryeos_app::test_support::TestStateStore,
         AppState,
         super::super::config::RemoteConfig,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
         crate::handler_context::HandlerContext,
     ) {
         let (tmp, store_owner, state) = crate::test_support::build_test_state();
-        let user_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let user_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let remote = super::super::config::RemoteConfig {
             name: "hosted".into(),
             url: Some("https://hosted.invalid".into()),
@@ -6312,11 +6254,11 @@ mod tests {
     fn store_delegation(
         state: &AppState,
         remote: &super::super::config::RemoteConfig,
-        user_key: &lillux::crypto::SigningKey,
+        user_key: &lillux::crypto::Ed25519SigningKey,
         not_after: u64,
     ) -> ryeos_node_runtime::remote_delegation::SignedDelegation {
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let body = DelegationBody::new(
             &format!("fp:{fingerprint}"),
             DelegationParties {

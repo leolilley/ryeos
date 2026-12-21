@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T09:21:46Z:235581d65cfb75eb924f196ea45b1329dc89e248b2d938e215c07be1c34be27e:F6cQy6EEJyPyVBJ8ipDMPS6xrPVLyw8Fi6UWO0Qd6xlL7LyfutzA0ssAaZKj2AmYJQLFKiUmAG8bJdbt4PZUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:21Z:372449f315cd352c347e0e2467fad1cd094b552a4b8acfb331b1290722aed423:ed25519.4WOmtg1zsMoX6xgdr8XL8T7hIeVC2U0jU6cOdY9KR5oIw9NdH5bTR7Lkdl0+jW9xnw96tazWkVDEZcMTboz2Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -30,6 +30,11 @@ own start. Cut ids:
   file have no stable id: report and check fail naming the file and KEY. This covers the runtime epoch
   (RUNTIME_OPERATOR_SCHEMA_EPOCH) and every schema and format version. A shape
   change with no constant change is not detected.
+- `runtime-epoch fragment <slug>` and `runtime-epoch freeze <N>`: a fragment or a
+  freeze marker added under `crates/daemon/ryeos-app/runtime-epoch/`. The runtime
+  epoch is derived from them at build time, so no constant holds it and the scan
+  above cannot see it move; each added file is the cut instead. A file already
+  there that is edited or removed is not a cut.
 - `kind-schema <bundle>/<kind>`: a change under bundles/*/.ryeos/node/engine/kinds/.
 - `node-policy profile <file>`: a change under bundles/.ryeos/node/init/profiles/.
 - `node-policy section <file>`: a change under a node_policy/sections/ directory.
@@ -88,6 +93,8 @@ HEADER = re.compile(r"^\s*(?:#|<!--)\s*ryeos:signed:(.*?)(?:-->)?\s*$")
 KINDS = re.compile(r"^bundles/([^/]+)/\.ryeos/node/engine/kinds/([^/]+)/")
 PROFILES = re.compile(r"^bundles/\.ryeos/node/init/profiles/(.+)$")
 SECTIONS = re.compile(r"(?:^|/)node_policy/sections/(.+)$")
+EPOCH_FILES = re.compile(r"^crates/daemon/ryeos-app/runtime-epoch/(fragments)/([^/]+)\.md$|"
+                         r"^crates/daemon/ryeos-app/runtime-epoch/(frozen)/([^/]+)\.txt$")
 BUNDLE = re.compile(r"^bundles/([^/]+)/")
 PENDING = "release-notes/pending.md"
 CUTS_SECTION = "Cuts"
@@ -402,6 +409,11 @@ def cuts(start: str, to: str) -> dict[str, list[str]]:
                 cut = f"version {path}::{name}"
                 CHANGES[cut] = change
                 found.setdefault(cut, []).append(path)
+        epoch_file = EPOCH_FILES.match(path)
+        if epoch_file and status == "A":
+            groups = [g for g in epoch_file.groups() if g]
+            kind = "fragment" if groups[0] == "fragments" else "freeze"
+            found.setdefault(f"runtime-epoch {kind} {groups[1]}", []).append(path)
         for pattern, label in ((KINDS, "kind-schema"), (PROFILES, "node-policy profile"),
                                (SECTIONS, "node-policy section")):
             match = pattern.search(path)

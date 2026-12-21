@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-07-21T00:24:55Z:eb2e6afbc40e15c1eac4f022e98bea8f9aaa5c9253357473d50ea2dc526eb480:gxicErFlsYkcMJvI5fcHyqfPVUr0FNuokeKllN1qlImVR2+8iWIEw9NN4n045QDeKEyPJYoJHd33uLLWsNTtDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:eb2e6afbc40e15c1eac4f022e98bea8f9aaa5c9253357473d50ea2dc526eb480:ed25519.G30xmA4Q1qH++BT0rq1XK3lRVcW6XHjuFHz7QG6SZrv7sRlM9gX8+kzXLTfLfYMgJ5Uu/qMW0PFH3l1nelb6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: filesystem-durability

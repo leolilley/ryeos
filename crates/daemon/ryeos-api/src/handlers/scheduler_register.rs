@@ -167,14 +167,17 @@ pub async fn handle(
     // Check if schedule already exists (for preserving registered_at on update)
     let existing_spec = scheduler_db.get_spec(&req.schedule_id)?;
 
-    // The schedule is owned by the identity the registering key acts for.
-    // On update the caller must act for the existing owner; on create the
-    // caller's identity becomes the owner. A key that acts for no identity
-    // registers nothing.
+    // The schedule is owned by the identity the registering key acts for,
+    // and registration seals that identity as its owner. So an update is made
+    // only by a key acting for the existing owner, whatever its scope: a
+    // wider scope never moves another identity's schedule to the caller. On
+    // create the caller's identity becomes the owner. A key that acts for no
+    // identity registers nothing.
     let owner = crate::schedule_admission::registering_owner(&ctx, &state.engine.trust_store)?;
-    if let Some(ref existing) = existing_spec {
-        ctx.require_owner(&state.engine.trust_store, Some(&existing.execution.owner))
-            .map_err(|e| -> anyhow::Error { e.into() })?;
+    if let Some(ref existing) = existing_spec
+        && existing.execution.owner != owner
+    {
+        return Err(crate::handler_error::HandlerError::NotFound.into());
     }
 
     // Disallow schedule_id reuse if fire history exists from a previous schedule.
@@ -194,11 +197,10 @@ pub async fn handle(
                     "schedule_id_reuse_refused",
                     409,
                     format!(
-                        "schedule_id '{}' reuse not allowed: fire history exists at {} — \
+                        "schedule_id '{}' reuse not allowed: fire history exists for it — \
                          deregister with purge_history=true to clear it (scheduler/deregister), \
                          or use a different ID",
                         req.schedule_id,
-                        fires_dir.display()
                     ),
                 )
                 .into());
@@ -218,6 +220,15 @@ pub async fn handle(
         existing_spec.as_ref().map(|spec| spec.spec_hash.as_str()),
     )?;
     let existing_source = source_mutation.verified.as_ref();
+    // The source directory's lock serializes creates: a rival that created
+    // this id between the projection read and the lock left its signed
+    // source, read here under the lock. Another identity's is answered as a
+    // schedule the caller cannot see, so a create never overwrites it.
+    if existing_spec.is_none()
+        && existing_source.is_some_and(|source| source.record.execution.owner != owner)
+    {
+        return Err(crate::handler_error::HandlerError::NotFound.into());
+    }
     if existing_spec.is_none() && existing_source.is_some() {
         return Err(typed_refusal(
             "schedule_projection_missing",
@@ -259,9 +270,10 @@ pub async fn handle(
     if ctx.fingerprint.is_empty() {
         bail!("scheduler.register requires verified caller context (executor must inject _ctx)");
     }
-    if ctx.scopes.is_empty() {
-        bail!("scheduler.register requires verified caller context with non-empty scopes");
-    }
+    // The caller's authority is its grant, judged below for every capability
+    // the schedule fires with. A key whose entries are all at scope own holds
+    // no scope-any names, so the names list is not a test of a verified
+    // caller.
     let requested_capabilities = req.capabilities.clone();
     let mut capabilities = requested_capabilities.clone();
     capabilities.sort();
@@ -276,12 +288,17 @@ pub async fn handle(
             serde_json::json!({ "capabilities": requested_capabilities }),
         ));
     }
+    // Each capability the schedule will fire with is judged by the one check,
+    // at the schedule's owner: the caller's own identity.
     let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+    let grant = ctx.grant_at_gate();
+    let target = ryeos_runtime::grant_check::Target::caller_owned(Some(&grant));
     for capability in &capabilities {
         authorizer
-            .authorize(
-                &ctx.scopes,
+            .check(
+                &grant,
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &target,
             )
             .map_err(|_| {
                 typed_refusal(
@@ -351,7 +368,7 @@ pub async fn handle(
 
     // Write signed YAML through the same pinned source transaction used for
     // the verified existing-source read.
-    let (spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
+    let (_spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
     let rec = verified.to_spec_record()?;
     let was_existing = existing_spec.is_some();
     scheduler_db.upsert_spec(&rec)?;
@@ -373,7 +390,6 @@ pub async fn handle(
         "limits": req.limits,
         "max_fires": req.max_fires,
         "expires_at": req.expires_at,
-        "spec_path": spec_path.display().to_string(),
         "created": !was_existing,
     }))
 }

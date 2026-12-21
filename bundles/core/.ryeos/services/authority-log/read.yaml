@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:42Z:2037b97f0c6ffad67430686a372381f1749f74867e5dbeb5fe4f9d4624912cf8:ed25519.7/ypbNho3DAwxJ8kx/pmoIjJPdwJueuGzJzo/GJVVjiOvxMLboAHxIxGc+EZJRTln8+i25Ik96xd0uqopCOACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: authority-log.read
+owner:
+  none: true
+issues_authority: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.authority-log/read"]
+schema:
+  from: integer?
+  limit: integer?
+description: "Read the node's authority log from a pinned sequence: the node-signed head, every envelope from that sequence (or the first kept one) to the head, and the newest checkpoint. A body is shown where the caller's grant holds this capability at the ownership of one of the entry's parties (scope own for acts the caller's identity took part in, scope any for every act); a body the retention window removed is shown to no one."
+disclosure:
+  max_result_bytes: 4194304
+  max_items: 1000
+  principal:
+    - "/schema"
+    - "/head"
+    - "/checkpoint"
+    - "/entries/*/envelope"
+    - "/entries/*/body/state"
+    - "/entries/*/body/body"
+    - "/more"

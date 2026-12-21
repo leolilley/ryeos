@@ -53,7 +53,11 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        require_scope(&self.caller, "ryeos.execute.service.scheduler/register")
+        require_scope(
+            &self.caller,
+            "ryeos.execute.service.scheduler/register",
+            &self.engine.trust_store,
+        )
     }
 
     fn require_owner(
@@ -61,20 +65,7 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         schedule_id: &str,
         owner: &ryeos_state::principal_id::PrincipalId,
     ) -> Result<()> {
-        use crate::handler_error::HandlerError;
-        self.caller
-            .require_verified()
-            .map_err(anyhow::Error::from)?;
-        let (caller, trust) = (&self.caller, &self.engine.trust_store);
-        if caller.is_owner(trust, Some(owner)) {
-            return Ok(());
-        }
-        if !self.caller.is_present() {
-            return Err(HandlerError::NotFound.into());
-        }
-        Err(HandlerError::Conflict(format!(
-            "schedule '{schedule_id}' in this project is registered by a different principal; deregister it on the remote or run the sync as its owner"
-        )).into())
+        require_reconciling_owner(&self.caller, &self.engine.trust_store, schedule_id, owner)
     }
 
     fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
@@ -85,7 +76,7 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        require_scope(&self.caller, capability)
+        require_scope(&self.caller, capability, &self.engine.trust_store)
     }
 
     fn authenticated_execution_authority(
@@ -110,6 +101,36 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
     }
 }
 
+/// Refuse a project sync's update or removal of schedule `schedule_id`
+/// unless the caller acts for `owner`, the identity that owns it.
+///
+/// Judged on the acting identity, never on the grant's scope: reconciling
+/// signs the schedule again with the caller's own identity as its owner and
+/// the caller's registration as its execution authority, so a scope that
+/// reached another identity's schedule would hand that schedule, and every
+/// fire after it, to the caller. A grant at scope any still reconciles only
+/// its own identity's schedules; another owner's is answered with a conflict
+/// that names no owner.
+fn require_reconciling_owner(
+    caller: &HandlerContext,
+    trust: &ryeos_engine::trust::TrustStore,
+    schedule_id: &str,
+    owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<()> {
+    use crate::handler_error::HandlerError;
+    caller.require_verified().map_err(anyhow::Error::from)?;
+    if caller.is_owner(trust, Some(owner)) {
+        return Ok(());
+    }
+    if !caller.is_present() {
+        return Err(HandlerError::NotFound.into());
+    }
+    Err(HandlerError::Conflict(format!(
+        "schedule '{schedule_id}' in this project is registered by a different principal; deregister it on the remote or run the sync as its owner"
+    ))
+    .into())
+}
+
 pub(crate) fn authenticated_schedule_authority_for_site(
     ctx: &crate::handler_context::HandlerContext,
     site_id: &str,
@@ -119,7 +140,7 @@ pub(crate) fn authenticated_schedule_authority_for_site(
         .map_err(|error| anyhow::anyhow!(error))?;
     let principal_class = ctx
         .authorized_key_class
-        .context("schedule registration requires a RyeOS authorized-key principal class")?;
+        .context("schedule registration requires a ryeos authorized-key principal class")?;
     let grant_authority = ctx.authenticated_grant_authority.clone().context(
         "schedule registration requires stable authorized-key grant-generation evidence",
     )?;
@@ -135,16 +156,31 @@ pub(crate) fn authenticated_schedule_authority_for_site(
     )
 }
 
-fn require_scope(caller: &HandlerContext, capability: &str) -> Result<()> {
-    if caller.scopes.is_empty() {
-        anyhow::bail!("verified scheduler caller has no capabilities");
-    }
-    ryeos_runtime::authorizer::Authorizer::new()
-        .authorize(
-            &caller.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
-        )
-        .map_err(|_| anyhow::anyhow!("scheduler capability {capability:?} is not granted"))
+/// A deploy writes schedules the caller registers for its own owner: the
+/// caller's whole grant judged at the owner the registering key acts for. A
+/// key whose owner cannot be resolved names no owner, so only scope any
+/// reaches it.
+fn require_scope(
+    caller: &HandlerContext,
+    capability: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+) -> Result<()> {
+    let target = match crate::schedule_admission::registering_owner(caller, trust) {
+        Ok(owner) => ryeos_runtime::grant_check::Target {
+            owner: ryeos_runtime::grant_check::Owner::Known(owner),
+            resource: None,
+        },
+        Err(_) => ryeos_runtime::grant_check::Target::undeclared(),
+    };
+    crate::routes::caller_check::check_caller(
+        &ryeos_runtime::authorizer::Authorizer::new(),
+        caller.caller_grant.as_ref(),
+        &caller.scopes,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+        &target,
+    )
+    .map(|_| ())
+    .map_err(|_| anyhow::anyhow!("scheduler capability {capability:?} is not granted"))
 }
 
 pub async fn acquire_session(state: &AppState) -> Result<Box<dyn ProjectScheduleSession>> {
@@ -316,8 +352,8 @@ impl ProjectScheduleSession for NoSchedulerProjectSession {
                     .transpose()?
                     .is_some()
                 {
-                    anyhow::bail!(
-                        "this project declares schedules but the selected composition has no scheduler service"
+                    return Err(
+                        ryeos_engine::caller_refusal::PROJECT_SCHEDULES_NEED_SCHEDULER.into_error(),
                     );
                 }
             }
@@ -814,5 +850,92 @@ schedules:
         std::fs::write(config.join("schedules"), "not a directory\n").unwrap();
         let mut session = NoSchedulerProjectSession::default();
         assert!(session.plan(omission_request(staging.path())).is_err());
+    }
+}
+
+#[cfg(test)]
+mod require_scope_tests {
+    use super::*;
+    use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Judged, Scope};
+
+    const CAP: &str = "ryeos.execute.service.scheduler/register";
+
+    fn caller(scopes: &[&str], grant: Option<CallerGrant>) -> HandlerContext {
+        HandlerContext::new(
+            "fp:test".to_owned(),
+            scopes.iter().map(|s| (*s).to_owned()).collect(),
+            true,
+        )
+        .with_caller_grant(grant)
+    }
+
+    fn trust() -> ryeos_engine::trust::TrustStore {
+        ryeos_engine::trust::TrustStore::empty()
+    }
+
+    #[test]
+    fn the_capability_at_scope_any_is_admitted_and_its_absence_refused() {
+        assert!(require_scope(&caller(&[CAP], None), CAP, &trust()).is_ok());
+        assert!(
+            require_scope(
+                &caller(&["ryeos.execute.service.other/x"], None),
+                CAP,
+                &trust()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_caller_with_no_scopes_is_refused_by_the_one_check_with_the_same_error() {
+        let error = require_scope(&caller(&[], None), CAP, &trust()).unwrap_err();
+        assert!(error.to_string().contains("is not granted"), "{error}");
+    }
+
+    #[test]
+    fn a_scope_own_entry_alone_does_not_reach_a_caller_whose_owner_cannot_be_resolved() {
+        let identity: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "a".repeat(64)).parse().unwrap();
+        let own = CallerGrant {
+            identity: Some(identity),
+            entries: vec![GrantEntry {
+                capability: CAP.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        assert!(require_scope(&caller(&["x"], Some(own)), CAP, &trust()).is_err());
+    }
+
+    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_sync_reconciles_only_its_own_identitys_schedules_whatever_its_scope() {
+        let any = CallerGrant {
+            identity: Some(pid('b')),
+            entries: vec![GrantEntry {
+                capability: "*".to_owned(),
+                scope: Scope::Any,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let of_b = caller(&["*"], Some(any)).with_identity(Some(pid('b')));
+        let refused = require_reconciling_owner(&of_b, &trust(), "nightly", &pid('a'))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("registered by a different principal"),
+            "{refused}"
+        );
+        assert!(!refused.contains(&"a".repeat(64)), "{refused}");
+        assert!(require_reconciling_owner(&of_b, &trust(), "nightly", &pid('b')).is_ok());
     }
 }

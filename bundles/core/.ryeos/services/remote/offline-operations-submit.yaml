@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:aeab1ceeeade549a9c1aa98ee1915a42b05f4db68836289c9510e529ca6a9343:+kuZuDoQwg0DwBZJqewIiUYYltONQ4hjxJUuCFlxhWEeE7euvEdq4TJZm3yWpPurLVDn/GO0sKkjFIZUoKdRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:aeab1ceeeade549a9c1aa98ee1915a42b05f4db68836289c9510e529ca6a9343:ed25519.6P2sjA9QVaNMl8WxOXWH31xM0ypNZzSIlh4Tz+o/U02wyN4Ca+CkhOYkQqJkRUrWFOUVuD57hWT91jKR8pbyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.offline-operations-submit
 owner:

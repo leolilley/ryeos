@@ -72,6 +72,7 @@ pub mod item_revised;
 pub mod item_trust;
 pub(crate) mod keys;
 pub mod kind_profiles;
+pub mod launch_authority;
 pub mod launch_metadata;
 pub mod launch_stage_timings;
 #[cfg(any(test, feature = "test-support"))]
@@ -80,11 +81,6 @@ pub mod live_input_queue;
 pub mod live_project_path;
 pub mod managed_external_content;
 pub mod managed_external_content_operation;
-pub mod membership_judgement;
-#[cfg(test)]
-mod membership_launch_table_tests;
-#[cfg(any(test, feature = "test-support"))]
-pub mod membership_test_support;
 pub mod native_headroom;
 pub mod node_config;
 pub mod node_requirement_admission;
@@ -119,6 +115,7 @@ pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
 pub mod remote_consumer_launch;
+pub mod remote_http_error;
 pub mod resolution_cache;
 pub mod restart_skipped_report;
 mod retained_bundle_evidence;
@@ -129,6 +126,7 @@ pub mod route_handler_principal;
 pub mod run_deadline;
 pub mod runtime_capability_admission;
 pub mod runtime_db;
+pub mod runtime_epoch;
 pub mod runtime_item_author_service;
 pub mod runtime_project_snapshot_service;
 pub mod runtime_vault_service;
@@ -158,6 +156,9 @@ pub mod state_store;
 pub mod stream_envelope;
 pub mod sync_apply_quarantine_report;
 pub mod temp_dir_guard;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support_grants;
+pub mod thread_acts;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;

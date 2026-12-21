@@ -1,4 +1,4 @@
-//! Shared financial accounting authority for RyeOS provider budgets.
+//! Shared financial accounting authority for ryeos provider budgets.
 //!
 //! One schema cut, no alternates: the types here are the only accepted
 //! shapes for authoritative money (`UsdNanos`), spend-bound certificates,

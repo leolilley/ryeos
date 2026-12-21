@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-03T23:39:33Z:6f84febbecc0e6af447d70f6f4088bd6c1d28dc19649049ab33d6b70c2a55035:ertROfNaGKiJ5JauFSxa6U1i/qMTcBL+YuC2FLl1F+83kRHTbZi7PdPrxp7aPKHQ1Ps+Go9k7wHdkg3vHOskCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:6f84febbecc0e6af447d70f6f4088bd6c1d28dc19649049ab33d6b70c2a55035:ed25519./A3yhXLjNK8Rxl0HRKkl32ewyuSCmsasf6Hp4A4U/fliDIChrpsrWLKR3MLqVPpvQjkjNbD9k3+jkKXtXqs3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: protocol
 name: cli_exec
 category: ryeos/core

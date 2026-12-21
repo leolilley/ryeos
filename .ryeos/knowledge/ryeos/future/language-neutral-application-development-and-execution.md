@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:06f8cd7e748d02863ef34707e6e9d1b6e930329b04559ea4a5485b4f1ce7e50f:gUF8waIZ7JvZJLtgKk4cAG9iZR+oEjg0O8wK6AJhAxIoD9TY+ZV3DsxYwcUpSTO3VpQu0EduI2nxrYpA27H2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:06f8cd7e748d02863ef34707e6e9d1b6e930329b04559ea4a5485b4f1ce7e50f:ed25519.f+aeRDyL8i+LIBG7H/x2S4N4xJBcBR2hi83x1g8nddjawg+8dDvvLX61ztvkhl8oYQpQGNhvoaaAxHxszQMBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: language-neutral-application-development-and-execution

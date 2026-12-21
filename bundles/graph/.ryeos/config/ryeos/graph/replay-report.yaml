@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-16T10:55:59Z:22db0b98c54cca771d825ac2cf32753ecab4d27adb8c0a7c782474392f77b99f:9uhK+tNO+Rlo+bCBIEHleqF0tG7nKCxByoLhbnalwrf56+VIe4hVMuYCJcRfiV634/BQ1mgMcz21ZJ5hR+hKBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:948bbf32af1234245bec02c915a7e2694d055a14302b63ad625f1ca8d81b44b6:ed25519.h13ljX3NRCDYtCvJ2noEMBh8c8NQslnHcjkqAbdrHLh1iJNRbwU+C1c/COejI9T+1tpDO3mzvZX4JJ51GGAeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/graph
 version: "1.0.0"
-description: "When `ryeos node doctor` names a recorded or sealed graph node that never replays: the number of observed runs in a row that must each have published a new durable record and not replayed."
+description: "When `ryeos node doctor` names a recorded or sealed graph node that never replays: the number of observed runs in a row that must each have published a new durable record and not replayed, and how far back the report looks."
 
 # The newest this many observed runs of a node must all have missed. A run with
 # no node receipt (its artifacts were removed, or it never reached the node) is
@@ -9,3 +9,11 @@ description: "When `ryeos node doctor` names a recorded or sealed graph node tha
 # never replays. There is no default in code; a node whose configuration omits
 # this field refuses to read the report.
 never_replayed_after_runs: 3
+
+# How far the report looks, so its cost is stated rather than implied. Each is
+# required and at least 1, with no default in code. The window must be at least
+# `never_replayed_after_runs`, or no node could ever be reported.
+# The newest runs of any one graph that the judgement considers.
+max_runs_per_graph: 50
+# The newest threads on the node whose node receipts are read, over every graph.
+max_threads_scanned: 2000

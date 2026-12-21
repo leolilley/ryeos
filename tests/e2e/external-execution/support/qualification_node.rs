@@ -109,7 +109,7 @@ impl ryeos_state::ExternalLargeContentSink for ScratchSink {
         let bytes = lillux::read_open_regular_file_exact_bounded(
             file,
             expected_size,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+            ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
         )?;
         Ok((self.cas.store_blob(&bytes)?, expected_size))
     }
@@ -126,6 +126,7 @@ pub(super) fn large_capture_policy(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap()
@@ -169,7 +170,7 @@ pub fn install_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "synthetic runtime qualification test operator",
             &scopes,
@@ -259,7 +260,7 @@ fn live_bundle_engine(
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("synthetic runtime qualification authoring bundle".into()),
         },
     ];
@@ -351,8 +352,8 @@ fn install_bundle_engine(
     publisher: Option<&ryeos_engine::trust::TrustedSigner>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     let mut roots = BTreeMap::new();
@@ -391,6 +392,12 @@ fn install_bundle_engine(
             max_total_bytes: 1024 * 1024 * 1024,
             store_budget_bytes: 2 * 1024 * 1024 * 1024,
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            max_file_bytes: 512 * 1024 * 1024,
+            max_total_bytes: 1024 * 1024 * 1024,
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };

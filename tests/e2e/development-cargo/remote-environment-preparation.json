@@ -2,7 +2,7 @@
   "schema": 1,
   "date": "2026-09-10",
   "purpose": "Observed local-remote environment preparation and failed admission; not completed worker development qualification",
-  "driver": "Installed source RyeOS CLI, configured remote operator, independent disposable target on the same machine",
+  "driver": "Installed source ryeos CLI, configured remote operator, independent disposable target on the same machine",
   "source_site": "site:ae849a0a32ef295ef0420b47acd362ad2998f26c7611bbe6247d2e3da8682ef6",
   "target_site": "site:0db14ae10fa3e060d175a9ebdd975f4041b0a3a271c99078436a4a4b0e533f60",
   "owner_principal": "fp:187fab6cdcea75febdf44cda0874fd8da7dd67b70bb8592f90f93506c2393786",

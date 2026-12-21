@@ -86,7 +86,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     })?;
     if let Some(input) = req.expected_signing_key.as_deref() {
         let asserted_key = decode_expected_signing_key(input)?;
-        if asserted_key.as_bytes() != expected_key.as_bytes() {
+        if asserted_key.raw_bytes() != expected_key.raw_bytes() {
             return Err(refuse(
                 "expected_signing_key_mismatch",
                 409,
@@ -141,7 +141,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     }))
 }
 
-fn decode_expected_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
+fn decode_expected_signing_key(input: &str) -> Result<lillux::crypto::PublicKey> {
     config::decode_signing_key(input).map_err(|error| {
         // A key the remote-node role does not admit keeps its own typed code.
         if error
@@ -164,10 +164,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     availability: ServiceAvailability::DaemonOnly,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
-            // The advanced raw-root import acts as the node against a pinned
-            // remote; it is the operator's alone, judged before the request is
-            // read.
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+            // The node key signs this service's outbound calls, so a caller
+            // that is not the node's key needs the node-signature capability;
+            // judged before the request is read.
+            crate::handlers::remote_push::require_node_signature(&state, &ctx)?;
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await
         })
@@ -186,13 +186,12 @@ mod tests {
 
     #[test]
     fn decode_expected_signing_key_accepts_ed25519_base64() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[9_u8; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[9_u8; 32]);
         let encoded = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD
-                .encode(signing_key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().raw_bytes())
         );
         let decoded = decode_expected_signing_key(&encoded).unwrap();
-        assert_eq!(decoded.as_bytes(), signing_key.verifying_key().as_bytes());
+        assert_eq!(decoded.raw_bytes(), signing_key.public_key().raw_bytes());
     }
 }

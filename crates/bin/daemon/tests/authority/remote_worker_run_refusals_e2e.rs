@@ -24,7 +24,7 @@ use ryeosd::test_support as common;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use super::remote_delegation_e2e::{HOSTED_REMOTE, Pair, fingerprint, start_pair_with};
@@ -60,7 +60,7 @@ config:
       node_type: return
 "#;
 
-fn write_signed(path: &Path, body: &str, signer: &SigningKey) -> Result<()> {
+fn write_signed(path: &Path, body: &str, signer: &Ed25519SigningKey) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("signed file has a parent")?)?;
     std::fs::write(
         path,
@@ -71,7 +71,7 @@ fn write_signed(path: &Path, body: &str, signer: &SigningKey) -> Result<()> {
 
 /// Plant the project START needs before it contacts the target: a declared
 /// project name, the signed workflow Config and the signed graph driver.
-fn plant_workflow_project(project: &Path, publisher: &SigningKey) -> Result<()> {
+fn plant_workflow_project(project: &Path, publisher: &Ed25519SigningKey) -> Result<()> {
     let ai = project.join(".ryeos");
     std::fs::create_dir_all(&ai)?;
     std::fs::write(ai.join("manifest.yaml"), "name: remote-worker-refusals\n")?;

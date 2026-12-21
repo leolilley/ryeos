@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:6257d21924d3a8f2f6051a085b261862b70fa1d1fd8fd640947ee7fcd4b849d0:dz8Kb+ImLF+F2ZnO0L2VBGDR+l1vQ5Kw0Du6nhLj0LOa3brDYh6CXfbv5+2F3XJ2NJjrxMhnJ56tTwQcb1osBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:6257d21924d3a8f2f6051a085b261862b70fa1d1fd8fd640947ee7fcd4b849d0:ed25519.1+2RVX/e76XxNPrfqDNcIxe4Vx9hHgdnburVqLU8uj0sktoWtW1LHkcd9v4aDRbyY7M/4gk7WMCj2tUiarsgBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.verify-runtime-snapshot-qualification
 owner:

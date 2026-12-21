@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-15T09:59:21Z:fd1158509699b6ff31ea235541b60dcdf8b70cf8ffea3d823450f69fed60ba36:9BM1LkWDwTSAZSzNJ9B+2mkslt9ERU5XvQ1N7f5XyhN2+XdKqShzq+DXDikyWo11bDsEqqFisc49ARPiPanMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:fd1158509699b6ff31ea235541b60dcdf8b70cf8ffea3d823450f69fed60ba36:ed25519.SHKpPliqXu5bTFcVBAd8i94sZx1vp71HHE2nouwtBSsWiRfh3TWrQE94W5xGfzZxFO4Uhuz2Y8bna5I/kIfyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
 name: ryeos-ui/view-sets/resume

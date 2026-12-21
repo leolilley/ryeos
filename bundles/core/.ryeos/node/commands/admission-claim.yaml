@@ -1,12 +1,12 @@
-# ryeos:signed:2026-12-02T05:12:26Z:accbbc6320520fe7e1f0cb4dab0e25ed2592511430eb39aa279199527e63a513:q3z1V1hGKkZFJgiHvDUBiTRx8w/JDaszXmf+y5yX1Kdnd3N1GZffSq7sYbGu/5SHoMcy8xZDQpkIka1KEruuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:32Z:22336d8d651f089ce46cde5cf5f390ac406a8ad7612a283b46e70821c16b1a35:ed25519.3v+DprFn6h7gaKALGkCIPHfnvDr8T3pQEa0VkJeEKxUi8VukfyVGGbziVgZtzfOUr+2cTwIvxr5Gk1yyAC74BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - admission
 - claim
-description: Claim a one-time local_client admission token on this node, signed by the key RYEOS_CLIENT_KEY names (never the operator key)
+description: Claim a one-time local_client admission token on this node, signed by the key RYEOS_CLIENT_KEY names (never the operator key); --custody states where that key is held, required when the token's role asks for it
 help:
-  usage: "RYEOS_CLIENT_KEY=<key.pem> ryeos admission claim --token-file <minted-token.json>"
+  usage: "RYEOS_CLIENT_KEY=<key.pem> ryeos admission claim --token-file <minted-token.json> [--custody file|hardware_store|browser_non_extractable]"
   examples:
-    - "RYEOS_CLIENT_KEY=/home/me/keys/member.pem ryeos admission claim --token-file ./token.json"
+    - "RYEOS_CLIENT_KEY=/home/me/keys/member.pem ryeos admission claim --token-file ./token.json --custody file"
 parameter_binding:
   mode: tail_object
   flag_key_normalization: hyphen_to_underscore

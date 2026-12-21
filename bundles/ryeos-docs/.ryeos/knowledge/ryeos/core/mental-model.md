@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:fd4c2cad5d3d61cef9ba72f13af1739759940a7340219fd5c7b2237fd14556ad:NVjQ5lYG09akoCSKLVPsIJCz7sDC7Qe+/aV2yIvCCNZ07AeImjoD6w4fD1JHOrpEaz2LaEjnpnOzPrl3I1pvDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:fd4c2cad5d3d61cef9ba72f13af1739759940a7340219fd5c7b2237fd14556ad:ed25519.8VmSc9TjTOpcsBB3PtFUh0En3N5QUS+iZX7H6jRSDCshQPd4rf4MktcraWqoWI9bZaD06Gog3sz+XL4B3CQpDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, architecture, overview]

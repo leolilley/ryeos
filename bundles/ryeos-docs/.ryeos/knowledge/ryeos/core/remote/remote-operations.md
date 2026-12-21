@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T03:24:14Z:47dd4df698bee6c8e348a10ddfcf7481b4d9f25886487eaacdd53002de938481:D6uYN9Y7flmPkw+9xcBt9sM7OiWZF0hMLwPYl22dT1jP45o+xP9KT7VHLfrRzJHSMCQPQp63zgfXJA9kJIO9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:12d2fac9a3dc8cd7547093e2b848911f332bcedce6ffcfa1972380d8e45f9ced:ed25519.5J7GGijuPSE6i6q9wn7InbBRiq7T90u7d27h2ymx+A7P8Hxvo6ipF1LtacCXYttgdLUuSi/B1WogbDxqgCe8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -74,7 +74,7 @@ A principal that has no grant on the remote yet is admitted with a
    band.
 
    ```bash
-   ryeos admission-token --class remote_principal --membership-class guest \
+   ryeos admission-token --class remote_principal --role guest \
      --origin-site-id "site:home" --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
    ```
 
@@ -233,7 +233,7 @@ principal's grant ends all of them, and `not_after` bounds the rest.
    ```bash
    ryeos admission-token \
      --class remote_node \
-     --membership-class guest \
+     --role guest \
      --label "dev-machine" \
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
      --ttl-secs 600
@@ -585,7 +585,7 @@ ryeos remote-descriptor \
 
 ryeos admission-token \
   --class remote_node \
-  --membership-class guest \
+  --role guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600

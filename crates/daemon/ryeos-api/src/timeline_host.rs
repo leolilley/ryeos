@@ -194,6 +194,32 @@ fn chain_summary(status: &str, totals: &ThreadUsageTotals) -> Value {
     })
 }
 
+/// The summary with the definition's words for its status: `status_label` and
+/// `status_tone` from the vocabulary table, or the raw status as the label with
+/// `unworded: true` when the table does not list it. `item_ref` names the root
+/// thread's item, so a clients' badge can say what ran.
+fn with_status_words(mut summary: Value, definition: &Definition, item_ref: &str) -> Value {
+    let status = summary
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    match definition.status_row(&status) {
+        Some(row) => {
+            summary["status_label"] = json!(row.label);
+            summary["status_tone"] = json!(row.tone);
+            summary["unworded"] = json!(false);
+        }
+        None => {
+            summary["status_label"] = json!(status);
+            summary["status_tone"] = Value::Null;
+            summary["unworded"] = json!(true);
+        }
+    }
+    summary["item_ref"] = json!(item_ref);
+    summary
+}
+
 /// Resolve the definition config item from the installed bundles and parse it. The digest is the sha256
 /// of the item's verified content, so a changed definition never reuses a
 /// folded timeline.
@@ -522,6 +548,7 @@ pub fn timeline_response(
     state: &AppState,
     params: &TimelineParams,
     status: &str,
+    item_ref: &str,
     filter: Option<&ThreadFilter<'_>>,
 ) -> Result<Value> {
     let (definition, definition_digest) = load_definition(state, &params.definition_ref)?;
@@ -562,7 +589,7 @@ pub fn timeline_response(
         &params.definition_ref,
         &definition_digest,
         &folded,
-        chain_summary(status, &totals),
+        with_status_words(chain_summary(status, &totals), &definition, item_ref),
         params.limit,
         params.since,
     )
@@ -630,6 +657,32 @@ mod tests {
                 "turns": 3,
             })
         );
+    }
+
+    fn definition_with(statuses: &str) -> Definition {
+        Definition::from_yaml(&format!("statuses:\n{statuses}events: {{}}\n")).unwrap()
+    }
+
+    #[test]
+    fn the_summary_carries_the_definitions_words_for_its_status() {
+        let definition = definition_with("  - {status: completed, label: Done, tone: good}\n");
+        let done = with_status_words(
+            chain_summary("completed", &ThreadUsageTotals::default()),
+            &definition,
+            "directive:ops/scan",
+        );
+        assert_eq!(done["status_label"], "Done");
+        assert_eq!(done["status_tone"], "good");
+        assert_eq!(done["unworded"], false);
+        assert_eq!(done["item_ref"], "directive:ops/scan");
+        let odd = with_status_words(
+            chain_summary("exploded", &ThreadUsageTotals::default()),
+            &definition,
+            "directive:ops/scan",
+        );
+        assert_eq!(odd["status_label"], "exploded");
+        assert_eq!(odd["status_tone"], Value::Null);
+        assert_eq!(odd["unworded"], true);
     }
 
     fn working_by_entry() -> ryeos_timeline::LaneMatch {

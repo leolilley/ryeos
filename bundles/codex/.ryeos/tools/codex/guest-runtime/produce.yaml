@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T07:33:59Z:9ff4a28c5378b0573c645584fccacac37c6d572d53c705e8de6174d6e1a015ec:j0U8NSDu7VnBckoEBVxYrSTSn8JeNx4Bg81EEuyJkqQtaOTSqUBRcU8DR7mrqL7YTJWtJR2vGyEHUnWvXq1SAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:30Z:9ff4a28c5378b0573c645584fccacac37c6d572d53c705e8de6174d6e1a015ec:ed25519.13aMnDK77Yhg2/foSxQzbbYZ0dlgA4C30jme5HETCIpYnIBVgO9+NlN//rWiZF0WYGjEYLfOqXc2jDaOpY3PDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex/guest-runtime
 version: "1.0.0"
 description: Produce the exact pinned Codex guest executable as a retained private-workspace tree

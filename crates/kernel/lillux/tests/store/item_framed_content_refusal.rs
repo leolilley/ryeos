@@ -3,7 +3,7 @@
 // such a framed message would sign as a message of that domain. The signer
 // refuses it.
 
-use ed25519_dalek::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::signature::domains::SIGNING_DOMAINS;
 use lillux::signature::{
     ItemContentFramed, refuse_framed_item_content, sign_content, sign_content_at,
@@ -12,8 +12,8 @@ use lillux::signature::{
 
 const AT: &str = "2026-01-01T00:00:00Z";
 
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[7u8; 32])
+fn key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7u8; 32])
 }
 
 #[test]

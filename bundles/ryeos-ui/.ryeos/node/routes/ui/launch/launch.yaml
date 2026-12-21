@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T09:32:46Z:84a5afdaa1495cb29d309bb8fddb39ff478d0d91ffac6f91c1821ce697a1b240:G7T/7/HbKLLXyKDAhsw8d4H0tedGgCUSSF6zYDOQ6PpMWtLeBGFlE8BPsiIRkwCOBOsx8xiiKoH7ZMgvrvIzDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:04Z:84a5afdaa1495cb29d309bb8fddb39ff478d0d91ffac6f91c1821ce697a1b240:ed25519.XhX4yI7Xqq1Q4kdDA+g9anPCW882rOhZeKNJaNQjsjp00eg1c0432CmEl+EKloAfVzwPmUDCk0gCm1QhKjFFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/launch
 path: /ui/launch/{token}
 methods:

@@ -177,7 +177,7 @@ pub(super) fn prepare_for_dedicated_boot(
     }
     for capability in &effective_caps {
         require_capability("calling operator", &ingress.scopes, capability, state)?;
-        require_capability(
+        require_listed_capability(
             "current target operator grant",
             &current_operator.scopes,
             capability,
@@ -189,7 +189,7 @@ pub(super) fn prepare_for_dedicated_boot(
             capability,
             state,
         )?;
-        require_capability(
+        require_listed_capability(
             "node workload-client policy",
             &node_policy.delegation_cap_ceiling,
             capability,
@@ -473,6 +473,24 @@ fn required_execute_capability(
 }
 
 fn require_capability(
+    label: &str,
+    grants: &[String],
+    required: &str,
+    state: &AppState,
+) -> Result<()> {
+    state
+        .authorizer
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(grants),
+            &AuthorizationPolicy::require(required),
+        )
+        .map(|_| ())
+        .map_err(|error| anyhow!("{label} does not authorize `{required}`: {error}"))
+}
+
+/// A capability list that is not a thread's own sealed list: the current
+/// target operator's grant and the node's workload-client policy ceiling.
+fn require_listed_capability(
     label: &str,
     grants: &[String],
     required: &str,

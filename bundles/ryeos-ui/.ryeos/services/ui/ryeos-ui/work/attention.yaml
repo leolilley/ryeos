@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-15T04:19:10Z:bf32627b1862b52028b2d1e1b9bf6b5a0c634be3195ce72268779246d301ecd5:fUUV0aP1s0V0EH2aITYRLDVDOOgbnby23z4erahXzJpS3OEIcG2cPNADJLmdhNbUZdKwGcRLWsRxkOQpzOIjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:461f570b164fff784ff272760c39164bb40fc1af73807f8ec1a2b59137bea0fd:ed25519.y+DXKRigqgAiT5auZ4VGA0SwStOFg/+cP1IqUtbVSVPMEoDiiZrdVXkzV4+cc3aWWSnNw6eBgjQTwOCI5KNhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/attention"]
 name: ryeos-ui/work/attention
 version: "1.0.0"
 description: Bounded principal/project attention items backed by exact domain projections.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Browser smoke for an installed RyeOS distribution: initialize an isolated
+# Browser smoke for an installed ryeos distribution: initialize an isolated
 # node, start it, mint a launch URL through `ryeos web`, and drive the browser
 # client headless (smoke.mjs) through launch, session, seat claim, the launcher
 # and the drawn Surface ground (theme catalogue, granted picture fetches,

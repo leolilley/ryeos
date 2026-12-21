@@ -29,7 +29,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy,
@@ -142,7 +142,7 @@ fn write_interpreter_tree(inputs: &Path) -> Result<()> {
 /// changes the Tool's signed bytes without changing what it declares.
 fn write_tool(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     manifest_hash: &str,
     member: &str,
     revision: u32,

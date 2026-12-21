@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T08:28:31Z:2353fb8d75f0908f85f2f02bb57f3b1b99f7169bc88247311eb127f2adec548e:Ex+ewRaAQOer1j7ZCqttmWAXtwfp3b7IAe0UtAKMSJNsIGUWeRFaJt1M92WWgb2VjfG+mEw1o6Z4VLYZMajWCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:2353fb8d75f0908f85f2f02bb57f3b1b99f7169bc88247311eb127f2adec548e:ed25519.zSsRa+ZciNT7TwLfyoSJfTQWeWOiiBt71ir60KJRLOEnEQpXSCnpGu8QDai/81I4KJb6l/IKKJuAr9gfh7tqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Record exact contained-workflow image, host-hook, and signed-profile products

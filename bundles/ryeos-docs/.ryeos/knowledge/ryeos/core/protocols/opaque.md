@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:33Z:2749f529f766d7e42ce022253c29dccd43782cc5952f6b9df8f4067cc33b1cbb:L7irEfiY8Rcpm26eJRfR3cwdit45DCrP3O5sPdqmz3W+7KIWoKrubebigX4b8JYP/ZXtMWFglhimhWl1iOP+Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:2749f529f766d7e42ce022253c29dccd43782cc5952f6b9df8f4067cc33b1cbb:ed25519.DCThDpqN0FOmGdzuqRV8VguvPxk/mhA8YImfJqfL3y5MPlVqr22FRtxzOd1cLLsJv/DqV7EhdZZkRDHCmxNcAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/protocols
 tags: [protocol, opaque, tools]

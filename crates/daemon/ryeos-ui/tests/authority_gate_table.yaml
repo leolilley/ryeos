@@ -7,9 +7,7 @@
 # Probe cells, per grant shape of authority_answer_table.yaml: admit;
 # refuse:<code> (the check's typed refusal; untyped when it carries no
 # code; false when the check answers no); before:<code> (the node's
-# signed-request verifier refuses the request, so no check runs);
-# not_judged (membership does not judge the caller's grant, so the check
-# leaves it to the others).
+# signed-request verifier refuses the request, so no check runs).
 # A callee that judges another credential has one cell per case.
 #
 # A family row that changes a check edits its rows in the same branch:
@@ -102,13 +100,13 @@ probes:
   setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
-    g02_exact: refuse:not_found
+    g02_exact: admit
     g03_none: refuse:not_found
     g04_other: refuse:not_found
     g05_second_key: admit
-    g06_remote_principal: refuse:not_found
+    g06_remote_principal: admit
     g07_remote_node: refuse:not_found
-    g08_class: refuse:not_found
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   after:
@@ -122,21 +120,21 @@ probes:
     g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
-  differs: true
+  differs: false
   why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
-  changes_with: AR-7d, AR-9
+  changes_with: ''
 - callee: HandlerContext::is_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
-    g02_exact: refuse:false
+    g02_exact: admit
     g03_none: refuse:false
     g04_other: refuse:false
     g05_second_key: admit
-    g06_remote_principal: refuse:false
+    g06_remote_principal: admit
     g07_remote_node: refuse:false
-    g08_class: refuse:false
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   after:
@@ -150,36 +148,36 @@ probes:
     g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
-  differs: true
+  differs: false
   why: own is judged by the grant's scope and the caller's identity, not its key; shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) act as the owner, and g04_other and g07_remote_node, whose scope does not reach it, keep the answer a missing object gets (the answer table's header)
-  changes_with: AR-7d, AR-9
+  changes_with: ''
 - callee: TrustStore::speaks_for
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'owner: the principal the operator''s key belongs to; key: the caller''s'
   today:
     g01_full: admit
-    g02_exact: refuse:false
+    g02_exact: admit
     g03_none: refuse:false
     g04_other: refuse:false
     g05_second_key: admit
-    g06_remote_principal: refuse:false
+    g06_remote_principal: admit
     g07_remote_node: refuse:false
-    g08_class: refuse:false
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:false
+    g02_exact: admit
     g03_none: refuse:false
     g04_other: refuse:false
     g05_second_key: admit
-    g06_remote_principal: refuse:false
+    g06_remote_principal: admit
     g07_remote_node: refuse:false
-    g08_class: refuse:false
+    g08_class: admit
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   differs: false
-  why: ''
+  why: 'the keys of shapes g02_exact, g05_second_key, g06_remote_principal and g08_class are on the first identity''s principal record, so each speaks for it'
   changes_with: ''
 - callee: Authorizer::authorize
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
@@ -237,7 +235,7 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: CallbackRuntimeMethodSurface::authorize
+- callee: CallbackRuntimeMethodSurface::permits_runtime_method
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'cases: a token''s method surface and the runtime method asked for'
   today:
@@ -283,118 +281,6 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: membership_judgement::judge_membership
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'grant: the caller''s own, read as request authentication reads it; not_judged when membership does not judge the grant, admit when it places it in a class'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: membership_judgement::member_class_and_ceiling
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'grant: the caller''s own; not_judged when no class is reported, admit when one is'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: membership_judgement::admit_member_launch
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'acting key: the caller''s; nothing sealed; capability: the probe capability; not_judged when membership does not judge the key'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: membership_judgement::admit_member_launch_inputs
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'inputs: built for a launch acting for the caller, with the caller''s context and the probe capability; not_judged when membership does not judge the key'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
 - callee: seat_auth::require_local_operator_seat
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'seat caller: the signed caller (a browser seat''s case is the operator seat the compiled UI binding names, which a signed request cannot present)'
@@ -423,31 +309,7 @@ probes:
   differs: true
   why: 'no check names a kind of caller (decisions 202, 215, 231): registering a host folder needs a capability the caller holds, so every shape takes the one capability check''s answer for it'
   changes_with: AR-19
-- callee: membership_judgement::refuse_member_launch_capability
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'cases: whether the running class enforces a member''s tools, and whether the member''s scopes hold a launch capability'
-  today:
-    enforcing_class_launch_scope: admit
-    other_class_launch_scope: refuse:membership_launch_capability_refused
-    other_class_no_launch_scope: admit
-  after:
-    enforcing_class_launch_scope: deleted
-    other_class_launch_scope: deleted
-    other_class_no_launch_scope: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: membership_judgement::admit_member_callback_start
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'cases: the thread a running job names; the key it acts for is then judged as admit_member_launch_inputs judges it'
-  today:
-    thread_not_recorded: refuse:unavailable
-  after:
-    thread_not_recorded: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: CompletedSeatIngressRead::authorize
+- callee: CompletedSeatIngressRead::admit_ingress
   probe: crates/daemon/ryeos-ui/src/handlers/ui_seat/gate_probe_tests.rs
   setup: 'cases: a browser session and producer presented to one completed read of a live seat'
   today:
@@ -465,9 +327,17 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: SelectedMutationPermit::authorize
+- callee: SelectedMutationPermit::permit_mutation
   probe: none
   none: judges a selected mutation permit's own target (the thread, claim or chain it was selected for), not a caller; the caller was judged when the permit was selected
+  today: {}
+  after: {}
+  differs: false
+  why: ''
+  changes_with: ''
+- callee: launch_authority::delegated_capabilities
+  probe: none
+  none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate judges the result with the one check of the acting key's live grant
   today: {}
   after: {}
   differs: false
@@ -489,22 +359,6 @@ probes:
   differs: true
   why: 'the key kind check is deleted (decision 202): each lifecycle verb becomes a command item judged by the capability its item requires (AR-40c), and the node-files commands by the capability and the on-the-machine condition (AR-13)'
   changes_with: AR-13, AR-40c
-- callee: membership_judgement::delegated_capabilities
-  probe: none
-  none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate that judges the result is probed as membership_judgement::admit_member_launch_inputs
-  today: {}
-  after: {}
-  differs: false
-  why: ''
-  changes_with: ''
-- callee: membership_judgement::running_class_enforces_member_tools
-  probe: none
-  none: reads the isolation the node booted under (its running host class), not a caller or a credential; the callers that refuse on its answer are probed as membership_judgement::refuse_member_launch_capability
-  today: {}
-  after: {}
-  differs: false
-  why: ''
-  changes_with: ''
 - callee: offline_operation::HandlerContext::operator_authorized
   probe: crates/daemon/ryeos-node/src/offline_operation/apply/tests/gate_probe.rs
   setup: 'cases: the signer of the offline request a handler applies'
@@ -553,28 +407,22 @@ probes:
   differs: false
   why: a caller with no key acts under the role node policy names for it (decision 185), so a keyless route's service is judged by the one capability check against that role
   changes_with: AR-5
-- callee: self_enrol::member_ceilings_hold
-  probe: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  setup: 'cases: the owner of a key asking to enrol, and the policy scopes judged against that owner''s membership class ceiling'
-  today:
-    owner_class_ceiling_below_the_scopes: refuse:self_enrolment_not_eligible
-    owner_class_ceiling_holds_the_scopes: admit
-    owner_in_no_class: admit
-  after:
-    owner_class_ceiling_below_the_scopes: deleted
-    owner_class_ceiling_holds_the_scopes: deleted
-    owner_in_no_class: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
 - callee: service_gate::judge
   probe: none
-  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator''s stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
+  none: the service gate judges the caller's grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator's stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row's over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs
   today: {}
   after: {}
   differs: false
   why: ''
   changes_with: ''
+- callee: session_surface_policy::require_surface_admitted
+  probe: none
+  none: opens a Surface or a presentation root only for a seat key the node admits as its operator, by is_operator_key; it names a kind of caller and reads no grant, so no grant shape has a cell until Surfaces carry their own capability
+  today: {}
+  after: {}
+  differs: false
+  why: ''
+  changes_with: AR-19
 sites:
 - file: bundles/core/.ryeos/node/routes/admission-claim.yaml
   function: admission/claim
@@ -632,70 +480,16 @@ sites:
   changes_with: ''
 - file: crates/bin/daemon/src/uds/server.rs
   function: dispatch_runtime_method_with_publication
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/accounting.rs
-  function: handle_provider_attempt_local_stream_start
-  term: admit_member_callback_start(
-  calls: 1
-  callee: membership_judgement::admit_member_callback_start
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_command_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_start_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_terminate_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: start
-  term: admit_member_callback_start(
-  calls: 1
-  callee: membership_judgement::admit_member_callback_start
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/bin/daemon/src/uds/server/workload_client.rs
-  function: require_capability
+  function: require_listed_capability
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: judge_membership
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: membership_class_for_key
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: verify_delegated
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: verify_request_arriving
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
+  changes_with: AR-16c
 - file: crates/daemon/ryeos-api/src/handlers/admission_claim.rs
   function: ensure_scope_subset
   term: .authorize(
@@ -858,24 +652,6 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_get.rs
-  function: load_owned_command
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_list.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_submit.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/credential_profiles.rs
   function: abandon_login
   term: ctx.require_owner(
@@ -913,12 +689,6 @@ sites:
   callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
-  function: authorize_candidate_operation_refs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: owned_session
   term: ctx.require_owner(
   calls: 1
@@ -941,12 +711,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
-  function: publish
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: publish
@@ -989,30 +753,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: ctx.is_owner(
-  calls: 2
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_replay.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_content_activate.rs
   function: handle
@@ -1080,35 +820,11 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/federation_heads_list.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/federation_heads_list.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/grant_schedules.rs
   function: plan_renewal
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/grants_list.rs
-  function: current_row
-  term: member_class_and_ceiling(
-  calls: 1
-  callee: membership_judgement::member_class_and_ceiling
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/maintenance_gc.rs
-  function: <item>
-  term: require_admitted_operator_or_this_node(
-  calls: 1
-  callee: operator_authority::require_admitted_operator_or_this_node
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/models_options.rs
   function: answer
@@ -1121,36 +837,6 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/node_machine_declare.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/node_machine_remove.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/objects_get.rs
-  function: handle_any
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/objects_stage_chunk.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/offline_operations.rs
-  function: require_stop_authority
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/product_qualification_launch.rs
   function: handle_source
@@ -1170,47 +856,11 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/project_apply_published.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/records.rs
-  function: holds_unverified_cap
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_bind_project.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_configure.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_delegation.rs
   function: tombstone
   term: require_local_configured_operator(
   calls: 1
   callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_doctor.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_execute.rs
   function: authorize_execution_refs
@@ -1218,41 +868,11 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_import_admitted_root.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_pin.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_project_status.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_pull.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs
   function: PullIntent::delegator_local_head
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_push.rs
-  function: OutboundPrincipal::resolve_admitted
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs
   function: ReconciliationOperation::operator_local_head
@@ -1271,12 +891,6 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_sync_project_ai.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs
   function: query
@@ -1308,197 +922,17 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/revisions.rs
-  function: holds_unverified_cap
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/revoke_key.rs
   function: handle
   term: require_local_configured_operator(
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_deregister.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain_fire.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_list.rs
-  function: operator_sees_node_owned
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
   function: handle
-  term: .authorize(
+  term: delegated_capabilities(
   calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_show_fires.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  function: eligibility
-  term: member_ceilings_hold(
-  calls: 1
-  callee: self_enrol::member_ceilings_hold
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  function: member_ceilings_hold
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/sync_jobs_inspect.rs
-  function: handle_for_operator
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/sync_jobs_list.rs
-  function: handle_for_operator
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_attestation.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_attestation.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_cancel.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_chain.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_children.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_diagnostics.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_get.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_input.rs
-  function: authorize_execution_refs_for
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_input.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_receipts.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_result.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_run_chains.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_tail.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_timeline.rs
-  function: authorize_chain_root
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_timeline.rs
-  function: handle
-  term: ctx.is_owner(
-  calls: 1
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_timeline.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
+  callee: launch_authority::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/tool_env_check.rs
   function: handle
@@ -1506,125 +940,17 @@ sites:
   calls: 2
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/trace_branch.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/trace_inspect.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 2
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/trust_list.rs
   function: <item>
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/usage_window.rs
-  function: handle_at
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/objects_read_scope.rs
-  function: ThreadRecordGate::admit_with
-  term: ctx.is_owner(
-  calls: 1
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/objects_read_scope.rs
-  function: ThreadRecordGate::for_caller
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/objects_read_scope.rs
-  function: resolve_placement
-  term: ctx.is_owner(
-  calls: 1
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/objects_read_scope.rs
-  function: resolve_thread_result
-  term: ctx.is_owner(
-  calls: 1
-  callee: HandlerContext::is_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
-  function: ProjectScheduleCallerAdapter::require_owner
+  function: require_reconciling_owner
   term: caller.is_owner(
   calls: 1
   callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
-  function: require_scope
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs
-  function: CompiledDispatchInvoker::prepare
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs
-  function: CompiledGatewayStreamInvocation::invoke
-  term: .authorize(
-  calls: 3
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
-  function: require_tail_capability
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: admit_execution_with_publication
-  term: .authorize(
-  calls: 5
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: admit_execution_with_publication
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: authorize_terminal_publication
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: authorize_terminal_publication
-  term: speaks_for(
-  calls: 1
-  callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: preauthorize_execution_policy_with
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/bundle_event_service.rs
-  function: authorize_bundle_event
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/execution_policy.rs
-  function: authorize_live_project_access
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/execution_policy.rs
   function: authorize_operator_vault_exposure
@@ -1632,47 +958,11 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/live_project_path.rs
-  function: admit_handler_live_path
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: MemberLaunchInputs::for_launch
+- file: crates/daemon/ryeos-app/src/launch_authority.rs
+  function: LaunchInputs::for_launch
   term: delegated_capabilities(
   calls: 1
-  callee: membership_judgement::delegated_capabilities
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: admit_member_callback_start
-  term: admit_member_launch_inputs(
-  calls: 1
-  callee: membership_judgement::admit_member_launch_inputs
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: admit_member_launch
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: admit_member_launch_inputs
-  term: admit_member_launch(
-  calls: 1
-  callee: membership_judgement::admit_member_launch
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: member_class_and_scopes
-  term: refuse_member_launch_capability(
-  calls: 1
-  callee: membership_judgement::refuse_member_launch_capability
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: member_class_and_scopes
-  term: running_class_enforces_member_tools(
-  calls: 1
-  callee: membership_judgement::running_class_enforces_member_tools
+  callee: launch_authority::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_authority.rs
   function: disclosure_class_for
@@ -1880,9 +1170,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/execution_evidence.rs
   function: authenticate_consumer_callback_root
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/execution_evidence.rs
   function: authenticate_consumer_root
@@ -1892,12 +1182,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/launch.rs
   function: prepare_after_reservation
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/runtime_identity.rs
-  function: reconstruct_current_direct_artifact_identity
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -1932,59 +1216,11 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/rebind.rs
-  function: inventory
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/rebind.rs
-  function: prior_binding
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/rebind.rs
-  function: project_inventory
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/rebind.rs
-  function: rebind
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_binding.rs
-  function: import
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/retained_product.rs
   function: import_with_verified
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_result.rs
-  function: import
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_result.rs
-  function: import_product
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/stranded.rs
-  function: active_project_bindings
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_guest_runtime_materialization.rs
   function: prepare_current_guest_owner_runtime
@@ -2112,101 +1348,53 @@ sites:
   calls: 1
   callee: TrustStore::speaks_for
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/project_registry.rs
-  function: holds_live_project_write
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/provider_inventory.rs
-  function: run_provider_inventory
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/runtime_item_author_service.rs
-  function: RuntimeItemAuthorService::author
-  term: .authorize(
-  calls: 2
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs
-  function: authorize_snapshot_operation
-  term: .authorize(
-  calls: 2
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs
-  function: local_operator_status
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/runtime_vault_service.rs
-  function: authorize_runtime_vault
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
-  function: check_authenticated_grants
-  term: .authorize(
-  calls: 2
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
-  function: revalidate_scheduled_execution
-  term: admit_member_launch_inputs(
+  function: judge_live_grant
+  term: delegated_capabilities(
   calls: 1
-  callee: membership_judgement::admit_member_launch_inputs
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/seat_authority.rs
-  function: ThreadReader::admits
-  term: speaks_for(
-  calls: 3
-  callee: TrustStore::speaks_for
+  callee: launch_authority::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_claim
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_delete_chain
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_delete_thread
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_discard_birth
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_release
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_rotate
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_sweep
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-node/src/offline_operation/envelope.rs
   function: Envelope::check
@@ -2270,69 +1458,75 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
   function: handle
-  term: .authorize(
+  term: .admit_ingress(
   calls: 2
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 1
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
   function: handle
   term: require_local_configured_operator(
   calls: 2
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 2
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: authorize_launch_project
-  term: require_admitted_operator(
+  term: require_local_configured_operator(
   calls: 1
-  callee: operator_authority::require_admitted_operator
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_surface_resume
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_view_set_resume
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_projects_open
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: lock_launch_project_registration
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: require_local_store_principal
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_seat.rs
   function: CompletedSeatIngressRead::require_prepared
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
   function: handle_open_surface
-  term: .authorize(
+  term: .admit_ingress(
   calls: 2
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
-  function: open_reusable_surface
-  term: .authorize(
+  function: handle_open_surface
+  term: require_surface_admitted(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
+- file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
+  function: open_reusable_surface
+  term: .admit_ingress(
+  calls: 1
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_sessions_admin.rs
   function: require_operator
@@ -2352,29 +1546,11 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-ui/src/seat_auth.rs
-  function: require_seat_caller
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/engine/ryeos-engine/src/authority/trust/endorsement.rs
   function: record_endorsement
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch.rs
-  function: dispatch_inner
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
-  function: enforce_runtime_caps
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/external_guest_runtime_product.rs
   function: stage_current_guest_owner_runtime_product
@@ -2382,53 +1558,11 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/launch.rs
-  function: admit_member_launch_gate
-  term: admit_member_launch_inputs(
-  calls: 1
-  callee: membership_judgement::admit_member_launch_inputs
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/launch_preparation.rs
-  function: prepare_runtime_launch_inputs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
-  function: prepare_or_verify_evidence_attachments
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/project_source.rs
-  function: prepare_external_product_consumer
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/runner.rs
-  function: post_execution_foldback
-  term: speaks_for(
-  calls: 1
-  callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs
-  function: enforce_callback_caps
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs
   function: handle
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs
-  function: handle
-  term: .authorize(
-  calls: 2
-  callee: Authorizer::authorize
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified

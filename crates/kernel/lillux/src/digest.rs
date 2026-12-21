@@ -8,6 +8,14 @@ use sha2::{Digest, Sha256};
 
 const TAG: &str = "sha256";
 
+/// The length in hex characters of one digest of the content-address
+/// algorithm. `cas::valid_hash` and `cas::shard_path` read this one constant;
+/// moving the store to another algorithm changes it here and nowhere else.
+pub const HASH_HEX_LEN: usize = 64;
+
+// `decode_hex` returns 32 bytes, two hex characters each.
+const _: () = assert!(HASH_HEX_LEN == 2 * 32);
+
 /// A parsed SHA-256 digest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sha256Digest([u8; 32]);
@@ -60,7 +68,7 @@ impl std::error::Error for DigestParseError {}
 
 fn decode_hex(hex: &str) -> Result<[u8; 32], DigestParseError> {
     let bytes = hex.as_bytes();
-    if bytes.len() != 64 {
+    if bytes.len() != HASH_HEX_LEN {
         return Err(DigestParseError::Malformed);
     }
     let nibble = |b: u8| match b {
@@ -103,7 +111,7 @@ impl Sha256Digest {
 
     /// The 64 lowercase hex characters without the tag.
     pub fn to_bare_hex(&self) -> String {
-        let mut out = String::with_capacity(64);
+        let mut out = String::with_capacity(HASH_HEX_LEN);
         for byte in self.0 {
             out.push_str(&format!("{byte:02x}"));
         }

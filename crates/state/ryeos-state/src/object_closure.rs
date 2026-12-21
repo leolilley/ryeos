@@ -743,6 +743,19 @@ impl ObjectClosureLimits {
         }
     }
 
+    /// Closure of content the node already admitted. Admission applied the
+    /// owner's content tier where the content entered, and stored content is
+    /// never judged again against a changed figure, so a blob is bounded here
+    /// only by the format's own ceilings. Counts and object sizes keep their
+    /// defaults.
+    pub fn for_stored_content() -> Self {
+        Self {
+            max_blob_bytes: crate::objects::MAX_LARGE_CONTENT_FILE_BYTES,
+            max_total_blob_bytes: crate::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
+            ..Self::default()
+        }
+    }
+
     pub fn unbounded_for_local_maintenance() -> Self {
         Self {
             max_objects: usize::MAX,
@@ -2397,7 +2410,7 @@ mod tests {
 
     #[test]
     fn guest_runtime_materialization_closure_is_narrow_and_typed() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
         let signer = lillux::crypto::fingerprint(&key);
         let tmp = tempfile::tempdir().unwrap();
         let cas_root = tmp.path().join("objects");
@@ -2438,7 +2451,7 @@ mod tests {
             }],
             "signer_keys": [{
                 "signer_fingerprint": signer,
-                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.to_bytes()))
+                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.raw_bytes()))
             }],
             "executor": {
                 "bundle_name": "codex",
@@ -2662,6 +2675,16 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("exceeds byte limit"));
+    }
+
+    #[test]
+    fn stored_content_limits_admit_a_blob_above_the_generic_default() {
+        let stored = ObjectClosureLimits::for_stored_content();
+        let generic = ObjectClosureLimits::default();
+        assert!(stored.max_blob_bytes > generic.max_blob_bytes);
+        assert!(stored.max_total_blob_bytes > generic.max_total_blob_bytes);
+        assert_eq!(stored.max_objects, generic.max_objects);
+        assert_eq!(stored.max_object_bytes, generic.max_object_bytes);
     }
 
     #[test]

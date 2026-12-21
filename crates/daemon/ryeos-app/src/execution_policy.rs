@@ -200,7 +200,14 @@ pub fn authorize_local_live_execution(
     environment: LocalLiveEnvironment,
 ) -> anyhow::Result<()> {
     let authorizer = ryeos_runtime::authorizer::Authorizer::new();
-    authorize_live_project_access(&authorizer, capabilities, LiveAccess::ReadWrite)?;
+    // A daemon-selected profile names no project owner: only scope any reaches it.
+    authorize_live_project_access(
+        &authorizer,
+        None,
+        capabilities,
+        LiveAccess::ReadWrite,
+        &ryeos_runtime::grant_check::Target::undeclared(),
+    )?;
     authorize_operator_vault_exposure(
         &authorizer,
         capabilities,
@@ -344,17 +351,24 @@ pub fn authorize_operator_vault_exposure(
 /// evaluator. Write authority is intentionally not treated as an alias for the
 /// distinct read capability: callers must request and hold the authority for
 /// the operation they are performing.
+///
+/// The caller's whole grant is judged at `target`, the project's owner: a
+/// scope-own key reaches a project its own identity owns.
 pub fn authorize_live_project_access(
     authorizer: &ryeos_runtime::authorizer::Authorizer,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
     capabilities: &[String],
     access: LiveAccess,
+    target: &ryeos_runtime::grant_check::Target,
 ) -> anyhow::Result<()> {
     let required = access.required_capability();
     authorizer
-        .authorize(
-            capabilities,
+        .check(
+            &ryeos_runtime::grant_check::CallerGrant::at_gate(grant, capabilities),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+            target,
         )
+        .map(|_| ())
         .map_err(|_| {
             anyhow::anyhow!("live project {access:?} access requires explicit {required} authority")
         })
@@ -572,38 +586,102 @@ mod policy_tests {
     #[test]
     fn live_access_authorization_is_exact_and_wildcard_aware() {
         let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+        let undeclared = ryeos_runtime::grant_check::Target::undeclared();
         for (access, capability) in [
             (LiveAccess::ReadOnly, LIVE_PROJECT_READ_CAPABILITY),
             (LiveAccess::ReadWrite, LIVE_PROJECT_WRITE_CAPABILITY),
         ] {
-            authorize_live_project_access(&authorizer, &[capability.to_string()], access).unwrap();
-            authorize_live_project_access(&authorizer, &["*".to_string()], access).unwrap();
+            authorize_live_project_access(
+                &authorizer,
+                None,
+                &[capability.to_string()],
+                access,
+                &undeclared,
+            )
+            .unwrap();
+            authorize_live_project_access(
+                &authorizer,
+                None,
+                &["*".to_string()],
+                access,
+                &undeclared,
+            )
+            .unwrap();
         }
 
         assert!(
             authorize_live_project_access(
                 &authorizer,
+                None,
                 &[LIVE_PROJECT_READ_CAPABILITY.to_string()],
                 LiveAccess::ReadWrite,
+                &undeclared,
             )
             .is_err()
         );
         assert!(
             authorize_live_project_access(
                 &authorizer,
+                None,
                 &[LIVE_PROJECT_WRITE_CAPABILITY.to_string()],
                 LiveAccess::ReadOnly,
+                &undeclared,
             )
             .is_err()
         );
         assert!(
             authorize_live_project_access(
                 &authorizer,
+                None,
                 &["project.write".to_string()],
                 LiveAccess::ReadWrite,
+                &undeclared,
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn live_access_is_judged_at_the_project_owner_for_every_grant_shape() {
+        use ryeos_runtime::grant_check::{
+            CallerGrant, EntrySource, GrantEntry, Judged, Owner, Scope, Target,
+        };
+        let pid = |digit: char| -> ryeos_state::principal_id::PrincipalId {
+            format!("pid:v1:{}", digit.to_string().repeat(64))
+                .parse()
+                .unwrap()
+        };
+        let (mine, theirs) = (pid('a'), pid('b'));
+        let at = |owner: &ryeos_state::principal_id::PrincipalId| Target {
+            owner: Owner::Known(owner.clone()),
+            resource: None,
+        };
+        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+        let own = CallerGrant {
+            identity: Some(mine.clone()),
+            entries: vec![GrantEntry {
+                capability: LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let check = |grant: Option<&CallerGrant>, scopes: &[String], target: &Target| {
+            authorize_live_project_access(&authorizer, grant, scopes, LiveAccess::ReadWrite, target)
+        };
+        // Scope own: a project its identity owns, not another's, not an
+        // unregistered path.
+        assert!(check(Some(&own), &[], &at(&mine)).is_ok());
+        assert!(check(Some(&own), &[], &at(&theirs)).is_err());
+        assert!(check(Some(&own), &[], &Target::undeclared()).is_err());
+        // Scope any: every project and an unregistered path.
+        let any = [LIVE_PROJECT_WRITE_CAPABILITY.to_owned()];
+        assert!(check(Some(&own), &any, &at(&mine)).is_ok());
+        assert!(check(Some(&own), &any, &at(&theirs)).is_ok());
+        assert!(check(Some(&own), &any, &Target::undeclared()).is_ok());
+        // No capability: none.
+        assert!(check(None, &[], &at(&mine)).is_err());
     }
 
     #[test]

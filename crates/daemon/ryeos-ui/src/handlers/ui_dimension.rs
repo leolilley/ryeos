@@ -1,9 +1,9 @@
-//! `ui.ryeos.dimension.get` — bounded read-only RyeOS UI Dimension projection.
+//! `ui.ryeos.dimension.get` — bounded read-only ryeos UI Dimension projection.
 //!
 //! Aggregates daemon health, node identity, project context, spaces/bundles,
 //! remotes (configured only, no probes), threads, schedules, GC state, and
 //! service catalog into a single JSON response. Designed to render the
-//! RyeOS UI Home/Workbench without any graph interaction.
+//! Ryeos UI Home/Workbench without any graph interaction.
 //!
 //! Read-only. No remote probes. No pseudo item kinds.
 
@@ -141,21 +141,30 @@ pub struct GcSummary {
 
 // ── Handler ────────────────────────────────────────────────────────
 
-pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     // The projection names the browser session it was read for. This is a
     // verified service, so its handler context carries the durable principal,
     // not the session cookie; the session and its attachment come from the
     // authority the UI dispatch retained for this call.
     let (session, attachment) = crate::seat_auth::require_compiled_ui_session(&ctx, &state)?;
 
-    let project_access = crate::seat_auth::attachment_project_access(&attachment)?;
-    let project_identity = crate::seat_auth::attachment_project_query_identity(&attachment)?;
+    // The seat's bound project, as the request's field names it and the
+    // service gate judged its owner.
+    let mut params = params;
+    let project = crate::seat_project_field::take_seat_project(
+        &crate::seat_auth::SeatCaller::Attachment(attachment.clone()),
+        &state,
+        &mut params,
+    )?;
+    let project_access = project.seat_access();
+    let project_identity = project.identity().map(std::path::Path::to_path_buf);
 
     let signer_project = super::signed_item_topology::seat_live_project(
         &state,
         &attachment.compiled_binding.binding.principal_id,
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
-        project_access.as_ref().map(|access| access.path()),
+        project_access.map(|access| access.path()),
     );
     let schedules = load_schedule_summary(&state).await;
     let projection = build_dimension_projection(
@@ -164,7 +173,7 @@ pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -
         schedules,
         &session,
         &attachment,
-        project_access.as_ref(),
+        project_access,
         project_identity.as_ref(),
     )?;
 

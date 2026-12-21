@@ -121,13 +121,13 @@ where
 /// the remote key, so ownership reads name that owner too.
 pub fn admit_remote_operator(
     state: &mut ryeos_app::state::AppState,
-    remote_operator: &lillux::crypto::SigningKey,
+    remote_operator: &lillux::crypto::Ed25519SigningKey,
 ) {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     let mut signer = ryeos_engine::trust::SignerRecord::new(
-        &remote_operator.verifying_key(),
+        &remote_operator.public_key(),
         "remote-operator-test-signer",
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope {

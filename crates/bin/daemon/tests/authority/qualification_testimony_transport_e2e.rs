@@ -32,7 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -123,24 +123,24 @@ const ORIGIN_NODE_SCOPES: &[&str] = &[
     ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE,
 ];
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[71_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[71_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[72_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[72_u8; 32])
 }
 
 /// A node key that is not ORIGIN's, standing for a forger.
-fn rogue_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[75_u8; 32])
+fn rogue_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[75_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -166,18 +166,21 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
 fn remote_config(
     name: &str,
     url: String,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(node_key.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().raw_bytes());
     ryeos_api::remote::config::RemoteConfig {
         name: name.to_owned(),
         url: Some(url),
@@ -218,10 +221,10 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 /// admits it as an operator when it arrives as an origin-bound remote
 /// principal. Only the configured operator key or an Operator signer here is
 /// an operator; another key of HOSTED's operator's principal is not.
-fn register_hosted_operator(state_path: &Path, added: &SigningKey) -> Result<()> {
+fn register_hosted_operator(state_path: &Path, added: &Ed25519SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
-        &added.verifying_key(),
+        &added.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
@@ -237,12 +240,12 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_remote_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -263,12 +266,12 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &authorized_keys_dir(state_path),
@@ -298,12 +301,12 @@ fn authorize_remote_principal(
 /// A state-layer signer over a bare key, so the operator key signs a
 /// testimony without a key file on disk.
 struct KeySigner {
-    key: SigningKey,
+    key: Ed25519SigningKey,
     fingerprint: String,
 }
 
 impl KeySigner {
-    fn new(key: SigningKey) -> Self {
+    fn new(key: Ed25519SigningKey) -> Self {
         let fingerprint = fingerprint(&key);
         Self { key, fingerprint }
     }
@@ -311,17 +314,15 @@ impl KeySigner {
 
 impl ryeos_state::Signer for KeySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        lillux::crypto::Signer::sign(&self.key, data)
-            .to_bytes()
-            .to_vec()
+        self.key.sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        self.key.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.key.public_key()
     }
 }
 
@@ -623,7 +624,7 @@ fn qualification_evidence(
 
 /// A signed Config body: the metadata every Config carries, plus one policy
 /// field.
-fn config_source(field: &str, value: Value, signer: &SigningKey) -> Result<String> {
+fn config_source(field: &str, value: Value, signer: &Ed25519SigningKey) -> Result<String> {
     let mut document = serde_json::Map::new();
     document.insert("category".into(), json!("testimony"));
     document.insert("version".into(), json!("1.0.0"));
@@ -666,7 +667,11 @@ fn acceptance_policy_value(
 /// verifier for the product lane, one that does the same for the content lane
 /// only, one that names a different attester, and one that names the origin
 /// operator but pins other verifier digests.
-fn plant_policies(bundle_root: &Path, publisher: &SigningKey, origin_site_id: &str) -> Result<()> {
+fn plant_policies(
+    bundle_root: &Path,
+    publisher: &Ed25519SigningKey,
+    origin_site_id: &str,
+) -> Result<()> {
     let directory = bundle_root
         .join(ryeos_engine::AI_DIR)
         .join("config/testimony");
@@ -918,8 +923,8 @@ async fn start_pair() -> Result<Pair> {
 /// A request signer for HOSTED: the operator signs, ORIGIN's node key
 /// co-signs as the forwarding authority.
 struct HostedClient {
-    operator: SigningKey,
-    origin_node: SigningKey,
+    operator: Ed25519SigningKey,
+    origin_node: Ed25519SigningKey,
     origin_site_id: String,
     audience: String,
     base: String,
@@ -940,8 +945,8 @@ impl HostedClient {
             self.audience
         );
         let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-        let signature = lillux::crypto::Signer::sign(&self.operator, content_hash.as_bytes());
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = self.operator.sign(content_hash.as_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(&self.operator));
         let forwarding_key_id = format!("fp:{}", fingerprint(&self.origin_node));
         let forwarded = format!(
@@ -949,8 +954,7 @@ impl HostedClient {
             self.audience, self.origin_site_id
         );
         let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-        let forwarding_signature =
-            lillux::crypto::Signer::sign(&self.origin_node, forwarded_hash.as_bytes());
+        let forwarding_signature = self.origin_node.sign(forwarded_hash.as_bytes());
         let response = self
             .http
             .post(format!("{}{path}", self.base))
@@ -963,7 +967,7 @@ impl HostedClient {
             .header("x-ryeos-forwarding-site-id", &self.origin_site_id)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(body_bytes)
             .send()
@@ -1027,7 +1031,7 @@ impl Pair {
 struct Origination {
     qualification: Attestation,
     origin_site_id: String,
-    origin_node_key: lillux::crypto::VerifyingKey,
+    origin_node_key: lillux::crypto::PublicKey,
     operator: KeySigner,
     expires_at: String,
 }
@@ -1049,7 +1053,7 @@ impl Origination {
         Ok(Self {
             qualification,
             origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            origin_node_key: *identity.verifying_key(),
+            origin_node_key: identity.verifying_key().clone(),
             operator: KeySigner::new(common::fast_fixture::user_signing_key()),
             expires_at,
         })
@@ -1131,6 +1135,12 @@ async fn testimony_is_accepted_only_under_receiver_policy() -> Result<()> {
         "was not received from this origin by this operator",
         "testimony for a product that was never pushed",
     );
+    assert_refused(
+        status,
+        &text,
+        "qualified_product_not_received",
+        "testimony for a product that was never pushed: its code",
+    );
 
     let pushed = pair.push().await?;
     assert_hash(&pushed["acceptance_hash"], "product acceptance_hash");
@@ -1166,6 +1176,12 @@ async fn testimony_is_accepted_only_under_receiver_policy() -> Result<()> {
         &text,
         "differs from the embedded attestation",
         "tampered embedded attestation hash",
+    );
+    assert_refused(
+        status,
+        &text,
+        "qualification_attestation_hash_mismatch",
+        "tampered embedded attestation hash: its code",
     );
 
     // An embedded attestation signed by a key that is not the pinned origin
@@ -1357,7 +1373,7 @@ impl Origination {
         Ok(Self {
             qualification,
             origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            origin_node_key: *identity.verifying_key(),
+            origin_node_key: identity.verifying_key().clone(),
             operator: KeySigner::new(common::fast_fixture::user_signing_key()),
             expires_at,
         })
@@ -1444,6 +1460,12 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         "attestation is not product qualification testimony",
         "a content attestation declared as the product lane",
     );
+    assert_refused(
+        status,
+        &text,
+        "attestation_not_product_qualification",
+        "a content attestation declared as the product lane: its code",
+    );
 
     // The same swap in the other direction: a product attestation declared as
     // the content lane.
@@ -1458,6 +1480,12 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         &text,
         "attestation is not activated-content qualification testimony",
         "a product attestation declared as the content lane",
+    );
+    assert_refused(
+        status,
+        &text,
+        "attestation_not_content_qualification",
+        "a product attestation declared as the content lane: its code",
     );
 
     // A testimony issued beyond the policy's clock skew is refused.
@@ -1548,7 +1576,8 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         !status.is_success()
             && body
                 .to_string()
-                .contains("content qualification is not published at the exact coordinate"),
+                .contains("content qualification is not published at the exact coordinate")
+            && body["code"] == "content_qualification_not_published",
         "export of an unheld content qualification did not name the absence: {status} {body}"
     );
 

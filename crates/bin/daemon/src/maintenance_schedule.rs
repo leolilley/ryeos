@@ -475,26 +475,20 @@ fn write_maintenance_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
 
     fn identity() -> NodeIdentity {
         let tmp = tempfile::tempdir().unwrap();
         let key_path = tmp.path().join("identity/private_key.pem");
         std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
-        std::fs::write(
-            &key_path,
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
-        )
-        .unwrap();
+        let key = lillux::crypto::Ed25519SigningKey::generate();
+        std::fs::write(&key_path, key.to_pkcs8_pem().unwrap().as_bytes()).unwrap();
         NodeIdentity::load(&key_path).unwrap()
     }
 
     fn trust_store(identity: &NodeIdentity) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_string(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("test".into()),
         }])
         .with_succession_chain(&[])
@@ -557,7 +551,9 @@ mod tests {
         .unwrap();
     }
 
-    const POLICY: &str = r#"schema: 5
+    const POLICY: &str = r#"schema: 6
+gc_park_wait_millis: 60000
+gc_park_retries: 3
 offline_native: {}
 remote_offline_operations: []
 offline_reset: null
@@ -717,7 +713,7 @@ schedules:
                 .into_iter()
                 .map(|id| ryeos_engine::trust::TrustedSigner {
                     fingerprint: id.fingerprint().to_owned(),
-                    verifying_key: *id.verifying_key(),
+                    verifying_key: id.verifying_key().clone(),
                     label: None,
                 })
                 .collect(),
@@ -811,11 +807,13 @@ schedules:
         write_operator_schedule(&node_dir, &id, "operator-job");
 
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         apply_maintenance_schedules(&node_dir, &id, &trust, &empty).unwrap();
 
@@ -836,11 +834,13 @@ schedules:
         let id = identity();
         let trust = trust_store(&id);
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
 
         apply_maintenance_schedules(&node_dir, &id, &trust, &empty).unwrap();
@@ -865,11 +865,13 @@ schedules:
         let id = identity();
         let trust = trust_store(&id);
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         let schedules = node_dir.join("schedules");
 

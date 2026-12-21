@@ -233,6 +233,10 @@ impl AttachedProcessGuard {
         if self.settled {
             return Ok(());
         }
+        #[cfg(feature = "test-support")]
+        if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Settle) {
+            anyhow::bail!(text);
+        }
         ryeos_app::process::assert_reaped_process_group_absent(&self.identity)?;
         let current_binding = self
             .state

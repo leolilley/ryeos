@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:635d2fa6e7196b8867d237c1621f3f3efefdf41021aae61f82f4910391bda880:0zCTFxPP/yuKdNrqPvmukwK694RSVDcplCcgOwo8ONn2tviXYVyh9/dK+2QXrcbFgMlHaLa/yBO/aVRfJNbaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:635d2fa6e7196b8867d237c1621f3f3efefdf41021aae61f82f4910391bda880:ed25519.99ez/aE1D2NCABR45szqCtzDWmb+S0T23hk3ItbJ2ZD71PafpENirG5G+ENvJnAfZUUsYJFWdYT4X5pJ8qrPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: content-addressed-managed-runtime-workers

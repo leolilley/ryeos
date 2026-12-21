@@ -511,7 +511,7 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
     }
 
     if let Some(cap) = callback_cap.as_ref() {
-        cap.runtime_method_surface.authorize(method)?;
+        cap.runtime_method_surface.permits_runtime_method(method)?;
         // A thread under a workload ceiling reaches only the callback methods
         // classified as judged or bookkeeping; every other method, including
         // one added later, is refused before its body runs.
@@ -2738,7 +2738,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -2774,6 +2774,7 @@ mod tests {
                         supports_interrupt: false,
                         supports_continuation: true,
                         supports_operator_followup: false,
+                        acts_from_item: false,
                         retirement_fence: false,
                         listing: Default::default(),
                     },
@@ -2785,6 +2786,7 @@ mod tests {
                         supports_interrupt: true,
                         supports_continuation: true,
                         supports_operator_followup: true,
+                        acts_from_item: false,
                         retirement_fence: false,
                         listing: Default::default(),
                     },
@@ -3565,7 +3567,7 @@ mod tests {
         let app = Arc::new(app);
         let node = NodePublicIdentity {
             fingerprint: app.identity.fingerprint().to_owned(),
-            key: *app.identity.verifying_key(),
+            key: app.identity.verifying_key().clone(),
         };
         let (mut barrier, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
         barrier.arm_from_app_generation(&app).unwrap();
@@ -4286,7 +4288,7 @@ mod tests {
                     project_authority.clone(),
                 );
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),
@@ -4570,7 +4572,7 @@ mod tests {
         let sealed =
             ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
         let signed_descriptor = |body: &str, seed: u8| {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let document = lillux::signature::sign_content(body, &key, "#", None);
             let header = lillux::signature::parse_signature_line(
                 document.lines().next().unwrap(),
@@ -7492,7 +7494,12 @@ mod tests {
         ] {
             enforce_aggregate_work_deadline_at_ms(method, &state, Some(&root), deadline_at_ms)
                 .unwrap();
-            assert!(workload.runtime_method_surface.authorize(method).is_err());
+            assert!(
+                workload
+                    .runtime_method_surface
+                    .permits_runtime_method(method)
+                    .is_err()
+            );
         }
         assert_eq!(
             ledger

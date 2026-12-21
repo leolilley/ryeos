@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 
-# Pre-RyeOS transport boundary for Stage0. It obtains only the archives and
+# Pre-ryeos transport boundary for Stage0. It obtains only the archives and
 # publisher-image members named by the signed Config, verifies them, and
 # atomically publishes one closed input directory. Its immutable identity comes
 # from the later retained source/product capture, not filesystem permissions.
-# Compilation, transformation, artifact verification and RyeOS import/binding
+# Compilation, transformation, artifact verification and ryeos import/binding
 # are separate.
 
 set -euo pipefail
@@ -154,4 +154,4 @@ mv "$stage" "$output"
 completed=1
 
 echo "acquired exact Stage0 inputs: $output"
-echo "offline production, RyeOS import and binding remain separate"
+echo "offline production, ryeos import and binding remain separate"

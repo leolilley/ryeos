@@ -8,6 +8,8 @@ pub mod descriptor_budget;
 pub mod digest;
 pub mod environment;
 pub mod exec;
+#[cfg(unix)]
+pub mod fatal_signal;
 pub mod guest_account;
 pub mod host_floor;
 pub mod host_service;
@@ -31,6 +33,7 @@ pub mod network;
 pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
+mod procfs;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
@@ -57,7 +60,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
-pub use digest::{DigestParseError, Sha256Digest};
+pub use digest::{DigestParseError, HASH_HEX_LEN, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]
@@ -110,11 +113,12 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    HostServiceLogDirectoryRefused, HostServiceManager, HostServiceManagerRefusal,
+    HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
-    provision_host_service, retire_host_service, run_as_administrator,
-    validate_install_transaction,
+    discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
+    host_service_manager_for, list_host_services, provision_host_service, retire_host_service,
+    run_as_administrator, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{

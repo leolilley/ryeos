@@ -119,6 +119,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "authority-log", "check"],
+        summary: "Check the node's authority log against this client's pinned head, and pin the new head",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "offline-operation", "facts"],
         summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
         category: "lifecycle",
@@ -489,6 +494,12 @@ pub async fn try_dispatch(
             run_node_doctor_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err_with(APP_ROOT_FIX))?;
+            Ok(true)
+        }
+        ("node", Some("authority-log")) if argv.get(2).map(String::as_str) == Some("check") => {
+            crate::authority_log_check::run(&argv[3..], console)
+                .await
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
@@ -3081,7 +3092,7 @@ async fn run_node_offline_operation_facts_command(
     let signer = match lillux::crypto::load_signing_key(&key_path) {
         Ok(key) => Some(ryeos_node::offline_operation::deliver::local_signer_report(
             &app_root,
-            &lillux::signature::compute_fingerprint(&key.verifying_key()),
+            &lillux::signature::compute_fingerprint(&key.public_key()),
         )?),
         Err(error) if args.signing_key.is_some() => {
             return Err(error)
@@ -3100,7 +3111,7 @@ async fn run_node_offline_operation_facts_command(
                 "operation": spec.id,
                 "scope": spec.scope(),
                 "authority_bearing": spec.authority_bearing,
-                "local_signer_only": spec.local_signer_only,
+                "local_socket_only": spec.local_socket_only,
                 "pins": ryeos_node::offline_operation::facts::MANDATORY_FACTS
                     .iter()
                     .chain(spec.preconditions)
@@ -4166,6 +4177,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 
     // Host-wide: native services of nodes whose app root is gone. Read-only
     // enumeration of administrator-owned records; nothing is retired here.
+    checks.push(host_service_manager_check(lillux::host_service_manager()));
     checks.push(host_services_check(ryeos_node::supervision::host_services()));
     // The node's own constrained publisher service, beside it, when declared.
     if let Some(row) = bundle_publisher_service_check(&config.app_root) {
@@ -4309,6 +4321,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         checks.push(crate::doctor_external_bindings::check(&config.app_root).await);
     } else {
         checks.push(crate::doctor_external_bindings::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
+    // Recorded graph nodes that never replay, as the running daemon reads them
+    // from the graph runs' node receipts.
+    if daemon_running {
+        checks.push(crate::doctor_graph_replay::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_graph_replay::not_checked(
             "this row asks the running daemon, and the node is not running",
             initialized.then_some("start the node: ryeos start"),
         ));
@@ -5451,16 +5474,33 @@ fn node_journal_check_with(
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     match journal.load() {
-        Ok(state) => check(
-            "node_journal",
-            OK,
-            serde_json::json!({
-                "last_sequence": state.last_sequence,
-                "retained": state.retained,
-                "dropped_records": state.dropped_records,
-                "head": state.head,
-            }),
-        ),
+        Ok(state) => {
+            // The newest recorded end of a run and the cause it holds, so a
+            // person reading doctor after a recovery sees why the last run
+            // stopped. A journal that verified but cannot be read for it
+            // reports that, not a missing cause.
+            let last_stop = match journal.last_exit() {
+                Ok(Some(exit)) => serde_json::json!({
+                    "record": exit.record_type,
+                    "sequence": exit.sequence,
+                    "recorded_at": exit.recorded_at,
+                    "cause": exit.cause,
+                }),
+                Ok(None) => serde_json::Value::Null,
+                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+            };
+            check(
+                "node_journal",
+                OK,
+                serde_json::json!({
+                    "last_sequence": state.last_sequence,
+                    "retained": state.retained,
+                    "dropped_records": state.dropped_records,
+                    "head": state.head,
+                    "last_stop": last_stop,
+                }),
+            )
+        }
         Err(error) => check(
             "node_journal",
             FAIL,
@@ -6418,6 +6458,29 @@ fn vault_ceiling_row(
             "fix": "to let another principal receive or write a name, add an entry for it to a sealed_vault_names source (name, recipients, writers) and apply it with the node stopped: `ryeos node policy-apply sealed_vault_names <source.yaml>`; names that only the operator uses need no entry",
         }),
     )
+}
+
+/// The `host_service_manager` row: the native service manager host setup
+/// would use on this host, found by probing, or why there is none.
+fn host_service_manager_check(
+    probed: std::result::Result<lillux::HostServiceProbe, lillux::HostServiceManagerRefusal>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    match probed {
+        Ok(probe) => check(
+            "host_service_manager",
+            OK,
+            serde_json::json!({ "manager": probe.manager.as_str(), "reason": probe.reason }),
+        ),
+        Err(refusal) => check(
+            "host_service_manager",
+            WARN,
+            serde_json::json!({
+                "error": refusal.to_string(),
+                "note": "host setup cannot place a native host service on this host",
+            }),
+        ),
+    }
 }
 
 /// Build a check row in core-tools doctor vocabulary (its constructor is
@@ -7433,7 +7496,7 @@ fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_j
 /// that keeps the pin store from loading.
 fn principals_row(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
@@ -7525,7 +7588,7 @@ const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 
     kernel, Fedora, Arch and Void";
 
 /// A node whose host class needs process scopes runs under a host service, and
-/// only runit has an adapter: refuse where that service is about to be used.
+/// only runit and systemd have an adapter: refuse where that service is about to be used.
 fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
     let init = lillux::host_floor::init_system();
     if init.has_host_service_adapter() {
@@ -7544,8 +7607,8 @@ fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<(
 fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
     anyhow::anyhow!(
         "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
-         only runit has one; fix: run the node on a runit host (there is no systemd adapter in \
-         this release), or inside a container initialize with `--host-class hosted`",
+         only runit and systemd have one; fix: run the node on a runit or systemd host, or \
+         inside a container initialize with `--host-class hosted`",
         init.name()
     )
 }
@@ -8565,7 +8628,7 @@ mod tests {
         assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
     }
 
-    fn development_signing_key() -> lillux::crypto::SigningKey {
+    fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
@@ -8577,12 +8640,14 @@ mod tests {
 
     /// A node root with one registered bundle signed by `bundle_signer`, with
     /// `bundle_signer` and the development key pinned as bundle publishers.
-    fn node_with_bundle_signed_by(bundle_signer: &lillux::crypto::SigningKey) -> tempfile::TempDir {
+    fn node_with_bundle_signed_by(
+        bundle_signer: &lillux::crypto::Ed25519SigningKey,
+    ) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for key in [bundle_signer.clone(), development_signing_key()] {
             ryeos_engine::test_support::pin_signer(
                 root.path(),
-                &key.verifying_key(),
+                &key.public_key(),
                 "fixture",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -8620,7 +8685,7 @@ mod tests {
         use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
         let record = |seed: u8, role: SignerRole, status: SignerStatus| {
             SignerRecord::new(
-                &lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]).public_key(),
                 &format!("signer-{seed}"),
                 role,
                 SignerScope::everywhere(),
@@ -8666,9 +8731,9 @@ mod tests {
 
     #[test]
     fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
-        let official = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let official = lillux::crypto::Ed25519SigningKey::generate();
         let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
-            &official.verifying_key(),
+            &official.public_key(),
         ));
         let root = node_with_bundle_signed_by(&official);
         let row = known_public_row(root.path());
@@ -8683,7 +8748,7 @@ mod tests {
 
     #[test]
     fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
-        let third_party = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let third_party = lillux::crypto::Ed25519SigningKey::generate();
         let root = node_with_bundle_signed_by(&third_party);
         let row = known_public_row(root.path());
         assert_eq!(
@@ -8698,7 +8763,7 @@ mod tests {
         assert!(!row.detail["label"].as_str().unwrap().is_empty(), "{row:?}");
         assert_eq!(
             row.detail["third_party_signer"],
-            lillux::crypto::fingerprint(&third_party.verifying_key())
+            lillux::crypto::fingerprint(&third_party.public_key())
         );
     }
 
@@ -8714,7 +8779,7 @@ mod tests {
         use ryeos_engine::trust::{
             PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
         };
-        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let key = |byte: u8| lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]);
         let (root, k2, k3) = (key(1), key(2), key(3));
         let record = principal_record_for_tests(
             &root,
@@ -8741,10 +8806,10 @@ mod tests {
                 .is_some_and(|head| head.starts_with("sha256:")),
             "a printed head is tagged"
         );
-        let fp = |key: &lillux::crypto::SigningKey| {
+        let fp = |key: &lillux::crypto::Ed25519SigningKey| {
             format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
+                lillux::signature::compute_fingerprint(&key.public_key())
             )
         };
         assert_eq!(listed["keys"]["active"].as_array().unwrap().len(), 2);
@@ -9052,12 +9117,12 @@ mod tests {
             NodeHostAccessPolicy,
         };
 
-        fn signer_key() -> lillux::crypto::SigningKey {
-            lillux::crypto::SigningKey::from_bytes(&[7u8; 32])
+        fn signer_key() -> lillux::crypto::Ed25519SigningKey {
+            lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32])
         }
 
         fn pinned() -> (ryeos_engine::trust::TrustStore, String) {
-            let key = signer_key().verifying_key();
+            let key = signer_key().public_key();
             let fingerprint = lillux::signature::compute_fingerprint(&key);
             let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
@@ -9401,6 +9466,26 @@ mod tests {
             activated: true,
             log_directory: Ok(()),
         })
+    }
+
+    #[test]
+    fn doctor_names_the_probed_service_manager_or_why_none() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let systemd = host_service_manager_check(Ok(lillux::HostServiceProbe {
+            manager: lillux::HostServiceManager::Systemd,
+            reason: "systemd is PID 1".to_owned(),
+        }));
+        assert_eq!(systemd.status, OK);
+        assert_eq!(systemd.detail["manager"], "systemd");
+        let refused =
+            host_service_manager_check(Err(lillux::HostServiceManagerRefusal::Unsupported));
+        assert_eq!(refused.status, WARN);
+        assert!(
+            refused.detail["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("host_service_manager_unsupported")
+        );
     }
 
     #[test]
@@ -10256,6 +10341,118 @@ mod tests {
         assert_eq!(row(&section, "listeners"), "none");
     }
 
+    /// The doctor shows what the daemon proved about its dumpable flag: the
+    /// proof line when it cleared it, and the refusal with the reason (and
+    /// cure) the report carries when it did not.
+    #[test]
+    fn doctor_shows_the_daemon_dumpable_guarantee_and_the_refusal_reason() {
+        use lillux::process_control::{CapabilityEvidence, HostFacts, ProofSource};
+        use ryeos_node::capability_report::{
+            FloorAdmission, NodeCapabilityReport, NodeComposition, NodeExposure,
+            PROCESS_DAEMON_DUMPABLE, ReportGeneration, SignedNodeCapabilityReport,
+        };
+        let report_with =
+            |provided: std::collections::BTreeMap<String, CapabilityEvidence>,
+             missing: std::collections::BTreeMap<String, String>| {
+                SignedNodeCapabilityReport {
+                    report: NodeCapabilityReport {
+                        schema: ryeos_node::capability_report::CAPABILITY_REPORT_SCHEMA.to_owned(),
+                        node_fingerprint: "fixture".to_owned(),
+                        daemon_digest: "sha256:abc".to_owned(),
+                        generated_at: "fixture".to_owned(),
+                        generation: ReportGeneration {
+                            boot_id: "fixture".to_owned(),
+                            cgroup_enclosure: None,
+                        },
+                        subject: "node".to_owned(),
+                        composition: NodeComposition {
+                            profile: None,
+                            host_class: "local".to_owned(),
+                            bundles: vec!["core".to_owned()],
+                            compiled_features: Vec::new(),
+                            policy_generation: "fixture".to_owned(),
+                        },
+                        exposure: NodeExposure::unattested(Vec::new()),
+                        host: HostFacts::observe(0, std::path::Path::new("/")),
+                        credential_home: lillux::process_control::PrivateDirectoryFacts::observe(
+                            std::path::Path::new("/"),
+                            std::path::Path::new("/"),
+                        ),
+                        durable_identity: ryeos_node::capability_report::DurableIdentityFacts {
+                            app_root: lillux::IdentityStability::ReattachStable,
+                            resume_root_identity:
+                                ryeos_node::capability_report::ResumeRootIdentityGuarantee::SameBoot,
+                        },
+                        in_place_roots: std::collections::BTreeMap::new(),
+                        provided,
+                        missing,
+                        capacity: std::collections::BTreeMap::new(),
+                        floor: FloorAdmission {
+                            requires: Vec::new(),
+                            admitted: true,
+                            met_by: std::collections::BTreeMap::new(),
+                            unmet: std::collections::BTreeMap::new(),
+                        },
+                        established_residency: None,
+                        publications: ryeos_node::capability_report::PublicationsReport::empty(
+                            1 << 30,
+                        ),
+                        secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
+                    },
+                    digest: "sha256:fixture".to_owned(),
+                    signer: "fp:fixture".to_owned(),
+                    signature: String::new(),
+                }
+            };
+        let texts = |signed: &SignedNodeCapabilityReport| -> Vec<String> {
+            capability_section(Some(signed), None)
+                .rows
+                .iter()
+                .map(|row| row.value.clone())
+                .collect()
+        };
+
+        let mut provided = std::collections::BTreeMap::new();
+        provided.insert(
+            PROCESS_DAEMON_DUMPABLE.to_owned(),
+            CapabilityEvidence {
+                source: ProofSource::Measured,
+                provider: lillux::process_control::HOST_PROVIDER.to_owned(),
+                basis: "daemon_dumpable: false: the daemon cleared dumpability at start".to_owned(),
+            },
+        );
+        let proven = texts(&report_with(provided, std::collections::BTreeMap::new()));
+        assert!(
+            proven
+                .iter()
+                .any(|line| line.contains("proves process:daemon_dumpable")),
+            "{proven:?}"
+        );
+        assert!(
+            proven.iter().all(|line| !line.contains("cure:")),
+            "{proven:?}"
+        );
+
+        let mut missing = std::collections::BTreeMap::new();
+        missing.insert(
+            PROCESS_DAEMON_DUMPABLE.to_owned(),
+            "daemon_dumpable: true: the daemon is dumpable; cure: restart the node".to_owned(),
+        );
+        let refused = texts(&report_with(std::collections::BTreeMap::new(), missing));
+        assert!(
+            refused
+                .iter()
+                .any(|line| line.contains("cannot prove process:daemon_dumpable")),
+            "{refused:?}"
+        );
+        assert!(
+            refused.iter().any(
+                |line| line.contains("cannot prove") && line.contains("cure: restart the node")
+            ),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn replay_reset_reporting_distinguishes_current_and_skipped_epochs() {
         use ryeos_state::operational::{ReplayIndexResetReport, ReplayIndexResetScope};
@@ -10613,7 +10810,7 @@ mod tests {
             AuthorizedBy, AuthorizedKeyPrincipalClass, GrantFileInspection, GrantFileState,
             VerifiedAuthorizedKeyGrant,
         };
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]).public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&key);
         let identity: ryeos_node_runtime::identity::PrincipalId =
             format!("pid:v1:{}", "7".repeat(64)).parse().unwrap();

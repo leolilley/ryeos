@@ -23,7 +23,7 @@ use common::{DaemonHarness, ryeos_binary, ryeosd_binary};
 fn plant_mock_provider(
     project: &Path,
     mock_base_url: &str,
-    signer: &lillux::crypto::SigningKey,
+    signer: &lillux::crypto::Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -54,7 +54,10 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(project: &Path, signer: &lillux::crypto::SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(
+    project: &Path,
+    signer: &lillux::crypto::Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -68,7 +71,10 @@ fn plant_model_routing(project: &Path, signer: &lillux::crypto::SigningKey) -> a
     Ok(())
 }
 
-fn plant_directive(project: &Path, signer: &lillux::crypto::SigningKey) -> anyhow::Result<()> {
+fn plant_directive(
+    project: &Path,
+    signer: &lillux::crypto::Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = project.join(".ryeos/directives/test/cli_stream.md");
     std::fs::create_dir_all(path.parent().unwrap())?;
     let body = r#"---

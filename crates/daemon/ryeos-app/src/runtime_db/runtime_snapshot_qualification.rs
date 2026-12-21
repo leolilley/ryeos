@@ -1530,7 +1530,7 @@ pub(crate) mod tests {
             };
         // The shared owner, callback author and retained journal reader must
         // commit the exact typed protocol bytes, not the tagged journal
-        // envelope. RyeOS has one canonical encoding, so the protocol bytes
+        // envelope. Ryeos has one canonical encoding, so the protocol bytes
         // and the observation's state-object digest agree.
         assert_eq!(
             observation.digest().unwrap(),

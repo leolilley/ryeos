@@ -1788,7 +1788,7 @@ mod deploy_recovery_tests {
             let trust = Arc::new(ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: *identity.verifying_key(),
+                    verifying_key: identity.verifying_key().clone(),
                     label: Some("project-deploy-test-node".to_owned()),
                 },
             ]));
@@ -2001,6 +2001,36 @@ mod deploy_recovery_tests {
         node.service
             .project_recovery_pending
             .load(Ordering::Acquire)
+    }
+
+    #[tokio::test]
+    async fn an_occupied_shutdown_gate_names_what_holds_it() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        // A writer in the way.
+        let writer = node.service.runtime_gate.clone().write_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(
+            refusal.contains("shutdown gate remains occupied after drain")
+                && refusal.contains("a writer holds it or waits for it")
+                && refusal.contains("owners of the gate are alive"),
+            "{refusal}"
+        );
+        drop(writer);
+        // A reader in the way.
+        let reader = node.service.runtime_gate.clone().read_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(refusal.contains("readers hold it"), "{refusal}");
+        drop(reader);
+        // Nothing in the way: the close goes through.
+        fixture.close(&host, node);
     }
 
     #[tokio::test]

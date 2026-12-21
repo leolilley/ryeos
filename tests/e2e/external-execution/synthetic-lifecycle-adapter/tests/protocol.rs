@@ -265,7 +265,7 @@ fn live_bundle_engine(
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("external candidate E2E authoring bundle".into()),
         },
     ])
@@ -377,8 +377,8 @@ fn install_live_engine(
     lease_budget: Option<ryeos_node_runtime::node_policy::sections::execution::ExternalLeaseBudget>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     // Retained-product composition still uses ordinary bounded import staging.
@@ -433,6 +433,20 @@ fn install_live_engine(
                 256 * 1024 * 1024
             },
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            max_file_bytes: if large_runtime {
+                512 * 1024 * 1024
+            } else {
+                64 * 1024 * 1024
+            },
+            max_total_bytes: if large_runtime {
+                1024 * 1024 * 1024
+            } else {
+                128 * 1024 * 1024
+            },
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };
@@ -663,7 +677,7 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "joined external candidate test operator",
             &scopes,
@@ -680,6 +694,25 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
         &state.identity,
     )
     .unwrap()
+    .unwrap();
+}
+
+/// A node-signed grant for the node's own key, which the ordinary root
+/// dispatch below acts as.
+fn install_node_launch_grant(state: &ryeos_app::state::AppState) {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        state.identity.fingerprint(),
+        &STANDARD.encode(state.identity.verifying_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "external candidate test node key",
+            &["*".to_owned()],
+        ),
+        "2026-09-22T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
     .unwrap();
 }
 
@@ -805,7 +838,7 @@ fn install_external_large_runtime_content(
             let bytes = lillux::read_open_regular_file_exact_bounded(
                 file,
                 expected_size,
-                ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+                ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
             )?;
             Ok((self.cas.store_blob(&bytes)?, expected_size))
         }
@@ -828,6 +861,7 @@ fn install_external_large_runtime_content(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap();
@@ -1268,12 +1302,15 @@ async fn prepare_external_worker_program_and_binding(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let context = ryeos_app::handler_context::HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = ryeos_app::test_support_grants::judged_at_scope_any(
+        ryeos_app::handler_context::HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.external-content/compose-product",
     );
     // Static qualification consumption must not dispatch another verifier.
     // Compare verified durable chain heads, not the thread-list projection.
@@ -3107,7 +3144,7 @@ fn install_signed_test_bundle_with_guests(
     independent_guest_runtime_admission: bool,
     static_guests: bool,
 ) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
-    let key = lillux::crypto::SigningKey::from_bytes(&[61; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
     let supervisor_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-supervisor");
     let launcher_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-launcher");
     let connector_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-connector");
@@ -3756,9 +3793,9 @@ fn composed_controller_attachment_on(
     )
     .unwrap();
     let controller = serve_production_controller_tls(listener, state.clone(), 3);
-    let supervisor = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+    let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
     let supervisor_public_key =
-        ryeos_state::external_execution::encode_channel_public_key(&supervisor.verifying_key())
+        ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
             .unwrap();
     let (binding, mut channel) =
         ryeos_external_candidate_supervisor::attach_external_execution_channel(
@@ -4986,6 +5023,9 @@ async fn run_production_tls_candidate(
             project_authority,
         )
         .unwrap();
+        // The ordinary root dispatch acts as the node's own key, and every
+        // launch is judged against the acting key's live grant.
+        install_node_launch_grant(&state);
         let scopes = vec!["*".to_owned()];
         let principal = format!("fp:{}", state.identity.fingerprint());
         let plan_ctx = ryeos_engine::contracts::PlanContext {
@@ -7641,7 +7681,7 @@ fn exercise_activation_fault(fault: &str) {
         guest_input_identity: guest_inputs.identity_digest().unwrap(),
         guest_inputs: guest_inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),

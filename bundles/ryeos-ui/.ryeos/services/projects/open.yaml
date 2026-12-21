@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:12Z:b2e647ae99c959aa3473d4074c0e271df5300be723705b4dc91d8f73ff5dd838:gIgzCgYvB5/Dx2jUAgMtTOt+zg+njkjnyw1swfhZRDca9XabEyAIhdoXU7kPTPlywVMmo6jUXEhrq7snpE53DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:b2e647ae99c959aa3473d4074c0e271df5300be723705b4dc91d8f73ff5dd838:ed25519.VvzUXyYywiwrgQcDqZGqPuXGQ9iRZhW3981GuwkH05twGHie9R7aWPqpvN5KS7YTqRDujKsWQM4f2BcPltMECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/open"]
 name: projects/open

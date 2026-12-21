@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:4359293ebd007b95b26a61a1eaadf3650240c54f2e8f52ed0eea34f382584a64:gulsjZyJ0Eb1iTDmXFNbB5IvJSCBql8fng4jiwnTL8cfDkwOwNy+xV8BD5iC5poUNv12XY+KRecRhalcfPydAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:11Z:4359293ebd007b95b26a61a1eaadf3650240c54f2e8f52ed0eea34f382584a64:ed25519.mB0v3c5ViR1dj8+bndNIpB6QJ2DnmhOxQ3RTNvqhzv4OWtI1VMe8DfZC44D6xhUWEik0Nl9MTy/toUkA/M74Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/development
 tags: [development, authoring, external-content, production]

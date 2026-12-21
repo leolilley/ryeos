@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use base64::Engine;
 use serde_json::Value;
 
 use ryeos_api::registry::ServiceDescriptor;
@@ -439,12 +438,15 @@ fn verify_thread_meta_document(
     {
         return Err("audit_record_signature_invalid");
     }
-    let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .map_err(|_| "audit_record_signature_invalid")?;
-    identity
-        .verify_hash(&header.content_hash, &signature_bytes)
-        .map_err(|_| "audit_record_signature_invalid")?;
+    lillux::signature::envelope::verify_field(
+        identity.verifying_key(),
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|_| "audit_record_signature_invalid")?;
     serde_json::from_str::<Value>(&body).map_err(|_| "audit_record_corrupt")
 }
 

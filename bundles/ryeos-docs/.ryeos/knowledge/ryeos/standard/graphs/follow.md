@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T18:34:08Z:414fdfef124c36904729895fe364b02e27c4f087ca4cb8e13dc6ba541790936d:nOTlhmZfxJWVBnWtsE9O8LWoHPo04aRENJ2Wk48ZF2JMWyJwx94GuHROXDv/fil5yeaFx7ItYcdM+rf7j9bNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:414fdfef124c36904729895fe364b02e27c4f087ca4cb8e13dc6ba541790936d:ed25519.wN+Yv/IMVUGkoNIj2BsPCMLbqTfKtFh4fMl8P4GAnbrI3pB8CIPE3YygZ6d/THamf6yZ4HQut8Q91b3AujPiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, follow, authoring, lineage, budget]

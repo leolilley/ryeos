@@ -705,16 +705,16 @@ pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
 mod tests {
     use super::*;
     use crate::apply_authority::{Acceptance, verify};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
     const OP: &str = "node.reset.accounting-ledger";
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
-        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+    fn fp(key: &Ed25519SigningKey) -> String {
+        ryeos_engine::trust::compute_fingerprint(&key.public_key())
     }
 
     fn header(version: i32, application_id: i32) -> Vec<u8> {
@@ -727,8 +727,8 @@ mod tests {
 
     struct Fixture {
         dir: tempfile::TempDir,
-        node: SigningKey,
-        operator: SigningKey,
+        node: Ed25519SigningKey,
+        operator: Ed25519SigningKey,
         request: SignedRequest,
     }
 
@@ -972,12 +972,12 @@ mod tests {
         assert_eq!(record.body.old_schema, 7);
         let canonical =
             lillux::canonical_json(&serde_json::to_value(&record.body).unwrap()).unwrap();
-        let node_key = fixture.node.verifying_key();
-        let operator_key = fixture.operator.verifying_key();
+        let node_key = fixture.node.public_key();
+        let operator_key = fixture.operator.public_key();
         let operator_fp = fp(&fixture.operator);
-        let lookup = |fingerprint: &str| -> Result<lillux::crypto::VerifyingKey> {
+        let lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
             ensure!(fingerprint == operator_fp, "not this node's operator");
-            Ok(operator_key)
+            Ok(operator_key.clone())
         };
         let established = verify(
             canonical.as_bytes(),

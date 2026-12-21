@@ -604,7 +604,7 @@ pub fn verify_signed_ref(
         .context("failed to decode signature")?;
 
     crate::keys::verify_bytes(
-        &crate::keys::from_trusted(pubkey)?,
+        pubkey,
         canonical.as_bytes(),
         &sig_bytes,
         "signature verification failed",
@@ -614,7 +614,7 @@ pub fn verify_signed_ref(
 }
 
 /// Trust store — map of fingerprint → public key.
-pub type TrustStore = std::collections::HashMap<String, lillux::crypto::VerifyingKey>;
+pub type TrustStore = std::collections::HashMap<String, lillux::crypto::PublicKey>;
 
 /// Prove that every top-level entry in the authoritative refs root belongs to
 /// one of the closed, traversed namespaces. GC/reachability must fail closed on

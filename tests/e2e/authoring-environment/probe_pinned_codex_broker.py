@@ -2,7 +2,7 @@
 """Offline vendor transport diagnostic, not hosted execution qualification.
 
 Uses the test host's Python/runtime only to observe the pinned vendor sandbox.
-It never opens a RyeOS node, authenticates to a provider, or calls a model.
+It never opens a ryeos node, authenticates to a provider, or calls a model.
 No production dependency or alternate worker launch path is established here.
 """
 
@@ -69,7 +69,7 @@ def pinned_digest():
 
 
 def run_bounded(arguments, environment):
-    # This is a standalone external test, not a RyeOS process owner. On a
+    # This is a standalone external test, not a ryeos process owner. On a
     # timeout retire only the fresh diagnostic process group we just created.
     process = subprocess.Popen(arguments, env=environment, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,

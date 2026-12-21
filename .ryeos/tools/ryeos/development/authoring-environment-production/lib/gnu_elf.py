@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T16:56:24Z:787c156fef71a878f39cef5962173783d0586d1579acb00a83ad6ae93ff96a4f:YuahWKE9zLTuUvEogsN/Juht3KIrjHBS1HnwHPeUnSIOfHqSsjZ5nq7JZEQS98BrkhU0QbyQG0NwHXHQVj7mBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:787c156fef71a878f39cef5962173783d0586d1579acb00a83ad6ae93ff96a4f:ed25519.Q8wX4POpZYd3aBnrlfdljYUeZ1u5ie03wPteHhzWjYKwKJiPMzaBoiOrkr46D7LTi+t0OkcN3FmT2Q7yNJvUBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Finite GNU CPython ELF relocation and closure inspection.
 
 The caller supplies an already selected ``python/`` tree and the admitted

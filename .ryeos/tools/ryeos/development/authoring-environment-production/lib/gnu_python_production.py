@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T16:56:24Z:48e6f222fd6d28c7ad975cf4c991055f7d2e8f0a2359abe0caab899a6be3dc95:tLho0xK0/HFmMUgvM4Lrvl/o9YIDHwLK5e8Cojs1rVQe8FSWmmbrVwAsqu3m1oIZTZ7xzvDxQd237OjRI9H9DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:48e6f222fd6d28c7ad975cf4c991055f7d2e8f0a2359abe0caab899a6be3dc95:ed25519.TvAH4ErPIDU+kNq5NePdh826+T+NZCelt05FcY2JDk4yRIEGPgjS8Pz45p3IaNeCGL6TTMbEEyQ6JSTVHbNpCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Finite GNU CPython distribution production from admitted immutable inputs.
 
 The Tool owns one exact archive-tree pin; its enclosing Graph supplies one

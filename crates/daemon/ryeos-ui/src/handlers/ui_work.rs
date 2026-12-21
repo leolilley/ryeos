@@ -1,4 +1,4 @@
-//! Principal-scoped logical-work projection for RyeOS UI.
+//! Principal-scoped logical-work projection for ryeos UI.
 //!
 //! This is a bounded read adapter over existing thread and chain authority.
 //! It groups continuation placements by `chain_root_id`; it neither stores a
@@ -83,8 +83,9 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         _ => None,
     };
     let identity = caller.require_identity(&state)?;
+    let list_owner = caller.list_owner(&state)?;
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
-        owner: Some(identity.clone()),
+        owner: list_owner.clone(),
         project_roots: project_root.clone().map(|root| vec![root]),
         // A seat is the UI's own session thread, not work.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
@@ -125,7 +126,21 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         let head = placements
             .last()
             .context("continuation lineage unexpectedly has no head")?;
-        let owner_principal_id = identity.to_string();
+        // A list across every owner names each chain's own owner, read from
+        // its signed subject; a chain owned by no identity is in no list.
+        let owner_principal_id = match &list_owner {
+            Some(owner) => owner.to_string(),
+            None => match state
+                .state_store
+                .authoritative_thread_subjects(&[chain_root_id.as_str()])?
+                .pop()
+                .flatten()
+                .and_then(|subject| subject.owner)
+            {
+                Some(owner) => owner.to_string(),
+                None => continue,
+            },
+        };
         if let Some(project_root) = project_root.as_ref()
             && !placements
                 .iter()
@@ -278,6 +293,8 @@ pub async fn handle_approval_history(
         Some("current") => caller.project_query_identity()?,
         _ => None,
     };
+    // The history store reads one owner's page: the caller's own identity,
+    // whatever scope admitted the call.
     let identity = caller.require_identity(&state)?;
     let cursor = match params.get("cursor") {
         None | Some(Value::Null) => ryeos_app::state_store::ApprovalHistoryCursor::default(),
@@ -536,15 +553,23 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/list",
     endpoint: "ui.ryeos.work.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle(params, ctx, state).await
+        })
+    },
 };
 
 pub const ATTENTION_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/attention",
     endpoint: "ui.ryeos.work.attention",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
-        Box::pin(async move { handle_attention(params, ctx, state).await })
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle_attention(params, ctx, state).await
+        })
     },
 };
 
@@ -552,8 +577,11 @@ pub const ACKNOWLEDGE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/acknowledge",
     endpoint: "ui.ryeos.work.acknowledge",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
-        Box::pin(async move { handle_acknowledge(params, ctx, state).await })
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle_acknowledge(params, ctx, state).await
+        })
     },
 };
 
@@ -561,8 +589,11 @@ pub const APPROVAL_HISTORY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/approval-history",
     endpoint: "ui.ryeos.work.approval-history",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
-        Box::pin(async move { handle_approval_history(params, ctx, state).await })
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle_approval_history(params, ctx, state).await
+        })
     },
 };
 

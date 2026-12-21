@@ -77,6 +77,7 @@ pub(crate) fn refuse_authority_that_cannot_hold_at_fire(
     crate::routes::response_modes::execute_mode::preauthorize_execution_policy_with(
         &execution.policy,
         &handler_context.scopes,
+        handler_context.caller_grant.as_ref(),
         &parts.authorizer,
     )
     .map_err(|error| {

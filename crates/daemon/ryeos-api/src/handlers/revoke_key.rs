@@ -295,13 +295,13 @@ mod tests {
     }
 
     fn issue(state: &AppState, seed: u8, granted_by: &str) -> String {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-        let public = key.verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let public = key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(public.raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[SCOPE.to_owned()]),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {

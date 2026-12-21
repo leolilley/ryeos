@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:193a0bd60a8a0503a154edb7a45fc18e23f73873c1caa9969f4d171368bec4fd:8Et6sVgF3Kvi2/guWYrcFWUQyaDmJ21RwOmvG+6r0usfsbZIof1nrHX0E6C19V1b8eKv+HTFpvV0rfX4MCi/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:11Z:193a0bd60a8a0503a154edb7a45fc18e23f73873c1caa9969f4d171368bec4fd:ed25519.53bLzJMUZKty0fIbrd0Q6wR/1jEoH2gkaK7iqs1iLOYkqkoa0VDBiV450/fxSdp/Wy/47HR9oC06HzwU6yxVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"

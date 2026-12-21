@@ -224,7 +224,7 @@ enum SelectedMutationOperation<'a> {
 }
 
 impl SelectedMutationPermit<'_, '_> {
-    fn authorize(
+    fn permit_mutation(
         &self,
         db: &runtime_db::RuntimeDb,
         operation: SelectedMutationOperation<'_>,
@@ -245,7 +245,7 @@ impl SelectedMutationPermit<'_, '_> {
         claim: &str,
         owner: &str,
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::Claim(thread, claim, owner))
+        self.permit_mutation(db, SelectedMutationOperation::Claim(thread, claim, owner))
     }
     pub(crate) fn authorize_release(
         &self,
@@ -253,7 +253,7 @@ impl SelectedMutationPermit<'_, '_> {
         thread: &str,
         claim: &str,
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::Release(thread, claim))
+        self.permit_mutation(db, SelectedMutationOperation::Release(thread, claim))
     }
     pub(crate) fn authorize_rotate(
         &self,
@@ -264,7 +264,7 @@ impl SelectedMutationPermit<'_, '_> {
         generation: &str,
         attempts: u32,
     ) -> Result<()> {
-        self.authorize(
+        self.permit_mutation(
             db,
             SelectedMutationOperation::Rotate(thread, owner, claim, generation, attempts),
         )
@@ -274,21 +274,21 @@ impl SelectedMutationPermit<'_, '_> {
         db: &runtime_db::RuntimeDb,
         generation: &str,
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::ClearStale(generation))
+        self.permit_mutation(db, SelectedMutationOperation::ClearStale(generation))
     }
     pub(crate) fn authorize_delete_thread(
         &self,
         db: &runtime_db::RuntimeDb,
         thread: &str,
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::DeleteThread(thread))
+        self.permit_mutation(db, SelectedMutationOperation::DeleteThread(thread))
     }
     pub(crate) fn authorize_discard_birth(
         &self,
         db: &runtime_db::RuntimeDb,
         thread: &str,
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::DiscardBirth(thread))
+        self.permit_mutation(db, SelectedMutationOperation::DiscardBirth(thread))
     }
     pub(crate) fn authorize_delete_chain(
         &self,
@@ -296,7 +296,7 @@ impl SelectedMutationPermit<'_, '_> {
         root: &str,
         threads: &[String],
     ) -> Result<()> {
-        self.authorize(db, SelectedMutationOperation::DeleteChain(root, threads))
+        self.permit_mutation(db, SelectedMutationOperation::DeleteChain(root, threads))
     }
 }
 

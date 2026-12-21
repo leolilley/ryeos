@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-16T03:00:17Z:05cff40c77424d1d06397679375ebb0e83208a01c87d323caa374f763c732ff7:xcSpUY6XAI01Sw8EaIdjgrm/nwsTFoQQt/m3uEeVqrbloPvJs3WRrqVrgZuYqbVPgK0eNQqtugKk1ybuJHIcAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:30Z:05cff40c77424d1d06397679375ebb0e83208a01c87d323caa374f763c732ff7:ed25519.HfA0/mgEwdC5/FsTer/OAtxBS0GqtIY/Do0a9uib60EGj6AjlMIIFXizZoM6JNyKhs+tH88E+YlJ6pvYpCHtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [hosted-execution, environments, authoring, external-content]

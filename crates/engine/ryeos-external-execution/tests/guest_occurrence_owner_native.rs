@@ -138,7 +138,7 @@ fn supervisor_bootstrap(
         guest_input_identity: inputs.identity_digest()?,
         guest_inputs: inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[41; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).public_key(),
         )?,
         bootstrap_capability: STANDARD.encode([42_u8; 32]),
         attachment_deadline_ms: lillux::time::timestamp_millis() + 60_000,
@@ -180,9 +180,9 @@ fn occurrence_assignment<'a>(
 
 fn signed_native_assignment(
     assignment: &GuestOccurrenceAssignment<'_>,
-    owner: &lillux::crypto::SigningKey,
+    owner: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<Vec<u8>> {
-    let root = lillux::crypto::SigningKey::from_bytes(&[43; 32]);
+    let root = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]);
     let document = GuestOccurrenceAssignmentDocument {
         schema: GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA,
         placement_thread_id: assignment.placement_thread_id.into(),
@@ -194,8 +194,8 @@ fn signed_native_assignment(
         activation_request_digest: assignment.activation_request_digest.into(),
         supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
         guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-        owner_public_key_hex: hex::encode(owner.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(owner.public_key().raw_bytes()),
+        controller_public_key_hex: hex::encode(root.public_key().raw_bytes()),
         attachment_deadline_ms: assignment.attachment_deadline_ms,
     };
     let signed = sign_guest_occurrence_assignment(document, &root)?;
@@ -486,7 +486,7 @@ fn run(
         ticket: ticket.clone(),
         guest_inputs: inputs.clone(),
     };
-    let controller = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+    let controller = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
     let signed = sign_guest_import_authorization(authorization, &controller, &assignment)?;
     let signed_assignment = signed_native_assignment(&assignment, &controller)?;
     std::fs::write(
@@ -805,7 +805,7 @@ fn main() {
             attachment_deadline_ms,
             &signed.authorization.guest_runtime_manifest_hash,
         );
-        let controller = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+        let controller = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
         let signed_assignment = std::fs::read(fixture.path().join("signed-assignment.json"))
             .expect("retained root-signed native occurrence assignment");
         let mut competing_authorization = signed.authorization.clone();

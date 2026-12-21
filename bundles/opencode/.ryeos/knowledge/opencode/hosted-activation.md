@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T08:18:29Z:6041a886caacb2d22f2e17da0a484e6045520dfbc0a40e7e23f4e9511b1e2b90:gZbjrisMmrBahs3HNHlN/J1h1X6AcKZWOGmcF9m1mH0VEWC7RSQanGBtdnurNKM5F2K8+aUE6goC7ao+NQBGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:6041a886caacb2d22f2e17da0a484e6045520dfbc0a40e7e23f4e9511b1e2b90:ed25519.XFPdfJELhp+YXx6EbSGqJ2AjMHD+8VLTHXFAC1pROhpxomImZ4Wj88hJFe7FskJSNCPi423SgnZjVubZjbXiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: opencode
 tags: [opencode, hosted-worker, activation, runbook]

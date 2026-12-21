@@ -324,7 +324,7 @@ pub fn repair_execution_history_scratch_locked(
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let prepared = ryeos_state::PreparedOfflineProjection::capture(
         runtime.try_clone()?,

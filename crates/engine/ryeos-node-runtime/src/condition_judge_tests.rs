@@ -71,6 +71,13 @@ fn the_flag_facts_need_their_flag() {
                 ..RequestFacts::default()
             },
         ),
+        (
+            "fact: host_enforces_tool_limits",
+            RequestFacts {
+                host_enforces_tool_limits: true,
+                ..RequestFacts::default()
+            },
+        ),
     ] {
         let required = condition(yaml);
         required.judge(&facts).unwrap();
@@ -264,4 +271,13 @@ fn an_authorization_and_a_pinned_record_that_disagree_are_refused_naming_both() 
         error.found.contains("the pinned record states file"),
         "{error}"
     );
+}
+
+#[test]
+fn a_host_enforcement_condition_says_the_fact_is_absent() {
+    let required = condition("fact: host_enforces_tool_limits");
+    let unmet = refused(&required, &RequestFacts::default());
+    assert_eq!(unmet.fact, "host_enforces_tool_limits");
+    assert_eq!(unmet.found, "absent");
+    assert!(unmet.to_string().contains("absent"), "{unmet}");
 }

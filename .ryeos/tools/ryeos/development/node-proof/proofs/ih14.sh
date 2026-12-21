@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T11:58:33Z:c5f23b7a443e43383fb731786f4ff7d0703c172f0a367ae6f9163bef8bd4b1e8:Ah5HSDTw6KAl+Kx/juEYrfSu9G6NPd5V7DAws3qdKzza5OmbdDi9XihNnK9kh4F0lVs3dALwvfLFKhqEgKArAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:19Z:3c861d07cb09d3c2ce6d3c3bd0cafb2a79e53b2fa132771748416396d4fdaba3:ed25519.s3W2ny+GOnKgssnI+EerNJk23hoQcPO9NYp9qSStvsVQktPhQFteizWmcyWp+9aHh+ZQDTeARB6WDmCMvhG+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -11,13 +11,11 @@
 #   (f) the run: commit, run id, and the sha256 of every binary used;
 #   (b) member init refuses an ephemeral (tmpfs) app root and creates no key,
 #       while node 1's own root passed the same durable-root check at init;
-#   (d) the operator installs a `member` class with the signed, stopped-node
-#       `ryeos node policy-apply membership`; its receipt and signer are
-#       printed, and after the restart the capability report's policy
-#       generation has changed;
+#   (d) the proof installs role `member` in the node's own space, signed
+#       with the node key;
 #   (a) the capability report names the hosted host class and member profile;
 #   (c) a key the proof makes is admitted by an operator-minted token and the
-#       real `ryeos admission claim`, into class `member`, with no launch
+#       real `ryeos admission claim`, for role `member`, with no launch
 #       capability among the scopes the node granted;
 #   (e) that member's launch of a tool is refused 403 with the code the node
 #       sends, `missing_required_capability`, and the operator's launch of the
@@ -121,43 +119,16 @@ if [[ -d /dev/shm ]]; then
     fi
 fi
 
-# (d) The class, installed by the operator's signed policy-apply.
-generation_before="$(report_field composition.policy_generation)"
-note "(d) policy generation before: $generation_before"
+# (d) The role a member's token names, installed in the node's own space
+# and signed with the node key; the node reads it at each check.
 member_scopes="ryeos.execute.service.threads/list,ryeos.execute.service.threads/get,ryeos.execute.service.projects/list"
-python3 -I - "$member_scopes" >"$work/membership.json" <<'PY'
-import json, sys
-scopes = sys.argv[1].split(",")
-print(json.dumps({"schema": 2, "classes": {"member": {
-    "admitted_through": ["admission_token"],
-    "scope_ceiling": scopes,
-    "surfaces": ["surface:ryeos/ui/member-home"],
-    "execute_allowlist": [],
-    "runtime_cap_bundles_reviewed": [],
-    "interpreter_products": [],
-    "quotas": {"sessions": 2, "requests_per_minute": 60, "max_request_bytes": 1048576,
-               "max_response_bytes": 1048576, "enrolled_keys": 3, "storage_bytes": None,
-               "live_threads": 0, "schedules": 0, "provider_contacts_per_day": 0},
-    "lifetime": {"session_sliding_days": 7, "retention_days_after_last_renewal": 90,
-                 "purge_after_retention": True},
-    "directory_listed_by_default": False,
-    "self_enrolment": {"enabled": False},
-    "owner_head_statements": "not_required",
-    "record_self_extension": "not_allowed",
-}}}, sort_keys=True))
-PY
-note "(d) membership policy: $(cat "$work/membership.json")"
-"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
-    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
-    --section membership --source "$work/membership.json" >"$work/apply.json"
-note "(d) applied: $(cat "$work/apply.json")"
-note "(d) receipt $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["receipt"], "signer", d["signer_fingerprint"])' <"$work/apply.json")"
-generation_after="$(report_field composition.policy_generation)"
-note "(d) policy generation after: $generation_after"
-if [[ -n "$generation_after" && "$generation_after" != "$generation_before" ]]; then
-    pass "(d) the policy generation changed across the apply"
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
+member_role "$member_scopes"
+if [[ -f "$app_root/.ryeos/node/roles/member.yaml" ]]; then
+    pass "(d) role member installed: $member_scopes"
 else
-    fail_check "(d) the policy generation did not change across the apply"
+    fail_check "(d) role member was not installed"
 fi
 
 # (a) The host class and profile the node records.
@@ -170,11 +141,11 @@ note "(a) capability report composition: host_class=$host_class profile=$profile
 # (c) A key the proof makes, admitted by the real claim verb.
 openssl genpkey -algorithm ed25519 -out "$work/person.pem" 2>/dev/null
 chmod 600 "$work/person.pem"
-op admission-token --class local_client --membership-class member \
+op admission-token --class local_client --role member \
     --scopes "$member_scopes" --label ih14-person --ttl-secs 600 >"$work/token.json"
-note "(c) token minted for class $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["class"], "membership", d["membership_class"])' <"$work/token.json")"
+note "(c) token minted for class $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["class"], "role", d["role"])' <"$work/token.json")"
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/person.pem" timeout 120 \
-    "$ryeos" admission claim --token-file "$work/token.json" >"$work/claim.json" </dev/null
+    "$ryeos" admission claim --token-file "$work/token.json" --custody file >"$work/claim.json" </dev/null
 note "(c) claim answer: $(cat "$work/claim.json")"
 python3 -I - "$work/claim.json" >"$work/claim-check.txt" <<'PY' || true
 import json, sys

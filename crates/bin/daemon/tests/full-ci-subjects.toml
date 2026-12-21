@@ -27,6 +27,12 @@ reason = "calls into a selected seam module"
 [[pin]]
 suite = "crash"
 file = "crates/bin/daemon/src/main.rs"
+site = '''#[cfg(feature = "crash-qualification-test-support")] ryeos_app::env_contract::install_pending_removal_cut();'''
+reason = "installs the pending-removal cut the pending removal crash test selects"
+
+[[pin]]
+suite = "crash"
+file = "crates/bin/daemon/src/main.rs"
 site = '''#[cfg(feature = "crash-qualification-test-support")] mod snapshot_hold;'''
 reason = "declares a seam module whose body is its own selected file"
 

@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_scopes,
+    FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_own_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -88,19 +88,19 @@ config:
 ";
 
 /// P2: a second key of the operator's principal, added by its pinned record.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x61_u8; 32])
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61_u8; 32])
 }
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x62_u8; 32])
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62_u8; 32])
 }
 
-fn principal_of(key: &SigningKey) -> String {
+fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -154,7 +154,7 @@ fn plant_bundle(state_path: &Path, fixture: &FastFixture, probe: bool) -> anyhow
 fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
@@ -169,9 +169,9 @@ fn add_to_operator_record(
 /// The running node and its three keys, with P1's registered checkout.
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
     project: tempfile::TempDir,
     /// The project's identity, `pid:v1:<owner>/<name>`.
     identity: String,
@@ -188,13 +188,13 @@ async fn start_with(probe: bool) -> World {
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             plant_bundle(state_path, fixture, probe)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &p2_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,
@@ -230,7 +230,7 @@ async fn start_with(probe: bool) -> World {
 }
 
 /// The identity a checkout registered by `key` under [`PROJECT_NAME`] has.
-fn project_identity(state_path: &Path, key: &SigningKey) -> String {
+fn project_identity(state_path: &Path, key: &Ed25519SigningKey) -> String {
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
         .unwrap_or_else(|error| panic!("load the node registry: {error}"));
     let owner = trust
@@ -245,7 +245,11 @@ fn project_identity(state_path: &Path, key: &SigningKey) -> String {
 }
 
 /// A signed `/execute` call as `key`.
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -275,7 +279,7 @@ fn thread_id_of(status: StatusCode, body: &Value) -> String {
 }
 
 /// Launch [`TOOL_REF`] outside any project as `key`.
-async fn launch_projectless(w: &World, key: &SigningKey) -> String {
+async fn launch_projectless(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -292,7 +296,7 @@ async fn launch_projectless(w: &World, key: &SigningKey) -> String {
 }
 
 /// Launch [`PROBE_REF`] outside any project as `key`.
-async fn launch_probe(w: &World, key: &SigningKey) -> String {
+async fn launch_probe(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -309,7 +313,7 @@ async fn launch_probe(w: &World, key: &SigningKey) -> String {
 }
 
 /// Launch [`TOOL_REF`] in P's registered checkout as `key`.
-async fn launch_in_project(w: &World, key: &SigningKey) -> String {
+async fn launch_in_project(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = execute_as(
         &w.h,
         key,
@@ -326,7 +330,7 @@ async fn launch_in_project(w: &World, key: &SigningKey) -> String {
 }
 
 /// `service:threads/list` as `key` with `params`.
-async fn list_as(w: &World, key: &SigningKey, params: Value) -> (StatusCode, Value) {
+async fn list_as(w: &World, key: &Ed25519SigningKey, params: Value) -> (StatusCode, Value) {
     execute_as(
         &w.h,
         key,

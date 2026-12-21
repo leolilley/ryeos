@@ -95,7 +95,7 @@ if 3 in types:
 PY
 
 # Exercise only the deterministic, unsigned source-population step. The exact
-# manifest file is already in RyeOS canonical JSON key order. Normalize only
+# manifest file is already in ryeos canonical JSON key order. Normalize only
 # its text-file trailing newline away before hashing the exact CAS byte string.
 expected_manifest=94c66e97825a25091abe924ae3de4715d26469332aa59f31cfb39854bdb59881
 expected_distribution_manifest=1e3ec95d5f220c500598907f7647dd0a08dddf731fdf93da5be1bbc07b36f7b3
@@ -367,4 +367,4 @@ printf '%s\n' \
   'fixture filesystem semantics check passed' \
   'unsigned fixed-pin qualification and offline Worker Bundle population check passed' \
   'ordinary recorded producer wrapper shape check passed' \
-  'RyeOS signing, Bundle installation, launch, freeze, capture, qualification, recovery, and composition were not run'
+  'Ryeos signing, Bundle installation, launch, freeze, capture, qualification, recovery, and composition were not run'

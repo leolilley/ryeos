@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:d233abbfc213de3907a84d1804c06ddb6275b51e7123ef2734738fccf086b3e8:68lUHjUH0GIwpF1QKHNtYkDAAlZaADsadCsF3er9327p/mkzoj+GQxFDmDHrK6pLSryE5IrOSAQYN2iQ2gvJAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:d233abbfc213de3907a84d1804c06ddb6275b51e7123ef2734738fccf086b3e8:ed25519.URK+gg43ruHUhmdD0u5OzGS/hqY7ig7uBoOHbVHX7yxoUXO0hCadEro11rwS3ppPV3ikKV1dldqQvmW6UU6cAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.1"
 category: ryeos/bundle-release
 description: Build the exact unsigned Core generation that will seed a measured RyeOS substrate.

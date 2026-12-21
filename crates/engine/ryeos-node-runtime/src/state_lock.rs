@@ -174,6 +174,25 @@ impl StateLockLease {
     }
 }
 
+/// A held exclusive state lock: the lock a stopped-node operation acquired,
+/// or the live controller's retained lease of it. Writers that only need the
+/// app root's lock to be held take either.
+pub trait HeldStateLock {
+    fn ensure_protects_app_root(&self, app_root: &Path) -> Result<()>;
+}
+
+impl HeldStateLock for StateLock {
+    fn ensure_protects_app_root(&self, app_root: &Path) -> Result<()> {
+        StateLock::ensure_protects_app_root(self, app_root)
+    }
+}
+
+impl HeldStateLock for StateLockLease {
+    fn ensure_protects_app_root(&self, app_root: &Path) -> Result<()> {
+        StateLockLease::ensure_protects_app_root(self, app_root)
+    }
+}
+
 /// Return the default lock path for a given state directory.
 pub fn default_lock_path(app_root: &Path) -> PathBuf {
     app_root

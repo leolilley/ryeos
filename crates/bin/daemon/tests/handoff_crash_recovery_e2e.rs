@@ -12,6 +12,11 @@
 #![recursion_limit = "256"]
 
 use ryeosd::test_support as common;
+#[cfg(feature = "crash-qualification-test-support")]
+#[path = "common/project_push.rs"]
+mod project_push;
+
+use ryeos_app::worker_handoff::test_support::fault_profile;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,7 +28,7 @@ use axum::Json;
 use axum::Router;
 use axum::routing::post;
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::time::{Duration, MonotonicTimer};
 use ryeos_app::runtime_db::{NewCredentialProfile, NewCredentialProfileReservation};
 use ryeos_app::state_store::{NewEventRecord, NewThreadRecord, NodeIdentitySigner, StateStore};
@@ -63,11 +68,11 @@ const TARGET_REMOTE_NAME: &str = "handoff-source";
 const TARGET_CREDENTIAL_PROFILE_ID: &str = "credential:handoff-fixture";
 const TARGET_CREDENTIAL_RESERVATION_ID: &str = "reservation:handoff-fixture";
 
-fn target_node_signing_key() -> SigningKey {
+fn target_node_signing_key() -> Ed25519SigningKey {
     // Deliberately differs from every standard fast-fixture role. Cross-site
     // qualification must never accidentally authenticate both daemons as the
     // same deterministic node.
-    SigningKey::from_bytes(&[61_u8; 32])
+    Ed25519SigningKey::from_seed(&[61_u8; 32])
 }
 
 /// The target daemon names its site after its own node fingerprint, so the
@@ -75,12 +80,12 @@ fn target_node_signing_key() -> SigningKey {
 fn daemon_target_site_id() -> String {
     format!(
         "site:{}",
-        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key())
+        lillux::signature::compute_fingerprint(&target_node_signing_key().public_key())
     )
 }
 
-fn target_operator_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[62_u8; 32])
+fn target_operator_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[62_u8; 32])
 }
 
 const PORTABLE_WORKER_REF: &str = "worker:handoff-fixture/portable";
@@ -94,6 +99,9 @@ const PORTABLE_SOURCE_REMOTE: &str = "handoff-source";
 // scope.
 const PORTABLE_OPERATOR_HANDOFF_SCOPES: &[&str] = &[
     "ryeos.use.vault.operator",
+    // Every launch is judged by the one check on the acting key's grant, so
+    // the target grant holds the launched worker execution itself.
+    "ryeos.execute.worker_execution.handoff-fixture/session",
     "ryeos.runtime.dedicated_session.start",
     "ryeos.runtime.dedicated_session.command",
     "ryeos.runtime.dedicated_session.terminate",
@@ -112,7 +120,7 @@ fn remote_config(
     project_binding: Option<(&Path, &Path)>,
 ) -> Result<ryeos_api::remote::config::RemoteConfig> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote.node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote.node.public_key().raw_bytes());
     let project_bindings = if let Some((local, target)) = project_binding {
         HashMap::from([(
             ryeos_api::remote::config::local_project_identity(
@@ -170,7 +178,7 @@ fn authorize_remote_node(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote.node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote.node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -194,13 +202,13 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
-    let fingerprint = lillux::signature::compute_fingerprint(&remote_principal.verifying_key());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
+    let fingerprint = lillux::signature::compute_fingerprint(&remote_principal.public_key());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state_path
@@ -234,7 +242,7 @@ fn authorize_remote_principal(
 
 fn target_remote_principal_grant_path(handoff: &RealPortableHandoff) -> PathBuf {
     let fingerprint = lillux::signature::compute_fingerprint(
-        &common::fast_fixture::user_signing_key().verifying_key(),
+        &common::fast_fixture::user_signing_key().public_key(),
     );
     handoff
         .target
@@ -583,6 +591,13 @@ config:
     kind: session
   candidate_disposition: owner_decision
   workload_client_delegation_caps: []
+  thread_acts:
+    interrupt:
+      mode: none
+    followup:
+      mode: none
+    decline:
+      reason: none
 limits:
   duration_seconds: 3660
   spend_usd: "1"
@@ -678,7 +693,7 @@ fn portable_worker_script_with_contact_marker() -> Result<Vec<u8>> {
 /// process-group lane. This is neither a protected-scope qualification nor a
 /// mutation of the node policy used by the other portable handoff tests.
 #[cfg(feature = "crash-qualification-test-support")]
-fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Result<()> {
+fn opt_in_trusted_portable_session(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
     let policy_path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let signed = std::fs::read_to_string(&policy_path)?;
     let header = signed
@@ -687,14 +702,16 @@ fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Resu
         .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
         .context("fixture isolation policy has no node signature")?;
     let body = lillux::signature::strip_signature_lines(&signed);
-    let fingerprint = lillux::signature::compute_fingerprint(&node.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&node.public_key());
     anyhow::ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
+            &node.public_key(),
             &fingerprint,
         ),
         "fixture isolation policy is not signed by its exact node"
@@ -768,7 +785,7 @@ struct SeededSourceHandoff {
 
 struct SourceAbortAuthority {
     _state_root: tempfile::TempDir,
-    signing_key: SigningKey,
+    signing_key: Ed25519SigningKey,
     operation: WorkerSessionHandoffJobOperation,
     source_head_payload: ryeos_state::sync::ExportPayload,
     abort_payload: ryeos_state::sync::ExportPayload,
@@ -859,7 +876,7 @@ fn assert_adopted_successor_attested_by_target(
         .job_attestation_record(successor_id)?
         .context("the adopted successor carries no attestation on the target")?;
     let target_fingerprint =
-        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key());
+        lillux::signature::compute_fingerprint(&target_node_signing_key().public_key());
     anyhow::ensure!(
         record.attestation.issuer == format!("fp:{target_fingerprint}"),
         "the adopted successor's attestation is issued by {}, not the target",
@@ -882,7 +899,7 @@ fn assert_adopted_successor_attested_by_target(
     );
     let report = ryeos_state::job_attestation::verify_job_attestation(
         &record.attestation,
-        &target_node_signing_key().verifying_key(),
+        &target_node_signing_key().public_key(),
         Some(&target_fingerprint),
         &ryeos_state::job_attestation::JobRecordFacts {
             thread_id: record.thread_id.clone(),
@@ -907,14 +924,17 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 
 fn open_daemon_state_with_trusted_nodes(
     state_path: &Path,
-    trusted_nodes: &[&SigningKey],
+    trusted_nodes: &[&Ed25519SigningKey],
 ) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     for key in trusted_nodes {
-        let verifying_key = key.verifying_key();
+        let verifying_key = key.public_key();
         head_trust.insert(
             lillux::signature::compute_fingerprint(&verifying_key),
             verifying_key,
@@ -1781,7 +1801,7 @@ fn verified_signed_placement(
     target_job: Option<&HandoffRetryJobEvidence>,
     adoption_receipt: Option<&WorkerHandoffAdoptionReceiptEvidence>,
     terminal_failure: Option<&WorkerHandoffTerminalFailureEvidence>,
-    target_key: &SigningKey,
+    target_key: &Ed25519SigningKey,
 ) -> Result<Option<WorkerPlacementAdmissionEvidence>> {
     let mut asserted_hashes = [
         progress_placement_attestation(target_job),
@@ -1825,7 +1845,7 @@ fn verified_signed_placement(
             ryeos_state::objects::canonical_value_digest(&value)? == *root,
             "signed placement root changed its canonical digest"
         );
-        attestation.verify_with_key(&target_key.verifying_key())?;
+        attestation.verify_with_key(&target_key.public_key())?;
         anyhow::ensure!(
             !attestation.is_expired_at(&lillux::time::iso8601_now())?,
             "signed placement expired during qualification"
@@ -3260,11 +3280,11 @@ fn plant_target_abort_state(
     source: &SourceAbortAuthority,
     source_url: &str,
 ) -> Result<()> {
-    let source_verifying_key = source.signing_key.verifying_key();
+    let source_verifying_key = source.signing_key.public_key();
     let source_fingerprint = lillux::signature::compute_fingerprint(&source_verifying_key);
     let source_principal = format!("fp:{source_fingerprint}");
     let source_public_key =
-        base64::engine::general_purpose::STANDARD.encode(source_verifying_key.as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(source_verifying_key.raw_bytes());
     let mut remotes = HashMap::new();
     remotes.insert(
         TARGET_REMOTE_NAME.to_owned(),
@@ -3521,8 +3541,8 @@ fn assert_target_abort_state(
 
 async fn post_remote_abort(
     bind: std::net::SocketAddr,
-    source_key: &SigningKey,
-    target_node_key: &SigningKey,
+    source_key: &Ed25519SigningKey,
+    target_node_key: &Ed25519SigningKey,
     operation: &WorkerSessionHandoffJobOperation,
     abort_head_hash: &str,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
@@ -3564,8 +3584,8 @@ async fn post_remote_abort(
 
 async fn post_remote_adopt(
     bind: std::net::SocketAddr,
-    source_key: &SigningKey,
-    target_node_key: &SigningKey,
+    source_key: &Ed25519SigningKey,
+    target_node_key: &Ed25519SigningKey,
     request: &WorkerPlacementAdoptRequest,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
     let body = serde_json::json!({
@@ -4368,7 +4388,7 @@ async fn start_real_portable_handoff_with(
     let source_operator_key = common::fast_fixture::user_signing_key();
     let source_operator_principal = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&source_operator_key.verifying_key())
+        lillux::signature::compute_fingerprint(&source_operator_key.public_key())
     );
     let target_profile_owner = source_operator_principal.clone();
     let register_source_operator_key = source_operator_key.clone();
@@ -4383,7 +4403,7 @@ async fn start_real_portable_handoff_with(
             // daemon loads its registry.
             common::pin_signer(
                 state_path,
-                &register_source_operator_key.verifying_key(),
+                &register_source_operator_key.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );
@@ -4885,8 +4905,8 @@ async fn gate_miss_evidence(
 
 async fn post_handoff_request(
     bind: std::net::SocketAddr,
-    user_key: &SigningKey,
-    node_key: &SigningKey,
+    user_key: &Ed25519SigningKey,
+    node_key: &Ed25519SigningKey,
     params: serde_json::Value,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
     let body = serde_json::json!({
@@ -5922,13 +5942,21 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
     let selected_case = std::env::var("RYEOS_HANDOFF_QUALIFICATION_CASE")
         .ok()
         .filter(|value| !value.is_empty());
-    let mut records = Vec::with_capacity(HANDOFF_ACCEPTANCE_MATRIX.len());
-    for case in HANDOFF_ACCEPTANCE_MATRIX.iter().filter(|case| {
+    // The declared fault profile drives the run: every (workload profile,
+    // crash point) pair it lists is qualified, and only from what ran is the
+    // count taken.
+    let profile = fault_profile::load()?;
+    fault_profile::assert_equals_matrix(&profile)?;
+    let declared_pairs = fault_profile::pairs(&profile)?;
+    let mut records = Vec::with_capacity(declared_pairs.len());
+    let mut pairs_run: Vec<(String, String)> = Vec::new();
+    for (workload, case_id) in declared_pairs.iter().filter(|(_, case_id)| {
         selected_case
             .as_deref()
-            .is_none_or(|selected| selected == case.case_id)
+            .is_none_or(|selected| selected == case_id)
     }) {
-        println!("qualifying explicit handoff case {}", case.case_id);
+        let case = fault_profile::case_named(case_id)?;
+        println!("qualifying explicit handoff case {case_id} under {workload}");
         let recovery_request = matches!(
             case.request_outcome_at_cut,
             RequestOutcomeAtCut::RecoveryInterrupted
@@ -5939,21 +5967,38 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
             (HandoffNode::Target, false) => qualify_target_request_case(case).await?,
             (HandoffNode::Target, true) => qualify_target_recovery_case(case).await?,
         };
+        anyhow::ensure!(
+            &record.workload_profile_id == workload,
+            "case `{case_id}` ran under `{}`, not the declared `{workload}`",
+            record.workload_profile_id
+        );
+        println!("pair run: {workload} {case_id}");
+        pairs_run.push((workload.clone(), case_id.clone()));
         records.push(record);
     }
 
     if let Some(selected_case) = selected_case.as_deref() {
         anyhow::ensure!(
-            records.len() == 1 && records[0].case_id == selected_case,
+            records.iter().all(|record| record.case_id == selected_case) && !records.is_empty(),
             "unknown handoff qualification case `{selected_case}`"
         );
+        println!(
+            "qualification filtered: RYEOS_HANDOFF_QUALIFICATION_CASE={selected_case}; \
+             this run is not counted as qualifying"
+        );
     } else {
+        anyhow::ensure!(
+            pairs_run == declared_pairs,
+            "the pairs that ran ({}) are not the declared profiles x cases ({})",
+            pairs_run.len(),
+            declared_pairs.len()
+        );
         anyhow::ensure!(
             records
                 .iter()
                 .map(|record| record.case_id.as_str())
-                .eq(HANDOFF_ACCEPTANCE_MATRIX.iter().map(|case| case.case_id)),
-            "qualification report does not preserve the acceptance-matrix order"
+                .eq(declared_pairs.iter().map(|(_, case_id)| case_id.as_str())),
+            "qualification report does not preserve the declared fault-profile order"
         );
     }
     let report = HandoffMeasurementReport {
@@ -7870,6 +7915,560 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
     anyhow::ensure!(
         std::fs::read(&contact_marker)? == contacts_at_cut,
         "exact replay contacted the worker a second time"
+    );
+    daemon.retain_evidence_on_drop(false);
+    Ok(())
+}
+
+/// The project the publication fixture's session is pinned to: the name its
+/// pushed HEAD is keyed by.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_PROJECT_NAME: &str = "publication-fixture";
+
+/// The candidate the publication fixture's worker authors into its workspace.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_CANDIDATE_PATH: &str = ".ryeos/knowledge/test/publication/candidate.md";
+
+/// The independent evaluator the publication fixture qualifies its candidate
+/// with.
+#[cfg(feature = "crash-qualification-test-support")]
+const PUBLICATION_EVALUATOR_REF: &str = "tool:test/publication/evaluate";
+
+/// The portable worker, changed so that its first turn writes one file into
+/// its workspace: the frozen candidate then differs from its base.
+#[cfg(feature = "crash-qualification-test-support")]
+fn portable_worker_script_that_authors_a_candidate() -> Result<Vec<u8>> {
+    let original = std::str::from_utf8(PORTABLE_WORKER_SCRIPT)?;
+    let needle = "    if frame['kind'] == 'request':\n";
+    anyhow::ensure!(
+        original.matches(needle).count() == 1,
+        "portable fixture request boundary changed"
+    );
+    let instrumented = original.replacen(
+        needle,
+        &format!(
+            concat!(
+                "    if frame['kind'] == 'request':\n",
+                "        if isinstance(frame['body'], dict) and frame['body'].get('route_id') == 'session.start':\n",
+                "            candidate = os.path.join(os.environ['RYEOS_WORKSPACE'], '{path}')\n",
+                "            os.makedirs(os.path.dirname(candidate), exist_ok=True)\n",
+                "            with open(candidate, 'w', encoding='utf-8') as authored:\n",
+                "                authored.write('# Publication candidate\\n')\n",
+            ),
+            path = PUBLICATION_CANDIDATE_PATH,
+        ),
+        1,
+    );
+    Ok(instrumented.into_bytes())
+}
+
+/// Plant the publication fixture's checkout: its declared name and a signed
+/// evaluator that accepts exactly a candidate that differs from its base and
+/// holds the worker's file.
+#[cfg(feature = "crash-qualification-test-support")]
+fn plant_publication_project(project: &Path, signer: &Ed25519SigningKey) -> Result<()> {
+    std::fs::create_dir_all(project.join(".ryeos/tools/test/publication"))?;
+    std::fs::write(
+        project.join(".ryeos/manifest.yaml"),
+        format!("name: {PUBLICATION_PROJECT_NAME}\n"),
+    )?;
+    let evaluator = format!(
+        concat!(
+            "# ryeos-tool:\n",
+            "#   category: test/publication\n",
+            "#   version: \"1.0.0\"\n",
+            "#   description: Independently evaluate one exact candidate generation\n",
+            "#   executor_id: tool:ryeos/core/runtimes/python/script\n",
+            "#   execution_protocol: protocol:ryeos/core/opaque\n",
+            "#   effects: live\n",
+            "#   workspace_access: immutable_current_generation\n",
+            "#   filesystem_authority: node_policy\n",
+            "#   network_authority: node_policy\n",
+            "#   config_schema:\n",
+            "#     type: object\n",
+            "#     additionalProperties: true\n",
+            "import json, sys\n",
+            "from pathlib import Path\n",
+            "\n",
+            "request = json.loads(sys.stdin.buffer.read(65537))\n",
+            "project = Path(sys.argv[2])\n",
+            "candidate = request[\"candidate_snapshot_hash\"]\n",
+            "base = request[\"base_snapshot_hash\"]\n",
+            "accepted = candidate != base and (project / \"{path}\").is_file()\n",
+            "print(json.dumps({{\"schema_version\": 1, \"candidate_snapshot_hash\": candidate,\n",
+            "                  \"base_snapshot_hash\": base, \"accepted\": accepted,\n",
+            "                  \"evidence\": {{\"operation\": \"publication-fixture-evaluator\"}}}},\n",
+            "                 sort_keys=True, separators=(\",\", \":\")))\n",
+        ),
+        path = PUBLICATION_CANDIDATE_PATH,
+    );
+    std::fs::write(
+        project.join(".ryeos/tools/test/publication/evaluate.py"),
+        lillux::signature::sign_content(&evaluator, signer, "#", None),
+    )?;
+    Ok(())
+}
+
+/// Read one dedicated session of a stopped daemon by its chain.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_session(
+    state_path: &Path,
+    chain_root_id: &str,
+) -> Result<ryeos_app::runtime_db::DedicatedSessionRecord> {
+    let store = open_daemon_state(state_path)?;
+    let placement = store
+        .current_chain_placement_thread_id(chain_root_id)?
+        .context("publication fixture chain has no placement")?;
+    store
+        .dedicated_session(&placement)?
+        .context("publication fixture has no dedicated session")
+}
+
+/// The owner's HEAD of the publication fixture's project, read from a stopped
+/// daemon.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_project_head(state_path: &Path, owner_principal: &str) -> Result<Option<String>> {
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)?;
+    let owner = trust
+        .owner_for(owner_principal)
+        .map_err(|error| anyhow::anyhow!("owner of {owner_principal}: {error}"))?
+        .principal;
+    let name = ryeos_state::project_identity::ProjectName::new(PUBLICATION_PROJECT_NAME)?;
+    let head_key = ryeos_state::project_identity::ProjectHeadKey::owned_by(&owner, &name);
+    let store = open_daemon_state(state_path)?;
+    store.with_state_db(|db| db.read_project_head(&head_key))
+}
+
+/// How many root facts of each candidate-publication type a stopped daemon
+/// holds, over every thread it lists.
+#[cfg(feature = "crash-qualification-test-support")]
+fn stopped_publication_facts(state_path: &Path) -> Result<BTreeMap<String, usize>> {
+    let store = open_daemon_state(state_path)?;
+    let mut counts = BTreeMap::new();
+    for thread in store.list_threads(10_000)? {
+        for event in store.latest_thread_events(&thread.thread_id, 10_000)? {
+            if event.event_type.starts_with("hosted_candidate.publication")
+                || event.event_type == "hosted_candidate.published"
+            {
+                *counts.entry(event.event_type).or_insert(0) += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Poll the live session's state until it is `wanted`.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn await_session_state(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    wanted: &str,
+) -> Result<serde_json::Value> {
+    let mut last = None;
+    for _ in 0..600 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                ".",
+                serde_json::json!({"chain_root_id":chain_root_id}),
+            )
+            .await?;
+        if response.0 == reqwest::StatusCode::OK
+            && response
+                .1
+                .pointer("/result/state")
+                .and_then(serde_json::Value::as_str)
+                == Some(wanted)
+        {
+            return Ok(response.1);
+        }
+        last = Some(response);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("session never reached `{wanted}`: {last:?}")
+}
+
+/// Ask for the candidate's publication while the daemon is armed to park at
+/// `boundary`, and return once it has announced the boundary on stderr. The
+/// request itself never answers.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn publish_until_parked(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    base_snapshot_hash: &str,
+    boundary: &str,
+) -> Result<()> {
+    let marker = format!(
+        "{}candidate_publication:{boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let publish = daemon.post_execute(
+        "service:worker-executions/publish",
+        ".",
+        serde_json::json!({
+            "chain_root_id":chain_root_id,
+            "expected_previous_hash":base_snapshot_hash,
+        }),
+    );
+    let parked = async {
+        for _ in 0..1_200 {
+            if daemon.stderr_so_far().lines().any(|line| line == marker) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::bail!("publication never reached {boundary}")
+    };
+    tokio::select! {
+        answered = publish => anyhow::bail!(
+            "publication answered before it reached {boundary}: {answered:?}\n{}",
+            daemon.stderr_tail(80)
+        ),
+        parked = parked => parked,
+    }
+}
+
+/// A frozen candidate is evaluated, qualified and published, and the daemon is
+/// killed twice inside the publication: once after the candidate is staged
+/// (`publishing`, HEAD untouched) and once after HEAD names the candidate but
+/// before the result fact. The first recovery proves nothing was published and
+/// returns the candidate to `publish_ready`; the second finds HEAD on the
+/// candidate and settles it published. HEAD moves once, one published fact is
+/// rooted, and a later publish is an idempotent replay.
+#[cfg(feature = "crash-qualification-test-support")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_staged_candidate_is_published_once_after_a_crash() -> Result<()> {
+    settled_or_host_unqualified(
+        a_staged_candidate_is_published_once_after_a_crash_on_qualified_host().await,
+    )
+}
+
+#[cfg(feature = "crash-qualification-test-support")]
+async fn a_staged_candidate_is_published_once_after_a_crash_on_qualified_host() -> Result<()> {
+    use ryeos_app::env_contract::CANDIDATE_PUBLICATION_TEST_CUT_ENV;
+
+    let project = common::process_scopes::tempdir()?;
+    let worker_script = portable_worker_script_that_authors_a_candidate()?;
+    let (mut daemon, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _user_space, fixture| {
+            plant_portable_worker_with_script(
+                state_path,
+                fixture,
+                &format!("fp:{}", fixture.user_fp()),
+                &worker_script,
+            )
+        },
+        |_| {},
+    )
+    .await?;
+    let owner_principal = format!("fp:{}", fixture.user_fp());
+    plant_publication_project(project.path(), &fixture.publisher)?;
+    let project_path = project
+        .path()
+        .canonicalize()?
+        .to_str()
+        .context("project path is not UTF-8")?
+        .to_owned();
+
+    // Base B is the owner's pushed HEAD; the session is pinned to it with
+    // HEAD as its admitted publication destination.
+    let captured = project_push::capture_full_project_snapshot(project.path(), None)?;
+    let base_snapshot_hash = project_push::push_snapshot(&daemon, &project_path, &captured)
+        .await?
+        .snapshot_hash;
+    let launch_body = serde_json::json!({
+        "launch_id":"L-77777777777777777777777777777777",
+        "item_ref":PORTABLE_EXECUTION_REF,
+        "ref_bindings":{},
+        "project_path":project_path,
+        "parameters":{"credential_profile_id":PORTABLE_CREDENTIAL_PROFILE_ID},
+        "execution_policy":ryeos_app::execution_policy::ExecutionPolicy::local_pinned_current_head(
+            ryeos_app::execution_policy::ExecutionResponse::Accepted,
+            ryeos_state::project_identity::PushedProject::test_named(PUBLICATION_PROJECT_NAME),
+        ),
+    });
+    let (status, launch) = daemon.post_json("/execute/launch", launch_body).await?;
+    if !matches!(
+        status,
+        reqwest::StatusCode::OK | reqwest::StatusCode::ACCEPTED
+    ) {
+        let stderr = daemon.drain_stderr_nonblocking().await;
+        let detail = format!("publication fixture launch returned {status}: {launch}\n{stderr}");
+        return Err(refuse_launch_or_host_unqualified(detail, &launch, &stderr));
+    }
+    let chain_root_id = launch
+        .get("thread_id")
+        .or_else(|| launch.get("chain_root_id"))
+        .or_else(|| launch.pointer("/result/thread_id"))
+        .or_else(|| launch.pointer("/result/chain_root_id"))
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| format!("publication fixture launch returned no chain root: {launch}"))?
+        .to_owned();
+    let mut command_result = None;
+    let mut last_command = None;
+    for _ in 0..120 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/command",
+                ".",
+                serde_json::json!({
+                    "chain_root_id":chain_root_id,
+                    "idempotency_key":"publication-fixture-session-start",
+                    "route_id":"session.start",
+                    "payload":{},
+                }),
+            )
+            .await?;
+        if response.0 == reqwest::StatusCode::OK {
+            command_result = Some(response.1);
+            break;
+        }
+        last_command = Some(response);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let first_command = command_result.with_context(|| {
+        format!("publication fixture never accepted its first command: {last_command:?}")
+    })?;
+    let (status, terminated) = daemon
+        .post_execute(
+            "service:worker-executions/terminate",
+            ".",
+            completed_termination_request(&daemon, &chain_root_id, &first_command).await?,
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "publication fixture termination returned {status}: {terminated}"
+    );
+    await_session_state(&daemon, &chain_root_id, "frozen").await?;
+
+    // The frozen candidate C, read from the stopped node.
+    daemon.kill_daemon().await?;
+    let frozen = stopped_session(&daemon.state_path, &chain_root_id)?;
+    let candidate_snapshot_hash = frozen
+        .candidate_snapshot_hash
+        .clone()
+        .context("frozen session retained no candidate")?;
+    let candidate_validation_hash = frozen
+        .candidate_validation_hash
+        .clone()
+        .context("frozen candidate has no validation identity")?;
+    anyhow::ensure!(
+        candidate_snapshot_hash != base_snapshot_hash,
+        "the worker's authored file must make the candidate differ from its base"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(base_snapshot_hash.as_str()),
+        "HEAD must still be the base before publication"
+    );
+
+    // Evaluate and qualify C, then publish it with the first cut armed.
+    daemon
+        .respawn_with(|command| {
+            command.env(CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved");
+        })
+        .await?;
+    let (status, validated) = daemon
+        .post_execute(
+            "service:worker-executions/validate-candidate-closure-and-base",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "candidate validation returned {status}: {validated}"
+    );
+    let evaluator_launch_id = format!(
+        "L-{}",
+        &lillux::sha256_hex(b"publication-fixture-evaluate")[..32]
+    );
+    let (status, evaluation) = daemon
+        .post_execute(
+            "service:worker-executions/start-candidate-evaluation",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+                "evaluator_item_ref":PUBLICATION_EVALUATOR_REF,
+                "evaluator_parameters":{},
+                "evaluator_ref_bindings":{},
+                "launch_id":evaluator_launch_id,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "candidate evaluation returned {status}: {evaluation}"
+    );
+    let evaluator_thread_id = evaluation
+        .pointer("/result/thread_id")
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| format!("candidate evaluation named no thread: {evaluation}"))?
+        .to_owned();
+    let mut evaluator_status = None;
+    for _ in 0..1_200 {
+        evaluator_status = daemon
+            .get_thread(&evaluator_thread_id)
+            .await?
+            .and_then(|detail| {
+                detail
+                    .pointer("/thread/status")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        if evaluator_status
+            .as_deref()
+            .is_some_and(|status| !matches!(status, "created" | "running"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::ensure!(
+        evaluator_status.as_deref() == Some("completed"),
+        "the evaluator did not complete: {evaluator_status:?}\n{}",
+        daemon.stderr_tail(80)
+    );
+    let (status, qualified) = daemon
+        .post_execute(
+            "service:worker-executions/qualify-candidate",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "candidate_snapshot_hash":candidate_snapshot_hash,
+                "candidate_validation_hash":candidate_validation_hash,
+                "evaluator_chain_root_id":evaluator_thread_id,
+                "evaluator_terminal_thread_id":evaluator_thread_id,
+                "evaluator_item_ref":PUBLICATION_EVALUATOR_REF,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK
+            && qualified.pointer("/result/accepted") == Some(&serde_json::json!(true)),
+        "candidate qualification returned {status}: {qualified}"
+    );
+    await_session_state(&daemon, &chain_root_id, "publish_ready").await?;
+
+    // Cut 1: staged, HEAD untouched.
+    publish_until_parked(
+        &daemon,
+        &chain_root_id,
+        &base_snapshot_hash,
+        "publishing_reserved",
+    )
+    .await?;
+    daemon.kill_daemon().await?;
+    anyhow::ensure!(
+        stopped_session(&daemon.state_path, &chain_root_id)?.state == "publishing",
+        "the first cut must leave the candidate staged"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(base_snapshot_hash.as_str()),
+        "the first cut precedes any HEAD contact"
+    );
+
+    // Recovery proves the staged publication did not apply and returns the
+    // candidate to the owner; the retry is cut after its HEAD write.
+    daemon
+        .respawn_with(|command| {
+            command.env(CANDIDATE_PUBLICATION_TEST_CUT_ENV, "head_advanced");
+        })
+        .await?;
+    await_session_state(&daemon, &chain_root_id, "publish_ready").await?;
+    publish_until_parked(
+        &daemon,
+        &chain_root_id,
+        &base_snapshot_hash,
+        "head_advanced",
+    )
+    .await?;
+    daemon.kill_daemon().await?;
+    anyhow::ensure!(
+        stopped_session(&daemon.state_path, &chain_root_id)?.state == "publishing",
+        "the second cut must leave the publication unsettled"
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(candidate_snapshot_hash.as_str()),
+        "the second cut follows the HEAD write"
+    );
+
+    // Recovery finds HEAD on the candidate and settles it published, once.
+    daemon.respawn_with(|_| {}).await?;
+    let mut settled = None;
+    for _ in 0..600 {
+        let response = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                ".",
+                serde_json::json!({"chain_root_id":chain_root_id}),
+            )
+            .await?;
+        let state = response
+            .1
+            .pointer("/result/state")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if response.0 == reqwest::StatusCode::OK
+            && state
+                .as_deref()
+                .is_some_and(|state| state != "publishing" && state != "publish_ready")
+        {
+            settled = state;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    settled.context("the recovered publication never settled")?;
+    let (status, replay) = daemon
+        .post_execute(
+            "service:worker-executions/publish",
+            ".",
+            serde_json::json!({
+                "chain_root_id":chain_root_id,
+                "expected_previous_hash":base_snapshot_hash,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK
+            && replay.pointer("/result/published") == Some(&serde_json::json!(true))
+            && replay.pointer("/result/idempotent") == Some(&serde_json::json!(true))
+            && replay.pointer("/result/snapshot_hash")
+                == Some(&serde_json::json!(candidate_snapshot_hash)),
+        "a publish after recovery must replay the settled publication: {status} {replay}"
+    );
+    daemon.kill_daemon().await?;
+
+    let session = stopped_session(&daemon.state_path, &chain_root_id)?;
+    anyhow::ensure!(
+        session.publication_result.as_deref()
+            == Some(format!("published:{candidate_snapshot_hash}").as_str()),
+        "the session must settle published: {:?}",
+        session.publication_result
+    );
+    anyhow::ensure!(
+        stopped_project_head(&daemon.state_path, &owner_principal)?.as_deref()
+            == Some(candidate_snapshot_hash.as_str()),
+        "HEAD names the candidate"
+    );
+    let facts = stopped_publication_facts(&daemon.state_path)?;
+    let count = |event_type: &str| facts.get(event_type).copied().unwrap_or(0);
+    anyhow::ensure!(
+        count("hosted_candidate.publication_reserved") == 2
+            && count("hosted_candidate.publication_not_applied") == 1
+            && count("hosted_candidate.published") == 1
+            && count("hosted_candidate.publication_unknown") == 0,
+        "two reservations, one proven not applied and one published: {facts:?}"
     );
     daemon.retain_evidence_on_drop(false);
     Ok(())

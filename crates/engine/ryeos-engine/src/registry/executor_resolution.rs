@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use base64::Engine as _;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use serde_json::{Map, Value};
 
 use crate::resolution::TrustClass;
@@ -149,11 +149,11 @@ impl std::error::Error for ExecutorResolutionError {}
 /// The file must contain exactly one `# ryeos:signed:...` header followed by
 /// the executor-manifest domain separator, one lowercase SHA-256 manifest hash, and a trailing
 /// newline. The domain-separated body prevents a signature made for another
-/// RyeOS artifact from being replayed as an executor-manifest authorization.
+/// Ryeos artifact from being replayed as an executor-manifest authorization.
 /// Plain hash refs are intentionally rejected.
 pub fn verify_signed_executor_manifest_ref(
     signed_ref: &str,
-    trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: impl Fn(&str) -> Option<PublicKey>,
     root_trust_class: TrustClass,
 ) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
     verify_signed_manifest_ref_in_domain(
@@ -170,7 +170,7 @@ pub fn verify_signed_executor_manifest_ref(
 pub fn verify_signed_manifest_ref_in_domain(
     signed_ref: &str,
     domain: &str,
-    trusted_verifying_key: impl Fn(&str) -> Option<VerifyingKey>,
+    trusted_verifying_key: impl Fn(&str) -> Option<PublicKey>,
     root_trust_class: TrustClass,
 ) -> Result<VerifiedExecutorManifestRef, ExecutorResolutionError> {
     let (signature_line, body) =
@@ -221,14 +221,18 @@ pub fn verify_signed_manifest_ref_in_domain(
             detail: "signature hash or timestamp is not canonical".to_string(),
         });
     }
+    let signature_base64 = lillux::signature::envelope::ed25519_field_base64(&header.signature_b64)
+        .map_err(|refusal| {
+            let detail = format!("signature field refused: {}", refusal.code());
+            ExecutorResolutionError::ManifestRefInvalid { detail }
+        })?;
     let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
+        .decode(signature_base64)
         .map_err(|_| ExecutorResolutionError::ManifestRefInvalid {
             detail: "signature must use canonical standard base64".to_string(),
         })?;
     if signature_bytes.len() != 64
-        || base64::engine::general_purpose::STANDARD.encode(&signature_bytes)
-            != header.signature_b64
+        || base64::engine::general_purpose::STANDARD.encode(&signature_bytes) != signature_base64
     {
         return Err(ExecutorResolutionError::ManifestRefInvalid {
             detail: "signature must be one canonical Ed25519 signature".to_string(),
@@ -247,6 +251,8 @@ pub fn verify_signed_manifest_ref_in_domain(
         });
     }
     if !lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
@@ -577,10 +583,10 @@ fn is_safe_native_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use serde_json::json;
 
-    fn sign_manifest_ref(hash: &str, key: &SigningKey) -> String {
+    fn sign_manifest_ref(hash: &str, key: &Ed25519SigningKey) -> String {
         lillux::signature::sign_content(
             &format!("{EXECUTOR_MANIFEST_REF_DOMAIN}\n{hash}\n"),
             key,
@@ -589,14 +595,14 @@ mod tests {
         )
     }
 
-    fn trusted_key<'a>(key: &'a SigningKey) -> impl Fn(&str) -> Option<VerifyingKey> + 'a {
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
-        move |candidate| (candidate == fingerprint.as_str()).then(|| key.verifying_key())
+    fn trusted_key<'a>(key: &'a Ed25519SigningKey) -> impl Fn(&str) -> Option<PublicKey> + 'a {
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+        move |candidate| (candidate == fingerprint.as_str()).then(|| key.public_key())
     }
 
     #[test]
     fn signed_manifest_ref_verifies_and_is_capped_by_root() {
-        let key = SigningKey::from_bytes(&[19; 32]);
+        let key = Ed25519SigningKey::from_seed(&[19; 32]);
         let hash = "ab".repeat(32);
         let verified = verify_signed_executor_manifest_ref(
             &sign_manifest_ref(&hash, &key),
@@ -611,7 +617,7 @@ mod tests {
 
     #[test]
     fn plain_or_tampered_manifest_ref_is_rejected() {
-        let key = SigningKey::from_bytes(&[20; 32]);
+        let key = Ed25519SigningKey::from_seed(&[20; 32]);
         let hash = "ab".repeat(32);
         assert!(
             verify_signed_executor_manifest_ref(
@@ -646,7 +652,7 @@ mod tests {
 
     #[test]
     fn signed_manifest_ref_requires_fixed_width_utc_timestamp() {
-        let key = SigningKey::from_bytes(&[21; 32]);
+        let key = Ed25519SigningKey::from_seed(&[21; 32]);
         let hash = "ab".repeat(32);
         let signed = sign_manifest_ref(&hash, &key);
         let (signature_line, body) = signed.split_once('\n').unwrap();

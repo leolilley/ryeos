@@ -29,6 +29,14 @@ pub struct NodeMaintenancePolicy {
     /// remote signer may not request one unless this signed policy names it.
     /// An empty list means none (the field is required); the local operator is never governed by this list.
     pub remote_offline_operations: Vec<String>,
+    /// How long, in milliseconds, one attempt of an online GC waits for a live
+    /// persistent session's turn in flight to end before the session counts as
+    /// not parked. Required, nonzero, no code default.
+    pub gc_park_wait_millis: u64,
+    /// How many attempts of the wait above an online GC makes for one session
+    /// before it refuses with a typed code naming the session. Required,
+    /// nonzero, no code default.
+    pub gc_park_retries: u32,
 }
 
 /// Process-scoped native envelope for one stopped-node operation class.
@@ -292,10 +300,22 @@ pub struct NodeMaintenanceSchedulePolicy {
 
 impl NodeMaintenancePolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 5 {
+        if self.schema != 6 {
             bail!(
                 "node maintenance policy schema is not current; reset the node policy generation"
             );
+        }
+        if self.gc_park_wait_millis == 0 {
+            bail!("node maintenance policy gc_park_wait_millis must be nonzero");
+        }
+        if self.gc_park_retries == 0 {
+            bail!("node maintenance policy gc_park_retries must be nonzero");
+        }
+        if u64::from(self.gc_park_retries)
+            .checked_mul(self.gc_park_wait_millis)
+            .is_none()
+        {
+            bail!("node maintenance policy gc park bound overflows");
         }
         if let Some(quota) = &self.offline_reset {
             quota
@@ -395,11 +415,13 @@ mod tests {
             capabilities: vec!["ryeos.execute.service.maintenance/gc".into()],
         };
         let policy = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: BTreeMap::new(),
             schedules: vec![schedule.clone(), schedule],
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         assert!(policy.validate().is_err());
     }
@@ -436,34 +458,50 @@ mod tests {
     #[test]
     fn offline_quota_requires_explicit_current_policy_and_every_dimension() {
         let disabled: NodeMaintenancePolicy = serde_json::from_value(
-            serde_json::json!({"schema": 5, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": []}),
+            serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3}),
         )
         .unwrap();
         disabled.validate().unwrap();
+        for missing in ["gc_park_wait_millis", "gc_park_retries"] {
+            let mut body = serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3});
+            body.as_object_mut().unwrap().remove(missing);
+            assert!(
+                serde_json::from_value::<NodeMaintenancePolicy>(body).is_err(),
+                "{missing} is required, with no code default"
+            );
+        }
+        for (wait, retries) in [(0u64, 3u32), (60_000, 0)] {
+            let mut zero = disabled.clone();
+            zero.gc_park_wait_millis = wait;
+            zero.gc_park_retries = retries;
+            assert!(zero.validate().is_err(), "a zero park bound is refused");
+        }
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(serde_json::json!({
-                "schema": 5, "schedules": [], "offline_reset": null, "offline_native": {}
+                "schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "gc_park_wait_millis": 60000, "gc_park_retries": 3
             }))
             .is_err(),
             "remote_offline_operations is required, empty when nothing is delegated"
         );
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(
-                serde_json::json!({"schema": 5, "schedules": [], "offline_native": {}})
+                serde_json::json!({"schema": 6, "schedules": [], "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3})
             )
             .is_err()
         );
         let enabled = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             schedules: vec![],
             offline_reset: Some(quota()),
             offline_native: BTreeMap::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         enabled.validate().unwrap();
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(
-                serde_json::json!({"schema": 5, "schedules": [], "offline_reset": null})
+                serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3})
             )
             .is_err(),
             "offline_native is required"
@@ -568,11 +606,13 @@ mod tests {
     #[test]
     fn offline_native_classes_are_data_keyed_and_every_dimension_is_bounded() {
         let mut policy = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             schedules: vec![],
             offline_reset: None,
             offline_native: BTreeMap::from([("replay-indexes".to_owned(), native_quota())]),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         policy.validate().unwrap();
         policy

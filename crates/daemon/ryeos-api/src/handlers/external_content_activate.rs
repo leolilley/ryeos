@@ -1328,7 +1328,7 @@ fn obtain_archive(
             .get(current_url.clone())
             .header(
                 reqwest::header::USER_AGENT,
-                "RyeOS-managed-external-content/1",
+                "Ryeos-managed-external-content/1",
             )
             .send()
             .map_err(reqwest::Error::without_url)
@@ -2912,7 +2912,10 @@ mod tests {
             ryeos_app::state_store::NodeIdentitySigner::from_identity(&identity),
         );
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(root, signer, std::sync::Arc::new(trust))
             .unwrap()
     }
@@ -3292,7 +3295,10 @@ mod tests {
             ryeos_app::state_store::NodeIdentitySigner::from_identity(&identity),
         );
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let state_store = ryeos_app::test_support::TestStateStore::open_with_barrier(
             root.path(),

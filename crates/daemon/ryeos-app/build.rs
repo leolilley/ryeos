@@ -1,3 +1,7 @@
+#[path = "src/runtime_epoch.rs"]
+#[allow(dead_code)]
+mod runtime_epoch;
+
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -65,6 +69,36 @@ fn watch_git(manifest_dir: &Path) {
     }
 }
 
+/// The runtime operator schema epoch comes from the fragments and freeze
+/// markers under `runtime-epoch/`; the build refuses a tree that does not derive.
+fn derive_runtime_epoch(manifest_dir: &Path) {
+    let root = manifest_dir.join("runtime-epoch");
+    println!("cargo:rerun-if-changed=src/runtime_epoch.rs");
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("fragments").display()
+    );
+    println!("cargo:rerun-if-changed={}", root.join("frozen").display());
+    // A directory's own mtime misses an edit inside an existing file.
+    for dir in ["fragments", "frozen"] {
+        if let Ok(entries) = std::fs::read_dir(root.join(dir)) {
+            for entry in entries.flatten() {
+                println!("cargo:rerun-if-changed={}", entry.path().display());
+            }
+        }
+    }
+    let derived = match runtime_epoch::derive(&root) {
+        Ok(derived) => derived,
+        Err(reason) => {
+            println!("cargo:warning=runtime-epoch: {reason}");
+            std::process::exit(1);
+        }
+    };
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo OUT_DIR"))
+        .join("runtime_operator_schema_epoch.in");
+    std::fs::write(&out, format!("{}\n", derived.epoch)).expect("write the derived epoch");
+}
+
 fn main() {
     // Re-run when HEAD moves or the provenance env vars change so the embedded
     // revision/date stay accurate across rebuilds.
@@ -99,6 +133,8 @@ fn main() {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
+
+    derive_runtime_epoch(&manifest_dir);
 
     println!("cargo:rustc-env=RYEOS_VCS_REF={vcs_ref}");
     println!("cargo:rustc-env=RYEOS_BUILD_DATE={build_date}");

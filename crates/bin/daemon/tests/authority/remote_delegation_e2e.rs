@@ -30,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
 
@@ -40,6 +40,8 @@ use common::fast_fixture::FastFixture;
 pub(super) const HOSTED_REMOTE: &str = "hosted";
 
 const THREADS_CAP: &str = "ryeos.execute.service.remote/admin";
+/// The hosted node's thread listing, which a delegated threads call reaches.
+const THREADS_LIST: &str = "ryeos.execute.service.threads/list";
 const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
 const VAULT_SET: &str = "ryeos.execute.service.vault/set";
 const VAULT_DELETE: &str = "ryeos.execute.service.vault/delete";
@@ -49,25 +51,25 @@ const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
 /// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
 pub(super) const STAGED_BUNDLE: &str = "staged-demo";
 
-pub(super) fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[171_u8; 32])
+pub(super) fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[171_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[172_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[172_u8; 32])
 }
 
-fn u2_key() -> SigningKey {
-    SigningKey::from_bytes(&[173_u8; 32])
+fn u2_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[173_u8; 32])
 }
 
 /// A key the origin operator's principal record adds, holding no signer entry.
-fn added_key() -> SigningKey {
-    SigningKey::from_bytes(&[174_u8; 32])
+fn added_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[174_u8; 32])
 }
 
-pub(super) fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+pub(super) fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn now() -> u64 {
@@ -87,15 +89,15 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
         .join("node/auth/authorized_keys")
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 /// Grant `key` a `local_client` grant on the daemon at `state_path`.
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -117,7 +119,7 @@ fn authorize_local_client(
 fn authorize_remote_node(
     state_path: &Path,
     fixture: &FastFixture,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     site_id: &str,
 ) -> Result<()> {
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
@@ -138,7 +140,7 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    principal: &SigningKey,
+    principal: &Ed25519SigningKey,
     site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -181,6 +183,7 @@ pub(super) struct Pair {
 
 /// The grants U1 holds on HOSTED in the ordinary pair.
 const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    THREADS_LIST,
     VAULT_LIST,
     VAULT_SET,
     REVOKE_CAP,
@@ -233,6 +236,7 @@ pub(super) async fn start_pair_admitting(
                     // Reading the staged list is a plain principal's view.
                     "ryeos.execute.service.bundle/list",
                     THREADS_CAP,
+                    THREADS_LIST,
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
             )?;
@@ -272,7 +276,7 @@ pub(super) async fn start_pair_admitting(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
             Ok(())
         },
         |_| {},
@@ -300,7 +304,7 @@ pub(super) async fn start_pair_admitting(
     };
     let hosted_node = hosted_node_key();
     let public =
-        base64::engine::general_purpose::STANDARD.encode(hosted_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().raw_bytes());
     ryeos_api::remote::config::write_remote_pin(
         &origin.state_path,
         &origin_fixture.node,
@@ -331,7 +335,7 @@ impl Pair {
     /// Call an ORIGIN service as `key`.
     pub(super) async fn origin_service(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         service: &str,
         parameters: Value,
     ) -> Result<(reqwest::StatusCode, Value)> {
@@ -368,7 +372,7 @@ impl Pair {
     /// delegate` does, and store it on ORIGIN.
     pub(super) async fn delegate(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
     ) -> Result<SignedDelegation> {
         let (status, template) = self
@@ -405,7 +409,7 @@ impl Pair {
         Ok(signed)
     }
 
-    async fn store(&self, key: &SigningKey, signed: &SignedDelegation) -> Result<()> {
+    async fn store(&self, key: &Ed25519SigningKey, signed: &SignedDelegation) -> Result<()> {
         let (status, stored) = self
             .origin_service(
                 key,
@@ -421,7 +425,7 @@ impl Pair {
     /// forged-request scenarios.
     fn forged_delegation(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         audience_site: &str,
         not_after: u64,
         scopes: &[&str],
@@ -445,7 +449,7 @@ impl Pair {
     /// co-signed by ORIGIN's node key as the forwarding authority.
     async fn hosted_post(
         &self,
-        primary: &SigningKey,
+        primary: &Ed25519SigningKey,
         delegation: Option<&SignedDelegation>,
         body: &Value,
     ) -> Result<(reqwest::StatusCode, String)> {
@@ -459,21 +463,16 @@ impl Pair {
         let to_sign = format!(
             "ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}"
         );
-        let signature = lillux::crypto::Signer::sign(
-            primary,
-            lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes(),
-        );
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = primary.sign(lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(primary));
         let forwarding_key_id = format!("fp:{}", fingerprint(&origin_node));
         let site = self.origin_fixture.site_id();
         let forwarded = format!(
             "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{site}"
         );
-        let forwarding_signature = lillux::crypto::Signer::sign(
-            &origin_node,
-            lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes(),
-        );
+        let forwarding_signature =
+            origin_node.sign(lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes());
         let mut request = self
             .http
             .post(format!("http://{}{path}", self.hosted.bind))
@@ -486,7 +485,7 @@ impl Pair {
             .header("x-ryeos-forwarding-site-id", &site)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(bytes);
         if let Some(delegation) = delegation {
@@ -530,7 +529,7 @@ async fn a_delegated_call_is_recorded_on_hosted_as_the_principal_and_revocation_
     let u1 = common::fast_fixture::user_signing_key();
     let u1_principal = format!("fp:{}", fingerprint(&u1));
     let delegation = pair
-        .delegate(&u1, &[THREADS_CAP, VAULT_LIST, REVOKE_CAP])
+        .delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, REVOKE_CAP])
         .await?;
     let digest = delegation.digest()?;
 
@@ -625,7 +624,7 @@ async fn effective_scopes_are_the_grant_intersected_with_the_delegation() -> Res
     let u1 = common::fast_fixture::user_signing_key();
     // U1's grant on HOSTED holds vault/list, vault/set and revoke; the
     // delegation lends vault/list (granted) and vault/delete (not granted).
-    pair.delegate(&u1, &[THREADS_CAP, VAULT_LIST, VAULT_DELETE])
+    pair.delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_DELETE])
         .await?;
 
     // Granted but not lent.
@@ -681,7 +680,7 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 
     // With a delegation that lends more than U2's grant on HOSTED holds, HOSTED
     // still refuses the capability outside the grant.
-    pair.delegate(&u2, &[THREADS_CAP, VAULT_LIST, VAULT_SET])
+    pair.delegate(&u2, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_SET])
         .await?;
     let (status, body) = pair
         .origin_service(
@@ -695,10 +694,15 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_operators() -> Result<()>
-{
+async fn authorize_bundle_install_and_pull_go_out_as_the_caller() -> Result<()> {
     let pair = start_pair().await?;
     let u2 = u2_key();
+    let pull = json!({
+        "remote": HOSTED_REMOTE,
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
+        "output_dir": "/nonexistent/out",
+    });
     let calls = [
         (
             "service:remote/authorize",
@@ -713,6 +717,10 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "service:remote/bundle-install",
             json!({"remote": HOSTED_REMOTE, "bundle_name": "knowledge"}),
         ),
+        // A pull writes into a host directory it names; its item declares no
+        // owner, so a caller holding it at scope any is let through and goes
+        // out as itself.
+        ("service:remote/pull", pull),
     ];
     for (service, params) in calls {
         let (status, body) = pair.origin_service(&u2, service, params).await?;
@@ -722,34 +730,14 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "{service}: {body}"
         );
     }
-    // A pull writes into a host directory it names, so it is the operator's
-    // alone: a non-operator caller is refused before its delegation is read.
-    let (status, body) = pair
-        .origin_service(
-            &u2,
-            "service:remote/pull",
-            json!({
-                "remote": HOSTED_REMOTE,
-                "root": {"kind": "thread_result", "thread_id": "T-x"},
-                "object_hashes": ["object:00"],
-                "output_dir": "/nonexistent/out",
-            }),
-        )
-        .await?;
-    assert_eq!(
-        status,
-        reqwest::StatusCode::FORBIDDEN,
-        "remote/pull: {body}"
-    );
-    assert!(
-        body.to_string().contains("operator_key_required"),
-        "remote/pull: {body}"
-    );
     Ok(())
 }
 
+/// A key the operator's principal record adds, holding the pull at scope
+/// any, is judged by its grant alone: it goes out as itself and, with no
+/// delegation of its own, is refused for that, not for being another key.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
+async fn a_key_the_operators_record_adds_pulls_as_itself() -> Result<()> {
     let pair = start_pair().await?;
     let (status, body) = pair
         .origin_service(
@@ -769,8 +757,8 @@ async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
         "remote/pull: {body}"
     );
     assert!(
-        body.to_string().contains("operator_key_required"),
-        "a key the record adds is not the operator: {body}"
+        body.to_string().contains("remote_delegation_missing"),
+        "a key the record adds pulls under its own delegation: {body}"
     );
     Ok(())
 }

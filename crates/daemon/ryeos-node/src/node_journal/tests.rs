@@ -67,6 +67,7 @@ fn unclean(pid: u32) -> UncleanExit {
         identity: identity_at(pid, 5),
         started_at: "2026-11-19T00:00:00Z".into(),
         launch_route: Some(LaunchRoute::Supervised),
+        cause: None,
     }
 }
 
@@ -351,6 +352,49 @@ fn a_handled_exit_records_reason_and_cleanliness() {
     assert_eq!(records[1].body.detail["clean"], false);
     assert_eq!(records[1].body.detail["error"], "boom");
     assert_eq!(records[2].body.detail["clean"], false);
+}
+
+#[test]
+fn an_unclean_exit_journals_its_cause_once_and_a_later_start_without_it_adds_nothing() {
+    let fx = Fixture::new();
+    let journal = fx.journal();
+    let mut with_cause = unclean(77);
+    with_cause.cause = Some("panic in thread main at src/x.rs:1: planted".into());
+    journal
+        .record_start(Some(&InferredExit::Unclean(with_cause)), &started_facts(41))
+        .unwrap();
+    // The cause file was removed once journaled: the next start sees the same
+    // lost run with no cause and must not write a second inference.
+    journal
+        .record_start(
+            Some(&InferredExit::Unclean(unclean(77))),
+            &started_facts(42),
+        )
+        .unwrap();
+    let records = journal.read().unwrap().records;
+    let inferred: Vec<_> = records
+        .iter()
+        .filter(|record| record.body.record_type == JournalType::NodeExitInferredUnclean)
+        .collect();
+    assert_eq!(inferred.len(), 1);
+    assert_eq!(
+        inferred[0].body.detail["cause"],
+        "panic in thread main at src/x.rs:1: planted"
+    );
+    let last = journal.last_exit().unwrap().unwrap();
+    assert_eq!(last.record_type, "node.exit_inferred_unclean");
+    assert_eq!(
+        last.cause.as_deref(),
+        Some("panic in thread main at src/x.rs:1: planted")
+    );
+}
+
+#[test]
+fn the_last_exit_of_a_journal_with_none_is_absent() {
+    let fx = Fixture::new();
+    let journal = fx.journal();
+    journal.record_start(None, &started_facts(41)).unwrap();
+    assert_eq!(journal.last_exit().unwrap(), None);
 }
 
 #[test]

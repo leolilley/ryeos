@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:d64edd52992ea55060fc06b8763c9e6f6d47e2ca8777abc97434fa58d22e92aa:n/JRvAONcmQBpEHj/LJ7Gr6vF5mV+YpAC3zQTmt+qQct00WO9fkNsxK8QvLLZcpVsMJ3OADH5UjWC9WyrEd1CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:11Z:d64edd52992ea55060fc06b8763c9e6f6d47e2ca8777abc97434fa58d22e92aa:ed25519.QsTUHGUs8ybpNItWM+xLPSDTlG2Y3jcZSozsmsPs5DyucPTej38+GfPYHjcqeTBPZMcE+DRqL+dGiKqcqtNtBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "architecture"

@@ -93,7 +93,7 @@ pub fn lookup_exact(
     coordinate: &str,
     attestation_hash: &str,
     owner: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<Option<PublishedContentQualification>> {
@@ -134,7 +134,7 @@ fn verify(
     attestation: &Attestation,
     owner: &str,
     coordinate: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<PublishedContentQualification> {
@@ -197,7 +197,7 @@ pub fn verify_retained(
     attestation: &Attestation,
     owner: &str,
     coordinate: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     limits: ObjectClosureLimits,
     guard: &CasMutationGuard,
 ) -> anyhow::Result<PublishedContentQualification> {

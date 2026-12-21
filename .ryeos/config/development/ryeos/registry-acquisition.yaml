@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-06T05:22:05Z:7b8d24431882157e21abca499c6c011c0ce333b0138430d2618e774f25bc5a4e:Fb3YxNhG0wheCitlJ/cGjPouDJ2v4FtiLpL5uUFooRIlqytimQyWDLoDDxdTjEHfRXDjM7nhsS57WxI1nNRfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:7b8d24431882157e21abca499c6c011c0ce333b0138430d2618e774f25bc5a4e:ed25519.FZwyJgu3aVe5svTDStW+FejvMrvwf+1oOGzip9G5E+EV7WAG1nx/YMtZ3993wlHerGa2uygg2awO8xSign+DBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Explicit publisher/operator input acquisition, not a node egress grant or a
 # worker operation. Cargo itself runs only after import/binding, without network.
 category: development/ryeos

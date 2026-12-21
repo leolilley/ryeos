@@ -27,7 +27,10 @@ fn child(root: &std::path::Path) -> ! {
             .unwrap();
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let opened = TestStateStore::open(&store_root, signer, Arc::new(trust)).unwrap();
     let store = Arc::clone(opened.store());
     // The daemon's exit runs this thread's destructors (libc `exit`), and the

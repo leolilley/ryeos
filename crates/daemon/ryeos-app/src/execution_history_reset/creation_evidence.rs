@@ -320,10 +320,16 @@ fn sign_inspection_record<T: Serialize>(
         "inspection canonical output exceeds original record capacity"
     );
     let body = String::from_utf8(lillux::cas::canonical_record_bytes(record, storage)?)?;
-    let bytes =
-        lillux::signature::sign_content_bounded(&body, identity.signing_key(), "#", None, 8192)
-            .map_err(anyhow::Error::msg)?
-            .into_bytes();
+    let bytes = lillux::signature::sign_content_bounded_for(
+        lillux::signature::envelope::LineDomain::Evidence,
+        &body,
+        identity.signing_key(),
+        "#",
+        None,
+        8192,
+    )
+    .map_err(anyhow::Error::msg)?
+    .into_bytes();
     ensure!(
         bytes.len() <= 8192,
         "inspection record exceeds original record capacity"
@@ -409,6 +415,7 @@ fn verify_inspection_record<T: for<'de> Deserialize<'de> + Serialize>(
     );
     let raw = std::str::from_utf8(bytes)?;
     let body = lillux::signature::verified_leading_body(
+        lillux::signature::envelope::LineDomain::Evidence,
         raw,
         "#",
         None,
@@ -1100,7 +1107,14 @@ mod tests {
 
     fn sign_raw(body: serde_json::Value, identity: &NodeIdentity) -> Vec<u8> {
         let body = lillux::canonical_json(&body).unwrap();
-        lillux::signature::sign_content(&body, identity.signing_key(), "#", None).into_bytes()
+        lillux::signature::sign_content_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &body,
+            identity.signing_key(),
+            "#",
+            None,
+        )
+        .into_bytes()
     }
 
     fn operation() -> String {

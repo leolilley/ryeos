@@ -1447,6 +1447,55 @@ mod tests {
         );
     }
 
+    /// A candidate raised for a placement thread that ran with no project, and
+    /// closed first, carries no project: it counts under the null project and
+    /// under no named one, so a client draws it under "this node".
+    #[test]
+    fn a_late_candidate_of_a_projectless_closed_thread_carries_no_project() {
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&thread("T-bare", "T-bare", OWNER))
+            .unwrap();
+        state
+            .state_store
+            .finalize_thread(
+                "T-bare",
+                &ryeos_app::state_store::FinalizeThreadRecord {
+                    status: "completed".to_owned(),
+                    outcome_code: None,
+                    result_json: None,
+                    error_json: None,
+                    artifacts: Vec::new(),
+                    final_cost: None,
+                    managed_envelope: None,
+                    result_project_snapshot_hash: None,
+                    result_workspace_output_capture_hash: None,
+                },
+            )
+            .unwrap();
+        let config = shipped_config();
+        let mut late = vec![candidate_item(
+            &source(&config, "candidate"),
+            &DedicatedSessionCandidateAttention {
+                chain_root_id: "T-bare".into(),
+                placement_thread_id: "T-bare".into(),
+                state: "completed".into(),
+                candidate_snapshot_hash: "a".repeat(64),
+                candidate_validation_hash: None,
+                candidate_evaluation_hash: None,
+                publication_result: "retained_for_review".into(),
+                updated_at_ms: 5_000,
+            },
+        )];
+        fill_placement_projects(&state, &mut late).unwrap();
+        assert_eq!(late[0]["project_root"], Value::Null);
+        assert_eq!(
+            counts(&config, &late)["by_project"],
+            json!([{"project_root": null, "count": 1}])
+        );
+    }
+
     #[test]
     fn by_project_sums_to_the_total_and_chains_list_distinct_chains() {
         let config = shipped_config();

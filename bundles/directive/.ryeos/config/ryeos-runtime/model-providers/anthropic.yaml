@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T20:52:26Z:76881552566eaa6498014dc7387f9f82a872ae21cd578ca7b6ec0d4ad61fef04:XKmBiITXGg9TOjcwE2kVPwskrAM90ZCVtiLwDoFATiFZVrg020TgqwsukuOFsW/av9N+P1/e8PpIMSSYEftKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:53Z:76881552566eaa6498014dc7387f9f82a872ae21cd578ca7b6ec0d4ad61fef04:ed25519.l0Yx67TVnH7WNDXdLRDCc52+2MxSXRAfSYfhUtSqni7t7TgnWVoPKHEJS+4sRngu0YuTl3d7mSAfOJhALQpABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: content_blocks
 capabilities: {seed: false, temperature: true}

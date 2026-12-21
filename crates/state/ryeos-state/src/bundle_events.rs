@@ -172,17 +172,15 @@ impl BundleEventCursor {
                 self.event_kind
             );
         }
-        let verifying_key = crate::keys::from_trusted(
-            trust_store
-                .get(&self.signer)
-                .ok_or_else(|| anyhow::anyhow!("bundle event cursor signer is not trusted"))?,
-        )?;
+        let verifying_key = trust_store
+            .get(&self.signer)
+            .ok_or_else(|| anyhow::anyhow!("bundle event cursor signer is not trusted"))?;
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.signature)
             .context("failed to decode bundle event cursor signature")?;
         let canonical = self.canonical_unsigned()?;
         crate::keys::verify_bytes(
-            &verifying_key,
+            verifying_key,
             canonical.as_bytes(),
             &signature_bytes,
             "bundle event cursor signature verification failed",

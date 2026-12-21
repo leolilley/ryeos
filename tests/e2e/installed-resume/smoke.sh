@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Golden-path smoke for an installed RyeOS distribution. Exercises durable
+# Golden-path smoke for an installed ryeos distribution. Exercises durable
 # thread recovery across a graceful daemon restart using a deterministic,
 # long-running subprocess fixture.
 
@@ -45,12 +45,374 @@ HOST_NODE_PROCESSES="${RYEOS_SMOKE_NODE_PROCESSES:-8192}"
 HOST_CONTROLLER_RESERVE_BYTES="${RYEOS_SMOKE_CONTROLLER_RESERVE_BYTES:-1073741824}"
 HOST_CONTROLLER_OOM_SCORE_ADJ="${RYEOS_SMOKE_CONTROLLER_OOM_SCORE_ADJ:--500}"
 
+# The service manager host setup must choose (runit or systemd); empty skips
+# the check. RED inverts one systemd control assertion so the check is seen
+# failing for its own reason.
+EXPECT_MANAGER="${RYEOS_SMOKE_SERVICE_MANAGER:-}"
+RED="${RYEOS_SMOKE_RED:-0}"
+
 host_service_setup() {
   [[ "$HOST_SERVICE" == "1" ]] || return 0
   ryeos_term_info "provisioning the host service association"
-  timeout 120 ryeos node host setup --confirm \
+  local output
+  output="$(timeout 120 ryeos node host setup --confirm \
     --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" \
-    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ"
+    --controller-reserve-bytes "$HOST_CONTROLLER_RESERVE_BYTES" --controller-oom-score-adj "$HOST_CONTROLLER_OOM_SCORE_ADJ" 2>&1)" || {
+    printf '%s\n' "$output" >&2
+    return 1
+  }
+  printf '%s\n' "$output"
+  if [[ -n "$EXPECT_MANAGER" ]] && ! grep -q "^service manager: $EXPECT_MANAGER (" <<<"$output"; then
+    ryeos_term_fail "host setup did not choose $EXPECT_MANAGER"
+    return 1
+  fi
+}
+
+# The node's delegated cgroup: Lillux's own namespace under runit, the unit's
+# delegated cgroup under systemd.
+node_delegation() {
+  local candidate
+  for candidate in /sys/fs/cgroup/lillux-host-services/ryeos-* /sys/fs/cgroup/system.slice/ryeos-*.service/ryeos-*; do
+    [[ -d "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+# Informational, printed on every adapter before the workload check: the
+# unit's (or enclosure's) cgroups with their events, and every process whose
+# cgroup names a ryeos unit, so layouts can be compared between adapters.
+dump_cgroups() {
+  local delegation="$1" parent
+  parent="$(dirname "$delegation")"
+  echo "--- cgroups below $parent" >&2
+  sudo -n find "$parent" -mindepth 1 -maxdepth 4 -type d -print \
+    -exec sh -c 'cat "$1/cgroup.events" 2>/dev/null' _ {} \; >&2 || true
+  echo "--- processes in ryeos cgroups" >&2
+  sudo -n sh -c 'for p in /proc/[0-9]*; do c=$(cat "$p/cgroup" 2>/dev/null); case "$c" in *ryeos-*) printf "%s %s :: %s\n" "$p" "$(tr "\0" " " <"$p/cmdline" | cut -c1-90)" "$c";; esac; done' >&2 || true
+}
+
+# A process's identity is its pid and its start time (field 22 of
+# /proc/<pid>/stat, the 20th after the closing parenthesis of the name), so a
+# reused pid is never taken for the original. A zombie counts as gone.
+proc_identity() {
+  local stat
+  stat="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null)" || return 1
+  [[ -n "$stat" ]] || return 1
+  [[ "$(awk '{print $1}' <<<"$stat")" == Z ]] && return 1
+  printf '%s:%s\n' "$1" "$(awk '{print $20}' <<<"$stat")"
+}
+
+# The workload this test launched: the one process in the node's delegation
+# (the controller leaf or a job's own scope) whose command line carries the
+# fixture's own mark, as a pid:start-time identity. The launch shims the
+# daemon spawned may end with the daemon, so they are never taken for the job.
+workload_identity() {
+  local delegation="$1" pid
+  while read -r pid; do
+    [[ -n "$pid" ]] || continue
+    if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq -- "$WORKLOAD_MARK"; then
+      proc_identity "$pid" || true
+    fi
+  done < <(sudo -n sh -c 'cat "$1"/*/cgroup.procs' _ "$delegation")
+}
+
+# The daemon's own environment as the service manager started it: exactly the
+# variables the unit lists plus the ones the manager itself adds to every
+# service (documented in systemd.exec). A variable outside both sets means the
+# unit leaks the manager's or the caller's environment into the node.
+daemon_environment_check() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local pid="$1" unit listed allowed environ name unexpected="" missing=""
+  unit="$(ls /etc/systemd/system/ryeos-*.service)"
+  listed="$(sed -n 's/^Environment="\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$unit" | tr '\n' ' ')"
+  # systemd.exec(5), "Environment Variables in Spawned Processes", for the
+  # floor version (254): PATH, LANG, the invocation and journal variables,
+  # and the memory-pressure pair set for a unit with memory accounting.
+  # The one list of what systemd adds, shared with the unit test in Lillux.
+  local fixed_file fixed
+  fixed_file="$(dirname "${BASH_SOURCE[0]}")/../../../crates/kernel/lillux/src/host_service/systemd-fixed-variables.txt"
+  [[ -r "$fixed_file" ]] || {
+    ryeos_term_fail "the shared list of systemd's own variables is missing: $fixed_file"
+    return 1
+  }
+  fixed="$(grep -v '^#' "$fixed_file" | grep -v '^$' | tr '\n' ' ')"
+  [[ -n "$fixed" ]] || {
+    ryeos_term_fail "the shared list of systemd's own variables is empty"
+    return 1
+  }
+  allowed="$listed $fixed"
+  # Read as root: the daemon runs as root, and the redirection of a plain
+  # `sudo cmd </proc/...` would be opened by this unprivileged shell.
+  environ="$(sudo -n cat "/proc/$pid/environ" | tr '\0' '\n')" || {
+    ryeos_term_fail "could not read the daemon's environment as root"
+    return 1
+  }
+  # The environment twin: one variable no unit names and systemd never adds is
+  # appended to what was read, so the comparison below is seen refusing it.
+  if [[ "$RED" == "environment" ]]; then
+    environ="$environ"$'\n'"SMOKE_PLANTED_EXTRA=1"
+  fi
+  # A successful read of an empty environment is the daemon having been
+  # started with none (it re-executes with exactly the listed variables); it
+  # fails only when the unit lists variables the daemon does not have.
+  echo "--- the daemon $pid ($(sudo -n cat "/proc/$pid/cmdline" | tr '\0' ' ' | cut -c1-80)) environment as started (names only): $(cut -d= -f1 <<<"$environ" | tr '\n' ' ')" >&2
+  local main_pid main_environ
+  main_pid="$(systemctl show -p MainPID --value "$(basename "$unit")")"
+  main_environ="$(sudo -n cat "/proc/$main_pid/environ" | tr '\0' '\n')" || {
+    ryeos_term_fail "could not read the unit's main process environment as root"
+    return 1
+  }
+  echo "--- the unit's main process $main_pid environment names: $(cut -d= -f1 <<<"$main_environ" | tr '\n' ' ')" >&2
+  # An empty read is believed only when the same root read mechanism returns
+  # a non-empty environment for a control process (the sudo shell itself), so
+  # an empty daemon environment is the daemon holding nothing, not a read that
+  # proves nothing.
+  if [[ -z "$environ" ]]; then
+    local control
+    control="$(sudo -n sh -c 'cat /proc/$$/environ' | tr '\0' '\n')" || {
+      ryeos_term_fail "the control read of a root process environment failed"
+      return 1
+    }
+    [[ -n "$control" ]] || {
+      ryeos_term_fail "the control root read returned an empty environment, so an empty daemon read proves nothing"
+      return 1
+    }
+  fi
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    case " $allowed " in
+      *" $name "*) ;;
+      *) unexpected="$unexpected $name" ;;
+    esac
+  done < <(cut -d= -f1 <<<"$environ")
+  for name in $listed; do
+    grep -q "^$name=" <<<"$environ" || missing="$missing $name"
+  done
+  [[ -z "$unexpected" ]] || {
+    if [[ "$RED" == "environment" ]]; then
+      echo "SYSTEMD-ENVIRONMENT FAILED: red twin: planted variable is refused:$unexpected" >&2
+    fi
+    ryeos_term_fail "the daemon started with variables the unit does not name and systemd does not add:$unexpected"
+    return 1
+  }
+  [[ -z "$missing" ]] || {
+    ryeos_term_fail "variables the unit lists are missing from the daemon's environment:$missing"
+    return 1
+  }
+  # The unit's main process is held to the same rule, so a launcher between
+  # systemd and the daemon cannot carry other variables unchecked.
+  unexpected=""
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    case " $allowed " in
+      *" $name "*) ;;
+      *) unexpected="$unexpected $name" ;;
+    esac
+  done < <(cut -d= -f1 <<<"$main_environ")
+  [[ -z "$unexpected" ]] || {
+    ryeos_term_fail "the unit's main process $main_pid started with variables the unit does not name and systemd does not add:$unexpected"
+    return 1
+  }
+}
+
+# A daemon that is killed instead of stopped leaves its jobs where they ran:
+# the service manager must not sweep them, and the next start settles them.
+# The resumed thread has a fresh marked workload by now; kill the daemon
+# with no graceful drain and no restart, through each manager's own force path
+# (systemd: kill the main process, then stop, so Restart=on-failure does not
+# fire; runit: run once, then kill, so the supervisor does not restart it).
+force_kill_daemon() {
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    local unit
+    unit="$(basename "$(ls /etc/systemd/system/ryeos-*.service)")"
+    systemctl --no-ask-password kill --kill-whom=main --signal=SIGKILL "$unit"
+    systemctl --no-ask-password stop --no-block "$unit"
+  else
+    local service
+    service="$(ls -d /etc/runit/runsvdir/default/ryeos-* | head -1)"
+    sudo -n sv o "$service"
+    sudo -n sv k "$service"
+  fi
+}
+
+# The daemon's pid as the node itself reports it.
+node_daemon_pid() {
+  timeout 5 ryeos node status --json 2>/dev/null | python3 -c '
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("pid"), int):
+            return value["pid"]
+        for item in value.values():
+            found = find(item)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find(item)
+            if found is not None:
+                return found
+    return None
+try:
+    pid = find(json.load(sys.stdin))
+except ValueError:
+    pid = None
+print("" if pid is None else pid)'
+}
+
+killed_daemon_check() {
+  local delegation workload deadline daemon_pid restarts_before="" unit=""
+  delegation="$(node_delegation)"
+  deadline=$((SECONDS + 60))
+  workload=""
+  while [[ -z "$workload" ]] && ((SECONDS < deadline)); do
+    workload="$(workload_identity "$delegation")"
+    [[ -n "$workload" ]] || sleep 1
+  done
+  [[ "$(wc -w <<<"$workload")" == 1 ]] || {
+    ryeos_term_fail "expected one resumed workload carrying the mark $WORKLOAD_MARK, found: ${workload:-none}"
+    return 1
+  }
+  daemon_pid="$(node_daemon_pid)"
+  [[ -n "$daemon_pid" ]] || {
+    ryeos_term_fail "ryeos node status named no daemon pid after the restart"
+    return 1
+  }
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    unit="$(basename "$(ls /etc/systemd/system/ryeos-*.service)")"
+    restarts_before="$(systemctl show -p NRestarts --value "$unit")"
+  fi
+  force_kill_daemon
+  deadline=$((SECONDS + 30))
+  while [[ -n "$(proc_identity "$daemon_pid")" ]] && ((SECONDS < deadline)); do
+    sleep 0.2
+  done
+  [[ -z "$(proc_identity "$daemon_pid")" ]] || {
+    ryeos_term_fail "the daemon $daemon_pid did not end after the forced kill"
+    return 1
+  }
+  if [[ -n "$unit" ]]; then
+    # The unit must read down and must not have restarted across the kill, or
+    # a fresh daemon, not the manager, would have ended the job.
+    # A main process killed by a signal leaves the unit `failed`, not
+    # `inactive`: both are down.
+    unit_is_down() {
+      case "$(systemctl show -p ActiveState --value "$unit")" in
+        inactive | failed) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    deadline=$((SECONDS + 30))
+    while ! unit_is_down && ((SECONDS < deadline)); do
+      sleep 0.2
+    done
+    unit_is_down || {
+      ryeos_term_fail "$unit did not read down after the forced kill"
+      return 1
+    }
+    [[ "$(systemctl show -p NRestarts --value "$unit")" == "$restarts_before" ]] || {
+      ryeos_term_fail "$unit restarted across the forced kill, so the survival check would prove nothing"
+      return 1
+    }
+  fi
+  [[ "$(proc_identity "${workload%%:*}")" == "$workload" ]] || {
+    ryeos_term_fail "the workload $workload did not survive a killed daemon; the service manager swept it"
+    return 1
+  }
+  echo "killed daemon: the workload $workload outlived it"
+  # The next start settles the survivor: the exact workload (pid and start
+  # time) must be gone within a bounded wait. If the start is refused because
+  # the controller leaf is still occupied, that refusal must be the one named
+  # here, so a change to it is noticed; the leaf is then cleared so the smoke
+  # can go on.
+  local start_output start_status=0
+  start_output="$(bounded ryeos start 2>&1)" || start_status=$?
+  if ((start_status != 0)); then
+    grep -Fq "controller leaf is occupied or frozen" <<<"$start_output" || {
+      ryeos_term_fail "start after a killed daemon failed with an unexpected refusal"
+      printf '%s\n' "$start_output" >&2
+      return 1
+    }
+    echo "start after a killed daemon is refused: the controller leaf is occupied"
+    sudo -n sh -c 'for leaf in "$1"/*/; do [ "$leaf" = "$1/controller/" ] || echo 1 >"$leaf/cgroup.kill"; done; echo 1 >"$1/controller/cgroup.kill"' _ "$delegation"
+    deadline=$((SECONDS + 30))
+    while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
+      sleep 0.5
+    done
+    bounded ryeos start
+  else
+    deadline=$((SECONDS + 30))
+    while [[ -n "$(proc_identity "${workload%%:*}")" ]] && ((SECONDS < deadline)); do
+      sleep 0.5
+    done
+    [[ -z "$(proc_identity "${workload%%:*}")" ]] || {
+      ryeos_term_fail "the workload $workload survived the next start"
+      return 1
+    }
+    echo "the next start ended the survivor $workload"
+  fi
+  wait_ready
+}
+
+# Under systemd: the account runs exactly start, stop and kill on its own unit
+# and nothing else, and cannot raise the node's ceilings.
+systemd_control_checks() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path unit delegation enclosure
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  unit="$(basename "$unit_path")"
+  delegation="$(node_delegation)"
+  enclosure="$(dirname "$delegation")"
+  systemctl --no-ask-password kill --kill-whom=main --signal=SIGCONT "$unit" || {
+    ryeos_term_fail "the account could not run an allowed verb (kill) on $unit"
+    return 1
+  }
+  if [[ "$RED" == "1" ]]; then
+    systemctl --no-ask-password restart "$unit" || {
+      echo "SYSTEMD-CONTROL FAILED: red twin: restart is refused" >&2
+      return 1
+    }
+  elif systemctl --no-ask-password restart "$unit" 2>/dev/null; then
+    ryeos_term_fail "the account could restart $unit"
+    return 1
+  fi
+  if systemctl --no-ask-password set-property --runtime "$unit" TasksMax=1 2>/dev/null; then
+    ryeos_term_fail "the account could set a property on $unit"
+    return 1
+  fi
+  if systemctl --no-ask-password kill --signal=SIGCONT cron.service 2>/dev/null; then
+    ryeos_term_fail "the account could control another unit"
+    return 1
+  fi
+  local control
+  for control in "$enclosure/memory.max" "$enclosure/pids.max" "$delegation/memory.max" "$delegation/pids.max"; do
+    if ( printf 'max\n' >"$control" ) 2>/dev/null; then
+      ryeos_term_fail "the account could write $control"
+      return 1
+    fi
+  done
+  echo "systemd control: kill allowed; restart, set-property, another unit and the ceilings refused"
+}
+
+systemd_retire_checks() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path name
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  name="$(basename "$unit_path" .service)"
+  bounded ryeos stop
+  timeout 60 ryeos node host retire --confirm
+  local leftover
+  for leftover in "$unit_path" "/etc/polkit-1/rules.d/50-lillux-$name.rules" "/var/lib/lillux-host-service/$name"; do
+    if sudo -n test -e "$leftover"; then
+      ryeos_term_fail "retire left $leftover"
+      return 1
+    fi
+  done
+  sudo -n journalctl --no-pager -u "$name.service" | grep -q . || {
+    ryeos_term_fail "the service's journal lines did not remain after retire"
+    return 1
+  }
+  echo "systemd retire: unit, rule and records removed; journal lines remain"
 }
 
 host_service_retire() {
@@ -63,6 +425,11 @@ host_service_diagnostics() {
   echo "--- ryeos node doctor" >&2
   timeout 60 ryeos node doctor 2>&1 | head -n 120 >&2 || true
   echo "--- host service logs" >&2
+  if [[ "$EXPECT_MANAGER" == systemd ]]; then
+    echo "--- the unit's journal" >&2
+    sudo -n journalctl --no-pager -n 150 -u 'ryeos-*.service' >&2 2>&1 || true
+    sudo -n systemctl --no-pager status 'ryeos-*.service' >&2 2>&1 || true
+  fi
   sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do echo "== $f"; tail -n 80 "$f"; done' >&2 2>&1 || true
 }
 
@@ -188,7 +555,7 @@ time.sleep(600)
       kill "$holder_pid" 2>/dev/null || true
       return 1
     fi
-    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$output"; then
+    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for ryeos daemon lifecycle readiness" <<<"$output"; then
       ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
       printf '%s\n' "$output" >&2
       kill "$holder_pid" 2>/dev/null || true
@@ -208,6 +575,7 @@ time.sleep(600)
 }
 
 mkdir -p "$PROJECT_ROOT/.ryeos/tools/smoke" "$PROJECT_ROOT/.ryeos/graphs/smoke"
+WORKLOAD_MARK="ryeos-smoke-workload-$$-$RANDOM"
 # The tool's wrapper runtime declares native_resume, so a daemon restart
 # respawns the process under the resumed graph instead of failing it.
 cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume_runtime.yaml" <<'YAML'
@@ -219,9 +587,10 @@ description: Native-resume runtime for the installed resume smoke fixture
 native_resume: true
 config:
   command: /bin/sh
-  args: ["-c", "sleep 120; printf ryeos-resume-smoke-ok"]
+  args: ["-c", "sleep 120; printf ryeos-resume-smoke-ok # @WORKLOAD_MARK@"]
   timeout_secs: 180
 YAML
+sed -i "s/@WORKLOAD_MARK@/$WORKLOAD_MARK/" "$PROJECT_ROOT/.ryeos/tools/smoke/resume_runtime.yaml"
 cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume.yaml" <<'YAML'
 category: smoke
 version: "1.0.0"
@@ -393,7 +762,60 @@ CHAIN_ROOT="$(printf '%s' "$BEFORE_JSON" | json_value chain_root_id:first)"
 wait_checkpoint_ready "$THREAD_ID"
 ryeos_term_update "restarting active thread" "$THREAD_ID"
 ryeos_term_suspend
+WORKLOADS=""
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  DELEGATION="$(node_delegation)"
+  dump_cgroups "$DELEGATION"
+  STATUS_JSON="$(timeout 5 ryeos node status --json 2>/dev/null || true)"
+  DAEMON_PID="$(python3 -c '
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("pid"), int):
+            return value["pid"]
+        for item in value.values():
+            found = find(item)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = find(item)
+            if found is not None:
+                return found
+    return None
+try:
+    pid = find(json.load(sys.stdin))
+except ValueError:
+    pid = None
+print("" if pid is None else pid)' <<<"$STATUS_JSON")"
+  [[ -n "$DAEMON_PID" ]] || {
+    ryeos_term_fail "ryeos node status named no daemon pid"
+    printf '%s\n' "$STATUS_JSON" >&2
+    exit 1
+  }
+  daemon_environment_check "$DAEMON_PID"
+  WORKLOADS="$(workload_identity "$DELEGATION")"
+  echo "--- daemon pid $DAEMON_PID; delegation cgroup.procs: $(sudo -n sh -c 'cat "$1"/*/cgroup.procs' _ "$DELEGATION" | tr '\n' ' '); the workload (mark $WORKLOAD_MARK): $WORKLOADS" >&2
+  [[ "$(wc -w <<<"$WORKLOADS")" == 1 ]] || {
+    ryeos_term_fail "expected exactly one workload carrying the mark $WORKLOAD_MARK in $DELEGATION, found: ${WORKLOADS:-none}"
+    exit 1
+  }
+fi
 bounded ryeos stop
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  # A graceful stop is the daemon's own: it drains its attached threads and
+  # proves each job's process group dead before it exits, under either service
+  # manager. So the exact workload recorded before the stop (same pid and
+  # start time) must be gone, and nothing may be left to the service manager.
+  # (A daemon that is killed instead leaves its jobs to the next start's
+  # start; the unit's KillMode=process keeps that so.)
+  [[ -z "$(proc_identity "${WORKLOADS%%:*}")" ]] || {
+    echo "--- after the stop: the unit, its cgroup and the marked processes" >&2
+    sudo -n sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <"$p/cmdline" 2>/dev/null | grep -F -- "$1" >/dev/null && echo "$p $(cat "$p/cgroup" 2>/dev/null)"; done' _ "$WORKLOAD_MARK" >&2 || true
+    ryeos_term_fail "the workload $WORKLOADS still runs after a graceful stop, which proves its jobs dead before the daemon exits"
+    exit 1
+  }
+fi
 bounded ryeos start
 wait_ready
 ryeos_term_end success VERIFY "daemon restarted"
@@ -417,6 +839,12 @@ if ! grep -Fq "$THREAD_ID" <<<"$PROOF_JSON" || ! grep -Fq "$CHAIN_ROOT" <<<"$PRO
   printf '%s\n' "$PROOF_JSON" >&2
   exit 1
 fi
+
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  killed_daemon_check
+fi
+systemd_control_checks
+systemd_retire_checks
 
 ryeos_term_end success "VERIFY COMPLETE" "thread $THREAD_ID resumed in chain $CHAIN_ROOT"
 printf '%s\n' "$PROOF_JSON"

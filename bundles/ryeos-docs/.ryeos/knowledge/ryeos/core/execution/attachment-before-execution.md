@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-05T00:45:28Z:484a658762645280ea93ae3addd010ca4a78a9be7075ff318a66bf609b00bb9b:3UMk6B71+rLUYTrUFTbn5Mj1TzC1kMaaFjSm5sZvVvpHwCAXl1+J8riX4wi7vzxWiUoKyUGopdYgGJBtlVePBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:484a658762645280ea93ae3addd010ca4a78a9be7075ff318a66bf609b00bb9b:ed25519.FDL/tL0Xxj28qqVSzFzDMbmWoJclItBtB/q4lCDB5l1Brvqcfe+iYbG+9SkQZIdf/r3VNc9amrP9EOICz1HWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/execution
 tags: [execution, process, lifecycle, attachment, recovery, lillux]

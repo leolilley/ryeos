@@ -356,9 +356,9 @@ pub struct SchemaCutArguments {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantClass {
-    /// The node key of a remote RyeOS node, bound to its site.
+    /// The node key of a remote ryeos node, bound to its site.
     RemoteNode,
-    /// An operator key forwarded by a remote RyeOS node of one origin site.
+    /// An operator key forwarded by a remote ryeos node of one origin site.
     RemotePrincipal,
 }
 
@@ -408,16 +408,12 @@ impl AuthorizeClientArguments {
             !self.scopes.iter().any(|scope| scope.contains('*')),
             "a delegated grant names exact scopes; wildcards are refused"
         );
-        // Offline-operation scopes, and the scope that stops the node, are
-        // granted only by the node's local operator: a delegated grant cannot
-        // widen who may sign or stop.
-        ryeos_node_runtime::identity::reject_offline_grant_scopes(&self.scopes)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
             .context("origin site id is not canonical")?;
         Ok(())
     }
 
-    fn verifying_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    fn verifying_key(&self) -> Result<lillux::crypto::PublicKey> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
@@ -426,7 +422,8 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::VerifyingKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("the public key is not Ed25519")
     }
 }
 
@@ -1527,6 +1524,24 @@ pub(super) fn allow_restart(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(json!({ "cleared": cleared }))
 }
 
+// ── Limits ───────────────────────────────────────────────────────────────
+
+/// Reseal the init completion with the limits the request names. Every other
+/// reseal carries the previous limits forward; this is the one change path.
+pub(super) fn set_limits(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let limits: ryeos_node_runtime::offline_limits::OfflineLimits = ctx.arguments()?;
+    limits.validate()?;
+    crate::init::seal_current_init_completion_with_limits(
+        ctx.app_root,
+        None,
+        ctx.sealing_signer(),
+        None,
+        Some(limits),
+    )
+    .context("reseal the init completion with the new offline limits")?;
+    Ok(json!({ "offline_limits": limits }))
+}
+
 // ── Resets ───────────────────────────────────────────────────────────────
 
 pub(crate) fn reset_execution_history(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -1751,11 +1766,27 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
         ),
     };
-    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+    // The signer passes on only what it holds now with leave to pass it on,
+    // and the grant carries the conditions of the entries that give it.
+    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
         ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
         arguments.label.as_str(),
         &arguments.scopes,
     );
+    content.conditions = ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+        ctx.app_root,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+        issued_at,
+        &ctx.request.signer_fingerprint,
+        &arguments.scopes,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_node_runtime::offline_admission::OfflineRefusal::Refused { code, detail } => {
+            anyhow::anyhow!("{code}: {detail}")
+        }
+        other => anyhow::anyhow!("{other:?}"),
+    })?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -2517,14 +2548,14 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .context("load the node trust registry")?;
     let own_fingerprint = ctx.node.principal_id();
-    let own_key = *ctx.node.verifying_key();
-    let signer_key = |signer: &str| -> Option<lillux::crypto::VerifyingKey> {
+    let own_key = ctx.node.verifying_key().clone();
+    let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
-            return Some(own_key);
+            return Some(own_key.clone());
         }
         trust_store
             .get(signer.strip_prefix("fp:").unwrap_or(signer))
-            .map(|trusted| trusted.verifying_key)
+            .map(|trusted| trusted.verifying_key.clone())
     };
     let bootstrap = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: ctx.app_root,
@@ -2710,7 +2741,7 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
     // rule is the one that role's installed item names now.
     let genesis = ryeos_node_runtime::node_genesis::read_node_genesis(
         ctx.app_root,
-        &node.signing_key().verifying_key(),
+        &node.signing_key().public_key(),
     )?
     .context(
         "reset_genesis_missing: this node has no genesis record, so the role its first \
@@ -2931,6 +2962,11 @@ limits:
   max_total_bytes: 2147483648
   store_budget_bytes: 4294967296
   minimum_free_bytes: 2147483648
+content_tier:
+  max_entries: 10000
+  max_file_bytes: 33554432
+  max_total_bytes: 268435456
+  max_manifest_bytes: 1048576
 managed_activation:
   enabled: false
 "#,

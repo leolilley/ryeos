@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 use crate::error::{CliDispatchError, CliError, CliTransportError};
 use crate::transport::signing::SignHeaders;
 
+/// How long a signed service request may take on the node before the client
+/// gives up: it verifies, writes and syncs before it answers.
+const SERVICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The variable that selects the transport: `http` (the default) or
 /// `socket`.
 pub const TRANSPORT_ENV: &str = "RYEOS_TRANSPORT";
@@ -61,7 +65,7 @@ pub async fn post_json(
         "body": base64::engine::general_purpose::STANDARD.encode(body),
     });
     let answer = env
-        .call_operator_socket("service.request", params)
+        .call_operator_socket_within("service.request", params, SERVICE_REQUEST_TIMEOUT)
         .await
         .map_err(|error| CliTransportError::Unreachable {
             bind: "the node's operator socket".to_owned(),

@@ -18,6 +18,7 @@ pub mod admission_claim;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;
+pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
 pub mod bundle_catalog;
@@ -70,6 +71,7 @@ pub mod federation_heads_list;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
 pub mod grants_list;
+pub mod graph_replay_report;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
@@ -196,6 +198,28 @@ pub(crate) fn default_list_limit() -> usize {
 }
 pub(crate) fn default_replay_limit() -> usize {
     200
+}
+
+/// The limits each handler reads from its signed service item. A service's
+/// item must declare exactly these, so a bound is always the item's number:
+/// one missing, or one no handler reads, is refused when the node starts.
+const DECLARED_LIMITS: &[(&str, &[&str])] = &[
+    (
+        events_chain_replay::DESCRIPTOR.service_ref,
+        events_chain_replay::LIMITS,
+    ),
+    (
+        threads_run_chains::DESCRIPTOR.service_ref,
+        threads_run_chains::LIMITS,
+    ),
+];
+
+/// The limits the handler of `service_ref` reads from its signed item.
+pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
+    DECLARED_LIMITS
+        .iter()
+        .find(|(declared, _)| *declared == service_ref)
+        .map_or(&[], |(_, limits)| limits)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[
@@ -385,10 +409,12 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_execution_provider_inventory::DESCRIPTOR,
     external_execution_settle_unknown_allocation::DESCRIPTOR,
     external_execution_status::DESCRIPTOR,
+    graph_replay_report::DESCRIPTOR,
     maintenance_gc::DESCRIPTOR,
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,
     authorize_key::DESCRIPTOR,
+    authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,

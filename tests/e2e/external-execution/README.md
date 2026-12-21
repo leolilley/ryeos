@@ -84,7 +84,7 @@ exact IDs and contact counts retained at each cut:
 
 1. Produce and pin an available, unexpired runtime snapshot in the intended
    sandbox group and source plan with an inert waiter. Establish the source
-   image/file lineage through RyeOS's exact artifact capture and pin chain,
+   image/file lineage through ryeos's exact artifact capture and pin chain,
    and bind the snapshot-create request to that source Sandbox. Render's
    snapshot response identifies kind, plan, group, source Sandbox and status,
    but does not attest the snapshot's memory or content digest. No controller
@@ -95,7 +95,7 @@ exact IDs and contact counts retained at each cut:
    separately prove that the waiter actually resumed inside this new
    occurrence. A configured snapshot digest sent in the create request is not
    provider testimony about restored bytes.
-3. After RyeOS commits the activation intent, prove a fresh authenticated,
+3. After ryeos commits the activation intent, prove a fresh authenticated,
    restart-safe transfer path for its sealed per-occurrence bootstrap and exact
    guest-input projection. Verify destination, byte digest, length and
    occurrence binding inside the guest, including restored network/socket
@@ -110,7 +110,7 @@ exact IDs and contact counts retained at each cut:
    `Ready`. A lost token, upload, or streamed-run response is Pending, not
    permission to resend uncertain bytes or infer success. The CLI's default
    HTTP client, broad 2xx acceptance and local-file source are not themselves
-   RyeOS's bounded sealed transport.
+   Ryeos's bounded sealed transport.
 4. Require the guest's authenticated channel attachment and signed `Ready`
    before Release. A provider-Pending activation may resolve through that
    exact Ready; a provider `not_started`, wrong occurrence, stale capability,
@@ -2028,7 +2028,7 @@ repository-validation tests pass. The credential-free
 `../authoring-environment/probe_pinned_codex_command_transport.py` additionally
 proves command-transport handshake using the authored pinned real Codex binary
 and its own exec-server, and refusal of the disabled local environment. It sends
-no model turn. That probe does **not** qualify RyeOS connector authentication,
+no model turn. That probe does **not** qualify ryeos connector authentication,
 native mounted delivery to the real provider, or a complete hosted Codex turn.
 
 Remaining acceptance includes real-provider qualification, complete bounded
@@ -2095,7 +2095,7 @@ home, model turn, completion fence, or candidate. This is a real provider
 handshake, not real-provider B→C→evaluation→D→return/CAS acceptance. The
 synthetic provider still covers that full production-TLS fixture separately.
 
-The configured `program` is the signed RyeOS connector, despite Codex calling
+The configured `program` is the signed ryeos connector, despite Codex calling
 the child an exec-server in its error. Before the policy correction, the
 one-node enforced-isolation fixture returned `failed to spawn exec-server:
 Operation not permitted (os error 1)`. A live test process showed that exact
@@ -2215,7 +2215,7 @@ retained answer without a second provider or model contact.
 
 Codex launch itself is not a new gate. The shipped
 `worker:codex/hosted-authoring` already runs the pinned App Server in a local
-RyeOS structured session, and `worker_execution:codex/bounded-turn` already
+Ryeos structured session, and `worker_execution:codex/bounded-turn` already
 drives a retained candidate through the authored development graph. Its
 explicitly trusted counterpart is a separate signed local profile, not an
 external-placement fallback. External candidate execution adds an exact

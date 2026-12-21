@@ -816,7 +816,7 @@ pub struct OperationalDb {
 /// Stable, provider-neutral credential-profile lifecycle authority.
 ///
 /// Opaque credential bytes stay in the daemon-owned private artifact home.
-/// This record carries only RyeOS ownership, fencing, and sanitized account
+/// This record carries only ryeos ownership, fencing, and sanitized account
 /// evidence. `authority_revision` orders the stable record against the live
 /// RuntimeDb projection after a crash between their commits.
 #[derive(Debug, Clone, PartialEq, Eq)]

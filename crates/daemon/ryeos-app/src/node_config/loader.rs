@@ -1273,7 +1273,7 @@ mod tests {
             .collect();
 
         // api/ sorts before ui/
-        // Within ui/: aaa.yaml sorts before RyeOS UI/ (a < c)
+        // Within ui/: aaa.yaml sorts before ryeos UI/ (a < c)
         // So order is: api/a.yaml, ui/aaa.yaml, ui/ryeos-ui/c.yaml
         assert_eq!(
             relative,
@@ -1355,13 +1355,13 @@ mod tests {
                 &command_policy,
                 &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
             )
-            .expect("load full node config with RyeOS UI bundle");
+            .expect("load full node config with ryeos UI bundle");
 
         let nested_route = snapshot
             .routes
             .iter()
             .find(|route| route.path == "/ui/api/session/current")
-            .expect("RyeOS UI session route should load from nested route directory");
+            .expect("Ryeos UI session route should load from nested route directory");
         assert!(
             nested_route
                 .source_file
@@ -1371,7 +1371,7 @@ mod tests {
         );
         assert!(
             snapshot.routes.iter().any(|route| route.path == "/ui"),
-            "moved RyeOS UI bundle should still provide base UI route"
+            "moved ryeos UI bundle should still provide base UI route"
         );
         assert!(
             snapshot

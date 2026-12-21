@@ -280,7 +280,10 @@ pub(crate) struct BoundRegistryRoot {
 
 /// Load the replacement key from its explicit path and check it is the key the
 /// caller named. Nothing is written before this returns.
-fn load_named_key(key_path: &Path, named: &str) -> Result<lillux::crypto::SigningKey, ResignError> {
+fn load_named_key(
+    key_path: &Path,
+    named: &str,
+) -> Result<lillux::crypto::Ed25519SigningKey, ResignError> {
     let named = named_fingerprint(named)?;
     let path = crate::transport::signing::explicit_signing_key_path(key_path)?;
     let key =
@@ -288,7 +291,7 @@ fn load_named_key(key_path: &Path, named: &str) -> Result<lillux::crypto::Signin
             path: path.clone(),
             detail: format!("{error:#}"),
         })?;
-    let actual = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let actual = lillux::signature::compute_fingerprint(&key.public_key());
     if actual != named {
         return Err(ResignError::FingerprintMismatch {
             path,
@@ -380,7 +383,7 @@ pub(crate) fn resign(
     refuse_node_state_source(source)?;
     let key = load_named_key(key_path, named)?;
     let base_trust = registry_trust(&bound)?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     // With registry roots named the signer never looks at an app root, so the
     // source stands in for it.
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -410,7 +413,7 @@ pub(crate) fn resign(
 /// re-sign it must verify with the new key as its signer.
 pub(crate) fn verify_manifest_signer(
     source: &Path,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     fingerprint: &str,
 ) -> Result<()> {
     let manifest_ref = source
@@ -425,10 +428,10 @@ pub(crate) fn verify_manifest_signer(
             return Err(error).with_context(|| format!("read {}", manifest_ref.display()));
         }
     };
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &text,
-        |candidate| (candidate == fingerprint).then_some(verifying),
+        |candidate| (candidate == fingerprint).then_some(verifying.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .map_err(|error| {
@@ -476,14 +479,17 @@ pub(crate) mod tests {
     use super::*;
 
     /// A throwaway key file under `dir`, mode 0600, and its key.
-    pub(crate) fn throwaway_key(dir: &Path, name: &str) -> (PathBuf, lillux::crypto::SigningKey) {
+    pub(crate) fn throwaway_key(
+        dir: &Path,
+        name: &str,
+    ) -> (PathBuf, lillux::crypto::Ed25519SigningKey) {
         let path = dir.join(name);
         let key = lillux::crypto::create_signing_key(&path).unwrap();
         (path, key)
     }
 
-    pub(crate) fn fingerprint_of(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    pub(crate) fn fingerprint_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     /// A registry root that holds only the `PUBLISHER_TRUST.toml` of `key`,
@@ -491,7 +497,7 @@ pub(crate) mod tests {
     fn trust_only_root(
         dir: &Path,
         name: &str,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) -> (PathBuf, String) {
         let root = dir.join(name);
         std::fs::create_dir_all(&root).unwrap();
@@ -580,8 +586,9 @@ pub(crate) mod tests {
         let keys = tempfile::tempdir().unwrap();
         let (path, key) = throwaway_key(keys.path(), "b.pem");
         let named = fingerprint_of(&key);
-        let code =
-            |result: Result<lillux::crypto::SigningKey, ResignError>| result.unwrap_err().code();
+        let code = |result: Result<lillux::crypto::Ed25519SigningKey, ResignError>| {
+            result.unwrap_err().code()
+        };
 
         // A relative path is refused.
         assert_eq!(
@@ -747,7 +754,7 @@ printf '%s\n' "$response"
     /// `PUBLISHER_TRUST.toml` at its root as the publish pipeline writes it.
     pub(crate) fn publish_shaped_registry(
         dir: &Path,
-        publisher: &lillux::crypto::SigningKey,
+        publisher: &lillux::crypto::Ed25519SigningKey,
     ) -> PathBuf {
         let registry = dir.join("core");
         copy_dir_recursive(
@@ -791,7 +798,7 @@ printf '%s\n' "$response"
     }
 
     pub(crate) fn trusted_entry(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         label: &str,
     ) -> TrustedSignerEntry {
         TrustedSignerEntry {
@@ -800,7 +807,7 @@ printf '%s\n' "$response"
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.verifying_key().as_bytes()
+                    key.public_key().raw_bytes()
                 )
             ),
             label: label.to_owned(),

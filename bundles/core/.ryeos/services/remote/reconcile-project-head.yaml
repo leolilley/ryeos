@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:837487f1989128d4a3edcd65d842a0c98c9b3b073f5e8ff2fd4254ec6df07eda:GKq9izmKoYXKfv9tGmTqAAPqBsqlzb4aVCmFrVmS2ugr9nkgCjHKG7ITbLc3N1+MkaiuYweToTS5yp5sp+qdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:837487f1989128d4a3edcd65d842a0c98c9b3b073f5e8ff2fd4254ec6df07eda:ed25519.ukxDeCVo5egj+LmBOCSpcvWXYqs6ouM/igiff3b8B4fEaNQ4h5SevTj4SLUyx7kdIssnnuw9oCMbmez7PeUcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.reconcile-project-head
 owner:

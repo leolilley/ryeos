@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:2587d99d8459f68a87aecae450a2113c461728dd0c7b070fd40f80d921c366bf:wC2fkenMEHOKbDA2tkaO+ie2dszZLK9ELo2wDUN9hpbG/lMyP4oiIkI3AMJ3F9b5d+Fk7ERusc+pCZjHiL1cAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:2587d99d8459f68a87aecae450a2113c461728dd0c7b070fd40f80d921c366bf:ed25519.fdWALizwo2a4Bj+mUd+Yp5jOJDPcj86WsvGDWDTgLeRErETMcm72DUXwHht6tFbCN2V2au9s+ffn8fQqJGF0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, identity, hardware, inference, tinygrad, evidence]
 version: "0.3.0"

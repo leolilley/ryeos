@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-13T08:01:04Z:fd51125db7ed43db61951f054a108251d62299c668bd5a433673a3baf09b1eed:ag0Bv+y+QJHpibOGSxRoslACYBWEueV+drfYhKHcVh9tjt0PWMK9JYSiH4EQrXfwWZJqHLtHREhLvOK03Wp8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T04:48:21Z:249457b504130916c8247f8ba74ebfb2c664d18294efcac6c1d4e0f0dbad5dab:ed25519.S9zho3CJPl9RkN3SykvpW7NY/NQcC5RWdzP7AWroUq0kP9OesT5KYW5lrzXdOXU1hvdyHJLOn5U7LC3X+oaBDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.has
 owner:
-  none: true
+  record_kind: thread
+  of: caller
 issues_authority: false
 required_caps: ["ryeos.execute.service.objects/has"]
 schema:

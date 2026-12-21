@@ -1080,14 +1080,18 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| anyhow::anyhow!("BundleExecutor signed manifest header is malformed"))?;
         let expected_manifest_body =
             format!("ryeos:bundle-executor-manifest\n{executor_manifest_hash}\n");
+        let signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&header.signature_b64).map_err(
+                |refusal| anyhow::anyhow!("signed manifest signature refused: {}", refusal.code()),
+            )?;
         let signature = base64::engine::general_purpose::STANDARD
-            .decode(&header.signature_b64)
+            .decode(signature_base64)
             .context("decode BundleExecutor signed manifest signature")?;
         if manifest_body != expected_manifest_body
             || header.signer_fingerprint != executor_manifest_signer
             || header.content_hash != lillux::signature::content_hash(manifest_body)
             || signature.len() != 64
-            || base64::engine::general_purpose::STANDARD.encode(&signature) != header.signature_b64
+            || base64::engine::general_purpose::STANDARD.encode(&signature) != signature_base64
         {
             anyhow::bail!("BundleExecutor signed manifest ref contradicts its manifest identity");
         }
@@ -1162,8 +1166,13 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| {
                 anyhow::anyhow!("BundleExecutor ItemSource sidecar header is malformed")
             })?;
+        let sidecar_signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&sidecar_header.signature_b64)
+                .map_err(|refusal| {
+                    anyhow::anyhow!("sidecar signature refused: {}", refusal.code())
+                })?;
         let sidecar_signature = base64::engine::general_purpose::STANDARD
-            .decode(&sidecar_header.signature_b64)
+            .decode(sidecar_signature_base64)
             .context("decode BundleExecutor ItemSource sidecar signature")?;
         let canonical_item_source = std::str::from_utf8(&item_source)?;
         if sidecar_body != canonical_item_source
@@ -1171,7 +1180,7 @@ impl BundleExecutorMemberSourceProofV1 {
             || sidecar_header.content_hash != lillux::signature::content_hash(sidecar_body)
             || sidecar_signature.len() != 64
             || base64::engine::general_purpose::STANDARD.encode(&sidecar_signature)
-                != sidecar_header.signature_b64
+                != sidecar_signature_base64
         {
             anyhow::bail!("BundleExecutor ItemSource sidecar contradicts retained source identity");
         }
@@ -1902,7 +1911,7 @@ impl AdmittedLaunchCapsule {
         &self,
         cas: &lillux::CasStore,
         large_store: &crate::large_object_store::LargeObjectStore,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<super::AdmittedExecutionRealization> {
         self.verify_retained_execution_realization_by(cas, large_store, |attestation| {
             attestation.verify_with_key(verifying_key)
@@ -3087,7 +3096,7 @@ mod tests {
     };
 
     fn signed_descriptor(body: &str, seed: u8) -> (String, String, String) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         // A fixed signing time keeps two fixtures built in different seconds
         // byte-identical, so comparisons of their descriptors are stable.
         let document =
@@ -3330,7 +3339,12 @@ mod tests {
         let manifest_hash = lillux::sha256_hex(manifest_bytes.as_bytes());
         let manifest_body = format!("ryeos:bundle-executor-manifest\n{manifest_hash}\n");
         let content_hash = lillux::sha256_hex(manifest_body.as_bytes());
-        let signature = base64::engine::general_purpose::STANDARD.encode([0_u8; 64]);
+        // The capsule check only reads the signature field's shape; the
+        // signature itself is judged elsewhere.
+        let signature = format!(
+            "ed25519.{}",
+            base64::engine::general_purpose::STANDARD.encode([0_u8; 64])
+        );
         let signed_executor_manifest_ref = format!(
             "# ryeos:signed:2026-10-05T00:00:00Z:{content_hash}:{signature}:{}\n{manifest_body}",
             "5".repeat(64),

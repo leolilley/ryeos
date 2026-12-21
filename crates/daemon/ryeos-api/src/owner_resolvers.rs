@@ -39,6 +39,24 @@ fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     thread(state, &record.thread_id)
 }
 
+/// A project checkout, named by its path: the owner of the node's one
+/// registration that lists the path, resolved to the canonical checkout the
+/// way a handler opens it. A path that does not resolve, or that no single
+/// registration lists, is absent; a registry the node cannot read is `Err`.
+fn project(state: &AppState, path: &str) -> Result<RecordOwner, String> {
+    use ryeos_app::live_project_path::{NamedCheckout, read_named_checkout};
+    Ok(
+        match read_named_checkout(state, std::path::Path::new(path)).map_err(internal)? {
+            NamedCheckout::Registered { identity, .. } => {
+                RecordOwner::Owned(identity.owner().clone())
+            }
+            NamedCheckout::Unresolved
+            | NamedCheckout::NotCanonical
+            | NamedCheckout::Unregistered => RecordOwner::Absent,
+        },
+    )
+}
+
 #[cfg(feature = "scheduling")]
 /// A schedule: the identity sealed into its execution when it was
 /// registered.
@@ -76,6 +94,7 @@ pub fn registry() -> OwnerResolvers {
     #[allow(unused_mut)]
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
+        ("project", project as ResolveOwner),
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
@@ -119,9 +138,9 @@ mod tests {
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
         if cfg!(feature = "scheduling") {
-            assert_eq!(kinds, ["command", "fire", "schedule", "thread"]);
+            assert_eq!(kinds, ["command", "fire", "project", "schedule", "thread"]);
         } else {
-            assert_eq!(kinds, ["command", "thread"]);
+            assert_eq!(kinds, ["command", "project", "thread"]);
         }
     }
 }

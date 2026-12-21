@@ -44,7 +44,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
 
     let local_public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD
+            .encode(state.identity.verifying_key().raw_bytes())
     );
     let resp = client
         .admission_claim(

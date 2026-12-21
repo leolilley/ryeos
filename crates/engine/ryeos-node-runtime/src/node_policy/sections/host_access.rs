@@ -415,7 +415,7 @@ impl HostAccessGrant {
             }
             if ryeos_engine::runtime::is_reserved_env_name(name) {
                 bail!(
-                    "host_access grant `{}` host_env name `{name}` is reserved for RyeOS",
+                    "host_access grant `{}` host_env name `{name}` is reserved for ryeos",
                     self.id
                 );
             }
@@ -424,7 +424,7 @@ impl HostAccessGrant {
     }
 }
 
-/// 64 lowercase hex: the form every RyeOS content digest takes. Signer
+/// 64 lowercase hex: the form every ryeos content digest takes. Signer
 /// fingerprints are judged by `lillux::crypto::Fingerprint::parse`.
 pub fn canonical_digest(value: &str) -> bool {
     value.len() == 64

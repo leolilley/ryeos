@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T06:12:33Z:88373513d9dd63eb99a3da3b487131b8bb602ada82b5eff952e689eedc6945ca:82KrDvlTV7bevwV0YqHaEYSOlRl6Ylv/VXJQ6PD7ftmuToakMb/xsYaJei2/xKwpANJ1RTvjvsIgi8EJ9XCaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:88373513d9dd63eb99a3da3b487131b8bb602ada82b5eff952e689eedc6945ca:ed25519.qIj9ogRHpiFXjJVy8TsMYX+Rx/qfse8LbqraVO+rtF+pQRiKTYxP/GHOU8HPlw1zX/bWfp+YbNUZKqmHAlq0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.

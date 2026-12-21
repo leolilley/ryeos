@@ -4,7 +4,7 @@ The four signed `tool:ryeos/development/repository-validation/*` operations
 reuse the existing exact Python executor and realization. Their canonical
 implementation is adjacent to the Tools; selected roots, exclusions, checks
 and input bounds belong to the project repository-validation Config. CI calls
-the same implementation with an explicit config before RyeOS is installed.
+the same implementation with an explicit config before ryeos is installed.
 That external invocation is not represented as admitted execution.
 
 Run focused source checks with:

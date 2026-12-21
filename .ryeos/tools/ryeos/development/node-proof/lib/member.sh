@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:28:33Z:94b2638a5f9b384e1bbbc47e609733cdfcc05025d537c519d3eb17c2be0da1b8:w7cZ0a9iDgV55XQZBtqW9tjuXHmbTpSJitNw6I9gjYvVsu3KrGwj8MtTQ28IMrkDfOpPXC7WIZncesRrHJNSAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T01:01:04Z:dc56504ca77e9a9641628cd0929df44a878b2b1c4dcef694721282d8f92ce731:ed25519.zuvwjoIb+LoPDgJ/HG5qQN5VzmFe+10m5SPQnSkSWRixIkDwB0CrCsl3ACtuWvulYjdZfCjb5yzisq0v9a4/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -9,30 +9,69 @@
 # (a private scratch directory), here (the proofs directory) and the note
 # function. Every step uses the shipped CLI only.
 
-# member_policy SCOPES_CSV > FILE: a membership policy with one class,
-# `member`, whose ceiling is exactly SCOPES_CSV.
-member_policy() {
-    python3 -I - "$1" <<'PY'
-import json, sys
-scopes = sys.argv[1].split(",")
-print(json.dumps({"schema": 2, "classes": {"member": {
-    "admitted_through": ["admission_token"],
-    "scope_ceiling": scopes,
-    "surfaces": ["surface:ryeos/ui/member-home"],
-    "execute_allowlist": [],
-    "runtime_cap_bundles_reviewed": [],
-    "interpreter_products": [],
-    "quotas": {"sessions": 2, "requests_per_minute": 120, "max_request_bytes": 1048576,
-               "max_response_bytes": 1048576, "enrolled_keys": 3, "storage_bytes": None,
-               "live_threads": 0, "schedules": 0, "provider_contacts_per_day": 0},
-    "lifetime": {"session_sliding_days": 7, "retention_days_after_last_renewal": 90,
-                 "purge_after_retention": True},
-    "directory_listed_by_default": False,
-    "self_enrolment": {"enabled": False},
-    "owner_head_statements": "not_required",
-    "record_self_extension": "not_allowed",
-}}}, sort_keys=True))
+# member_role SCOPES_CSV: install role `member` in node 1's own space,
+# signed with the node key, giving exactly SCOPES_CSV at scope any (an entry
+# written NAME@own gives NAME at scope own). Each
+# entry carries the custody condition of the shipped `full` role the
+# operator holds, so the operator holds every entry with leave to pass it on
+# and may mint a token for the role. An entry that launches (a tool,
+# directive or graph, or a wildcard reaching them) also asks that the node's
+# host class enforce a member's tool limits, unless MEMBER_ROLE_NO_HOST_LIMITS
+# is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
+# check, so no restart is needed.
+member_role() {
+    # On a hosted node the app root belongs to the service user, so the node
+    # key is read and the role written with sudo when the runner cannot.
+    local node_pem="$app_root/.ryeos/node/identity/private_key.pem"
+    local roles="$app_root/.ryeos/node/roles"
+    (umask 077; { cat "$node_pem" 2>/dev/null || sudo -n cat "$node_pem"; } >"$work/node.pem")
+    python3 -I - "$1" "$work/node.pem" "$work" "$work/member.yaml" <<'PY'
+import base64, datetime, hashlib, os, subprocess, sys, tempfile
+scopes, node_pem, work, path = sys.argv[1].split(","), sys.argv[2], sys.argv[3], sys.argv[4]
+def launches(scope):
+    return scope.split(".")[:3] in (
+        ["ryeos", "execute", "tool"], ["ryeos", "execute", "directive"], ["ryeos", "execute", "graph"]
+    ) or scope in ("*", "ryeos.*", "ryeos.execute.*")
+def entry(scope):
+    name, _, reach = scope.partition("@")
+    return (
+        f'  - name: "{name}"\n    scope: {reach or "any"}\n    conditions:\n'
+        "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
+        + ("      - fact: host_enforces_tool_limits\n" if launches(name) and not os.environ.get("MEMBER_ROLE_NO_HOST_LIMITS") else "")
+        + "    pass_on: false\n"
+    )
+body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+text = open(node_pem).read()
+der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
+at = der.find(bytes.fromhex("04220420"))
+if at < 0:
+    sys.exit("the node key is not an Ed25519 PKCS#8 key")
+# The node writes PKCS#8 v2, which this runner's OpenSSL does not read; the
+# same seed is rewritten as PKCS#8 v1.
+v1 = bytes.fromhex("302e020100300506032b657004220420") + der[at + 4:at + 36]
+pem = f"{work}/node-v1.pem"
+with open(pem, "w") as out:
+    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
+public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
+                        capture_output=True, check=True).stdout[-32:]
+node_fp = hashlib.sha256(public).hexdigest()
+digest = hashlib.sha256(body.encode()).hexdigest()
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# The signature covers the item line's envelope: the digest of the item
+# domain, the time, the content hash, the signer and the key type.
+signed = hashlib.sha256(f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n".encode()).hexdigest()
+with tempfile.NamedTemporaryFile(dir=work) as message:
+    message.write(signed.encode())
+    message.flush()
+    signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
+                               capture_output=True, check=True).stdout
+line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
+with open(path, "w") as out:
+    out.write(line + "\n" + body)
 PY
+    rm -f "$work/node.pem"
+    { mkdir -p "$roles" 2>/dev/null && cp "$work/member.yaml" "$roles/member.yaml" 2>/dev/null; } \
+        || { sudo -n mkdir -p "$roles" && sudo -n cp "$work/member.yaml" "$roles/member.yaml"; }
 }
 
 # make_key NAME: an Ed25519 PKCS#8 key at $work/NAME.pem, mode 0600.
@@ -46,16 +85,17 @@ public_key_b64() {
     openssl pkey -in "$work/$1.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0
 }
 
-# admit_member NAME SCOPES_CSV: the operator mints a one-time token into
-# class `member` and NAME's own key claims it with the real claim verb.
+# admit_member NAME SCOPES_CSV: the operator mints a one-time token for role
+# `member` (see member_role) and NAME's own key claims it with the real claim
+# verb.
 # Leaves the claim answer at $work/NAME.claim.json.
 admit_member() {
     local name="$1" scopes="$2"
     RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" admission-token --class local_client \
-        --membership-class member --scopes "$scopes" --label "proof-$name" --ttl-secs 600 \
+        --role member --scopes "$scopes" --label "proof-$name" --ttl-secs 600 \
         >"$work/$name.token.json" </dev/null
     RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$name.pem" timeout 120 \
-        "$ryeos" admission claim --token-file "$work/$name.token.json" \
+        "$ryeos" admission claim --token-file "$work/$name.token.json" --custody file \
         >"$work/$name.claim.json" </dev/null
     note "$name admitted: $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("fingerprint"), "class", d.get("principal_class"), "admitted", d.get("admitted"))' <"$work/$name.claim.json")"
 }

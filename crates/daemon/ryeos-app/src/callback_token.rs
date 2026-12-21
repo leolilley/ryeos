@@ -175,7 +175,10 @@ impl CallbackRuntimeMethodSurface {
         })
     }
 
-    pub fn authorize(&self, method: &str) -> Result<()> {
+    /// Whether the token's method list names `method`. It judges which runtime
+    /// methods a token may call, nothing about a caller's capabilities: the
+    /// capability check is `Authorizer::check`.
+    pub fn permits_runtime_method(&self, method: &str) -> Result<()> {
         let Some(methods) = self.exact.as_ref() else {
             return Ok(());
         };
@@ -956,6 +959,7 @@ pub const THREAD_CEILING_ALLOWED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::COGNITION_REASONING,
     ryeos_state::event_types::COGNITION_FRAME,
     ryeos_state::event_types::COGNITION_COMPACTION,
+    ryeos_state::event_types::COGNITION_INPUT_DROPPED,
     ryeos_state::event_types::TOOL_CALL_START,
     ryeos_state::event_types::TOOL_CALL_RESULT,
     ryeos_state::event_types::STREAM_OPENED,
@@ -2064,12 +2068,12 @@ mod tests {
             .unwrap();
         narrowed
             .runtime_method_surface
-            .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
+            .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
             .unwrap();
         assert!(
             narrowed
                 .runtime_method_surface
-                .authorize("runtime.vault_get")
+                .permits_runtime_method("runtime.vault_get")
                 .is_err()
         );
         assert!(
@@ -2098,8 +2102,8 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
-            assert!(local.authorize(method).is_err());
+            remote.permits_runtime_method(method).unwrap();
+            assert!(local.permits_runtime_method(method).is_err());
         }
         for method in [
             "runtime.scoped_child_start",
@@ -2110,7 +2114,7 @@ mod tests {
             "runtime.publish_artifact",
             "runtime.provider_attempt_prepare",
         ] {
-            assert!(remote.authorize(method).is_err());
+            assert!(remote.permits_runtime_method(method).is_err());
         }
     }
 
@@ -2150,7 +2154,7 @@ mod tests {
         ];
         let remote = CallbackRuntimeMethodSurface::qualification_remote_consumer();
         for method in state_changing {
-            assert!(remote.authorize(method).is_err(), "{method}");
+            assert!(remote.permits_runtime_method(method).is_err(), "{method}");
         }
         // The only methods a captured-compatible remote verifier holds are the
         // verification methods, each joined to the admitted grant by its handler.
@@ -2160,13 +2164,13 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
+            remote.permits_runtime_method(method).unwrap();
         }
         // The scoped surface drives a daemon-owned producer process; it is not
         // a captured-compatible class and must not overlap the remote surface.
         let scoped = CallbackRuntimeMethodSurface::qualification_scoped_producer();
         for method in state_changing {
-            assert!(scoped.authorize(method).is_err(), "{method}");
+            assert!(scoped.permits_runtime_method(method).is_err(), "{method}");
         }
         // The class is bound by digest to the surface the daemon issues.
         use ryeos_engine::protocols::QualificationCallbackAuthority::{
@@ -2216,7 +2220,7 @@ mod tests {
             "runtime.scoped_child_read",
             "runtime.scoped_child_close_input",
         ] {
-            surface.authorize(method).unwrap();
+            surface.permits_runtime_method(method).unwrap();
         }
         for method in [
             "runtime.dispatch_action",
@@ -2227,7 +2231,7 @@ mod tests {
             "runtime.vault_get",
         ] {
             assert!(
-                surface.authorize(method).is_err(),
+                surface.permits_runtime_method(method).is_err(),
                 "unexpected method: {method}"
             );
         }
@@ -3526,6 +3530,7 @@ mod tests {
                 "cognition_reasoning",
                 "cognition_frame",
                 "cognition_compaction",
+                "cognition_input_dropped",
                 "tool_call_start",
                 "tool_call_result",
                 "stream_opened",
@@ -3579,6 +3584,23 @@ mod tests {
                 ["observation", "artifact_published"]
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_bounded_thread_may_record_a_dropped_input_and_a_type_left_off_the_list_is_refused() {
+        let bounded = bounded_thread_ceiling(ryeos_state::objects::ThreadEffectCeiling::Recorded);
+        authorize_event_types_under_thread_ceiling(
+            &bounded,
+            [ryeos_state::event_types::COGNITION_INPUT_DROPPED],
+        )
+        .unwrap();
+        assert_eq!(
+            refusal_code(authorize_event_types_under_thread_ceiling(
+                &bounded,
+                ["cognition_input_dropped_unlisted"]
+            )),
+            THREAD_CEILING_EVENT_TYPE_REFUSED
         );
     }
 

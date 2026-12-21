@@ -341,14 +341,14 @@ mod tests {
         let ctx = caller(&state, "ryeos.execute.service.vault/list");
         let state = Arc::new(state);
 
-        let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        let public = grantee.verifying_key();
+        let grantee = lillux::crypto::Ed25519SigningKey::generate();
+        let public = grantee.public_key();
         let scope = "ryeos.execute.service.vault/list".to_string();
         let response = handle(
             Request {
                 public_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(public.as_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(public.raw_bytes())
                 ),
                 label: "grantee".to_string(),
                 scopes: vec![scope],
@@ -376,14 +376,14 @@ mod tests {
 
     fn grant_request(scope: &str, lifetime_secs: Option<u64>) -> (Request, String) {
         use base64::Engine as _;
-        let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
-        let public = grantee.verifying_key();
+        let grantee = lillux::crypto::Ed25519SigningKey::generate();
+        let public = grantee.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         (
             Request {
                 public_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(public.as_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(public.raw_bytes())
                 ),
                 label: "grantee".to_string(),
                 scopes: vec![scope.to_string()],
@@ -482,7 +482,7 @@ mod tests {
             public_key: format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(operator.verifying_key().as_bytes())
+                    .encode(operator.verifying_key().raw_bytes())
             ),
             label: "operator".to_string(),
             scopes: vec![scope.to_string()],

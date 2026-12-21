@@ -293,7 +293,7 @@ pub async fn start_with_endpoint_configuration(
                     already_running: false,
                 });
             }
-            bail!("timed out waiting for RyeOS daemon lifecycle readiness");
+            bail!("timed out waiting for ryeos daemon lifecycle readiness");
         }
 
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -411,7 +411,7 @@ fn read_startup_stderr_since(path: &Path, offset: u64) -> String {
 }
 
 /// RAII guard for the lifecycle operation lock. Lillux owns the pinned native
-/// descriptor and platform locking mechanics; RyeOS observes only acquisition
+/// descriptor and platform locking mechanics; ryeos observes only acquisition
 /// or ordinary contention. Abrupt process exit releases the lease, so a crash
 /// cannot wedge a subsequent lifecycle operation through a sentinel file.
 pub struct LifecycleStartLock {

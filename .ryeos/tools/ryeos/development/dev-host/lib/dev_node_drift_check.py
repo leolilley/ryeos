@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:8d03dd55bb1a6eff2c81b03bde36cfe17d9ba71c425e787769aba6c86337bb44:pxhGLezit4lXUgcmACemWp+eWX8UfatlEyx23bgoa+RFU1Pf4KzLMwyfVWbju+sgKdABXq33NBXBaZCTnqpHAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:8d03dd55bb1a6eff2c81b03bde36cfe17d9ba71c425e787769aba6c86337bb44:ed25519.PzGquDfbBGTNbltRxLhKD7Qfg3m73elME4gn/7hkmLHhXlSGEJqIsRmjl4rh291mIUyex7ZdHTBcpLiWdFnUCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Report where a dev node's installed binaries and bundles differ from a worktree.
 
 External development host tool; it grants no RyeOS authority and changes

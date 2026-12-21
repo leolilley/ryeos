@@ -225,13 +225,11 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     // Every call is judged against the session policy of the Surface it
     // reaches, not only the open that attached it.
     let binding_surface = &attachment.compiled_binding.binding.surface.canonical_ref;
-    if binding_surface.starts_with("surface:") {
-        crate::session_surface_policy::require_surface_admitted(
-            &state,
-            &attachment.compiled_binding.binding.principal_id,
-            binding_surface,
-        )?;
-    }
+    crate::session_surface_policy::require_surface_admitted(
+        &state,
+        &attachment.compiled_binding.binding.principal_id,
+        binding_surface,
+    )?;
     let project_access =
         crate::seat_auth::attachment_project_access(&attachment).map_err(|_| {
             binding_stale("the selected project path no longer names its retained authority")
@@ -249,32 +247,6 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
-    if !binding_surface.starts_with("surface:") {
-        // The presentation root: its services stay within the Surfaces the
-        // seat's class names.
-        let lane = if matches!(req.coordinate, UiBindingCoordinate::Source { .. })
-            || bound.target.source_safe
-        {
-            crate::session_root_policy::CeilingLane::Sources
-        } else {
-            crate::session_root_policy::CeilingLane::Affordances
-        };
-        crate::session_root_policy::require_root_target_covered(
-            &state,
-            &invocation_context_for_session(
-                &session,
-                crate::seat_auth::operator_seat_holds(
-                    &state,
-                    session.operator_seat,
-                    &session.principal_id,
-                )?,
-            ),
-            &attachment.compiled_binding.binding.principal_id,
-            binding_surface,
-            lane,
-            &item_ref,
-        )?;
-    }
     // Every read passes the node's seat read policy: parameters are pinned and
     // checked here, and the returned shaping decides what the result may
     // disclose. A read is a bound source, or any target declared read-only.
@@ -373,6 +345,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?,
     };
 
+    // A service owned by the project its request names reads the seat's
+    // bound project: the field is filled here, before the gate judges the
+    // project's owner, so the handler opens the project the gate judged.
+    if crate::seat_project_field::reads_named_project(&verified.resolved.metadata.extra) {
+        crate::seat_project_field::fill_seat_project(
+            &mut bound.params,
+            crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+        )?;
+    }
+
     let invocation_id = uuid::Uuid::new_v4().to_string();
     // The one place a seat's reader is attached to a call: a core thread read
     // then judges this seat, not its bare key.
@@ -393,7 +375,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = ingress.authorize(&state, &session, &producer)?;
+        let admitted = ingress.admit_ingress(&state, &session, &producer)?;
         match (
             bound.target.result_effect,
             presentation_operation_id.as_deref(),
@@ -576,7 +558,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = fresh.authorize(&state, &session, &producer)?;
+        let admitted = fresh.admit_ingress(&state, &session, &producer)?;
         return state
             .engine
             .with_checked_bundle_generation(|generation| -> Result<Value> {
@@ -1804,6 +1786,7 @@ pub(crate) fn prepare_item_ref(
         logical_project: ryeos_app::project_registry::live_logical_project(
             state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             project_path,
         ),
@@ -2617,7 +2600,7 @@ mod tests {
             "root",
             "config:test/shared",
             json!({"kind":"shared_presentation","config":{
-                "category":"ui","shared_presentation":{"schema":2,"title":"RyeOS","launcher":"launch",
+                "category":"ui","shared_presentation":{"schema":2,"title":"Ryeos","launcher":"launch",
                     "dialogs":[{"id":"launch","title":"Launch","view":"view:test/work"}],"capabilities":{"sources":[],"affordances":[]}}
             }}),
         );
@@ -3439,6 +3422,73 @@ mod tests {
         assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
     }
 
+    /// The live-project owner read and the live write judgement over it: the
+    /// registered checkout names its owner, a scope-own grant holds live write
+    /// there only for that owner's identity, scope any holds it everywhere
+    /// (an unregistered path names no owner), and a grant without the
+    /// capability holds it nowhere.
+    #[test]
+    fn live_write_is_judged_at_the_registered_checkouts_owner() {
+        use ryeos_runtime::grant_check::{
+            CallerGrant, EntrySource, GrantEntry, Judged, Owner, Scope, Target,
+        };
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        let checkout = tempfile::TempDir::new().expect("checkout");
+        let canonical = checkout.path().canonicalize().expect("canonical checkout");
+        let identity = crate::test_support::register_operator_checkout(&state, &canonical, "demo");
+        let unregistered = tempfile::TempDir::new().expect("other checkout");
+        let elsewhere = unregistered.path().canonicalize().expect("canonical");
+
+        let capability = ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY;
+        let own_of = |who: &ryeos_state::principal_id::PrincipalId| CallerGrant {
+            identity: Some(who.clone()),
+            entries: vec![GrantEntry {
+                capability: capability.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let stranger: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "9".repeat(64)).parse().unwrap();
+        assert_ne!(identity.owner(), &stranger);
+
+        // The owner read names the registration's owner, and no owner for a
+        // path nothing registers.
+        let target = ryeos_app::project_registry::live_project_target(&state, &canonical)
+            .expect("the registry reads")
+            .expect("a registered checkout names its owner");
+        assert_eq!(target.owner, Owner::Known(identity.owner().clone()));
+        assert_eq!(
+            ryeos_app::project_registry::live_project_target(&state, &elsewhere)
+                .expect("the registry reads"),
+            None::<Target>
+        );
+
+        let holds = |grant: &CallerGrant, scopes: &[String], path: &std::path::Path| {
+            ryeos_app::project_registry::holds_live_project_write(&state, Some(grant), scopes, path)
+                .expect("the registry reads")
+        };
+        let owner_own = own_of(identity.owner());
+        let stranger_own = own_of(&stranger);
+        let any = vec![capability.to_owned()];
+        // Scope own: the owner's identity holds it at its project, another
+        // identity does not, and an unregistered path is out of reach.
+        assert!(holds(&owner_own, &[], &canonical));
+        assert!(!holds(&stranger_own, &[], &canonical));
+        assert!(!holds(&owner_own, &[], &elsewhere));
+        // Scope any: every project, registered or not.
+        assert!(holds(&stranger_own, &any, &canonical));
+        assert!(holds(&stranger_own, &any, &elsewhere));
+        // No capability: nowhere.
+        let empty = CallerGrant {
+            identity: Some(identity.owner().clone()),
+            entries: Vec::new(),
+        };
+        assert!(!holds(&empty, &[], &canonical));
+    }
+
     /// A seat whose session does not hold live project write still states the
     /// project its key registered: the seat's judgement reads the
     /// registration alone. The sealed judgement every act is admitted by is
@@ -3457,9 +3507,12 @@ mod tests {
             format!("fp:{}", operator.fingerprint)
         };
         let scopes = vec!["ryeos.execute.service.*".to_owned()];
-        assert!(!ryeos_app::project_registry::holds_live_project_write(
-            &state, &scopes
-        ));
+        assert!(
+            !ryeos_app::project_registry::holds_live_project_write(
+                &state, None, &scopes, &canonical
+            )
+            .expect("the registry reads")
+        );
         let mut launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
             Some(&canonical.to_string_lossy()),
@@ -3471,7 +3524,7 @@ mod tests {
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
             binding.principal_id = key.clone();
             binding.signer_project = ryeos_app::project_registry::live_logical_project(
-                &state, &key, &scopes, &canonical,
+                &state, &key, None, &scopes, &canonical,
             );
         }
         launch.granted_caps = scopes.clone();
@@ -3522,6 +3575,7 @@ mod tests {
             ryeos_app::project_registry::live_logical_project(
                 &state,
                 &key,
+                None,
                 &session.granted_caps,
                 &canonical
             ),

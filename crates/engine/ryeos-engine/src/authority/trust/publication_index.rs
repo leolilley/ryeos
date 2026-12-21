@@ -18,7 +18,7 @@
 //! the index, which may lag a retire by at most its validity.
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::publication::{is_publication_hash, is_publication_id};
@@ -31,9 +31,6 @@ const INDEX_DOMAIN: &str = "ryeos-publication-index-v1";
 pub const MAX_INDEX_ENTRIES: usize = 256;
 /// Largest index a puller reads, in bytes.
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
-/// How long an index stays valid after it is generated. A replayed older index
-/// is refused once this has passed.
-pub const INDEX_VALIDITY_SECS: u64 = 3 * 24 * 60 * 60;
 /// How far an index's own times may differ from the puller's clock.
 pub const INDEX_CLOCK_SKEW_SECS: u64 = 600;
 
@@ -216,12 +213,15 @@ pub struct ServedIndex {
 
 impl ServedIndex {
     /// Sign a body with the node key.
-    pub fn sign(body: PublicationIndexBody, node_key: &SigningKey) -> Result<Self, IndexRefusal> {
+    pub fn sign(
+        body: PublicationIndexBody,
+        node_key: &Ed25519SigningKey,
+    ) -> Result<Self, IndexRefusal> {
         body.validate_shape()?;
         let body_hash = body.body_hash()?;
         let signature = node_key.sign(body.signing_text(&body_hash).as_bytes());
         Ok(Self {
-            node_signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            node_signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
             body_hash,
             body,
         })
@@ -230,7 +230,7 @@ impl ServedIndex {
     /// What a puller checks: the shape, the pinned node's fingerprint, the
     /// body hash, the node signature, and that the index is valid at `now_secs`
     /// within the stated skew.
-    pub fn verify(&self, node_key: &VerifyingKey, now_secs: u64) -> Result<(), IndexRefusal> {
+    pub fn verify(&self, node_key: &PublicKey, now_secs: u64) -> Result<(), IndexRefusal> {
         self.body.validate_shape()?;
         if self.body.node_fingerprint != lillux::signature::compute_fingerprint(node_key) {
             return Err(IndexRefusal::BadSignature);
@@ -312,14 +312,17 @@ impl ResolveRefusal {
 mod tests {
     use super::*;
 
+    /// A validity like the one the shipped node policy states.
+    const INDEX_VALIDITY_SECS: u64 = 3 * 24 * 60 * 60;
+
     const NOW: u64 = 1_800_000_000;
 
-    fn node() -> SigningKey {
-        SigningKey::from_bytes(&[9; 32])
+    fn node() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[9; 32])
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn entry(name: &str, version: &str, byte: u8) -> IndexEntry {
@@ -361,10 +364,10 @@ mod tests {
     #[test]
     fn a_signed_index_verifies_under_the_pinned_node_key_and_not_under_another() {
         let index = served();
-        index.verify(&node().verifying_key(), NOW + 10).unwrap();
-        let other = SigningKey::from_bytes(&[8; 32]);
+        index.verify(&node().public_key(), NOW + 10).unwrap();
+        let other = Ed25519SigningKey::from_seed(&[8; 32]);
         assert_eq!(
-            index.verify(&other.verifying_key(), NOW + 10).unwrap_err(),
+            index.verify(&other.public_key(), NOW + 10).unwrap_err(),
             IndexRefusal::BadSignature
         );
     }
@@ -374,7 +377,7 @@ mod tests {
     /// another: the body names the pinned node, the signature is not its.
     #[test]
     fn an_index_naming_the_pinned_node_but_signed_by_another_key_is_refused() {
-        let other = SigningKey::from_bytes(&[8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[8; 32]);
         let forged = ServedIndex::sign(body(vec![entry("demo", "1.0.0", 1)]), &other).unwrap();
         assert_eq!(
             forged.body.node_fingerprint,
@@ -383,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             forged
-                .verify(&node().verifying_key(), NOW + 10)
+                .verify(&node().public_key(), NOW + 10)
                 .unwrap_err()
                 .code(),
             "index_signature_invalid"
@@ -394,13 +397,13 @@ mod tests {
     fn an_edited_index_no_longer_verifies() {
         let mut index = served();
         index.body.entries[0].version = "9.9.9".to_owned();
-        assert!(index.verify(&node().verifying_key(), NOW + 10).is_err());
+        assert!(index.verify(&node().public_key(), NOW + 10).is_err());
     }
 
     #[test]
     fn a_replayed_old_index_is_refused_once_its_validity_has_passed() {
         let index = served();
-        let key = node().verifying_key();
+        let key = node().public_key();
         index.verify(&key, NOW + INDEX_VALIDITY_SECS).unwrap();
         // Past validity plus the stated skew.
         let late = NOW + INDEX_VALIDITY_SECS + INDEX_CLOCK_SKEW_SECS + 1;

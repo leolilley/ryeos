@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:d7e4a4a39cb78c1373a3b40530c8f9090a483eaa96030ddfbc9cb8548f7742a2:iKoUlbRbuL7+Lh+gsQSm5urZTIUcI348W4yNNk7T/mv46YFSscT5iUTOJjXvMhRGQVJcPhwq7iD08i9/e26fCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:d7e4a4a39cb78c1373a3b40530c8f9090a483eaa96030ddfbc9cb8548f7742a2:ed25519.xD2f9PPrPu5dETKr5oBS/uFv5xLo5VhY20qz+jh1q7L/b5KaJRByz8tEo1uIEMxM3rw2l34e3PmkzjWWfjyWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: externally-fenced-worker-runtime

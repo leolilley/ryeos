@@ -550,7 +550,7 @@ impl From<ryeos_engine::error::EngineError> for MaterializationError {
 /// from Cargo's `TARGET` environment variable. This is identical to
 /// `rustc -vV | grep ^host:` for a native build, which is the convention the
 /// build-bundle pipeline uses when writing `bin/<triple>/<name>` into bundle
-/// manifests (see `crates/tools/core-tools/tests/build_bundle_smoke.rs` and
+/// manifests (see `crates/tools/core-tools/tests/bundles/build_bundle_smoke.rs` and
 /// `bundles/<name>/.ryeos/bin/<triple>/`).
 ///
 /// Using the compile-time `TARGET` (as opposed to a hand-built
@@ -1307,7 +1307,7 @@ fn verify_native_executor_chain(
                 |fingerprint| {
                     trust_store
                         .get(fingerprint)
-                        .map(|signer| signer.verifying_key)
+                        .map(|signer| signer.verifying_key.clone())
                 },
                 probe.root_trust_class,
             ) {
@@ -3577,34 +3577,79 @@ fn caller_capability_not_covered_error(
     }
 }
 
-/// The membership launch gate shared by both spawn families and method
-/// threads, over the inputs the path built with
-/// [`ryeos_app::membership_judgement::MemberLaunchInputs::for_launch`] (the
-/// launch's delegated capabilities, without the runtime authority a signed
-/// manifest mints, and the launched item's own execute capability). A refusal
-/// is a typed launch-policy refusal, so the thread ends with the gate's code
-/// before any process contact.
-pub(crate) fn admit_member_launch_gate(
-    state: &AppState,
-    inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
-    item_ref: &str,
-) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
-        match error {
-            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+/// Judge each ref binding's execute capability by the one check of the
+/// acting key's live grant, at the owner the launch runs as. A refusal names
+/// the binding under `ref_binding_unauthorized`.
+fn admit_ref_binding_capabilities(
+    params: &BuildAndLaunchParams<'_>,
+    thread_id: &str,
+    principal_capabilities: &[String],
+    prepared: &super::launch_preparation::PreparedRuntimeLaunch,
+) -> Result<(), BuildAndLaunchError> {
+    for (name, record) in &prepared.binding_records {
+        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.canonical_ref)
+            .map_err(|error| {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "ref binding `{name}` records a ref that does not parse: {error}"
+                ))
+            })?;
+        let required = ryeos_runtime::authorizer::canonical_cap(
+            &canonical.kind,
+            &canonical.bare_id,
+            "execute",
+        );
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            &[thread_id],
+            std::slice::from_ref(&required),
+            principal_capabilities,
+        )
+        .map_err(|refusal| match refusal {
+            ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
                 BuildAndLaunchError::LaunchPreparation(Box::new(
                     DispatchError::LaunchPolicyForbidden {
-                        code: refusal.code().to_owned(),
-                        message: format!("launch of `{item_ref}` refused: {refusal}"),
-                        binding: None,
+                        code: "ref_binding_unauthorized".to_owned(),
+                        message: format!(
+                            "ref binding `{name}` is not authorized: {code}: {message}"
+                        ),
+                        binding: Some(name.clone()),
                     },
                 ))
             }
-            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+            ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
                 BuildAndLaunchError::Internal(anyhow::anyhow!(
-                    "membership launch judgement unavailable: {reason}"
+                    "judge ref binding `{name}`: {reason}"
                 ))
             }
+        })?;
+    }
+    Ok(())
+}
+
+/// The launch gate shared by both spawn families and method threads: the one
+/// check of the acting key's live grant over the inputs the path built with
+/// [`ryeos_app::launch_authority::LaunchInputs::for_launch`] (the launch's
+/// delegated capabilities, without the runtime authority a signed manifest
+/// mints, and the launched item's own execute capability), for every key. A
+/// refusal is a typed launch-policy refusal, so the thread ends with the
+/// check's code before any process contact.
+pub(crate) fn admit_launch_gate(
+    state: &AppState,
+    launch: &ryeos_app::launch_authority::LaunchInputs,
+    item_ref: &str,
+) -> Result<(), BuildAndLaunchError> {
+    ryeos_app::launch_authority::admit_launch(state, launch).map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message: format!("launch of `{item_ref}` refused: {message}"),
+                binding: None,
+            }))
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            BuildAndLaunchError::Internal(anyhow::anyhow!("launch authority unavailable: {reason}"))
         }
     })
 }
@@ -4562,7 +4607,7 @@ fn capture_managed_descriptor_document(
         || header.signer_fingerprint != expected_signer
     {
         return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-            "admitted descriptor {} contradicts its verified identity",
+            "admitted descriptor {} contradicts its admitted content digest",
             path.display()
         )));
     }
@@ -4571,8 +4616,11 @@ fn capture_managed_descriptor_document(
             "admitted descriptor signer is no longer trusted: {expected_signer}"
         ))
     })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -4672,17 +4720,19 @@ async fn prepare_managed_launch_authority_in_mode(
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
 ) -> Result<PreparedManagedLaunchAuthority, BuildAndLaunchError> {
-    // A member's key, live class and the launched item are judged before
+    // The acting key's live grant and the launched item are judged before
     // anything below writes, materializes, stages or spawns (launch
     // augmentations start helper processes). The launch's delegated
     // capabilities are judged again once they are composed.
-    admit_member_launch_gate(
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
             params.acting_principal,
             params.handler_context,
             Some(&params.resolved.resolved_item.canonical_ref),
             &[],
+            &[thread_id],
         ),
         &params.resolved.item_ref,
     )?;
@@ -4775,9 +4825,9 @@ async fn prepare_managed_launch_authority_in_mode(
         )
         .map_err(BuildAndLaunchError::Internal)?;
         ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         })?;
@@ -5517,6 +5567,12 @@ async fn prepare_managed_launch_authority_in_mode(
     .map_err(BuildAndLaunchError::from)?;
     super::launch_preparation::require_prepared_project_result(&prepared_launch, params.provenance)
         .map_err(BuildAndLaunchError::from)?;
+    // Every ref binding's execute capability is judged by the one check of
+    // the acting key's live grant, on every path that reaches a managed
+    // launch, a recovered or continued one included.
+    let principal_capabilities =
+        super::launch_preparation::principal_scopes(&params.resolved.plan_context.requested_by);
+    admit_ref_binding_capabilities(params, thread_id, &principal_capabilities, &prepared_launch)?;
     // The launch's own sealed external-effect authority (its provider calls)
     // must fit under the ceiling it will run under, judged here, before
     // anything is sealed or spawned.
@@ -5549,7 +5605,12 @@ async fn prepare_managed_launch_authority_in_mode(
     let evidence_publication = super::persistent_session::prepare_or_verify_evidence_attachments(
         params.state,
         &selected_runtime.yaml.launch_contract.evidence_attachments,
-        &params.resolved.plan_context.requested_by,
+        &super::persistent_session::LaunchAuthority {
+            acting_principal: params.acting_principal,
+            handler_context: params.handler_context,
+            threads: &[thread_id],
+            route_capabilities: &principal_capabilities,
+        },
         params.parameters,
         &mut prepared_launch,
         admitted_capsule.is_some(),
@@ -5714,17 +5775,18 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
-    // A member's launch is judged again here, on every path that reaches a
-    // managed launch (a request, a schedule fire, a resume, a continuation, a
-    // callback child), against the current grant, membership policy and
-    // running isolation class.
-    admit_member_launch_gate(
+    // The launch is judged again here, on every path that reaches a managed
+    // launch (a request, a schedule fire, a resume, a continuation, a callback
+    // child), against the acting key's live grant.
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
             params.acting_principal,
             params.handler_context,
             Some(&params.resolved.resolved_item.canonical_ref),
             &effective_caps,
+            &[thread_id],
         ),
         &params.resolved.item_ref,
     )?;
@@ -6437,7 +6499,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::Internal(anyhow::anyhow!("vault read refused: {error}"))
         }
         VaultReadError::Internal(error) => {
-            BuildAndLaunchError::Internal(anyhow::anyhow!("vault read failed: {error:#}"))
+            let failed = anyhow::anyhow!("vault read failed: {error:#}");
+            // A refusal declared below (a sealed store holding a blocked name)
+            // stays in the chain so the dispatch layer answers it by its code.
+            match ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error) {
+                Some(refusal) => {
+                    BuildAndLaunchError::Internal(refusal.into_error().context(failed))
+                }
+                None => BuildAndLaunchError::Internal(failed),
+            }
         }
     })
 }
@@ -6635,9 +6705,9 @@ fn seal_rebound_launch_metadata(
         })?;
     ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
         |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         },
@@ -8931,22 +9001,20 @@ async fn run_claimed_thread_row_inner(
                 .downcast_ref::<DispatchError>()
                 .map(DispatchError::code)
                 .unwrap_or("pre_runtime_failure");
-            // Pre-runtime failure (launch preparation, secret resolution, materialization,
-            // builder): record the real cause into `error` — the ONLY field the
-            // terminal `thread_failed` braid event persists — not `result`,
-            // which is dropped. Without this the operator only ever sees a bare
-            // "failed" and is locked out of why the thread died. `{err:#}` keeps
-            // the full cause chain (e.g. "missing required secret …").
+            // Pre-runtime failure (launch preparation, secret resolution,
+            // materialization, builder): the stored error names a code and a
+            // step only. The redacted cause chain goes to the thread's
+            // diagnostics record, which a caller holding the diagnostics
+            // capability reads.
+            let cause: &(dyn std::error::Error + 'static) = err.as_ref();
+            super::runner::record_engine_error_diagnostics(state, &thread_id, "pre_runtime", cause);
             let _ = state.threads.finalize_thread_owned(
                 &ThreadFinalizeParams {
                     thread_id: thread_id.clone(),
                     status: "failed".to_string(),
                     outcome_code: Some(terminal_code.to_string()),
                     result: None,
-                    error: Some(json!({
-                        "code": terminal_code,
-                        "message": format!("{err:#}"),
-                    })),
+                    error: Some(super::runner::typed_failure(terminal_code, "pre_runtime")),
                     metadata: None,
                     artifacts: Vec::new(),
                     final_cost: None,
@@ -9109,10 +9177,14 @@ async fn run_claimed_thread_row_inner(
                     }
                     .await;
                     if let Err(error) = &resumed {
-                        next_failure.error = Some(json!({
-                            "code": "launch_failure",
-                            "message": format!("{error:#}"),
-                        }));
+                        super::runner::record_reason_text(
+                            state,
+                            &thread_id,
+                            "resume",
+                            &format!("{error:#}"),
+                        );
+                        next_failure.error =
+                            Some(super::runner::typed_failure("launch_failure", "resume"));
                     }
                     if resumed.is_ok() {
                         next_lifecycle.disarm();
@@ -9298,7 +9370,7 @@ async fn run_claimed_thread_row_inner(
             .as_ref()
             .map(|generation| generation.snapshot_hash.as_str());
         // A retained worker-hosted candidate is a pre-terminal disposition
-        // saga. Its worker and managed controller have stopped, but the RyeOS
+        // saga. Its worker and managed controller have stopped, but the ryeos
         // root remains running until its admitted retained-for-review policy
         // or the owner's publish/discard decision settles durably.
         if let Some(candidate_snapshot_hash) = result_project_snapshot_hash
@@ -9474,6 +9546,9 @@ async fn run_claimed_thread_row_inner(
                             end_at_ms,
                             now_ms,
                             runtime_exit,
+                            ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                                &thread_id,
+                            ),
                         )
                     }
                     _ => fallback_finalization_with_exit(
@@ -10712,9 +10787,9 @@ pub async fn prepare_operator_rebind_successor_launch(
 ) -> Result<PreparedOperatorSuccessorLaunch, BuildAndLaunchError> {
     let rebind_refused = |code: &'static str| {
         move |error: anyhow::Error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 code,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         }
@@ -13654,6 +13729,13 @@ async fn launch_follow_resume_successor_with_claim(
         .canonical_owner()
         .map_err(BuildAndLaunchError::Internal)?;
 
+    // The followed child's terminal is stored on the ready waiter and this
+    // launcher holds the successor's claim, but nothing has reached the
+    // suspended parent: no splice, no successor launch. A restart here must
+    // deliver the stored terminal exactly once.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_follow_delivery_crash_cut().await;
+
     let result = launch_follow_resume_claimed(&state, &waiter, &successor_id).await;
 
     match result {
@@ -13705,6 +13787,24 @@ async fn launch_follow_resume_successor_with_claim(
             Err(e)
         }
     }
+}
+
+/// Park the delivering task forever at the terminal-stored-but-undelivered
+/// boundary when the qualification environment selects it, after announcing it
+/// on stderr. The harness SIGKILLs the daemon there, so neither the splice nor
+/// the successor launch can run after the waiter's durable terminal.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn reach_follow_delivery_crash_cut() {
+    const BOUNDARY: &str = "terminal_marked";
+    let selected = std::env::var_os(ryeos_app::env_contract::FOLLOW_DELIVERY_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!(
+        "{}follow_delivery:{BOUNDARY}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    std::future::pending::<()>().await;
 }
 
 fn append_follow_terminal_envelope(
@@ -15051,7 +15151,7 @@ mod tests {
     fn write_materializer_fixture(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> String {
         write_materializer_fixture_with_bytes(
             bundle_root,
@@ -15064,7 +15164,7 @@ mod tests {
     fn write_materializer_fixture_with_bytes(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         bytes: &[u8],
     ) -> String {
         let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
@@ -15100,7 +15200,7 @@ mod tests {
         );
         std::fs::write(ref_path, signed_ref).unwrap();
 
-        lillux::signature::compute_fingerprint(&signing_key.verifying_key())
+        lillux::signature::compute_fingerprint(&signing_key.public_key())
     }
 
     struct ExecutableMaterializerFixture {
@@ -15113,7 +15213,7 @@ mod tests {
     fn write_executable_materializer_fixture(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutableMaterializerFixture {
         // A bounded host-native prefix keeps the arch check real without
         // copying the whole debug test binary past the executor size cap.
@@ -15160,7 +15260,7 @@ mod tests {
         );
         std::fs::write(ref_path, signed_ref).unwrap();
         ExecutableMaterializerFixture {
-            fingerprint: lillux::signature::compute_fingerprint(&signing_key.verifying_key()),
+            fingerprint: lillux::signature::compute_fingerprint(&signing_key.public_key()),
             blob_path: lillux::cas::shard_path(&objects_root, "blobs", &blob_hash, ""),
             blob_hash,
             bytes,
@@ -15169,11 +15269,11 @@ mod tests {
 
     fn materializer_trust_store(
         fixture: &ExecutableMaterializerFixture,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: fixture.fingerprint.clone(),
-            verifying_key: signing_key.verifying_key(),
+            verifying_key: signing_key.public_key(),
             label: None,
         }])
     }
@@ -15644,8 +15744,8 @@ mod tests {
 
     #[test]
     fn managed_recovery_requires_admitted_executor_signer_to_remain_trusted() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let empty = ryeos_engine::trust::TrustStore::from_signers(Vec::new());
         let error = ensure_admitted_executor_signer_trusted(
             &empty,
@@ -15661,7 +15761,7 @@ mod tests {
         let trusted = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -15671,12 +15771,12 @@ mod tests {
 
     #[test]
     fn managed_recovery_verifies_the_exact_signed_descriptor_document() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[77u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -15724,7 +15824,7 @@ mod tests {
         let first_bundle = tmp.path().join("first-bundle");
         let second_bundle = tmp.path().join("second-bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[75u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[75u8; 32]);
         let first_fixture =
             write_executable_materializer_fixture(&first_bundle, "first-executor", &key);
         let second_fixture =
@@ -15751,7 +15851,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
-        let key = lillux::crypto::SigningKey::from_bytes(&[71u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[71u8; 32]);
         let fingerprint = write_materializer_fixture(&first, "shared-executor", &key);
         write_materializer_fixture_with_bytes(
             &second,
@@ -15762,7 +15862,7 @@ mod tests {
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -15788,7 +15888,7 @@ mod tests {
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
         let first_fixture = write_executable_materializer_fixture(&first, "shared-executor", &key);
         let second_fixture =
             write_executable_materializer_fixture(&second, "shared-executor", &key);
@@ -15815,7 +15915,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[72u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[72u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "repair-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -15853,7 +15953,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[74u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[74u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "cached-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let first = materialize_test_executor(
@@ -15886,7 +15986,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[77u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "weak-cache-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -15919,7 +16019,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[75u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[75u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "ctime-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let first = materialize_test_executor(
@@ -15988,7 +16088,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "descriptor-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -16028,7 +16128,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[73u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73u8; 32]);
         let fixture =
             write_executable_materializer_fixture(&bundle, "failed-repair-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
@@ -16099,7 +16199,7 @@ mod tests {
     fn host_triple_matches_rustc_host() {
         // The bundle build pipeline writes binaries under
         // `bin/<triple>/<name>` where `<triple>` is `rustc -vV | grep ^host:`
-        // (see `crates/tools/core-tools/tests/build_bundle_smoke.rs::host_triple`). The
+        // (see `crates/tools/core-tools/tests/bundles/build_bundle_smoke.rs::host_triple`). The
         // daemon's `host_triple()` MUST produce the same string or
         // materialization will silently fail to find the binary.
         let output = std::process::Command::new("rustc")
@@ -16768,30 +16868,27 @@ mod reserve_binding_tests {
 }
 
 #[cfg(test)]
-mod member_gate_tests {
+mod launch_gate_tests {
     use super::*;
 
     #[test]
-    fn a_member_gate_refusal_is_a_typed_launch_policy_refusal() {
+    fn a_launch_gate_refusal_is_a_typed_launch_policy_refusal() {
         let root = tempfile::tempdir().unwrap();
-        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        ryeos_app::membership_test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let member = ryeos_app::membership_test_support::register_member_key(
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let key = ryeos_app::test_support_grants::register_granted_key(
             &state,
             71,
-            "guest",
             &["ryeos.fetch.item.*".to_owned()],
         );
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:test/job").unwrap();
-        let refused = admit_member_launch_gate(
+        let refused = admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-                &member,
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                &key,
                 None,
                 Some(&launched),
+                &[],
                 &[],
             ),
             "tool:test/job",
@@ -16799,12 +16896,12 @@ mod member_gate_tests {
         match refused {
             Err(BuildAndLaunchError::LaunchPreparation(dispatch)) => match *dispatch {
                 DispatchError::LaunchPolicyForbidden { code, .. } => {
-                    assert_eq!(code, "member_sealed_capability_not_covered")
+                    assert_eq!(code, "capability_missing")
                 }
                 other => panic!("not a launch-policy refusal: {other}"),
             },
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
-            Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
+            Ok(()) => panic!("a launch of an item the grant does not hold was admitted"),
         }
     }
 }

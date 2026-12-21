@@ -15,7 +15,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{SignerRole, SignerScope};
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
@@ -57,12 +57,12 @@ response:
       query: true
 "#;
 
-fn second_publisher() -> SigningKey {
-    SigningKey::from_bytes(&[0x61; 32])
+fn second_publisher() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
 }
 
 fn second_publisher_fingerprint() -> String {
-    lillux::signature::compute_fingerprint(&second_publisher().verifying_key())
+    lillux::signature::compute_fingerprint(&second_publisher().public_key())
 }
 
 /// Pin the second publisher and install a bundle it signed throughout: the
@@ -75,7 +75,7 @@ fn plant_second_publisher_bundle(
     let key = second_publisher();
     common::pin_signer(
         state_path,
-        &key.verifying_key(),
+        &key.public_key(),
         SignerRole::Publisher,
         SignerScope::everywhere(),
     );
@@ -144,6 +144,8 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
             inputs: Default::default(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
             lifetime_minutes: None,
             remote: None,
         },
@@ -155,7 +157,7 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
 async fn queue_operation(h: &DaemonHarness, operation: &str, arguments: Value) {
     let delivery = sign_operation(h, operation, arguments).await;
     let (status, reply) = h
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )

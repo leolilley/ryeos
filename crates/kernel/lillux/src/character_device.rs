@@ -156,7 +156,7 @@ impl CharacterDeviceSet {
 
     /// Combine already-observed descriptor authorities without reopening any
     /// host path. Lillux owns uniqueness and binding construction because the
-    /// result remains an OS-facing descriptor capability, not RyeOS data.
+    /// result remains an OS-facing descriptor capability, not ryeos data.
     pub fn combine(sets: &[&Self]) -> Result<Self, String> {
         let total = sets
             .iter()

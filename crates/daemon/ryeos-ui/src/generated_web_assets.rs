@@ -31,7 +31,7 @@ pub(super) static WEB_ASSETS: &[WebAssetEntry] = &[
         filename: "ryeos_rune.js",
         content_type: "application/javascript; charset=utf-8",
         cache_control: "no-cache",
-        sha256: "732b66e5b0d89ce028560cbeb184f8b84a2c275c8b0238fba9ffa9e89b48a4c8",
+        sha256: "91e785cc032a1e6e53b0ebae3f6ab29253a72f9177a2db7d994ff4a4cd33b868",
         encoding: None,
         imports: &[
             "/ui/assets/rune_bridge.js",
@@ -145,7 +145,7 @@ pub(super) static WEB_ASSETS: &[WebAssetEntry] = &[
         filename: "ryeos_rune_bg.wasm.gz",
         content_type: "application/wasm",
         cache_control: "no-cache",
-        sha256: "0c778feab1ef1cafd9a51b21e8d267bb1f5d775d287510827f0a2de9e9c92c65",
+        sha256: "08bd23b6b33db2c12f6fb86d2c41247682274d16d723e1e1b7cefbf193e96e67",
         encoding: Some("gzip"),
         imports: &[],
         bytes: include_bytes!("../../../clients/rune/pkg/ryeos_rune_bg.wasm.gz"),

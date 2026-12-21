@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:356e0e1fdef2d80947e59385f9eee1fc5cf532424e7f5a7612b768bed78ad81e:uXdiGa+AgJUxR0bxonMrC3YecUup+o4nPOFJRqB2apOUhg69u7oWqigpHLs8etbzlFjP3AaisFLvHSGkg1LhAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:356e0e1fdef2d80947e59385f9eee1fc5cf532424e7f5a7612b768bed78ad81e:ed25519.IVAWRB/eameeZSz9jbgym3JIGhnVflAcKm/nreQOyNCagGWnybNqKsjRhWx+KakgL9J2kIuVHHexTsjZ8mOYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: node-operations

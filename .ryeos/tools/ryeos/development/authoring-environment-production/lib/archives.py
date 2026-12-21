@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:6414b540a5c2bbe4075356fe425841a3fc96642051af2b5dc19bbd8c46e3cde3:XCBxJJ10sAql6I21jzVHNeXVH36R2zTj9rSKDqBkFwlh9ktR/7DnAa+2Tu2bZylrd9VY3aXk4caZICWERzpWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:6414b540a5c2bbe4075356fe425841a3fc96642051af2b5dc19bbd8c46e3cde3:ed25519.7tpUDfC5BliggDIZ4HwVBcecWn4BntxTbdkegJQ5xT+ocJCHYnDM2C1v3Bh5tlNfM4iyNfoh9Q0Y9nOZuUUADw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bounded selection from admitted source archives; no filesystem extraction."""
 
 from __future__ import annotations

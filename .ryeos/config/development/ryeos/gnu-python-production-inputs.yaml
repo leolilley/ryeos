@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T16:56:24Z:d32ca4cc680aaa84aa9b962ec39313feb85e3e59e90f8c84d14d83bcd0d7eb31:KpbZpIZ3VwBujsV2Wvr0kZ0zBUY+2tLi7/UVGklmg4vXcUSHX5lkxng9x7bYROQgSJwQ4VrPLbfCGhrkAKVZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:d32ca4cc680aaa84aa9b962ec39313feb85e3e59e90f8c84d14d83bcd0d7eb31:ed25519.7izLMTczaLyOgN2pBIjtDLWhX+UqzaBte9tQlhMw66QA2WfGkLK/NXc4vTwcEsPkBuW+EIIQ9DWoC8lTWZikAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "1.0.0"
 description: Finite exact inputs for the GNU CPython 3.14 distribution producer

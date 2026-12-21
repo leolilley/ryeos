@@ -131,7 +131,7 @@ pub struct LoadedRegistration {
 /// path are refused. Pre-cut owner directories are skipped, never read.
 pub fn load_registrations(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Vec<LoadedRegistration>> {
     Ok(load_registrations_reporting(app_root, node_key)?.0)
 }
@@ -141,7 +141,7 @@ pub fn load_registrations(
 /// registered again with `ryeos project register`.
 pub fn load_registrations_reporting(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<(Vec<LoadedRegistration>, Vec<PathBuf>)> {
     let mut pre_cut = Vec::new();
     let root = projects_dir(app_root);
@@ -248,7 +248,7 @@ pub fn inspect_checkout(app_root: &Path, raw: &Path) -> Result<(PathBuf, Option<
 pub fn read_registration(
     owner_directory: &lillux::PinnedDirectory,
     file_name: &OsStr,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Option<(lillux::PinnedRegularFile, ProjectRegistration)>> {
     let Some(file) = owner_directory.open_pinned_regular(file_name, false)? else {
         return Ok(None);
@@ -271,7 +271,7 @@ pub fn read_registration(
 /// registry that cannot be read refuses.
 pub fn live_signer_project(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     launcher_holds_live_write: bool,
@@ -341,7 +341,7 @@ pub enum LiveSignerOutcome {
 /// checkout that cannot be read refuses.
 pub fn live_signer_project_outcome(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     launcher_holds_live_write: bool,
@@ -363,7 +363,7 @@ pub fn live_signer_project_outcome(
 /// (pinned by `admission_never_judges_by_registration_alone`).
 pub fn registered_project_outcome(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
     trust: &ryeos_engine::trust::TrustStore,
     launcher: &str,
     checkout: &Path,
@@ -409,17 +409,52 @@ pub fn registered_project_outcome(
     Ok(LiveSignerOutcome::NotRegistered)
 }
 
-/// Whether `scopes` authorize `ryeos.write.project.live` on this node.
-pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String]) -> bool {
-    state
+/// What a live checkout's project acts on: the owner of the one registration
+/// that lists it. `None` when the checkout cannot be inspected or no single
+/// registration lists it; `Err` when the registry cannot be read.
+pub fn live_project_target(
+    state: &crate::state::AppState,
+    checkout: &Path,
+) -> Result<Option<ryeos_runtime::grant_check::Target>> {
+    let Ok((canonical, _)) = inspect_checkout(&state.config.app_root, checkout) else {
+        return Ok(None);
+    };
+    Ok(
+        match crate::live_project_path::read_named_checkout(state, &canonical)? {
+            crate::live_project_path::NamedCheckout::Registered { identity, .. } => {
+                Some(ryeos_runtime::grant_check::Target {
+                    owner: ryeos_runtime::grant_check::Owner::Known(identity.owner().clone()),
+                    resource: None,
+                })
+            }
+            _ => None,
+        },
+    )
+}
+
+/// Whether the caller's grant authorizes `ryeos.write.project.live` at the
+/// owner of `checkout`'s registration. A checkout no single registration lists
+/// names no owner, so only a scope-any entry reaches it (and the registration
+/// lookup that follows then answers not registered, as it always did). A
+/// registry the node cannot read is `Err`.
+pub fn holds_live_project_write(
+    state: &crate::state::AppState,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    checkout: &Path,
+) -> Result<bool> {
+    let target = live_project_target(state, checkout)?
+        .unwrap_or_else(ryeos_runtime::grant_check::Target::undeclared);
+    Ok(state
         .authorizer
-        .authorize(
-            scopes,
+        .check(
+            &ryeos_runtime::grant_check::CallerGrant::at_gate(grant, scopes),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(
                 ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
             ),
+            &target,
         )
-        .is_ok()
+        .is_ok())
 }
 
 /// [`live_signer_project`] for a caller of this node: the caller is the
@@ -429,18 +464,21 @@ pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String
 pub fn live_logical_project(
     state: &crate::state::AppState,
     principal: &str,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
     scopes: &[String],
     checkout: &Path,
 ) -> ryeos_state::project_identity::LogicalProject {
-    let holds_live_write = holds_live_project_write(state, scopes);
-    match live_signer_project(
-        &state.config.app_root,
-        state.identity.verifying_key(),
-        &state.engine.trust_store,
-        principal,
-        holds_live_write,
-        checkout,
-    ) {
+    let project = holds_live_project_write(state, grant, scopes, checkout).and_then(|holds| {
+        live_signer_project(
+            &state.config.app_root,
+            state.identity.verifying_key(),
+            &state.engine.trust_store,
+            principal,
+            holds,
+            checkout,
+        )
+    });
+    match project {
         Ok(project) => project,
         Err(error) => {
             tracing::warn!(
@@ -464,7 +502,7 @@ mod quarantine_skip_tests {
         let app = tempfile::tempdir().unwrap();
         let root = projects_dir(app.path());
         std::fs::create_dir_all(&root).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]).public_key();
         std::fs::write(root.join(".ryeos-quarantine.4242.1.YS5qc29u"), "q").unwrap();
         assert!(load_registrations(app.path(), &key).unwrap().is_empty());
         std::fs::write(root.join(".ryeos-quarantine.4242.01.YS5qc29u"), "q").unwrap();

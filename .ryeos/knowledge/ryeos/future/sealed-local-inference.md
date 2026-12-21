@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:02Z:e19fb6a12baaa8e529f2383195e2c6e9a3d256cd80ac002e38ec1ae86c51d801:L0M2YhDBvWz70h2X/OBbdz1JcJRECVKDcXjx8PZQWWVTx2toTnHIV5GXMxdCX85QQHh517SPYWzTstPXHfo6CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:e19fb6a12baaa8e529f2383195e2c6e9a3d256cd80ac002e38ec1ae86c51d801:ed25519.QgylQCN/xwmoLU4KOAT1MvuRE/A5ZNeIMhbX0B9um60L45sDLxrJVyiDL3qZ6jRwbHM8kJ2u/ncM4dyZ9U92Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, inference, tinygrad, sealed, replay]
 version: "0.3.0"

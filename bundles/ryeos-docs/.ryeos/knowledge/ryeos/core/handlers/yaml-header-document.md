@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:30Z:5e73153bfbd8e6e16d22e543f86fdf54367ce9ab88c5f28fcc29380e2e20b330:5ED0KXNA4MsTLIwUbV+8lNGc3AcUsHwzwgUS487/8fRsrsPpt4lztpyGyRug/82+qkR/xt4V0hhEDXKIi8Z8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:5e73153bfbd8e6e16d22e543f86fdf54367ce9ab88c5f28fcc29380e2e20b330:ed25519.JIaZt2BJ8zbgrDR0092HmPZR3FKeTZY9zNG5NdLLpS2+nvP+ajcyQHNSZtqlnB/tHpZQXdpSq+8EkSn3QD/RDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/handlers
 tags: [handler, parser, markdown, frontmatter]

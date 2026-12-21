@@ -91,7 +91,7 @@ fn installable_refs(
 }
 
 /// Schema-driven migration gate for the directive expression surface shipped
-/// by RyeOS. This intentionally resolves signed items through the live kind,
+/// by ryeos. This intentionally resolves signed items through the live kind,
 /// parser, trust, and composer registries before invoking the exact runtime
 /// body/header compilers. It is not a text search: prose, code examples, and
 /// non-expression fields never enter the inventory.

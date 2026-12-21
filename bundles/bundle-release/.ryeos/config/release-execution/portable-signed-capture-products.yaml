@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:6cafdc3360a7df820d1af3810670185c31d7a60ed178ac6b944262c7b784aa4b:vqSkz2XC+20w5grzgUVzrGiaWI1Zf5GgqiAiimcdYqcs3L1l6F5rwvHc76FDWwhpWwdUSwNbG+M7hcQXt+MGCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:6cafdc3360a7df820d1af3810670185c31d7a60ed178ac6b944262c7b784aa4b:ed25519.6IpwTQ+81+KvnnUqLuRhstKjE9U0QzuCTdqZWe9W9VKbcvg2+lNDHi85H3scIx/2UtJJ75rIo4eoZwyqEp/rBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: release-execution
 version: "1.0.0"
 description: Captured signed output contract for an admitted portable bundle producer.

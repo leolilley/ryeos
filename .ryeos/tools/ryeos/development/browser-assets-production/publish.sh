@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:28Z:88ca6c0740d7786f72ee16562ee6bb2b71a1ac1e0a44e879d879858fc8e5ae6f:8q8H9aa+GqrjvRMc0C6wxs7Cs+fsvi11LSQI9BFXGijRPEd3iGk/sgldYWDk/QRhj0ckPPZAag/R08uJYIhqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:88ca6c0740d7786f72ee16562ee6bb2b71a1ac1e0a44e879d879858fc8e5ae6f:ed25519.HPMt9wPLJkybvCi90K9wXC4KSHVJEkWxfV/L+HKDEJ1z9j+9s0G9WEUn0HKY1j25wWV/C2/cPtoow+EMFsFFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 mode="${1:---check}"

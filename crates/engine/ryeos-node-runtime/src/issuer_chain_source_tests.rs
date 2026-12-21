@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 use crate::identity::{GrantTerms, Issuance, WildcardPolicy};
@@ -22,8 +22,8 @@ fn id(digit: char) -> PrincipalId {
         .expect("fixture identity parses")
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 /// A node with two keys: A acts for identity `a`, B for identity `b`. A
@@ -32,8 +32,8 @@ struct Node {
     _tmp: tempfile::TempDir,
     node: NodeIdentity,
     auth: std::path::PathBuf,
-    a: SigningKey,
-    b: SigningKey,
+    a: Ed25519SigningKey,
+    b: Ed25519SigningKey,
 }
 
 fn node() -> Node {
@@ -44,8 +44,8 @@ fn node() -> Node {
         auth,
         node,
         _tmp: tmp,
-        a: SigningKey::from_bytes(&[151u8; 32]),
-        b: SigningKey::from_bytes(&[152u8; 32]),
+        a: Ed25519SigningKey::from_seed(&[151u8; 32]),
+        b: Ed25519SigningKey::from_seed(&[152u8; 32]),
     };
     planted.write(
         &planted.a,
@@ -67,11 +67,11 @@ fn node() -> Node {
 }
 
 impl Node {
-    fn write(&self, key: &SigningKey, content: GrantContent, issued: Issuance) {
+    fn write(&self, key: &Ed25519SigningKey, content: GrantContent, issued: Issuance) {
         crate::identity::write_authorized_key_toml(
             &self.auth,
             &fingerprint(key),
-            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
             &content,
             "2026-01-01T00:00:00Z",
             &GrantTerms {
@@ -171,4 +171,37 @@ fn a_node_that_cannot_resolve_an_issuers_key_fails_to_read() {
         matches!(&refusal, IssuerRefusal::Store(cause) if cause.contains("owner_resolution_unavailable")),
         "{refusal:?}"
     );
+}
+
+/// A grant written before an entry's own conditions rode on what it passes
+/// on holds the name without them: the issuer now holds it only with them,
+/// so the older grant stops holding it at use until it is re-issued.
+#[test]
+fn a_grant_passed_on_without_the_entrys_condition_no_longer_holds_the_name() {
+    use crate::condition::Condition;
+    use crate::grant_body::{GrantCapability, GrantContent};
+    use crate::issuer_chain::{Holding, issuer_holds};
+    use ryeos_runtime::grant_check::Scope;
+
+    let mut content = GrantContent::direct_any(id('a'), "operator", &[]);
+    content
+        .capabilities
+        .push(GrantCapability::any(READ).when(Condition::LocalSocket {}));
+    let held = direct(&content, &content.capabilities[0]);
+    assert!(held.conditions.contains(&Condition::LocalSocket {}));
+    let passed = |conditions: Vec<Condition>| Holding {
+        capability: READ.to_owned(),
+        scope: Scope::Any,
+        resources: None,
+        conditions,
+        pass_on: true,
+        max_hops: None,
+    };
+    let holdings = [held];
+    assert!(issuer_holds(
+        &id('a'),
+        &holdings,
+        &passed(vec![Condition::LocalSocket {}])
+    ));
+    assert!(!issuer_holds(&id('a'), &holdings, &passed(Vec::new())));
 }

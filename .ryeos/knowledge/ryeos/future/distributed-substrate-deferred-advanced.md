@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:33f7be57a5009d0c43ea6fb9db72b157e74b5510af3daa35f46c892411e4cfe5:JlbG8YHiQvvp71ObFq/Xmp6zTw/1YKM5yrhWV+BL+lJvsu9GEVUc8Re29O+ZJHwP/1ZpFykGi/iOqaYe+fIACg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:33f7be57a5009d0c43ea6fb9db72b157e74b5510af3daa35f46c892411e4cfe5:ed25519.+T3OCSwWqaomWGnnvL0/zyAZpIGhd5EWe1RCal6CjZxjZcciPweAqR4vGmH1la+/R+rEw2rwmJQy3s24T+abDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: distributed-substrate-deferred-advanced

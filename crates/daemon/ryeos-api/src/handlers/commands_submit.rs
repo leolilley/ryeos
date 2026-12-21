@@ -5,11 +5,11 @@
 //! caller-forgery: only cryptographically verified callers get their
 //! fingerprint recorded as `requested_by`.
 //!
-//! Ownership check: callers can only submit control commands (cancel /
-//! kill / interrupt / continue) to threads they own. This mirrors the
-//! read path (`events/replay`, chain-tail) and the other control path
-//! (`threads/cancel`) — holding the capability is not enough; the caller
-//! must be the thread's owner.
+//! Scope: the service gate judges the caller's scope at the thread's owner,
+//! so a caller can only submit control commands (cancel / kill / interrupt /
+//! continue) to threads its scope reaches. This mirrors the read path
+//! (`events/replay`) and the other control path (`threads/cancel`); a thread
+//! outside the caller's scope answers as one that does not exist.
 
 use std::sync::Arc;
 
@@ -37,20 +37,15 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership check: callers can only control their own threads. The
-    // service layer also loads the thread for its state-machine guard;
-    // we load here to keep authz in the API layer where the verified
-    // caller context lives.
+    // The gate judged the caller's scope at the thread's owner; a browser
+    // seat is judged by its own reader. The service layer also loads the
+    // thread for its state-machine guard.
     let thread = state
         .state_store
         .get_thread(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
-            .as_ref(),
-    )?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
 
     // Derive requested_by from verified caller context.
     // Only cryptographically verified callers get recorded.
@@ -70,7 +65,18 @@ pub async fn handle(
             requested_by,
             params: req.params,
         })
-        .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+        .map_err(|e| {
+            if let Some(refused) = e.downcast_ref::<ryeos_app::thread_acts::ThreadActNotSupported>()
+            {
+                refused.into_handler_error()
+            } else if let Some(refused) =
+                e.downcast_ref::<ryeos_app::thread_acts::CommandNotAllowed>()
+            {
+                refused.into_handler_error()
+            } else {
+                HandlerError::Internal(format!("{e:#}"))
+            }
+        })?;
 
     // Daemon-side immediate enforcement: a cancel/kill signals the target AND
     // cascades to its live descendants right now, regardless of whether the
@@ -136,12 +142,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod tests {
     use super::*;
 
-    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
-        format!("pid:v1:{}", digit.to_string().repeat(64))
-            .parse()
-            .unwrap()
-    }
-
     #[test]
     fn request_deserializes_without_requested_by() {
         let req: Request = serde_json::from_value(serde_json::json!({
@@ -164,44 +164,6 @@ mod tests {
         assert!(
             result.is_err(),
             "spoofed requested_by should be rejected by deny_unknown_fields"
-        );
-    }
-
-    #[test]
-    fn require_owner_blocks_non_owner_as_not_found() {
-        // The ownership guard the handler applies before submitting:
-        // a verified caller whose fingerprint differs from the thread's
-        // owner gets NotFound (never 403 — no existence leak).
-        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
-            .with_identity(Some(pid('b')));
-        let err = ctx
-            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
-            .expect_err("non-owner must be rejected");
-        assert!(
-            matches!(err, HandlerError::NotFound),
-            "non-owner should get NotFound, got {err:?}"
-        );
-    }
-
-    #[test]
-    fn require_owner_allows_matching_owner() {
-        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
-            .with_identity(Some(pid('a')));
-        assert!(
-            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
-                .is_ok()
-        );
-    }
-
-    #[test]
-    fn require_owner_rejects_unverified_caller() {
-        // Even a fingerprint match must fail when the caller is not
-        // cryptographically verified (fail-closed).
-        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), false)
-            .with_identity(Some(pid('a')));
-        assert!(
-            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
-                .is_err()
         );
     }
 }

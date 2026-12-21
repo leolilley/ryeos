@@ -1,7 +1,7 @@
 //! `ui.ryeos.schedules.list` — schedule listing for the ryeos-ui.
 //!
 //! Wraps the existing scheduler listing, providing a ryeos-ui-friendly
-//! view with last-fire and fire-count data.
+//! view with last-fire and fire-count data, of the caller's own schedules.
 
 use std::sync::Arc;
 
@@ -14,7 +14,8 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
 pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    crate::seat_auth::require_seat_caller(&ctx, &state)?;
+    let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
+    let owner = caller.list_owner(&state)?;
 
     let scheduler = state
         .extensions
@@ -23,8 +24,13 @@ pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -
     let _read_guard = scheduler.acquire_read().await?;
     let db = scheduler.scheduler_db();
 
-    // Browser session = admin: no owner filtering, include disabled.
-    let specs = db.list_specs_filtered(false, None, None)?;
+    // The caller's own schedules (those its identity's sealed executions
+    // name), disabled ones included; every owner's when the gate admitted the
+    // call at scope any.
+    let mut specs = db.list_specs_filtered(false, None, None)?;
+    if let Some(owner) = owner {
+        specs.retain(|spec| spec.execution.owner == owner);
+    }
 
     // Batch-load last fires to avoid N+1 queries
     let schedule_ids: Vec<String> = specs.iter().map(|s| s.schedule_id.clone()).collect();
@@ -63,5 +69,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/schedules/list",
     endpoint: "ui.ryeos.schedules.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle(params, ctx, state).await
+        })
+    },
 };

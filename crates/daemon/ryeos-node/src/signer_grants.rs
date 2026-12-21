@@ -198,19 +198,19 @@ pub fn end_moved_enrolments(
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::identity::{
         AuthorizedBy, GrantExpiry, GrantTerms, create_authorized_key_toml,
         load_verified_authorized_key,
     };
     use ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fp(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     struct Rig {
@@ -233,11 +233,11 @@ mod tests {
         }
     }
 
-    fn write_grant(rig: &Rig, subject: &SigningKey, granted_by: &str) {
+    fn write_grant(rig: &Rig, subject: &Ed25519SigningKey, granted_by: &str) {
         create_authorized_key_toml(
             &rig.auth_dir,
             &fp(subject),
-            &base64::engine::general_purpose::STANDARD.encode(subject.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(subject.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "fixture",
                 &["ryeos.execute.service.vault/list".to_owned()],
@@ -253,14 +253,14 @@ mod tests {
         .unwrap();
     }
 
-    fn holds_a_grant(rig: &Rig, subject: &SigningKey) -> bool {
+    fn holds_a_grant(rig: &Rig, subject: &Ed25519SigningKey) -> bool {
         matches!(
             load_verified_authorized_key(&fp(subject), &rig.auth_dir, &rig.node),
             Ok(Some(_))
         )
     }
 
-    fn end_moved(rig: &Rig, operator: &SigningKey) -> SignerGrantsEnded {
+    fn end_moved(rig: &Rig, operator: &Ed25519SigningKey) -> SignerGrantsEnded {
         end_moved_enrolments(
             rig.app_root.path(),
             &rig.auth_dir,
@@ -273,7 +273,12 @@ mod tests {
 
     /// Pin the operator's principal record: an inception, an `add_key` event
     /// for `added`, and a `retire_key` event for it when `retired`.
-    fn pin_record(rig: &Rig, operator: &SigningKey, added: &SigningKey, retired: bool) {
+    fn pin_record(
+        rig: &Rig,
+        operator: &Ed25519SigningKey,
+        added: &Ed25519SigningKey,
+        retired: bool,
+    ) {
         use ryeos_engine::trust::PrincipalEventKind;
         let mut events = vec![(PrincipalEventKind::AddKey, operator, added)];
         if retired {

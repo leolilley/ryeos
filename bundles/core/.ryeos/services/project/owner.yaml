@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:feb143a9b59c48649006b93462944c2d72c5bfc3bcaa79d2676968ae2b156e7b:v1CSheW/sfTLJpqkuG9O2d5PKKX/GpV/asBGcLh8SHlq1XJpxh5edMrs4D7fukDPKHvwRsM260NZkjHTJLpEAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:47Z:feb143a9b59c48649006b93462944c2d72c5bfc3bcaa79d2676968ae2b156e7b:ed25519.wvARvOf0w4lTevpYnl5adKHsiC5mP1vCTwOFs+IQkFIt4op/DNFud38fS3eWFxPN/Qw98Ze4z8Mz1d/Ib1+vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.owner
 owner:

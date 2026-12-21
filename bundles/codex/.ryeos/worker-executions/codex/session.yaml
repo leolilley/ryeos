@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T01:24:56Z:23c1166a1f82fe66862094a18b1f5fc7a1aecafd1cbe6ebc04381b310817cc9f:a2fuQ+w3mdlXu9aLSbjRWWuliThWRZbUCvCZzUD4OPuq+1MSBy2LhO2NdMP+KH4oZheHFzP4i/PqohMFDX/hAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:19Z:5feb022ae24ca4a74196dfec87a3935140176a2e529805e4a4a73c2d57bf5a86:ed25519.F4ewzDlVAeCBw/p2JjzsGbR70NuRqkHVQDTiYQiaoj8oWbU8A8YED/DjcLsgZeRNg5HYcdEF0XuNYLAKTefHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one RyeOS-owned Codex session against an immutable project generation.
@@ -23,6 +23,12 @@ config:
   candidate_disposition: owner_decision
   workload_client_delegation_caps:
     - ryeos.execute.tool.*
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   duration_seconds: 604200
 requires:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:5ac166b9160606fa18d76acb6e0201ab53b2e8a40b7f84dea2921ff08bb13f18:Glr2zxnush/j4B91MrJhmvc7nVQihLsV3Awxwty1bSmpjIhn/d5IgjJ3ODddRFGB3JdFJLaWYd54DNE4aR0CAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:5ac166b9160606fa18d76acb6e0201ab53b2e8a40b7f84dea2921ff08bb13f18:ed25519.Sw5eWrpo+IkgbXIsaJBqACZXKzseWaL6EYKtgfzDjiI1VjFx/kvmKcye0qTAP+FZP+hPRaTaT5pAREllyFeEDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-release-authorization
 version: "1.0.0"

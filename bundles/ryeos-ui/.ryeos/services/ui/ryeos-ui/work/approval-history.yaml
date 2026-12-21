@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-15T04:19:10Z:ecccaa6fc5d644eb717927c4129348a0f710ee5d025f1888781792a12ef82dac:i/S/O4j/hKz0qTu49NozgiRkbXRYMlMKH9ZS++93q7XHdV/vDo5/W/0/R082l6svx1rcqH0XnEeqVdXnzZk8Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:72d9e3a8ce754690b8e6a64d9d9a6438c1175bdd65f7cdc4bac62e25d22eaee5:ed25519.GzxExyfr0tGH7+IHHNr6BgvJl39Ah4jWc1rKBWhuDzAJ66vjTAEOZZmmITJTMduDB1EQDXR5awtuV/RZ18MFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/approval-history"]
 name: ryeos-ui/work/approval-history
 version: "1.0.0"
 description: Bounded history of terminal hosted-worker approval projections of the caller's own sessions, newest session first and the newest approval within each session. One call reads one page of the caller's threads; a page may hold no rows and still carry a next_cursor.

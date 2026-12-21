@@ -455,6 +455,17 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
         thread_id,
         verbatim_env_names: &verbatim_env_names,
     };
+    #[cfg(feature = "test-support")]
+    if let Some(text) =
+        super::super::fault_injection::take(super::super::fault_injection::Site::PreRuntime)
+    {
+        return Err(settle_unattached_runtime_failure(
+            state,
+            thread_id,
+            launch_owner,
+            anyhow::anyhow!(text),
+        ));
+    }
     let mut resource_scope = ryeos_app::execution_resources::prepare_process_resource_scope(
         state,
         &selected_resources,
@@ -900,6 +911,7 @@ fn settle_unattached_runtime(
     error: anyhow::Error,
     how: UnattachedSettlement,
 ) -> anyhow::Error {
+    let failed = matches!(how, UnattachedSettlement::Failed);
     let settlement = (|| -> Result<()> {
         // Shutdown owns recovery once attachment admission closes. An active
         // request must not erase the coordinator's retained obligations.
@@ -917,12 +929,21 @@ fn settle_unattached_runtime(
                         .downcast_ref::<DispatchError>()
                         .map(DispatchError::code)
                         .unwrap_or("pre_runtime_failure");
+                    // The stored error names a code and a step only; the
+                    // redacted reason goes to the diagnostics record.
+                    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+                    super::super::runner::record_engine_error_diagnostics(
+                        state,
+                        thread_id,
+                        "pre_runtime",
+                        cause,
+                    );
                     ryeos_app::thread_lifecycle::ThreadFinalizeParams {
                         thread_id: thread_id.to_owned(),
                         status: "failed".to_owned(),
                         outcome_code: Some(code.to_owned()),
                         result: None,
-                        error: Some(json!({"code": code, "message": format!("{error:#}")})),
+                        error: Some(super::super::runner::typed_failure(code, "pre_runtime")),
                         metadata: None,
                         artifacts: Vec::new(),
                         final_cost: None,
@@ -966,6 +987,13 @@ fn settle_unattached_runtime(
         }
         Ok(())
     })();
+    // The answer names the step the launch failed at; the cause stays in the
+    // chain for the typed arms and the node log.
+    let error = if failed {
+        error.context(super::super::runner::RunStep("pre_runtime"))
+    } else {
+        error
+    };
     match settlement {
         Ok(()) => error,
         Err(cleanup) => error.context(format!(

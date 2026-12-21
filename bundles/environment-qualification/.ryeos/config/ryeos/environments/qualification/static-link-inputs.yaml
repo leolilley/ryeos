@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:362de8fe61882f2cb47d401891801d67723888b2caeeca1706255dd01f968058:pCQdLDGsguIesKomdXmwVxz0WrBEtYtfRwEIqRFQ2X5q2W9XVCpBPgHSxgzzsYMbSUhSudbhH8d7dnd/fcvhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:362de8fe61882f2cb47d401891801d67723888b2caeeca1706255dd01f968058:ed25519.vVshgbN+xchpm+OKyaV+BzVH+QT8p5acWA2IaX/aJEMlppaNQg7wzW0WtNyKjTbZZ8dIDZt2/K/2g0Lngv6/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification
 version: "2.0.0"
 description: Admitted supplementary GNU member and checksum profile; no compiler execution claim

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-18T22:04:34Z:002f74c1f00bc3dbc8a4e6b2b0a596634cd435fdc13e8b5dc5437b1949ba3bcc:bD9P4LIFx7g6WsiIi5dcmY2AqVeD4ic/jGEKPOHj81pNoKT+pdZjJGOAnbgGwKv4Nk9G7OfJYTovjeCXA43+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:35Z:002f74c1f00bc3dbc8a4e6b2b0a596634cd435fdc13e8b5dc5437b1949ba3bcc:ed25519.uPWxx6LNaIpxIXL69l9qco9Ot1NJBRegOK/YJTSbSz5e1D8p/hkZkFmS1EcLfsAFIgD1FRE70/upPyVmzO61Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - f
 description: Fetch/resolve an item (read-only)

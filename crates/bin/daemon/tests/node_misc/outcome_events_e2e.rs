@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::write_authorized_key_with_scopes;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -24,11 +24,15 @@ config:
 ";
 
 /// Q: a key of another principal.
-fn other_principal() -> SigningKey {
-    SigningKey::from_bytes(&[0x73_u8; 32])
+fn other_principal() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x73_u8; 32])
 }
 
-async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -49,7 +53,7 @@ async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (Status
     (status, value)
 }
 
-fn plant(project: &Path, signer: &SigningKey) {
+fn plant(project: &Path, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/eventcheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(
@@ -59,7 +63,11 @@ fn plant(project: &Path, signer: &SigningKey) {
     .expect("write tool");
 }
 
-async fn chain_replay_as(h: &DaemonHarness, key: &SigningKey, chain: &str) -> (StatusCode, Value) {
+async fn chain_replay_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    chain: &str,
+) -> (StatusCode, Value) {
     execute_as(
         h,
         key,
@@ -86,7 +94,7 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
     let q_plant = q.clone();
     let (h, fixture) = DaemonHarness::start_fast_with(
         move |state_path, _user, fixture| {
-            write_authorized_key_with_scopes(
+            common::fast_fixture::write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,
@@ -210,7 +218,7 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
     );
 }
 
-async fn usage_window_as(h: &DaemonHarness, key: &SigningKey) -> (StatusCode, Value) {
+async fn usage_window_as(h: &DaemonHarness, key: &Ed25519SigningKey) -> (StatusCode, Value) {
     execute_as(
         h,
         key,
@@ -227,8 +235,8 @@ async fn usage_window_as(h: &DaemonHarness, key: &SigningKey) -> (StatusCode, Va
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caller_without_the_capability_is_refused_every_event_read_and_one_that_holds_it_reads_usage()
  {
-    let without = SigningKey::from_bytes(&[0x74_u8; 32]);
-    let with = SigningKey::from_bytes(&[0x75_u8; 32]);
+    let without = Ed25519SigningKey::from_seed(&[0x74_u8; 32]);
+    let with = Ed25519SigningKey::from_seed(&[0x75_u8; 32]);
     let (without_plant, with_plant) = (without.clone(), with.clone());
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state_path, _user, fixture| {

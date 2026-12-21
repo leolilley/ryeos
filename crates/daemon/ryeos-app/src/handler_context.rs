@@ -164,14 +164,14 @@ pub struct HandlerContext {
     /// `false` for anonymous routes and synthetic principals.
     pub verified: bool,
     /// Closed class from the node-signed authorized-key grant. `None` for
-    /// non-RyeOS verifiers and synthetic contexts.
+    /// non-ryeos verifiers and synthetic contexts.
     pub authorized_key_class: Option<ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass>,
     /// Site identity established by a remote-node request, or by a
     /// remote-principal request plus its source-node co-signature. Request
-    /// payloads never populate this field. `None` denotes a local or non-RyeOS
+    /// payloads never populate this field. `None` denotes a local or non-ryeos
     /// caller.
     pub authenticated_origin_site_id: Option<String>,
-    /// Stable target/source grant generations observed by RyeOS signed
+    /// Stable target/source grant generations observed by ryeos signed
     /// verification. This admission-only sideband is intentionally excluded
     /// from sealed invocation serialization.
     #[serde(skip)]
@@ -199,14 +199,6 @@ pub struct HandlerContext {
     #[serde(skip)]
     pub source_address:
         Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
-    /// Membership class of the caller, when its grant was issued by an
-    /// admission token and the key is not the operator by key. The request
-    /// verifier resolves it once from the node's membership policy and the
-    /// retained token record; the caller's scopes are already narrowed by the
-    /// class ceiling. `None` for every other caller. Local dispatch context
-    /// only: never serialized and never caller input.
-    #[serde(skip)]
-    pub member_class: Option<String>,
     /// Scopes the forwarding node's own grant holds, for a request that node
     /// forwarded under a delegation. `None` for a request that was not
     /// forwarded. Local dispatch context only: never serialized and never
@@ -229,6 +221,17 @@ pub struct HandlerContext {
     /// dispatch context only: never serialized and never caller input.
     #[serde(skip)]
     pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+    /// The proof the service gate made for this call, set where the gate
+    /// hands the call to its handler, so a handler's own reads follow the
+    /// scope that admitted it. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub gate_proof: Option<ryeos_runtime::grant_check::Proof>,
+    /// The grant the service gate judged this call by, as the gate read it
+    /// from the execution context. Local dispatch context only, like
+    /// `gate_proof`.
+    #[serde(skip)]
+    pub gate_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -297,7 +300,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -310,6 +312,8 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -329,7 +333,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -342,6 +345,8 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -362,7 +367,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -375,6 +379,8 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -396,7 +402,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -409,6 +414,8 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -536,13 +543,6 @@ impl HandlerContext {
         self
     }
 
-    /// Record the membership class the request verifier resolved for the
-    /// caller.
-    pub fn with_member_class(mut self, class: Option<String>) -> Self {
-        self.member_class = class;
-        self
-    }
-
     /// Record the scopes the forwarding node's own grant holds.
     pub fn with_forwarding_scopes(mut self, scopes: Option<Vec<String>>) -> Self {
         self.forwarding_scopes = scopes;
@@ -569,8 +569,65 @@ impl HandlerContext {
 
     /// What the service gate judges for this caller: its scopes at scope
     /// any, and the narrowed entries of its grant when it carries one.
+    /// This context with the proof the service gate made for the call.
+    /// Record the grant the service gate judged the call by.
+    pub fn with_gate_grant(mut self, grant: ryeos_runtime::grant_check::CallerGrant) -> Self {
+        self.gate_grant = Some(grant);
+        self
+    }
+
+    pub fn with_gate_proof(mut self, proof: ryeos_runtime::grant_check::Proof) -> Self {
+        self.gate_proof = Some(proof);
+        self
+    }
+
+    /// Whether the gate admitted this call at scope any for every capability
+    /// it required: the call reaches objects of every owner. False when the
+    /// call carries no proof or the proof required nothing.
+    pub fn gate_reaches_every_owner(&self) -> bool {
+        self.gate_proof.as_ref().is_some_and(|proof| {
+            !proof.clauses().is_empty()
+                && proof
+                    .clauses()
+                    .iter()
+                    .all(|clause| clause.scope == ryeos_runtime::grant_check::Scope::Any)
+        })
+    }
+
+    /// Whether this call reaches what every owner holds, and what no
+    /// identity owns: the gate admitted it at scope any for every capability
+    /// it required, and it is not a browser seat's call (the capability names
+    /// a seat was minted with carry no owner scope). The one answer a handler
+    /// asks before it acts beyond the caller's own records.
+    pub fn reaches_every_owner(&self) -> bool {
+        !self.has_seat_reader() && self.gate_reaches_every_owner()
+    }
+
+    /// The capabilities the service gate judged for this call: the
+    /// policy its proof met. Empty when the call carries no proof or the
+    /// service required nothing.
+    pub fn gate_required(&self) -> Vec<String> {
+        self.gate_proof
+            .as_ref()
+            .map(|proof| {
+                proof
+                    .clauses()
+                    .iter()
+                    .map(|clause| clause.required.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
-        ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
+        // The grant the gate itself judged, when the executor recorded it: a
+        // route's context does not carry the caller's stored grant.
+        self.gate_grant.clone().unwrap_or_else(|| {
+            ryeos_runtime::grant_check::CallerGrant::at_gate(
+                self.caller_grant.as_ref(),
+                &self.scopes,
+            )
+        })
     }
 
     /// Record the facts admission verified for the request.
@@ -926,6 +983,7 @@ impl HandlerContext {
         // caller's grant at scope own, for named owners or narrowed to
         // resources is never handed on.
         narrowed.caller_grant = None;
+        narrowed.gate_grant = None;
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;

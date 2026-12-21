@@ -648,6 +648,10 @@ pub enum RuntimeEventType {
     /// Registered so the vocabulary is closed; nothing emits it yet. Always
     /// indexed.
     CognitionCompaction,
+    /// The run stopped carrying one of its recorded inputs: the input's kind
+    /// and why. Reports the resume fold's decision; never a conversation
+    /// input. Always indexed.
+    CognitionInputDropped,
 
     // ── Tool dispatch ───────────────────────────────────────────
     ToolCallStart,
@@ -732,6 +736,7 @@ impl RuntimeEventType {
             Self::CognitionReasoning => wire::COGNITION_REASONING,
             Self::CognitionFrame => wire::COGNITION_FRAME,
             Self::CognitionCompaction => wire::COGNITION_COMPACTION,
+            Self::CognitionInputDropped => wire::COGNITION_INPUT_DROPPED,
             Self::ToolCallStart => wire::TOOL_CALL_START,
             Self::ToolCallResult => wire::TOOL_CALL_RESULT,
             Self::GraphStarted => wire::GRAPH_STARTED,
@@ -796,6 +801,7 @@ impl RuntimeEventType {
             wire::COGNITION_REASONING => Ok(Self::CognitionReasoning),
             wire::COGNITION_FRAME => Ok(Self::CognitionFrame),
             wire::COGNITION_COMPACTION => Ok(Self::CognitionCompaction),
+            wire::COGNITION_INPUT_DROPPED => Ok(Self::CognitionInputDropped),
             wire::TOOL_CALL_START => Ok(Self::ToolCallStart),
             wire::TOOL_CALL_RESULT => Ok(Self::ToolCallResult),
             wire::GRAPH_STARTED => Ok(Self::GraphStarted),
@@ -832,6 +838,7 @@ impl RuntimeEventType {
                 | Self::CognitionOut
                 | Self::CognitionFrame
                 | Self::CognitionCompaction
+                | Self::CognitionInputDropped
                 | Self::ToolCallStart
                 | Self::ToolCallResult
         )
@@ -907,6 +914,7 @@ impl RuntimeEventType {
             | Self::CognitionOut
             | Self::CognitionFrame
             | Self::CognitionCompaction
+            | Self::CognitionInputDropped
             | Self::ToolCallStart
             | Self::ToolCallResult
             | Self::GraphStarted
@@ -986,6 +994,7 @@ impl RuntimeEventType {
             | Self::CognitionOut
             | Self::CognitionFrame
             | Self::CognitionCompaction
+            | Self::CognitionInputDropped
             | Self::ToolCallStart
             | Self::ToolCallResult
             | Self::GraphStarted
@@ -1206,6 +1215,7 @@ mod tests {
             RuntimeEventType::CognitionReasoning,
             RuntimeEventType::CognitionFrame,
             RuntimeEventType::CognitionCompaction,
+            RuntimeEventType::CognitionInputDropped,
             RuntimeEventType::ToolCallStart,
             RuntimeEventType::ToolCallResult,
             RuntimeEventType::GraphStarted,

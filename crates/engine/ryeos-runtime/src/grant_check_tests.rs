@@ -82,6 +82,53 @@ fn named_owners_admit_only_the_named() {
 }
 
 #[test]
+fn a_reachable_target_admits_every_scope_that_can_name_an_owner() {
+    let reachable = Target::reachable();
+    let named_other = grant(Some(b()), vec![entry(LIST, Scope::NamedOwners(vec![a()]))]);
+    let proof = check(&named_other, LIST, &reachable).unwrap();
+    assert_eq!(proof.scope_of(LIST), Some(&Scope::NamedOwners(vec![a()])));
+    assert!(
+        check(
+            &grant(Some(a()), vec![entry(LIST, Scope::Own)]),
+            LIST,
+            &reachable
+        )
+        .is_ok()
+    );
+    assert!(
+        check(
+            &grant(None, vec![entry(LIST, Scope::Any)]),
+            LIST,
+            &reachable
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        reason(check(
+            &grant(None, vec![entry(LIST, Scope::Own)]),
+            LIST,
+            &reachable
+        )),
+        GrantRefusalReason::ScopeOutside { scope: Scope::Own }
+    );
+    assert_eq!(
+        reason(check(
+            &grant(Some(a()), vec![entry(LIST, Scope::NamedOwners(Vec::new()))]),
+            LIST,
+            &reachable
+        )),
+        GrantRefusalReason::ScopeOutside {
+            scope: Scope::NamedOwners(Vec::new())
+        }
+    );
+    assert_eq!(
+        reason(check(&grant(Some(a()), vec![]), LIST, &reachable)),
+        GrantRefusalReason::NoCapability
+    );
+}
+
+#[test]
 fn any_admits_every_owner_and_none_refuses_every_owner() {
     let any = grant(Some(b()), vec![entry(LIST, Scope::Any)]);
     let none = grant(Some(a()), vec![]);
@@ -432,4 +479,46 @@ fn a_name_whose_passed_on_entry_broke_is_refused_naming_the_link() {
     assert_eq!(refusal.code(), "issuer_not_holding");
     assert!(refusal.to_string().contains(&a().to_string()));
     assert_eq!(grant.issuer_broken(RESET, |pattern| pattern == RESET), None);
+}
+
+#[test]
+fn a_thread_holds_its_minted_names_at_scope_any_on_an_undeclared_target() {
+    let authorizer = Authorizer::new();
+    let minted = vec![LIST.to_owned()];
+    let caps = ThreadCaps::from_minted(&minted);
+    assert!(
+        authorizer
+            .check_thread(&caps, &AuthorizationPolicy::require(LIST))
+            .is_ok()
+    );
+    assert!(
+        authorizer
+            .check_thread(&caps, &AuthorizationPolicy::require(RESET))
+            .is_err()
+    );
+    let none: Vec<String> = Vec::new();
+    assert!(
+        authorizer
+            .check_thread(
+                &ThreadCaps::from_minted(&none),
+                &AuthorizationPolicy::require(LIST)
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_name_cover_answer_never_turns_a_refusal_into_an_admit() {
+    // The probe only words a refusal: a broken entry covers its capability, and
+    // the one check still refuses the same grant.
+    let mut broken = entry(LIST, Scope::Any);
+    broken.conditions = Judged::IssuerBroken {
+        cause: IssuerBreak::Missing,
+        link: None,
+        capability: LIST.to_owned(),
+    };
+    let caller = grant(Some(a()), vec![broken]);
+    assert!(name_covers(LIST, LIST));
+    assert!(!name_covers(LIST, RESET));
+    assert!(check(&caller, LIST, &Target::undeclared()).is_err());
 }

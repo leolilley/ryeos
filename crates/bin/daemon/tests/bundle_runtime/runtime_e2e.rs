@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rusqlite::OptionalExtension as _;
 
 #[path = "../../../../../tests/support/rust_source_text.rs"]
@@ -49,7 +49,7 @@ fn install_runtime(
     serves: &str,
     default: bool,
     abi_version: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let binary_ref = common::fast_fixture::install_signed_bundle_binary(
         root,
@@ -79,7 +79,7 @@ fn install_runtime_with_binary_ref(
     default: bool,
     abi_version: &str,
     binary_ref: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let runtimes_dir = root.join(".ryeos/runtimes");
     std::fs::create_dir_all(&runtimes_dir)?;
@@ -151,7 +151,7 @@ fn install_rotated_recovery_runtime(
     root: &Path,
     marker: &Path,
     release: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let marker = marker
         .to_str()
@@ -451,7 +451,7 @@ fn plant_conflicting_rotated_recovery_source(
 /// executable kind that delegates to the
 /// runtime registry — exactly the contract a synth `install_runtime`
 /// line implies.
-fn install_kind_schema(root: &Path, kind: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn install_kind_schema(root: &Path, kind: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let kinds_dir = root.join(format!(".ryeos/node/engine/kinds/{kind}"));
     std::fs::create_dir_all(&kinds_dir)?;
     let body = format!(
@@ -839,11 +839,27 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         structured => structured.clone(),
     };
     assert_eq!(error["code"].as_str(), Some("launch_failure"));
+    // The stored error names a code and a step, never the cause chain; the
+    // reconstruction failure itself is the thread's diagnostics reason.
+    assert_eq!(error["step"].as_str(), Some("resume"), "{error:#}");
+    assert!(error.get("message").is_none(), "{error:#}");
+    let (diagnostics_status, diagnostics) = h
+        .post_execute(
+            "service:threads/diagnostics",
+            ".",
+            serde_json::json!({ "thread_id": thread_id }),
+        )
+        .await
+        .expect("threads/diagnostics");
     assert!(
-        error["message"]
+        diagnostics_status.is_success(),
+        "threads/diagnostics: {diagnostics_status} {diagnostics}"
+    );
+    assert!(
+        diagnostics["result"]["diagnostics"]["reason"]
             .as_str()
-            .is_some_and(|message| message.contains("materialization has conflicting content")),
-        "wrong reconstruction failure: {error:#}; response={status} {body:#}"
+            .is_some_and(|reason| reason.contains("materialization has conflicting content")),
+        "wrong reconstruction failure: {diagnostics:#}; response={status} {body:#}"
     );
 
     // This fixture deliberately uses the projectless lane: it proves the real

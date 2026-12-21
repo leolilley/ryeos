@@ -2116,7 +2116,7 @@ impl ProductQualificationEvidence {
         if attestation.claim != PRODUCT_QUALIFICATION_CLAIM
             || attestation.policy != PRODUCT_QUALIFICATION_ATTESTATION_POLICY
         {
-            bail!("attestation is not product qualification testimony");
+            return Err(crate::caller_refusal::ATTESTATION_NOT_PRODUCT_QUALIFICATION.into_error());
         }
         let evidence = Self::from_value(&attestation.evidence)?;
         if attestation.subject_hash != evidence.result.subject_manifest_hash {
@@ -2129,7 +2129,7 @@ impl ProductQualificationEvidence {
     /// are intentionally separate admission duties, not ignored permissions.
     pub fn verify_attestation_for_owner(
         attestation: &Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(node_key)?;

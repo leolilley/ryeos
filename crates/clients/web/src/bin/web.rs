@@ -1,4 +1,4 @@
-//! `web` — mints a RyeOS RyeOs launch token and opens the browser.
+//! `web` — mints a ryeos RyeOs launch token and opens the browser.
 //!
 //! This binary is the `cli_exec` target for `client:ryeos/web`. It:
 //! 1. Parses an explicit Config or Surface selection and project.
@@ -17,7 +17,7 @@ use ryeos_client_transport::discovery::discover_audience;
 use serde::Deserialize;
 
 #[derive(Parser)]
-#[command(name = "web", about = "Launch RyeOS in the browser")]
+#[command(name = "web", about = "Launch ryeos in the browser")]
 struct Cli {
     /// Signed shared presentation Config. Command descriptors select it.
     #[arg(
@@ -247,7 +247,7 @@ fn discover_app_root() -> Result<PathBuf> {
 // ── Request signing ────────────────────────────────────────────────────
 
 struct WebSigner {
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
     fingerprint: String,
 }
 
@@ -273,7 +273,7 @@ impl WebSigner {
     fn load_from(path: PathBuf) -> Result<Self> {
         let sk = lillux::crypto::load_signing_key(&path)
             .with_context(|| format!("load signing key from {}", path.display()))?;
-        let fp = lillux::crypto::fingerprint(&sk.verifying_key());
+        let fp = lillux::crypto::fingerprint(&sk.public_key());
         Ok(Self {
             signing_key: sk,
             fingerprint: fp,
@@ -319,8 +319,8 @@ impl WebSigner {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(&self.signing_key, content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = self.signing_key.sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         Ok(SignedHeaders {
             key_id: format!("fp:{}", self.fingerprint),
@@ -366,9 +366,9 @@ mod tests {
         ))
         .unwrap();
         let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let signer = WebSigner {
-            fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             signing_key: key,
         };
         for v in vectors["vectors"].as_array().unwrap() {

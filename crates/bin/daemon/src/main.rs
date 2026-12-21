@@ -467,6 +467,9 @@ struct DaemonSelectedComposition {
     // App root of a placed native host-service controller. Taken once by the
     // failure exits that must not let the supervisor restart this node.
     supervised_app_root: Option<std::path::PathBuf>,
+    // Set once this run has inhibited its supervised restart, so a failure
+    // exit that follows carries a status the service manager never restarts.
+    restart_inhibited: bool,
     process_state_lock: Option<state_lock::StateLock>,
     #[cfg(target_os = "linux")]
     native_operator_lock: Option<ryeos_node::native_capacity::OperatorLockCustody>,
@@ -561,6 +564,7 @@ impl DaemonSelectedComposition {
             root,
             launch_route: None,
             supervised_app_root: None,
+            restart_inhibited: false,
             process_state_lock: None,
             #[cfg(target_os = "linux")]
             native_operator_lock: None,
@@ -2777,7 +2781,7 @@ impl DaemonSelectedComposition {
             }
         }
         self.inhibit_supervised_restart(reason);
-        std::process::exit(70)
+        std::process::exit(NATIVE_CUSTODY_HELD_EXIT.into())
     }
 
     /// A supervisor restarts any exit while its service is wanted up. After
@@ -2796,6 +2800,7 @@ impl DaemonSelectedComposition {
     }
 
     fn inhibit_supervised_restart_with_detail(&mut self, reason: &str, detail: Option<&str>) {
+        self.restart_inhibited = true;
         match self.lifecycle_exit.as_ref() {
             Some(lifecycle) => {
                 match lifecycle_marker::inhibit_restart(&lifecycle.state_dir, reason, detail) {
@@ -3121,8 +3126,8 @@ impl ServiceStopOutcome {
 
     fn exit_code(self) -> i32 {
         match self {
-            Self::ServiceRefusalStop => 76,
-            Self::ServiceWindowRollover => 75,
+            Self::ServiceRefusalStop => SERVICE_REFUSAL_STOP_EXIT.into(),
+            Self::ServiceWindowRollover => SERVICE_WINDOW_ROLLOVER_EXIT.into(),
         }
     }
 
@@ -3681,6 +3686,14 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(message) = ryeosd::service_owner_check::check_service_limits(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::declared_limits(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,
@@ -3753,6 +3766,39 @@ fn prospective_node_config_validator(
 const INSTALL_TRANSACTION_FD_ENV: &str = "RYEOS_INSTALL_TRANSACTION_FD";
 const INSTALL_PREPARED_ENV: &str = "RYEOS_INSTALL_PREPARED";
 
+/// The custody exit: native owners remain resident, restart inhibited.
+const NATIVE_CUSTODY_HELD_EXIT: u8 = 70;
+/// A planned service-window rollover; the next incarnation starts as usual.
+const SERVICE_WINDOW_ROLLOVER_EXIT: u8 = 75;
+/// An orderly stop after the native service refused a durable fact.
+const SERVICE_REFUSAL_STOP_EXIT: u8 = 76;
+/// A failed run that inhibited its own restart first (a capability floor or
+/// a startup fact refusal). Ordinary failures exit 1 and stay restartable.
+const RESTART_INHIBITED_FAILURE_EXIT: u8 = 77;
+
+/// Every exit the daemon takes after inhibiting its supervised restart. A
+/// host service manager is told never to restart after these statuses, and
+/// no restartable exit uses one. This is the only list of them.
+const RESTART_INHIBITED_EXITS: [(&str, u8); 3] = [
+    ("native custody held", NATIVE_CUSTODY_HELD_EXIT),
+    ("service refusal stop", SERVICE_REFUSAL_STOP_EXIT),
+    (
+        "failure after restart inhibited",
+        RESTART_INHIBITED_FAILURE_EXIT,
+    ),
+];
+
+/// The sorted statuses of [`RESTART_INHIBITED_EXITS`].
+fn restart_prevent_exit_statuses() -> Vec<u8> {
+    let mut statuses: Vec<u8> = RESTART_INHIBITED_EXITS
+        .iter()
+        .map(|(_, status)| *status)
+        .collect();
+    statuses.sort_unstable();
+    statuses.dedup();
+    statuses
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(config::DaemonCommand::InitPolicyPreflight {
@@ -3775,6 +3821,12 @@ fn main() -> Result<()> {
         let account: lillux::ControllerAccount = serde_json::from_str(controller_account_json)
             .context("parse explicit host controller account")?;
         let node_resources = config::parse_node_resources(node_resources_json)?;
+        let probe = lillux::host_service_manager().map_err(anyhow::Error::new)?;
+        println!(
+            "service manager: {} ({})",
+            probe.manager.as_str(),
+            probe.reason
+        );
         let bundle_publisher =
             config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
         let desired = ryeos_node::supervision::provision_host_service(
@@ -3782,6 +3834,7 @@ fn main() -> Result<()> {
             account,
             node_resources,
             bundle_publisher,
+            restart_prevent_exit_statuses(),
         )?;
         println!(
             "host service provisioned {}; use ryeos start/stop for ordinary lifecycle",
@@ -3977,6 +4030,8 @@ fn main() -> Result<()> {
         .context("initialize exact command-settlement crash gate")?;
     #[cfg(feature = "crash-qualification-test-support")]
     snapshot_hold::initialize_from_env().context("initialize the held attached snapshot")?;
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::env_contract::install_pending_removal_cut();
     ryeos_api::maintenance::install_retention_composition(retention_composition())
         .context("install the retention composition")?;
     // Recovery and launch reconstruction deserialize the complete retained
@@ -4032,6 +4087,13 @@ fn main() -> Result<()> {
     if let (Ok(()), Some(outcome)) = (&result, composition.service_stop.outcome) {
         drop(composition);
         std::process::exit(outcome.exit_code());
+    }
+    // A failure after this run inhibited its restart exits with a status the
+    // service manager never restarts; any other failure stays restartable.
+    if let (Err(error), true) = (&result, composition.restart_inhibited) {
+        eprintln!("Error: {error:?}");
+        drop(composition);
+        std::process::exit(RESTART_INHIBITED_FAILURE_EXIT.into());
     }
     result
 }
@@ -4284,6 +4346,7 @@ async fn run(
     // Fatal before any native debit: a start without its own running record
     // could not bind the previous stop's unapplied facts.
     let lifecycle_started_at = lifecycle_marker::record_running(&state_dir, launch_route)?;
+    let stop_cause_state_dir = state_dir.clone();
     composition.lifecycle_exit = Some(LifecycleExitGuard::new(
         state_dir,
         lifecycle_started_at,
@@ -4511,7 +4574,10 @@ async fn run(
                     .lifecycle_exit
                     .as_mut()
                     .context("daemon lifecycle owner is absent")?;
-                let inferred = lifecycle_marker::inferred_exit(previous_exit.as_ref());
+                let inferred = ryeos_node::stop_cause::with_cause(
+                    lifecycle_marker::inferred_exit(previous_exit.as_ref()),
+                    &stop_cause_state_dir,
+                );
                 let version = build.version.to_string();
                 let revision = build.revision.to_string();
                 let profile = build.profile.to_string();
@@ -4524,7 +4590,17 @@ async fn run(
                     launch_route: guard.launch_route,
                 };
                 match journal.record_start(inferred.as_ref(), &started) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // The cause is journaled (or there was none to give):
+                        // this incarnation starts its own cause file.
+                        ryeos_node::stop_cause::remove(&stop_cause_state_dir);
+                        if let Err(error) = ryeos_node::stop_cause::install(
+                            &stop_cause_state_dir,
+                            &guard.started_at,
+                        ) {
+                            tracing::warn!(error = %format!("{error:#}"), "failed to start the stop-cause recorder");
+                        }
+                    }
                     Err(JournalError::Integrity(error)) => {
                         return Err(error).context(
                             "node journal does not verify; start refused and the journal left in place",
@@ -4844,7 +4920,7 @@ async fn run(
             let mut head_trust = ryeos_state::refs::TrustStore::new();
             head_trust.insert(
                 identity.fingerprint().to_string(),
-                *identity.verifying_key(),
+                identity.verifying_key().clone(),
             );
             let head_trust = Arc::new(head_trust);
 
@@ -6663,7 +6739,7 @@ fn prepare_follow_recovery_actions(
 /// Verify the pre-Ready recovery ownership boundary for the complete initial
 /// `created|running` set. The startup execution gate keeps every detached
 /// recovery task inert here, so each row must be terminal, attached to a
-/// verified RyeOS process, protected by a launch claim, or owned by a durable
+/// verified ryeos process, protected by a launch claim, or owned by a durable
 /// follow/launch-window/remote-adoption state machine. The same check runs in
 /// live reconciliation: the existing daemon-handler registry is also an exact
 /// live owner there, never a substitute for durable recovery after restart.
@@ -7561,7 +7637,7 @@ async fn reconcile_item_revisions(
     hub: &Arc<ryeos_app::item_revised::ItemRevisedHub>,
 ) {
     let app_root = state.config.app_root.clone();
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     let hub = hub.clone();
     // The identity the registry holds for each checkout, resolved by the
     // registry as it stands now; a checkout it holds none for announces with
@@ -9436,7 +9512,7 @@ async fn run_service_standalone(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let head_trust = Arc::new(head_trust);
@@ -10038,6 +10114,7 @@ mod selected_composition_tests {
                 root: barrier,
                 launch_route: Some(lifecycle_marker::LaunchRoute::Direct),
                 supervised_app_root: None,
+                restart_inhibited: false,
                 process_state_lock: Some(lock),
                 #[cfg(target_os = "linux")]
                 native_operator_lock: None,
@@ -11432,5 +11509,39 @@ mod quarantine_settlement_order_tests {
             let load_at = production.find(load).expect(load);
             assert!(lock_at < settle_at && settle_at < load_at, "{load}");
         }
+    }
+}
+
+#[cfg(test)]
+mod restart_inhibited_exit_tests {
+    use super::*;
+
+    #[test]
+    fn every_inhibiting_exit_is_in_the_prevent_set_and_no_restartable_exit_is() {
+        let prevent = restart_prevent_exit_statuses();
+        assert_eq!(prevent, vec![70, 76, 77]);
+        // The inhibiting sites' statuses.
+        assert!(prevent.contains(&NATIVE_CUSTODY_HELD_EXIT));
+        assert!(prevent.contains(&RESTART_INHIBITED_FAILURE_EXIT));
+        let refusal = u8::try_from(ServiceStopOutcome::ServiceRefusalStop.exit_code()).unwrap();
+        assert!(prevent.contains(&refusal));
+        // Restartable exits: a planned rollover, an ordinary failure returned
+        // from main (1) and a panic (101). A signal ends the process with no
+        // status and is always restarted.
+        let rollover = u8::try_from(ServiceStopOutcome::ServiceWindowRollover.exit_code()).unwrap();
+        for restartable in [rollover, 1, 101] {
+            assert!(!prevent.contains(&restartable), "{restartable}");
+        }
+        assert!(
+            lillux::HostServicePolicy {
+                resources: lillux::ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 1,
+                    maximum_processes: 1,
+                },
+                restart_prevent_exit_statuses: prevent,
+            }
+            .validate()
+            .is_ok()
+        );
     }
 }

@@ -1,4 +1,4 @@
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 use crate::authority::trust::{SignerRecord, SignerScope, compute_fingerprint};
@@ -6,28 +6,28 @@ use crate::authority::trust::{SignerRecord, SignerScope, compute_fingerprint};
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fp(key: &SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+fn fp(key: &Ed25519SigningKey) -> String {
+    compute_fingerprint(&key.public_key())
 }
 
-fn signer(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
+fn signer(key: &Ed25519SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
     let scope = match role {
         SignerRole::Operator => SignerScope::operator_default(),
         _ => SignerScope::authoring_default(),
     };
-    let mut record = SignerRecord::new(&key.verifying_key(), "test", role, scope, status);
+    let mut record = SignerRecord::new(&key.public_key(), "test", role, scope, status);
     record.event = "e".repeat(64);
     record
 }
 
 struct Node {
     root: tempfile::TempDir,
-    node: SigningKey,
-    operator: SigningKey,
+    node: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl Node {
@@ -41,7 +41,7 @@ impl Node {
 
     fn trust_with(&self, status: SignerStatus) -> TrustStore {
         TrustStore::from_registry(
-            self.node.verifying_key(),
+            self.node.public_key(),
             vec![signer(&self.operator, SignerRole::Operator, status)],
         )
         .unwrap()
@@ -81,7 +81,7 @@ impl Node {
     }
 
     fn state(&self, id: &str) -> PublicationState {
-        load_publication(self.root.path(), &self.node.verifying_key(), id).unwrap()
+        load_publication(self.root.path(), &self.node.public_key(), id).unwrap()
     }
 }
 
@@ -91,7 +91,7 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
     let node = Node::new();
     let stored = node.publish(node.record('1', NOW + DAY)).unwrap();
     let served = stored.served().unwrap();
-    served.verify(&node.node.verifying_key()).unwrap();
+    served.verify(&node.node.public_key()).unwrap();
     let text = serde_json::to_string(&served).unwrap();
     assert!(!text.contains(&stored.operator_signature), "{text}");
     assert!(!text.contains(&fp(&node.operator)), "{text}");
@@ -99,11 +99,11 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
     let mut swapped = served.clone();
     swapped.operator_signature_digest = operator_signature_digest("another");
     assert_eq!(
-        swapped.verify(&node.node.verifying_key()),
+        swapped.verify(&node.node.public_key()),
         Err(PublicationRefusal::BadSignature)
     );
     // Another node key does not verify it.
-    assert!(served.verify(&key(9).verifying_key()).is_err());
+    assert!(served.verify(&key(9).public_key()).is_err());
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn the_tombstone_survives_a_put_back_record() {
         Err(PublicationRefusal::AlreadyExists)
     );
     // The ledger agrees.
-    let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
+    let ledger = PublicationLedger::load(node.root.path(), &node.node.public_key()).unwrap();
     assert_eq!(ledger.tombstones.len(), 1);
     assert!(ledger.state_of(&id).live(NOW + 30).is_err());
 }
@@ -293,9 +293,9 @@ fn an_edited_or_foreign_signed_record_does_not_load() {
     let path = publications_dir(node.root.path()).join(format!("{id}.json"));
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, text.replace("fixture", "swapped")).unwrap();
-    assert!(load_publication(node.root.path(), &node.node.verifying_key(), &id).is_err());
+    assert!(load_publication(node.root.path(), &node.node.public_key(), &id).is_err());
     // Signed by another key.
-    assert!(load_publication(node.root.path(), &key(9).verifying_key(), &id).is_err());
+    assert!(load_publication(node.root.path(), &key(9).public_key(), &id).is_err());
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn only_live_publications_pin_their_manifest() {
         NOW + 1,
     )
     .unwrap();
-    let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
+    let ledger = PublicationLedger::load(node.root.path(), &node.node.public_key()).unwrap();
     assert_eq!(
         ledger.pinned_manifest_hashes(NOW + 5),
         vec!["1".repeat(64), "3".repeat(64)]
@@ -543,7 +543,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
             )
             .unwrap();
 
-        let ledger = PublicationLedger::load(node.root.path(), &node.node.verifying_key()).unwrap();
+        let ledger = PublicationLedger::load(node.root.path(), &node.node.public_key()).unwrap();
         assert_eq!(ledger.publications.len(), 1, "committed {committed}");
         let left: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
@@ -553,6 +553,6 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
         assert!(left.is_empty(), "committed {committed}: {left:?}");
 
         std::fs::write(dir.join("stray.json"), b"not a publication").unwrap();
-        assert!(PublicationLedger::load(node.root.path(), &node.node.verifying_key()).is_err());
+        assert!(PublicationLedger::load(node.root.path(), &node.node.public_key()).is_err());
     }
 }

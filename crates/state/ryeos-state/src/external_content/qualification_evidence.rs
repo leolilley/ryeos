@@ -52,7 +52,7 @@ impl ContentQualificationEvidence {
         if attestation.claim != CONTENT_QUALIFICATION_CLAIM
             || attestation.policy != CONTENT_QUALIFICATION_ATTESTATION_POLICY
         {
-            bail!("attestation is not activated-content qualification testimony");
+            return Err(crate::caller_refusal::ATTESTATION_NOT_CONTENT_QUALIFICATION.into_error());
         }
         let evidence = Self::from_value(&attestation.evidence)?;
         if attestation.subject_hash != evidence.result.subject_manifest_hash {
@@ -65,7 +65,7 @@ impl ContentQualificationEvidence {
     /// authority and current-source eligibility are separate admission checks.
     pub fn verify_attestation_for_owner(
         attestation: &crate::objects::Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_fingerprint: &str,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(node_key)?;

@@ -66,7 +66,7 @@ pub(crate) fn operator_key_path(
 #[command(
     name = "ryeos node offline-operation sign",
     about = "Sign an offline-operation request against a node's facts, without the node",
-    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for one hour unless --lifetime-minutes says otherwise, up to 24 hours. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
+    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
     no_binary_name = true
 )]
 struct SignArgs {
@@ -108,8 +108,8 @@ struct SignArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -144,7 +144,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let key_path = operator_key_path(args.app_root, args.signing_key)?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let report = match (&args.facts, &args.from_node) {
         (Some(path), None) => read_json(path, "facts")?,
         (None, Some(app_root)) => {
@@ -201,6 +201,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             inputs,
             expected_result,
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: args.lifetime_minutes,
             remote,
         },
@@ -350,8 +351,14 @@ async fn call(
     };
     let headers = signer.sign(method, path, &bytes, &discovered.principal_id)?;
     let target = format!("{}{path}", discovered.base_url.trim_end_matches('/'));
-    let reply = match method {
-        "POST" => crate::transport::http::post_json(&target, &headers, &bytes).await?,
+    let reply = match (method, url, config_root.as_deref()) {
+        // A delivery to the node on this machine goes over its operator
+        // socket: an operation that needs the machine counts only for a
+        // request that arrived there.
+        ("POST", None, Some(root)) => {
+            crate::transport::socket::post_json(root, path, &headers, &bytes).await?
+        }
+        ("POST", ..) => crate::transport::http::post_json(&target, &headers, &bytes).await?,
         _ => crate::transport::http::get_json(&target, &headers).await?,
     };
     Ok(reply)

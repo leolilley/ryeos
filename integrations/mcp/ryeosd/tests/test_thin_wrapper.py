@@ -392,3 +392,69 @@ def test_server_version_matches_package():
     pyproject = os.path.join(os.path.dirname(os.path.dirname(__file__)), "pyproject.toml")
     with open(pyproject, "rb") as f:
         assert tomllib.load(f)["project"]["version"] == ryeosd_mcp.__version__
+
+
+def test_the_only_transport_the_entry_point_runs_is_stdio():
+    """The installed command runs `main`, `main` runs `run_stdio`, `run_stdio`
+    builds the server and starts it, and `start` serves over stdio and nothing
+    else, so the server cannot answer a caller it did not start itself. The
+    walk is over the code the entry point reaches, not only over its imports,
+    so a server started through another library shows up as a call."""
+    import ast
+    import inspect
+    import tomllib
+
+    from ryeosd_mcp import server
+
+    pyproject = os.path.join(os.path.dirname(os.path.dirname(__file__)), "pyproject.toml")
+    with open(pyproject, "rb") as f:
+        scripts = tomllib.load(f)["project"]["scripts"]
+    assert scripts == {"ryeosd-mcp": "ryeosd_mcp.server:main"}
+
+    tree = ast.parse(inspect.getsource(server))
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+    def called(name):
+        """Every name a function calls, dotted for attributes."""
+        found = []
+        for node in ast.walk(functions[name]):
+            if isinstance(node, ast.Call):
+                target = node.func
+                parts = []
+                while isinstance(target, ast.Attribute):
+                    parts.append(target.attr)
+                    target = target.value
+                if isinstance(target, ast.Name):
+                    parts.append(target.id)
+                found.append(".".join(reversed(parts)))
+        return found
+
+    assert called("main") == ["asyncio.run", "run_stdio"]
+    assert called("run_stdio") == ["RYEServer", "server.start"]
+    start_calls = called("start")
+    assert start_calls == [
+        "stdio_server",
+        "self.server.run",
+        "self.server.create_initialization_options",
+    ]
+    # The entry point is reached only by `main` and the `__main__` guard.
+    guard = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.If) and "__main__" in ast.dump(node.test)
+    ]
+    assert len(guard) == 1
+    assert [ast.unparse(stmt) for stmt in guard[0].body] == ["main()"]
+    # No other transport is imported from the protocol library.
+    imported = {
+        alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    }
+    transports = {name for name in imported if name.startswith("mcp.server.") and name != "mcp.server.stdio.stdio_server"}
+    assert transports <= {"mcp.server.Server", "mcp.server.ServerRequestContext"}, transports

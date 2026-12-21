@@ -449,7 +449,7 @@ pub struct ProviderChargeCapContract {
     /// JSON pointer into the prepared request body where the server-enforced
     /// maximum total charge is set (e.g. `/max_cost_usd`).
     pub cap_field_pointer: String,
-    /// The exact cap value RyeOS writes into that field; this is the sealed
+    /// The exact cap value ryeos writes into that field; this is the sealed
     /// route maximum for `ProviderEnforcedChargeCap` routes.
     pub maximum: UsdNanos,
     pub finality: FinalityContract,

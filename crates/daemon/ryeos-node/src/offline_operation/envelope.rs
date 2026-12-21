@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::{
     AuthorizedKeyPrincipalClass, NodeIdentity, VerifiedAuthorizedKeyGrant,
@@ -48,7 +48,7 @@ pub fn authorized_keys_dir(app_root: &Path) -> PathBuf {
 /// public operator records: the node never holds the operator's private key.
 /// `Ok(None)` when the node has no operator genesis yet; an error when the
 /// records are there and do not verify.
-pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, VerifyingKey)>> {
+pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, PublicKey)>> {
     let genesis = RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
     if lillux::inspect_optional_entry_no_follow(&genesis)?.is_none() {
         return Ok(None);
@@ -56,7 +56,7 @@ pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, Verifyi
     let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?;
     Ok(Some((
         operator.fingerprint().to_owned(),
-        *operator.verifying_key(),
+        operator.verifying_key().clone(),
     )))
 }
 
@@ -68,6 +68,13 @@ pub struct Envelope<'a> {
     /// Check the request's time window. A continuation of an application that
     /// began inside its window is not checked against the clock again.
     pub enforce_clock: bool,
+    /// The request arrived on this node's own machine, as the writer of the
+    /// inbox recorded it. The grant's `local_socket` conditions are judged
+    /// against it; the signed request never says.
+    pub arrived_local: bool,
+    /// The limits the node's init completion records; `None` refuses every
+    /// request typed.
+    pub limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 fn refuse<T>(reason: RefusalReason, detail: impl Into<String>) -> Result<T, Refusal> {
@@ -84,6 +91,12 @@ fn offline_refusal(
         OfflineRefusal::Condition(unmet) => Refusal::new(
             RefusalReason::ConditionUnmet,
             format!("{}: `{}`: {unmet}", unmet.code(), spec.id),
+        ),
+        // An entry that names the capability but whose condition the request
+        // does not meet: the same refusal as a grant-level condition.
+        OfflineRefusal::Refused { code, detail } if code == "condition_unmet" => Refusal::new(
+            RefusalReason::ConditionUnmet,
+            format!("{code}: `{}`: {detail}", spec.id),
         ),
         OfflineRefusal::Refused { code, detail } => Refusal::new(
             RefusalReason::ScopeNotGranted,
@@ -128,8 +141,10 @@ fn delegated_remote_operations(app_root: &Path) -> anyhow::Result<BTreeSet<Strin
             &snapshot,
         )?
         .into_iter()
-        // A delegation can only ever cover what the table marks delegable.
-        .filter(|id| lookup(id).is_some_and(|s| s.authority_bearing && !s.local_signer_only))
+        // A delegation covers only what the table marks authority-bearing; an
+        // operation that needs the machine is still refused a remote request
+        // by its entry's `local_socket` condition.
+        .filter(|id| lookup(id).is_some_and(|s| s.authority_bearing))
         .collect(),
     )
 }
@@ -139,6 +154,9 @@ impl Envelope<'_> {
     /// module states.
     pub fn check(&self, request: &SignedRequest) -> Result<(), Refusal> {
         let body = &request.body;
+        let Some(limits) = self.limits else {
+            return Err(super::limits::unconfigured());
+        };
         if body.node_fingerprint != self.node.fingerprint() {
             return refuse(
                 RefusalReason::WrongNode,
@@ -165,19 +183,12 @@ impl Envelope<'_> {
             self.now,
             &grant,
             &spec.scope(),
+            self.arrived_local,
         )
         .map_err(|refusal| offline_refusal(spec, refusal))?;
         if grant.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal {
-            // A remote operator signs on another machine, whatever key it
-            // holds: an operation marked `local_signer_only` is refused to it
-            // whatever scope its grant names. The check above runs first, so
-            // a grant without the scope is told so.
-            if spec.local_signer_only {
-                return refuse(
-                    RefusalReason::LocalSignerOnly,
-                    format!("`{}` may be signed only by the local operator", spec.id),
-                );
-            }
+            // A remote operator signs on another machine. What needs the
+            // machine is judged by the grant's own condition above.
             if spec.authority_bearing {
                 match delegated_remote_operations(self.app_root) {
                     Ok(delegated) if delegated.contains(spec.id) => {}
@@ -203,7 +214,7 @@ impl Envelope<'_> {
             }
         }
         if self.enforce_clock {
-            self.check_time(body)?;
+            self.check_time(body, limits.max_request_lifetime_secs)?;
         }
         check_shape(spec, body)
     }
@@ -282,8 +293,8 @@ impl Envelope<'_> {
         Ok(grant)
     }
 
-    fn check_time(&self, body: &RequestBody) -> Result<(), Refusal> {
-        body.validate_lifetime()
+    fn check_time(&self, body: &RequestBody, max_lifetime_secs: u64) -> Result<(), Refusal> {
+        body.validate_lifetime(max_lifetime_secs)
             .map_err(|e| Refusal::new(RefusalReason::InvalidLifetime, format!("{e:#}")))?;
         let not_after = body
             .not_after()

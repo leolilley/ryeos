@@ -751,12 +751,31 @@ pub(super) fn unified_cgroup_from_file(
     Ok(value.into())
 }
 
+/// The typed refusal for a delegation whose enclosing cgroup does not exist:
+/// no running service unit backs it, or the host did not delegate it.
+fn delegation_parent_absent(path: &Path) -> String {
+    format!(
+        "host_delegation_absent: the delegated cgroup {} does not exist; no running service unit \
+         backs it, or the host's service manager did not delegate cgroup control to it",
+        path.display()
+    )
+}
+
 /// Root-only selection of the native delegation parent for one installed host
 /// service. The path is deliberately owned by Lillux rather than supplied by
 /// an application or node policy. The returned child is not created/chowned
 /// until the scope controller launches, so provisioning leaves no runnable
 /// user-owned cgroup behind.
-pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path::PathBuf, String> {
+///
+/// `unit_backed` says the association is a systemd unit: its cgroup is the
+/// unit's own, and nothing is created here. The caller names it from the
+/// manager the association is recorded under, never from a fresh probe, so a
+/// caller that places jobs with no service manager (a test harness, a direct
+/// placement) keeps Lillux's own namespace on any host.
+pub(crate) fn provision_host_delegation(
+    service_label: &str,
+    unit_backed: bool,
+) -> Result<std::path::PathBuf, String> {
     if unsafe { libc::geteuid() } != 0 {
         return Err("host delegation provisioning requires administrator authority".to_owned());
     }
@@ -773,6 +792,15 @@ pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path
         .ok_or("cgroup-v2 root is absent")?;
     let root_fd = root.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&root_fd)?;
+    if unit_backed {
+        // systemd owns the cgroup tree. The service's own unit cgroup is the
+        // administrator-owned enclosure, delegated by its unit and created
+        // only while the unit runs, so nothing is created here; each start
+        // enables the node's controllers in it before placing the controller.
+        return Ok(Path::new("/sys/fs/cgroup/system.slice")
+            .join(format!("{service_label}.service"))
+            .join(service_label));
+    }
     // The actual cgroup root is exempt from the domain no-internal-process
     // rule; enable only the controllers this admitted node envelope needs.
     enable_node_resource_controllers(&root_fd, true)?;
@@ -1038,7 +1066,7 @@ pub(crate) fn provision_controller(
     let name_c = child_name(name)?;
     let enclosing = PinnedDirectory::open(enclosing_path)
         .map_err(display)?
-        .ok_or("host cgroup parent is absent")?;
+        .ok_or_else(|| delegation_parent_absent(enclosing_path))?;
     let enclosing_fd = enclosing.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&enclosing_fd)?;
     let metadata = enclosing_fd.metadata().map_err(display)?;
@@ -1048,6 +1076,10 @@ pub(crate) fn provision_controller(
         );
     }
     require_protected_ancestor_placement(&enclosing_fd)?;
+    // A persistent enclosure had its controllers enabled at host setup; a
+    // service manager's per-run enclosure gets them here, while it holds no
+    // process of its own. Already enabled is a no-op.
+    enable_node_resource_controllers(&enclosing_fd, false)?;
     if unsafe { libc::mkdirat(enclosing_fd.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0
         && io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST)
     {
@@ -2739,19 +2771,12 @@ fn enable_node_resource_controllers(
         return Err("node subtree controller selection must remain administrator-owned".to_owned());
     }
     let available = read_control(&available)?;
-    if !["memory", "pids"].iter().all(|required| {
-        available
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node enclosing resource controllers are not available".to_owned());
+    let absent = missing_node_controllers(&available);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "are not available"));
     }
     let enabled = read_control(&subtree)?;
-    if ["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
+    if missing_node_controllers(&enabled).is_empty() {
         return Ok(());
     }
     if !actual_cgroup_root {
@@ -2762,14 +2787,33 @@ fn enable_node_resource_controllers(
     }
     write_control(&subtree, b"+memory +pids")?;
     let enabled = read_control(&subtree)?;
-    if !["memory", "pids"].iter().all(|required| {
-        enabled
-            .split_ascii_whitespace()
-            .any(|name| name == *required)
-    }) {
-        return Err("node memory/process controllers were not retained".to_owned());
+    let absent = missing_node_controllers(&enabled);
+    if !absent.is_empty() {
+        return Err(controllers_absent_refusal(&absent, "were not retained"));
     }
     Ok(())
+}
+
+/// The node's required controllers a controller list does not name.
+fn missing_node_controllers(listed: &str) -> Vec<&'static str> {
+    ["memory", "pids"]
+        .into_iter()
+        .filter(|required| {
+            !listed
+                .split_ascii_whitespace()
+                .any(|name| name == *required)
+        })
+        .collect()
+}
+
+/// The typed refusal for an enclosure whose cgroup controllers the node needs
+/// are missing, naming each.
+fn controllers_absent_refusal(absent: &[&str], what: &str) -> String {
+    format!(
+        "host_delegation_controllers_absent: the node's enclosing cgroup {what} for the controller(s) {}; \
+         the host's service manager must delegate memory and pids to the service",
+        absent.join(", ")
+    )
 }
 
 /// One `memory.max` value: `max`, or a positive byte count.
@@ -2858,6 +2902,33 @@ fn install_held_oci_node_limits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    #[test]
+    fn missing_memory_or_pids_controllers_are_a_typed_refusal_naming_each() {
+        assert!(super::missing_node_controllers("cpu io memory pids").is_empty());
+        let absent = super::missing_node_controllers("cpu io memory");
+        assert_eq!(absent, ["pids"]);
+        let refusal = super::controllers_absent_refusal(&absent, "are not available");
+        assert!(
+            refusal.starts_with("host_delegation_controllers_absent: "),
+            "{refusal}"
+        );
+        assert!(refusal.contains("controller(s) pids;"), "{refusal}");
+        let both = super::missing_node_controllers("cpu");
+        assert_eq!(both, ["memory", "pids"]);
+        assert!(
+            super::controllers_absent_refusal(&both, "were not retained").contains("memory, pids")
+        );
+    }
+
+    #[test]
+    fn an_absent_delegated_cgroup_is_a_typed_refusal_naming_the_path() {
+        let refusal = super::delegation_parent_absent(Path::new(
+            "/sys/fs/cgroup/system.slice/ryeos-x.service",
+        ));
+        assert!(refusal.starts_with("host_delegation_absent: "), "{refusal}");
+        assert!(refusal.contains("/sys/fs/cgroup/system.slice/ryeos-x.service"));
+    }
+
     use super::*;
 
     #[test]

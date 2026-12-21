@@ -219,8 +219,10 @@ impl RuntimeItemAuthorService {
             Some(root) => root,
             None => {
                 authorizer
-                    .authorize(
-                        cap.provenance.project_authority().capability_ceiling(),
+                    .check_thread(
+                        &ryeos_runtime::grant_check::ThreadCaps::from_minted(
+                            cap.provenance.project_authority().capability_ceiling(),
+                        ),
                         &AuthorizationPolicy::require(LIVE_PROJECT_WRITE_CAPABILITY),
                     )
                     .context(
@@ -270,7 +272,10 @@ impl RuntimeItemAuthorService {
 
         let required_cap = item_author_cap(&canonical.kind, &canonical.bare_id);
         authorizer
-            .authorize(&cap.effective_caps, &AuthorizationPolicy::require(&required_cap))
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
+                &AuthorizationPolicy::require(&required_cap),
+            )
             .with_context(|| {
                 format!(
                     "missing required capability: {required_cap} — item authoring is daemon-mediated runtime authority"

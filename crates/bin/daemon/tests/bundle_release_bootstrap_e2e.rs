@@ -12,7 +12,7 @@ use ryeosd::test_support as common;
 use common::DaemonHarness;
 use common::bundle_release_fixture::plant_release_catalog;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     GENESIS_EXISTS_CODE, ReleaseCatalog, ReleaseRecordStore, ReleaseRunOutcome,
 };
@@ -22,8 +22,8 @@ const SERVICE: &str = "service:bundle-release/bootstrap";
 const NAMESPACE: &str = "official";
 const REMOTE: &str = "bundle-source";
 
-fn client_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x71; 32])
+fn client_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x71; 32])
 }
 
 /// A node that publishes the `official` namespace and serves the
@@ -41,7 +41,7 @@ async fn start() -> (DaemonHarness, FastFixture) {
 /// node's operator).
 async fn execute_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     params: Value,
 ) -> (u16, Value) {

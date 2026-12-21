@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use anyhow::Context as _;
-use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::authorizer::Authorizer;
 use ryeos_scheduler_contract::{
     ScheduleExecution, ScheduleExecutionAuthority, ScheduledAuthorityRefusal,
     ScheduledAuthorityRefusalKind,
@@ -65,6 +65,9 @@ pub struct ScheduleAuthorityParts {
     pub authorized_keys_dir: std::path::PathBuf,
     pub app_root: std::path::PathBuf,
     pub site_id: String,
+    pub engine: std::sync::Arc<ryeos_engine::engine::Engine>,
+    /// The node's running host class enforces what a member's tool needs.
+    pub host_enforces_tool_limits: bool,
 }
 
 impl ScheduleAuthorityParts {
@@ -75,6 +78,8 @@ impl ScheduleAuthorityParts {
             authorized_keys_dir: state.config.authorized_keys_dir.clone(),
             app_root: state.config.app_root.clone(),
             site_id: state.threads.site_id().to_owned(),
+            engine: std::sync::Arc::clone(&state.engine),
+            host_enforces_tool_limits: crate::launch_authority::host_enforces_tool_limits(state),
         }
     }
 }
@@ -83,38 +88,7 @@ pub fn revalidate_scheduled_execution(
     state: &AppState,
     execution: &ScheduleExecution,
 ) -> anyhow::Result<HandlerContext> {
-    let context =
-        revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)?;
-    // A member's schedule is judged by the membership launch gate before the
-    // fire plans anything: a refusal pauses the schedule with its code in the
-    // detail, as a revoked or narrowed grant does, and only an explicit
-    // re-enable resumes it.
-    if let ScheduleExecutionAuthority::Authenticated { .. } = &execution.authority {
-        crate::membership_judgement::admit_member_launch_inputs(
-            state,
-            &crate::membership_judgement::MemberLaunchInputs::for_launch(
-                execution.principal_id(),
-                None,
-                None,
-                &execution.capabilities,
-            ),
-        )
-        .map_err(|error| match error {
-            crate::membership_judgement::MembershipJudgementError::Refused(refusal) => {
-                let kind = match refusal {
-                    crate::membership_judgement::MembershipRefusal::GrantNotLive { .. } => {
-                        ScheduledAuthorityRefusalKind::GrantRevoked
-                    }
-                    _ => ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
-                };
-                refused(kind, format!("{}: {refusal}", refusal.code()))
-            }
-            crate::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
-                anyhow::anyhow!("membership judgement unavailable: {reason}")
-            }
-        })?;
-    }
-    Ok(context)
+    revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)
 }
 
 /// [`revalidate_scheduled_execution`] over [`ScheduleAuthorityParts`].
@@ -156,7 +130,6 @@ pub fn revalidate_scheduled_execution_with(
                 &parts.authorized_keys_dir,
                 &parts.identity,
                 &parts.site_id,
-                &parts.authorizer,
             )?;
             check_pinned_delegation(
                 execution,
@@ -165,6 +138,8 @@ pub fn revalidate_scheduled_execution_with(
                 &parts.identity,
                 lillux::time::unix_secs_now(),
             )?;
+            check_live_grant(parts, execution)?;
+            check_forwarding_attestation(parts, execution)?;
             Ok(HandlerContext::new_with_grant_authority(
                 principal_id.clone(),
                 execution.capabilities.clone(),
@@ -174,6 +149,77 @@ pub fn revalidate_scheduled_execution_with(
             ))
         }
     }
+}
+
+/// Judge an authenticated schedule's registrant key by the one check on its
+/// live grant (roles read live, issuer chain judged, conditions on the
+/// facts the node establishes itself, since no request reaches a fire),
+/// for every capability the schedule carries, against the schedule's owner.
+pub fn check_live_grant(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+) -> anyhow::Result<()> {
+    judge_live_grant(
+        parts,
+        execution,
+        ryeos_runtime::grant_check::Owner::Known(execution.owner.clone()),
+    )
+}
+
+/// Whether an authenticated schedule's registrant key, by the one check on
+/// its live grant, holds every capability the schedule carries at scope any:
+/// a fire of it reaches what every owner holds, and what no identity owns. A
+/// node-owned schedule's fire reaches only what the node's own key does.
+pub fn live_grant_reaches_every_owner(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+) -> bool {
+    matches!(
+        execution.authority,
+        ScheduleExecutionAuthority::Authenticated { .. }
+    ) && judge_live_grant(
+        parts,
+        execution,
+        ryeos_runtime::grant_check::Owner::NoneDeclared,
+    )
+    .is_ok()
+}
+
+/// [`check_live_grant`] at `owner`.
+fn judge_live_grant(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+    owner: ryeos_runtime::grant_check::Owner,
+) -> anyhow::Result<()> {
+    let reader = crate::launch_authority::GrantReader {
+        authorized_keys_dir: &parts.authorized_keys_dir,
+        node: &parts.identity,
+        engine: &parts.engine,
+        app_root: &parts.app_root,
+        host_enforces_tool_limits: parts.host_enforces_tool_limits,
+    };
+    crate::launch_authority::judge_launch(
+        &reader,
+        &crate::launch_authority::LaunchInputs {
+            acting_principal: execution.principal_id().to_owned(),
+            capabilities: crate::launch_authority::delegated_capabilities(&execution.capabilities),
+            owner: Ok(owner),
+            request_facts: None,
+        },
+    )
+    .map_err(|refusal| match refusal {
+        crate::launch_authority::LaunchRefusal::Refused { code, message } => {
+            let kind = if code.starts_with("grant_") || code == "launch_grant_missing" {
+                ScheduledAuthorityRefusalKind::GrantRevoked
+            } else {
+                ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
+            };
+            refused(kind, format!("{code}: {message}"))
+        }
+        crate::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            anyhow::anyhow!("launch authority unavailable: {reason}")
+        }
+    })
 }
 
 /// The principal grant and, for a forwarded operator, the source-node grant
@@ -333,7 +379,6 @@ pub fn check_authenticated_grants(
     authorized_keys_dir: &Path,
     node_identity: &NodeIdentity,
     site_id: &str,
-    authorizer: &Authorizer,
 ) -> anyhow::Result<()> {
     let ScheduleExecutionAuthority::Authenticated {
         principal_class,
@@ -343,7 +388,7 @@ pub fn check_authenticated_grants(
     else {
         anyhow::bail!("schedule authority is not grant-bound");
     };
-    let (grant, source) = pinned_schedule_grants(execution, authorized_keys_dir, node_identity)?
+    let (grant, _) = pinned_schedule_grants(execution, authorized_keys_dir, node_identity)?
         .context("authenticated schedule pinned no grant")?;
     match principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
@@ -364,36 +409,57 @@ pub fn check_authenticated_grants(
             }
         }
     }
-    for capability in &execution.capabilities {
-        if authorizer
-            .authorize(
-                &grant.gate_scopes(),
-                &AuthorizationPolicy::require(capability),
-            )
-            .is_err()
-        {
-            return Err(refused(
-                ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
-                format!(
-                    "scheduled capability {capability:?} is no longer covered by the principal grant"
-                ),
-            ));
-        }
-    }
-    if let Some(source) = source
-        && authorizer
-            .authorize(
-                &source.gate_scopes(),
-                &AuthorizationPolicy::require(FORWARDED_OPERATOR_ATTESTATION_SCOPE),
-            )
-            .is_err()
-    {
-        return Err(refused(
-            ScheduledAuthorityRefusalKind::ForwardingAttestationNotCovered,
-            "scheduled forwarding-node grant lost forwarded-operator attestation authority",
-        ));
-    }
     Ok(())
+}
+
+/// Judge the forwarding node's grant a forwarded schedule pinned by the one
+/// check on that grant (roles read live, issuer chain judged, conditions on
+/// the facts the node establishes itself): it must still hold the
+/// forwarded-operator attestation capability at the schedule's owner. A
+/// schedule that was not forwarded passes.
+pub fn check_forwarding_attestation(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+) -> anyhow::Result<()> {
+    let ScheduleExecutionAuthority::Authenticated {
+        grant_authority, ..
+    } = &execution.authority
+    else {
+        return Ok(());
+    };
+    let Some(forwarding) = &grant_authority.forwarding else {
+        return Ok(());
+    };
+    let reader = crate::launch_authority::GrantReader {
+        authorized_keys_dir: &parts.authorized_keys_dir,
+        node: &parts.identity,
+        engine: &parts.engine,
+        app_root: &parts.app_root,
+        host_enforces_tool_limits: parts.host_enforces_tool_limits,
+    };
+    crate::launch_authority::judge_launch(
+        &reader,
+        &crate::launch_authority::LaunchInputs {
+            acting_principal: format!("fp:{}", forwarding.source_node_fingerprint),
+            capabilities: vec![FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+            owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                execution.owner.clone(),
+            )),
+            request_facts: None,
+        },
+    )
+    .map_err(|refusal| match refusal {
+        crate::launch_authority::LaunchRefusal::Refused { code, message } => refused(
+            ScheduledAuthorityRefusalKind::ForwardingAttestationNotCovered,
+            format!(
+                "scheduled forwarding-node grant lost forwarded-operator attestation authority: \
+                 {code}: {message}"
+            ),
+        ),
+        crate::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            anyhow::anyhow!("launch authority unavailable: {reason}")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -418,15 +484,15 @@ mod tests {
             use base64::Engine as _;
             let root = tempfile::tempdir().unwrap();
             let node = NodeIdentity::create(&root.path().join("node.pem")).unwrap();
-            let principal = lillux::crypto::SigningKey::from_bytes(&[0x42; 32]);
-            let verifying_key = principal.verifying_key();
+            let principal = lillux::crypto::Ed25519SigningKey::from_seed(&[0x42; 32]);
+            let verifying_key = principal.public_key();
             Self {
                 auth_dir: root.path().join("authorized_keys"),
                 _root: root,
                 node,
                 principal_fp: lillux::signature::compute_fingerprint(&verifying_key),
                 principal_key_b64: base64::engine::general_purpose::STANDARD
-                    .encode(verifying_key.to_bytes()),
+                    .encode(verifying_key.raw_bytes()),
             }
         }
 
@@ -488,13 +554,7 @@ mod tests {
         }
 
         fn check_on(&self, execution: &ScheduleExecution, site: &str) -> anyhow::Result<()> {
-            check_authenticated_grants(
-                execution,
-                &self.auth_dir,
-                &self.node,
-                site,
-                &Authorizer::new(),
-            )
+            check_authenticated_grants(execution, &self.auth_dir, &self.node, site)
         }
     }
 
@@ -538,20 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn capability_outside_the_pinned_grant_is_typed_narrowed() {
-        let fixture = Fixture::new();
-        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
-        let mut execution = fixture.pinned_execution();
-        execution.capabilities = vec!["ryeos.execute.tool.other/job".to_owned()];
-        let kind = refusal_kind(fixture.check_on(&execution, SITE));
-        assert_eq!(
-            kind,
-            ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
-        );
-        assert_eq!(kind.fire_outcome(), "authority_narrowed");
-    }
-
-    #[test]
     fn changed_origin_is_typed_class_or_origin_changed() {
         let fixture = Fixture::new();
         fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
@@ -560,6 +606,26 @@ mod tests {
             refusal_kind(fixture.check_on(&execution, "site:another-node")),
             ScheduledAuthorityRefusalKind::ClassOrOriginChanged
         );
+    }
+
+    /// A fire acts for the key a schedule was sealed with: a sealed
+    /// authenticated principal in a route invoker's form names no grant
+    /// and is refused before the launch check, never passed as a route.
+    #[test]
+    fn a_schedule_sealed_for_a_route_invoker_principal_is_refused() {
+        let fixture = Fixture::new();
+        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
+        let mut execution = fixture.pinned_execution();
+        let ScheduleExecutionAuthority::Authenticated { principal_id, .. } =
+            &mut execution.authority
+        else {
+            unreachable!("the fixture pins an authenticated schedule");
+        };
+        *principal_id = "route:anonymous".to_owned();
+        let error = fixture
+            .check_on(&execution, SITE)
+            .expect_err("a route-form scheduled principal is refused");
+        assert!(format!("{error:#}").contains("not canonical"), "{error:#}");
     }
 
     #[test]

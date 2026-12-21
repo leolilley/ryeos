@@ -32,7 +32,7 @@ pub use recording_depth::{RecordingDepth, RecordingDepthDeclaration, RecordingDe
 mod capabilities;
 pub use capabilities::ProtocolCapabilities;
 
-/// Workload-visible endpoint name for the restricted per-boot RyeOS client.
+/// Workload-visible endpoint name for the restricted per-boot ryeos client.
 /// The value is protocol vocabulary, not an ambient daemon configuration
 /// variable; the trusted bridge alone injects it after target admission.
 pub const WORKLOAD_CLIENT_ENDPOINT_ENV: &str = "RYEOS_WORKLOAD_CLIENT_ENDPOINT";

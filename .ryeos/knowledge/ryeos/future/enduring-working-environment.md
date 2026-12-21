@@ -19,7 +19,7 @@ Discussion recorded: 2026-09-07. Unsigned working note, not an implementation au
 
 ## Start here when resuming
 
-The central interpretation is that RyeOS aims at an enduring personal and organizational working environment. People retain their projects, capabilities, delegated authority and inspectable history while compatible models, processes, clients and execution sites can change.
+The central interpretation is that ryeos aims at an enduring personal and organizational working environment. People retain their projects, capabilities, delegated authority and inspectable history while compatible models, processes, clients and execution sites can change.
 
 Portable execution is the systems foundation. The personal UI is its human-facing expression. Agents, software factories, research, messaging and shared worlds are applications, not definitions of the substrate.
 
@@ -27,7 +27,7 @@ The next unresolved connection is how experience becomes useful judgment without
 
 ## Conversation context and user clarifications
 
-- The comparison with OpenClaw was about the core, not line count or current connector breadth. RyeOS can acquire integrations; differences in man-hours and product breadth do not settle the architectural question.
+- The comparison with OpenClaw was about the core, not line count or current connector breadth. Ryeos can acquire integrations; differences in man-hours and product breadth do not settle the architectural question.
 - The software factory is intended to implement foundation work. What is deferred is direct intake of OpenClaw-inspired messaging and other integrations, not use of the factory.
 - The current priority is qualifying and hardening the existing foundations, not setting up remote workers in this planning thread.
 - Backward-compatible migration and release-channel engineering were explicitly deprioritized while the user is the sole operator. Current-generation recovery, bootstrap, confinement and authority correctness still matter.
@@ -64,7 +64,7 @@ The human interface should express this through recognizable projects, work, cor
 
 ## Why the factory is a strong first consumer
 
-Developing RyeOS exercises admission, private workspaces, bounded tools, remote custody, restart recovery, checks and explicit disposition together.
+Developing ryeos exercises admission, private workspaces, bounded tools, remote custody, restart recovery, checks and explicit disposition together.
 
 But self-hosting must not become self-authorization. The installed host governs the candidate that proposes its replacement. Candidate success does not authorize deployment or alteration of the acceptance procedure.
 
@@ -171,13 +171,13 @@ owner-epoch checks; do not describe OpenClaw as lacking distributed control or
 code-enforced policy.
 
 Local sources: `../openclaw/docs/start/why-openclaw.md` and
-`../openclaw/docs/gateway/cloud-workers.md`, relative to the RyeOS repository.
+`../openclaw/docs/gateway/cloud-workers.md`, relative to the ryeos repository.
 Those contracts do not themselves establish the full ARC experiment,
 adaptation and promotion semantics. Building that layer around OpenClaw is
 possible; this review does not prove the absence of every analogous feature
 throughout its codebase.
 
-The defensible RyeOS hypothesis is lower architectural mismatch for these
+The defensible ryeos hypothesis is lower architectural mismatch for these
 workloads: exact admitted programs, durable graph/effect identities, explicit
 generation transitions and portable custody are already the intended common
 substrate. ARC owns task meaning and scientific validity in either case.

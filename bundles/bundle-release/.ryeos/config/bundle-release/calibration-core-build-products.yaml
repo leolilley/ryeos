@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:18:07Z:647b5cafabddfbe9641d87fb369eac674d4b2e98d0246710ca41b911d0ce2a7a:b3N6ItV1CcCnk2fPXDzcTN3AD7jBPCPyH8d2hkamUO7gLDVlYMk/hbIbDbH2H68hIML/VtOPQqplTQ4UlGw1Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:647b5cafabddfbe9641d87fb369eac674d4b2e98d0246710ca41b911d0ce2a7a:ed25519.2UPtujGAHlnNmxfCfeZjDTpHza4flQZI66mKw6CWptpZW6GDodYSfiaHtEPwQF2PXPn+CJSdidpq+eS/4h4bAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.0.0"
 description: Purpose-separated Core authority-calibration producer.

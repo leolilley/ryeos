@@ -38,7 +38,7 @@ pub struct ForwardingAuthorityEvidence {
     pub delegation_not_after: Option<u64>,
 }
 
-/// Stable grant-generation evidence produced by authenticated RyeOS request
+/// Stable grant-generation evidence produced by authenticated ryeos request
 /// verification. Ephemeral request timestamps, nonces, and signatures are
 /// deliberately excluded.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -101,7 +101,7 @@ fn validate_sha256(label: &str, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Validate the one wire spelling accepted for authenticated RyeOS site
+/// Validate the one wire spelling accepted for authenticated ryeos site
 /// identities.
 pub fn validate_canonical_site_id(site_id: &str) -> anyhow::Result<()> {
     let Some(name) = site_id.strip_prefix("site:") else {

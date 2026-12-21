@@ -1039,6 +1039,11 @@ pub struct ThreadProfileDecl {
     /// machine-only kinds opt out.
     #[serde(default = "default_true")]
     pub supports_operator_followup: bool,
+    /// Whether each thread's interrupt, follow-up and decline acts are the
+    /// ones its item signed and the launch sealed, rather than this kind's
+    /// constants. A kind that declares it reads them per thread.
+    #[serde(default)]
+    pub acts_from_item: bool,
     /// Whether terminal chains of this kind retire through a fenced
     /// retained-evidence manifest instead of immediate removal. Defaults
     /// `false`; only a kind that declares it is fenced.
@@ -2465,8 +2470,11 @@ pub fn verify_retained_kind_schema_evidence(
             canonical_ref: evidence.canonical_ref.clone(),
             fingerprint: evidence.signer_fingerprint.clone(),
         })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -2899,8 +2907,11 @@ fn load_and_verify_kind_schema(
                 }
             })?;
 
-            if !lillux::signature::verify_signature(
+            if !lillux::signature::verify_line_signature(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
+                &header.signer_fingerprint,
                 &header.signature_b64,
                 &signer.verifying_key,
             ) {
@@ -5068,7 +5079,7 @@ mod tests {
     use super::*;
     use crate::trust::{TrustStore, TrustedSigner};
     use base64::Engine;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
 
     fn persistent_session_decl_fixture() -> PersistentSessionDecl {
@@ -5250,12 +5261,12 @@ formats:
       suffix: \"-->\"
 ";
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
-    fn test_trust_store(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn test_trust_store(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -5264,7 +5275,7 @@ formats:
         }])
     }
 
-    fn sign_and_write_schema(dir: &Path, kind_name: &str, yaml: &str, sk: &SigningKey) {
+    fn sign_and_write_schema(dir: &Path, kind_name: &str, yaml: &str, sk: &Ed25519SigningKey) {
         let kind_dir = dir.join(kind_name);
         fs::create_dir_all(&kind_dir).unwrap();
         // Inject the now-mandatory composed_value_contract for tests
@@ -5298,11 +5309,11 @@ formats:
         .unwrap();
     }
 
-    fn write_tool_schema(dir: &Path, sk: &SigningKey) {
+    fn write_tool_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "tool", TOOL_SCHEMA, sk);
     }
 
-    fn write_directive_schema(dir: &Path, sk: &SigningKey) {
+    fn write_directive_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "directive", DIRECTIVE_SCHEMA, sk);
     }
 
@@ -5328,7 +5339,7 @@ metadata:
       key: required_caps
 ";
 
-    fn write_service_schema(dir: &Path, sk: &SigningKey) {
+    fn write_service_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "service", SERVICE_SCHEMA, sk);
     }
 
@@ -5599,7 +5610,7 @@ formats:
         let tmp = tempdir();
         let sk = test_signing_key();
         // Trust store with a DIFFERENT key
-        let bad_sk = SigningKey::from_bytes(&[99u8; 32]);
+        let bad_sk = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let ts = test_trust_store(&bad_sk);
         write_tool_schema(&tmp, &sk);
 
@@ -7792,7 +7803,7 @@ formats:
         // A signer outside the trust store is refused before the declaration
         // is read.
         let untrusted = tempdir();
-        let other = SigningKey::from_bytes(&[7u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[7u8; 32]);
         sign_and_write_schema(&untrusted, "directive", NONE_KIND_SCHEMA, &other);
         let error = KindRegistry::load_base(&[untrusted], &ts).unwrap_err();
         assert!(
@@ -8894,11 +8905,11 @@ metadata:
       required: true
 ";
 
-    fn write_surface_schema(dir: &Path, sk: &SigningKey) {
+    fn write_surface_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "surface", SURFACE_SCHEMA, sk);
     }
 
-    fn write_client_schema(dir: &Path, sk: &SigningKey) {
+    fn write_client_schema(dir: &Path, sk: &Ed25519SigningKey) {
         sign_and_write_schema(dir, "client", CLIENT_SCHEMA, sk);
     }
 

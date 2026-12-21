@@ -4,7 +4,7 @@
 //! `ui.launch.mint` and consumed by the configured `service:ui/launch` route, which
 //! sets a session cookie. Session transport routes (current binding,
 //! binding-coordinate dispatch, seats, and event streams) validate the cookie
-//! against this store. Ordinary UI data routes remain RyeOS-signed and cannot
+//! against this store. Ordinary UI data routes remain ryeos-signed and cannot
 //! be reached with cookie authority alone.
 //!
 //! ## Lifecycle
@@ -102,8 +102,8 @@ impl PresentationLimits {
 /// operator check on the mint's own context; a hosted-lane launch and a launch
 /// signed by any other key (a linked device's included) never get it. It is
 /// never derived later. It is a claim, not authority: every dispatch carries
-/// it as the local operator key class and the operator is judged again, live,
-/// by `require_admitted_operator`, after every other bound of the call.
+/// it as the local operator key class, and an act that needs the local
+/// operator judges it again, live (`seat_auth::operator_seat_holds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OperatorSeat {
     #[default]

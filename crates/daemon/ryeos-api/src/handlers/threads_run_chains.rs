@@ -7,11 +7,12 @@
 //! (`lineage: "signed"`, with that event) or only the runtime link row exists
 //! (`lineage: "link_only"`), and the chain's head.
 //!
-//! Ownership check: the caller must own the root thread of the start thread's
-//! chain. A start thread that does not exist and one the caller does not own
-//! get the same `NotFound`. A descendant chain whose root thread another
-//! principal requested is listed by id only, marked withheld, and the walk
-//! does not descend below it.
+//! Scope: the service gate judges the caller at the start thread's owner,
+//! and the walk judges every chain on its own by the owner of its root
+//! thread, with the scope the gate admitted the call at. A root chain outside
+//! that scope gets the same `NotFound` as a start thread that does not exist.
+//! A descendant chain outside it is listed by id only, marked withheld, and
+//! the walk does not descend below it.
 //!
 //! Snapshot: the walk and every head are read under one hold of the state
 //! store's lock (see `StateStore::run_chains`), so all heads belong to one
@@ -28,13 +29,21 @@ use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
+use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{RunChainRow, RunChains};
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.threads/run_chains";
 
 /// The signed limit on how many chains one answer lists.
 const MAX_CHAINS_LIMIT: &str = "max_chains";
+
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[MAX_CHAINS_LIMIT];
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,19 +54,18 @@ pub struct Request {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let max_chains = usize::try_from(ctx.service_limit(MAX_CHAINS_LIMIT)?)
         .map_err(|_| HandlerError::Internal("the max_chains limit does not fit".to_owned()))?;
 
-    // Ownership check against the root thread of the start thread's chain,
-    // made inside the walk's own store read. Unknown and not-owned are one
-    // answer.
+    // Each chain's root owner is judged inside the walk's own store read.
+    // Unknown and out of scope are one answer.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
     let run = state
         .state_store
-        .run_chains(&req.thread_id, max_chains, |owner| {
-            ctx.require_owner(&state.engine.trust_store, owner).is_ok()
-        })
+        .run_chains(&req.thread_id, max_chains, |owner| scope.admits(owner))
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
@@ -118,10 +126,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/run_chains",
     endpoint: "threads.run_chains",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };
@@ -132,6 +140,10 @@ mod tests {
     use ryeos_app::event_store_service::EventReplayParams;
     use ryeos_app::service_registry::ServiceLimits;
     use ryeos_app::state_store::{ChainEventRef, NewEventRecord, NewThreadRecord, RunChainLink};
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::{
+        CallerGrant, EntrySource, GrantEntry, Judged, Owner, Scope, Target,
+    };
 
     const A: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
     const B: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
@@ -344,19 +356,66 @@ mod tests {
         }
     }
 
-    async fn run(
+    /// The proof the one check makes for `key` holding this service's
+    /// capability at `scope`, judged at a target owned by no identity the
+    /// scope leaves out: the walk reads only the proof's scope.
+    fn proof_at(key: &str, scope: Scope) -> Proof {
+        let grant = CallerGrant {
+            identity: Some(identity(key)),
+            entries: vec![GrantEntry {
+                capability: CAPABILITY.to_owned(),
+                scope,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        Authorizer::new()
+            .check(
+                &grant,
+                &AuthorizationPolicy::require(CAPABILITY),
+                &Target {
+                    owner: Owner::Known(identity(key)),
+                    resource: None,
+                },
+            )
+            .or_else(|_| {
+                Authorizer::new().check(
+                    &grant,
+                    &AuthorizationPolicy::require(CAPABILITY),
+                    &Target {
+                        owner: Owner::Known(identity(A)),
+                        resource: None,
+                    },
+                )
+            })
+            .expect("the grant reaches a target")
+    }
+
+    async fn run_at(
         state: &Arc<AppState>,
         ctx: HandlerContext,
+        scope: Scope,
         thread_id: &str,
     ) -> Result<Value, HandlerError> {
+        let proof = proof_at(&ctx.fingerprint, scope);
         handle(
             Request {
                 thread_id: thread_id.to_owned(),
             },
             ctx,
+            &proof,
             state.clone(),
         )
         .await
+    }
+
+    async fn run(
+        state: &Arc<AppState>,
+        ctx: HandlerContext,
+        thread_id: &str,
+    ) -> Result<Value, HandlerError> {
+        run_at(state, ctx, Scope::Own, thread_id).await
     }
 
     /// The last event `events.chain_replay` serves for `chain`.
@@ -489,6 +548,45 @@ mod tests {
         assert_eq!(theirs["root_chain_id"], "X");
         assert_eq!(theirs["chains"].as_array().unwrap().len(), 2);
         assert_eq!(entry(&theirs, "XG")["withheld"], "other_owner");
+    }
+
+    #[tokio::test]
+    async fn a_scope_any_holder_reads_every_chain_of_every_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        seed(&state);
+        let state = Arc::new(state);
+
+        let answer = run_at(&state, caller(B, Some(1024)), Scope::Any, "T-root")
+            .await
+            .unwrap();
+        let order: Vec<&str> = answer["chains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["chain_root_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, ["T-root", "C1", "C2", "G1", "X", "XG"], "{answer:#}");
+        assert!(entry(&answer, "X").get("withheld").is_none(), "{answer:#}");
+        assert_eq!(entry(&answer, "XG")["head"], replay_head(&state, "XG"));
+    }
+
+    #[tokio::test]
+    async fn a_named_owners_holder_reaches_only_the_named() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        seed(&state);
+        let state = Arc::new(state);
+
+        let named_a = || Scope::NamedOwners(vec![identity(A)]);
+        let answer = run_at(&state, caller(B, Some(1024)), named_a(), "T-root")
+            .await
+            .unwrap();
+        assert_eq!(entry(&answer, "X")["withheld"], "other_owner");
+        let error = run_at(&state, caller(B, Some(1024)), named_a(), "X")
+            .await
+            .expect_err("X is not of a named owner");
+        assert!(matches!(error, HandlerError::NotFound), "{error:?}");
     }
 
     #[tokio::test]

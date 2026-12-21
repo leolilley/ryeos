@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:70d964fd9fbea52500da362d0ad73cb01fe37604b6da117c0772db9a6debacef:CO4O8+p3tgqen8rURLqzLstp0+kqglIYhljfjRE3dFpcSf2ffoKw6uA2meyHcYGeq/ZofUVLtE5v/pfPaSFeDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:70d964fd9fbea52500da362d0ad73cb01fe37604b6da117c0772db9a6debacef:ed25519.Bv3KvDMv8vCl+zomSjo5HHGp3b7VvEUYt8x/zTg1lXDIrEt8eQinfUPHhXqRQVe6FCdt4/hX7qjsuKWbLkVRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "supervised-smoke"

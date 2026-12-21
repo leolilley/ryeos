@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
-use rand::rngs::OsRng;
+use lillux::crypto::Ed25519SigningKey;
+
 use ryeos_engine::contracts::{
     LogicalProject, LogicalProjectAbsence, SignatureEnvelope, SignatureHeader, TrustClass,
 };
@@ -53,7 +53,7 @@ struct StoppedNode {
     root: tempfile::TempDir,
     identity: NodeIdentity,
     /// The operator's command-line tool holds this key; the test plays it.
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     /// Key events the fixture itself wrote pinning the operator, which the
     /// tests do not count as their own.
     fixture_events: usize,
@@ -63,6 +63,12 @@ impl StoppedNode {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("node root");
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        // A node built from keys and grants alone has no completion to record
+        // the offline limits; the test plants the ones the shipped profiles name.
+        ryeos_node::offline_operation::limits::test_support::plant(
+            root.path(),
+            ryeos_node::offline_operation::limits::test_support::FIXTURE,
+        );
         let identity =
             NodeIdentity::create(&runtime.node_signing_key_path()).expect("node identity");
         identity
@@ -82,11 +88,11 @@ impl StoppedNode {
             std::fs::create_dir_all(&directory).expect("authorized keys directory");
             ryeos_node::init::genesis::write_genesis_grant(
                 &directory,
-                &operator.verifying_key(),
+                &operator.public_key(),
                 &ryeos_node::init::genesis::first_holder_content(
                     &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                         root.path(),
-                        &operator.verifying_key(),
+                        &operator.public_key(),
                     ),
                     "full",
                     None,
@@ -144,7 +150,7 @@ impl StoppedNode {
     /// `ryeos trust pin --from <key's trust document> --role <role> ...`
     fn pin(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         role: &str,
         spaces: &[&str],
         projects: &[&str],
@@ -169,20 +175,20 @@ impl StoppedNode {
     }
 }
 
-fn author_key() -> SigningKey {
-    SigningKey::generate(&mut OsRng)
+fn author_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::generate()
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    compute_fingerprint(&key.public_key())
 }
 
 /// The `PUBLISHER_TRUST.toml` text `ryeos trust pin --from` reads.
-fn trust_document(key: &SigningKey) -> String {
+fn trust_document(key: &Ed25519SigningKey) -> String {
     PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "e2e-signer".to_owned(),
@@ -199,7 +205,7 @@ fn envelope() -> SignatureEnvelope {
 }
 
 /// An item body signed by `key`, with its parsed header.
-fn signed_by(key: &SigningKey) -> (String, SignatureHeader) {
+fn signed_by(key: &Ed25519SigningKey) -> (String, SignatureHeader) {
     let content = lillux::signature::sign_content("name: e2e-item\n", key, "#", None);
     let header = ryeos_engine::item_resolution::parse_signature_header(&content, &envelope())
         .expect("signature header");
@@ -500,7 +506,7 @@ fn succession_moves_role_and_scope_to_the_new_key_and_retires_the_old() {
         .expect("pin the old key");
     let statement = SuccessionStatement::new(
         &fingerprint(&old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(&old)
@@ -539,7 +545,7 @@ fn a_succession_statement_signed_by_another_key_is_refused() {
         .expect("pin the old key");
     let forged = SuccessionStatement::new(
         &fingerprint(&old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(&forger)
@@ -600,7 +606,7 @@ fn a_record_edited_after_signing_is_refused_when_the_registry_loads() {
 
 /// Register a bundle holding one manifest signed by `publisher`; returns the
 /// manifest text, which is what the node holds for that publisher.
-fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) -> String {
+fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &Ed25519SigningKey) -> String {
     let bundle = node.path().join("bundles").join(name);
     let manifest = lillux::signature::sign_content(
         &format!("name: {name}\nversion: '1.0'\n"),
@@ -624,10 +630,10 @@ fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) 
     manifest
 }
 
-fn succession(old: &SigningKey, new: &SigningKey) -> String {
+fn succession(old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> String {
     SuccessionStatement::new(
         &fingerprint(old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(old)

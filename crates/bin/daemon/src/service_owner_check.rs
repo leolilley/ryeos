@@ -61,6 +61,32 @@ pub fn check_service_fields(
     Ok(())
 }
 
+/// Refuses a service item whose `limits` are not exactly the ones its handler
+/// reads: a bound the handler needs and the item lacks has no default in
+/// code, and a bound no handler reads is a stray key.
+pub fn check_service_limits(
+    service_ref: &str,
+    metadata_extra: &HashMap<String, Value>,
+    read_by_handler: &[&str],
+) -> Result<(), String> {
+    let limits = ryeos_app::service_registry::extract_service_limits(metadata_extra)
+        .map_err(|error| format!("service_limit_invalid: {service_ref}: {error:#}"))?;
+    if let Some(missing) = read_by_handler
+        .iter()
+        .find(|name| limits.get(name).is_none())
+    {
+        return Err(format!(
+            "service_limit_missing: {service_ref}: the item must declare the `{missing}` limit"
+        ));
+    }
+    if let Some(unknown) = limits.names().find(|name| !read_by_handler.contains(name)) {
+        return Err(format!(
+            "service_limit_unknown: {service_ref}: the handler reads no `{unknown}` limit"
+        ));
+    }
+    Ok(())
+}
+
 /// The service namespaces of every installed bundle, read once at start.
 pub struct InstalledServiceNamespaces {
     bundles: Vec<(
@@ -131,6 +157,42 @@ impl InstalledServiceNamespaces {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn limits(value: Value) -> HashMap<String, Value> {
+        HashMap::from([("limits".to_owned(), value)])
+    }
+
+    #[test]
+    fn a_service_item_declares_exactly_the_limits_its_handler_reads() {
+        let read = ["max_scanned_events"];
+        check_service_limits(
+            "service:events/chain_replay",
+            &limits(json!({"max_scanned_events": 8})),
+            &read,
+        )
+        .unwrap();
+
+        let missing = check_service_limits("service:events/chain_replay", &HashMap::new(), &read)
+            .unwrap_err();
+        assert!(missing.starts_with("service_limit_missing: "), "{missing}");
+        assert!(missing.contains("max_scanned_events"), "{missing}");
+
+        let stray = check_service_limits(
+            "service:threads/get",
+            &limits(json!({"max_scanned_events": 8})),
+            &[],
+        )
+        .unwrap_err();
+        assert!(stray.starts_with("service_limit_unknown: "), "{stray}");
+
+        let invalid = check_service_limits(
+            "service:events/chain_replay",
+            &limits(json!({"max_scanned_events": 0})),
+            &read,
+        )
+        .unwrap_err();
+        assert!(invalid.starts_with("service_limit_invalid: "), "{invalid}");
+    }
 
     fn extra(owner: Value) -> HashMap<String, Value> {
         let mut extra = HashMap::new();

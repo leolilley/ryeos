@@ -89,12 +89,49 @@ ryeos-external-execution = { workspace = true }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = { workspace = true }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
+ryeos-node = { workspace = true, features = ["test-support"] }
 ryeos-graph-definition = { workspace = true }
 rusqlite = { workspace = true }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-scheduler = { workspace = true, features = ["test-support"] }
 ryeos-directive-definition = { workspace = true }
+
+# Each integration test file under tests/ is its own binary and its own link.
+# The ones below stay separate on purpose; every other file lives in a family
+# directory (authority, external_content, remote, threads) with one main.rs.
+
+# Sets the process-wide umask, so it must not share a process with other tests.
+[[test]]
+name = "ledger_file_modes"
+path = "tests/ledger_file_modes.rs"
+
+# Sets the process-wide umask, so it must not share a process with other tests.
+[[test]]
+name = "registry_file_modes"
+path = "tests/registry_file_modes.rs"
+
+# Source guard that the merge gate selects by binary name for source-only changes.
+[[test]]
+name = "secret_floor_sinks_guard"
+path = "tests/secret_floor_sinks_guard.rs"
+
+# Source guard that the merge gate selects by binary name for source-only changes.
+[[test]]
+name = "service_path_fields_guard"
+path = "tests/service_path_fields_guard.rs"
+
+# Named by the pre-review checks as its own binary.
+[[test]]
+name = "service_disclosure_inventory"
+path = "tests/service_disclosure_inventory.rs"
+
+# The scheduler-compositions job runs it with default features off and again
+# with `model-provider-setup`, so it cannot share a binary with tests that need
+# the default feature set.
+[[test]]
+name = "provider_setup_composition"
+path = "tests/provider_setup_composition.rs"
 
 [lints]
 workspace = true

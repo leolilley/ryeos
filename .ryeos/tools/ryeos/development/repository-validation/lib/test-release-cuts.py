@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-06T09:21:46Z:05e8759481bf54a3be52d5e591ad6653c3b7bb9594cbadc47275ca7d8f29cabb:dEMnLSbv/EO3JqAuANB7yiTZeLRRPyL7MDKLY5plG2tJ+Sj84p5xzoI6BHs2fpz62AJhlADPzm+rGQkeMSGbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:21Z:fd7f3639689571010c1479a077f47e62f9a1e4c8f2b4ed358fcb2569394fd74e:ed25519.Z5AsRXQgURJ2AW+SsimO/MisLqpJurIMWXWICx2jPCmi3rqNKCddAtZoGpgGwgoxDCxml+NROiwj8eG1sqs6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -235,6 +235,31 @@ class ReleaseCuts(unittest.TestCase):
                             "node-policy section membership.rs: NO ENTRY", "bundle-resign core: NO ENTRY",
                             "bundle-resign codex: NO ENTRY")
         self.assertNotIn("bundle-resign web", result.stdout)
+
+    def test_a_runtime_epoch_fragment_or_freeze_marker_is_a_cut(self):
+        base = "crates/daemon/ryeos-app/runtime-epoch"
+        self.repo.write(f"{base}/fragments/old.md", "---\nrow: T-1\nsummary: x\n---\n")
+        self.repo.write(f"{base}/frozen/10.txt", "old\n")
+        self.repo.commit("files", tag="v0.6.0-rc.1")
+        # An edit to a file already there is not a cut.
+        self.repo.write(f"{base}/fragments/old.md", "---\nrow: T-1\nsummary: y\n---\n")
+        self.repo.commit("edit")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.2"))
+        # A planted fragment and a new freeze marker each are one.
+        self.repo.write(f"{base}/fragments/planted-change.md", "---\nrow: T-2\nsummary: z\n---\n")
+        self.repo.write(f"{base}/frozen/11.txt", "planted-change\n")
+        self.repo.write(f"{base}/README.md", "not a cut\n")
+        self.repo.commit("planted")
+        result = self.repo.run("check", "0.6.0-rc.2")
+        self.assert_refused(result, "runtime-epoch fragment planted-change: NO ENTRY",
+                            "runtime-epoch freeze 11: NO ENTRY")
+        self.assertNotIn("runtime-epoch fragment old", result.stdout)
+        self.assertNotIn("README", result.stdout)
+        notes = ("# Pending\n\n## Cuts\n\n### runtime-epoch fragment planted-change\nDetector: D6\nOperator steps:\n- None: test\n\n"
+                 "### runtime-epoch freeze 11\nDetector: D6\nOperator steps:\n- None: test\n")
+        self.repo.write("release-notes/pending.md", notes)
+        self.repo.commit("entries")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.2"))
 
     CLEAN = "## Cuts\n\n### clean-cut\nDetector: fresh-install-only\nOperator steps:\n- retire the node and install 0.6.0 fresh (ryeos init)\n"
 

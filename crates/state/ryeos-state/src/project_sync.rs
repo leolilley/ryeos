@@ -608,7 +608,7 @@ pub fn validate_sync_include_decls(decls: &[SyncIncludeDecl]) -> Result<()> {
     Ok(())
 }
 
-/// RyeOS-owned credential roots that must never leave the machine.
+/// Ryeos-owned credential roots that must never leave the machine.
 /// **Code-enforced structural floor**: this is independent from configurable
 /// ignore policy and applies to every sync scope.
 pub const NEVER_DEPLOY_SECRETS: &[&str] = &[
@@ -954,7 +954,7 @@ fn validate_project_manifest_path_inner(
     }
     if is_project_snapshot_floor_excluded(rel_path) {
         anyhow::bail!(
-            "manifest path '{}' is a RyeOS transaction artifact and cannot be deployed",
+            "manifest path '{}' is a ryeos transaction artifact and cannot be deployed",
             rel_path
         );
     }

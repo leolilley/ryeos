@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
@@ -41,20 +41,20 @@ const STATUS_CAP: &str = "ryeos.execute.service.offline-operations/status";
 const STOP_CAP: &str = "ryeos.execute.service.offline-operations/stop";
 const OFFLINE_SCOPE: &str = "ryeos.offline.node.allow-restart";
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[181_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[181_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[182_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[182_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn public_b64(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn now() -> u64 {
@@ -139,7 +139,7 @@ async fn start_pair(register_origin_operator: bool) -> Result<Pair> {
             if register_origin_operator {
                 common::pin_signer(
                     state_path,
-                    &u1.verifying_key(),
+                    &u1.public_key(),
                     ryeos_engine::trust::SignerRole::Operator,
                     ryeos_engine::trust::SignerScope::operator_default(),
                 );
@@ -318,6 +318,8 @@ impl Pair {
                 inputs: Default::default(),
                 expected_result: Default::default(),
                 pins,
+                limits: ryeos_node::offline_operation::limits::from_report(facts)
+                    .expect("the node records offline limits"),
                 lifetime_minutes: None,
                 remote: Some(RemoteSigner {
                     grant_digest: signer["grant_digest"]

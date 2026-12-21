@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-06T01:55:11Z:97b249ec4ec274ff68d226d7254f76af64d945710d8526aab74ced2805c37bd5:IqWBDqtg8DBO3JxKXLe7PbG4eK7tmE5Z0kYGaoiDvhR6L5x48AUPBzh7t+QfvAYgObTM9n0R6M2B6941u2PDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:97b249ec4ec274ff68d226d7254f76af64d945710d8526aab74ced2805c37bd5:ed25519.JyAAZ9nAaxvUtETSR4PkIyL33Qzzw1CRL9BG9iqjHAkUOIWm/DsGbhW7uEUzgv/+lhuPYd45l6RYo7ab1ShtBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/protocols
 tags: [protocol, tool, streaming]

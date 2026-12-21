@@ -8,9 +8,7 @@
 //! a row is built, so another owner's grant never reaches a row, a count, a
 //! revision or a cursor.
 //!
-//! A grant carries no scope ceiling. A token-admitted grant's membership
-//! class comes from the node-signed retained admission token record its
-//! issuer names, and the ceiling from the applied membership policy.
+//! Each current row names the roles its grant holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -85,12 +83,7 @@ fn visible(state: &AppState, reach: &Reach, fingerprint: &str) -> bool {
     }
 }
 
-fn current_row(state: &AppState, grant: &VerifiedAuthorizedKeyGrant) -> Value {
-    let member = ryeos_app::membership_judgement::member_class_and_ceiling(state, grant);
-    let (membership_class, scope_ceiling) = match member {
-        Some((class, ceiling)) => (json!(class), json!(ceiling)),
-        None => (Value::Null, Value::Null),
-    };
+fn current_row(grant: &VerifiedAuthorizedKeyGrant) -> Value {
     json!({
         "fingerprint": typed(&grant.fingerprint),
         "label": grant.label(),
@@ -100,8 +93,7 @@ fn current_row(state: &AppState, grant: &VerifiedAuthorizedKeyGrant) -> Value {
         "created_at": grant.created_at,
         "expires_at": grant.expires_at.to_grant_text(),
         "state": "current",
-        "membership_class": membership_class,
-        "scope_ceiling": scope_ceiling,
+        "roles": grant.content.roles,
     })
 }
 
@@ -117,8 +109,7 @@ fn unusable_row(fingerprint: &str, state: &str) -> Value {
         "created_at": null,
         "expires_at": null,
         "state": state,
-        "membership_class": null,
-        "scope_ceiling": null,
+        "roles": null,
     })
 }
 
@@ -138,7 +129,7 @@ fn rows_for(state: &AppState, reach: &Reach) -> HandlerResult<(Vec<(String, Valu
             continue;
         }
         let row = match &inspection.state {
-            GrantFileState::Current(grant) => current_row(state, grant),
+            GrantFileState::Current(grant) => current_row(grant),
             GrantFileState::Stale(AuthorizedKeyError::Revoked { .. }) => {
                 unusable_row(&name, "revoked")
             }

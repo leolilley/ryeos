@@ -19,7 +19,7 @@ The source-owned Tools are `.ryeos/tools/ryeos/development/cargo-{check,build,te
 They use captured files, isolated networking, exact platform/vendor manifests,
 two Cargo jobs and a 300-second operation timeout. The root worker does not
 receive those compiler trees. The separate signed environment requests the
-finite operations through RyeOS's existing restricted workload client.
+finite operations through ryeos's existing restricted workload client.
 
 Qualification deliberately distinguishes:
 

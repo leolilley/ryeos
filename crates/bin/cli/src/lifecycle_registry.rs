@@ -32,8 +32,8 @@ struct Signing {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -136,7 +136,7 @@ fn queue(
     )?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let signer = lillux::signature::compute_fingerprint(&key.public_key());
 
     let report = local_facts_report(&app_root, Some(&signer))?;
     if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
@@ -153,6 +153,7 @@ fn queue(
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: signing.lifetime_minutes,
             remote: None,
         },

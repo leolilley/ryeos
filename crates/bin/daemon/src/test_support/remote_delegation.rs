@@ -6,14 +6,14 @@ use std::net::SocketAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
 
 async fn origin_service(
     origin: SocketAddr,
-    origin_node: &SigningKey,
-    operator: &SigningKey,
+    origin_node: &Ed25519SigningKey,
+    operator: &Ed25519SigningKey,
     parameters: Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
     let body = json!({
@@ -46,8 +46,8 @@ async fn origin_service(
 /// on the origin node listening at `origin`.
 pub async fn store_operator_delegation(
     origin: SocketAddr,
-    origin_node: &SigningKey,
-    operator: &SigningKey,
+    origin_node: &Ed25519SigningKey,
+    operator: &Ed25519SigningKey,
     remote: &str,
     scopes: &[&str],
 ) -> Result<()> {

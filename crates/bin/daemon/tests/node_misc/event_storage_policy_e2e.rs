@@ -46,7 +46,7 @@ async fn ryeos_offline(h: &DaemonHarness, args: &[&OsStr]) -> Result<String> {
 /// registry's own writer.
 fn give_the_signer_registry_its_event_chain(
     state_path: &std::path::Path,
-    node: &lillux::crypto::SigningKey,
+    node: &lillux::crypto::Ed25519SigningKey,
     operator_fp: &str,
 ) -> Result<()> {
     let directory = ryeos_engine::trust::signers_dir(state_path);

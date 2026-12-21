@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T03:24:11Z:a9d75147e2e53bffd399c6f58688135ebcb7502e53f2fe853f7498ab52f09c0c:q1hVoS1dSs0MCoIZ2yEm35+00TQpYrRsSHArbSLCg1rYl3vIyzS9QuZm+IK9i0wwrL+oQZ8IQlTCzCUTq+1ACA==:ae0ca349cdef0b514a7589669b7b5ff12ac666d38374eb657abd94b53aeccbfb
+# ryeos:signed:2026-12-18T18:30:10Z:a9d75147e2e53bffd399c6f58688135ebcb7502e53f2fe853f7498ab52f09c0c:ed25519.wEeBGW5XpmI7kl1zEAsX0koV/AnNA7htWtS94Rq3TJuHksCnHbXA59qrWka1Otx36RHabBv4oFs4pkC4TJ0DAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: test/anchor_demo
 #   version: "1.0.0"

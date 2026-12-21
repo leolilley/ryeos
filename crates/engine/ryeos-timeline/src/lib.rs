@@ -57,6 +57,10 @@ pub struct Definition {
     /// some entry's type and latest state names what the thread is doing now.
     #[serde(default)]
     pub lane: Vec<LaneRow>,
+    /// The words and tone of each status a thread read returns. A status the
+    /// table does not list is drawn as its raw name, marked unworded.
+    #[serde(default)]
+    pub statuses: Vec<StatusRow>,
     /// Rules per event type. The first rule whose `when` holds applies.
     pub events: BTreeMap<String, Vec<Rule>>,
 }
@@ -98,13 +102,45 @@ pub struct SpineEdge {
     pub to: String,
 }
 
+/// One row of the status vocabulary: how a thread status is worded and toned.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusRow {
+    pub status: String,
+    pub label: String,
+    #[serde(default)]
+    pub tone: Option<String>,
+}
+
 impl Definition {
     pub fn from_yaml(text: &str) -> Result<Self, String> {
-        serde_yaml::from_str(text).map_err(|error| format!("invalid definition: {error}"))
+        let definition: Self =
+            serde_yaml::from_str(text).map_err(|error| format!("invalid definition: {error}"))?;
+        definition.checked()
     }
 
     pub fn from_value(value: Value) -> Result<Self, String> {
-        serde_json::from_value(value).map_err(|error| format!("invalid definition: {error}"))
+        let definition: Self = serde_json::from_value(value)
+            .map_err(|error| format!("invalid definition: {error}"))?;
+        definition.checked()
+    }
+
+    fn checked(self) -> Result<Self, String> {
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &self.statuses {
+            if !seen.insert(row.status.as_str()) {
+                return Err(format!(
+                    "invalid definition: status `{}` is listed twice in `statuses`",
+                    row.status
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    /// The vocabulary row for `status`, if the table lists it.
+    pub fn status_row(&self, status: &str) -> Option<&StatusRow> {
+        self.statuses.iter().find(|row| row.status == status)
     }
 }
 
@@ -180,6 +216,10 @@ pub struct When {
     /// `[path, [literal, ...]]`: the value at `path` equals one of the literals.
     #[serde(default)]
     pub one_of: Option<(String, Vec<Value>)>,
+    /// `[path, prefix]`: the value at `path` is text that begins with the
+    /// prefix.
+    #[serde(default)]
+    pub starts_with: Option<(String, String)>,
     /// Whether the event's thread is on the spine.
     #[serde(default)]
     pub on_spine: Option<bool>,

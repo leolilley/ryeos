@@ -2730,13 +2730,14 @@ fn step_outcome_terminal_captures_status() {
 /// A mock callback client that records every `append_event` call
 /// so tests can assert the exact event sequence produced by
 /// `commit_step`.
-struct RecordingMockClient {
+pub(super) struct RecordingMockClient {
     dispatch_results: Mutex<Vec<Value>>,
     dispatch_requests: Mutex<Vec<DispatchActionRequest>>,
     events: Mutex<Vec<(String, String, Value)>>,
     event_batch_calls: Mutex<usize>,
     /// (thread_id, status) pairs from finalize_thread calls.
     finalizations: Mutex<Vec<(String, ryeos_runtime::ThreadTerminalStatus)>>,
+    finalized_errors: Mutex<Vec<Option<Value>>>,
     /// `TerminalCompletion.cost` (raw JSON) from finalize_thread calls.
     finalize_costs: Mutex<Vec<Option<Value>>>,
     /// Collected artifacts from publish_artifact calls.
@@ -2765,6 +2766,7 @@ impl RecordingMockClient {
             events: Mutex::new(Vec::new()),
             event_batch_calls: Mutex::new(0),
             finalizations: Mutex::new(Vec::new()),
+            finalized_errors: Mutex::new(Vec::new()),
             finalize_costs: Mutex::new(Vec::new()),
             artifacts: Mutex::new(Vec::new()),
             project_observations: Mutex::new(Vec::new()),
@@ -2790,7 +2792,7 @@ impl RecordingMockClient {
         *self.event_batch_calls.lock().unwrap()
     }
 
-    fn dispatch_count(&self) -> usize {
+    pub(super) fn dispatch_count(&self) -> usize {
         *self.dispatch_count.lock().unwrap()
     }
 
@@ -2798,7 +2800,9 @@ impl RecordingMockClient {
         self.dispatch_requests.lock().unwrap().clone()
     }
 
-    fn recorded_follow_requests(&self) -> Vec<ryeos_runtime::callback::SpawnFollowChildRequest> {
+    pub(super) fn recorded_follow_requests(
+        &self,
+    ) -> Vec<ryeos_runtime::callback::SpawnFollowChildRequest> {
         self.follow_requests.lock().unwrap().clone()
     }
 
@@ -2806,7 +2810,13 @@ impl RecordingMockClient {
         self.project_observations.lock().unwrap().clone()
     }
 
-    fn recorded_finalizations(&self) -> Vec<(String, ryeos_runtime::ThreadTerminalStatus)> {
+    pub(super) fn recorded_finalized_errors(&self) -> Vec<Option<Value>> {
+        self.finalized_errors.lock().unwrap().clone()
+    }
+
+    pub(super) fn recorded_finalizations(
+        &self,
+    ) -> Vec<(String, ryeos_runtime::ThreadTerminalStatus)> {
         self.finalizations.lock().unwrap().clone()
     }
 }
@@ -2891,6 +2901,10 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for RecordingMockClient {
             .lock()
             .unwrap()
             .push(completion.cost.clone());
+        self.finalized_errors
+            .lock()
+            .unwrap()
+            .push(completion.error.clone());
         self.finalizations
             .lock()
             .unwrap()
@@ -3008,7 +3022,9 @@ impl ryeos_runtime::callback::RuntimeCallbackAPI for RecordingMockClient {
     }
 }
 
-fn make_recording_callback(results: Vec<Value>) -> (CallbackClient, Arc<RecordingMockClient>) {
+pub(super) fn make_recording_callback(
+    results: Vec<Value>,
+) -> (CallbackClient, Arc<RecordingMockClient>) {
     let inner: Arc<RecordingMockClient> = Arc::new(RecordingMockClient::new(results));
     let client = CallbackClient::from_inner(
         inner.clone(),
@@ -3323,7 +3339,7 @@ fn live_tool_failure_retry_requires_idempotent() {
     )
     .unwrap_err();
     assert!(
-        format!("{err:#}").contains("declare retry.idempotent: true if it is safe"),
+        format!("{err:#}").contains("declare retry.idempotent: true if a retry is idempotent"),
         "{err:#}"
     );
 }

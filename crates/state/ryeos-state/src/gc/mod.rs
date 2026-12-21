@@ -205,6 +205,9 @@ mod params_tests {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GcResult {
+    /// Live persistent sessions parked for this pass, sorted by id.
+    #[serde(default)]
+    pub parked_sessions: Vec<String>,
     pub roots_walked: usize,
     pub reachable_objects: usize,
     pub reachable_blobs: usize,
@@ -274,6 +277,17 @@ pub struct GcResult {
     /// Abandoned durable CAS upload stages retired by an explicit signed age.
     #[serde(default)]
     pub retired_durable_cas_uploads: usize,
+    /// Authority log bodies removed past the node policy's body window.
+    #[serde(default)]
+    pub authority_log_bodies_removed: u64,
+    /// Authority log envelopes dropped behind a signed checkpoint past the
+    /// node policy's envelope window.
+    #[serde(default)]
+    pub authority_log_envelopes_dropped: u64,
+    /// The authority log is still over its size bound with nothing left
+    /// outside its windows.
+    #[serde(default)]
+    pub authority_log_over_size: bool,
     /// Materialized snapshot generations inspected by daemon-coordinated deep GC.
     pub inspected_materialized_snapshots: usize,
     /// Inactive materialized snapshot generations removed, or eligible in dry-run.

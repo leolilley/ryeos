@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:cd92b54dd128aa2df259ea70efd909ef3b4dfa5017a37937e2f7d51df40e7ac5:O8bHvJYlCOrKvzh1YC1mO7JS8tjr1gSX+MsB0RLm31InRaonNxLMzdg1pDwKIFUKK7/U6ehJ3E3ZepxegTweCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:cd92b54dd128aa2df259ea70efd909ef3b4dfa5017a37937e2f7d51df40e7ac5:ed25519.7Yb8//omrEZhmfu4JE/k/ATGb3GfbxX7do5d+STrnvObswI4k4IZ9jDRFx410z++shyOZIx7pTSaKdNOn+iLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot-qualification-termination
 owner:

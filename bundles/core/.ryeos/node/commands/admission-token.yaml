@@ -1,9 +1,9 @@
-# ryeos:signed:2026-12-16T09:20:40Z:c71572eb8b76c0608da2e336ae2ef4008c5e34de617f18f5560a1eb5acfb2e5e:Q2K2FSQ3d7O83WNNCeMbru/nT0UQu457kzTfXGH0s/00iBgqeNgKH5P+TdxSKaPH3MYgrRKhT3+CYoC41saiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:32Z:bf544b474fa339f7ef882798b40ff684172a5d494e4076462a43390ae62451b7:ed25519.eqUU5NNy5cLxEbanG+QGJCWeHypqmb21AJVSpjaWLaOQ9ZyzwNrPV5RQPxzjomUpBGyMl+8thksnTimVMrzmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - admission-token
-description: "Mint a one-time node-local admission token that admits one grant class (local_client, remote_node, or remote_principal bound to an origin site) into one membership class of the node's membership policy. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
+description: "Mint a one-time node-local admission token that admits one grant class (local_client, remote_node, or remote_principal bound to an origin site) whose grant gives one role installed on this node; the minter must hold every capability of that role with leave to pass it on. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
 help:
-  usage: "ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]"
+  usage: "ryeos admission-token --class <local_client|remote_node|remote_principal> --role <role name> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]"
 parameter_binding:
   mode: tail_object
   flag_key_normalization: hyphen_to_underscore

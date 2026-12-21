@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:0b58751012cc3b5abb049c3d07c3b390dd5e6f5881013fc42e75a6ea6650315b:treVu/+GVJSQ67cW+vwJXNFbrY7MfdAjw2lhJ0WqpU0zH5SD2D+bPqjbZeGFlFDi8g8M/pBaNMuGteBcBcC9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:0b58751012cc3b5abb049c3d07c3b390dd5e6f5881013fc42e75a6ea6650315b:ed25519.puhMUi93YyLTB+I5HPIxqcU9G8/rpAjCQ0ABYg0Q8JqDRAlapejtlN2T4wuDLCGNnavmAwbAg0qylaocuJM1DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.terminate-bootstrap-runtime-source
 owner:

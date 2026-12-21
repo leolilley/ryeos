@@ -68,6 +68,12 @@ on:
         default: none
         type: choice
         options: [none, green, red]
+      systemd_host_service:
+        description: "Run the installed restart/resume smoke with the node under systemd's host service on its own (green), its red twin that refuses a restart (red), or its red twin that plants an extra variable in the daemon's environment (red-environment)"
+        required: true
+        default: none
+        type: choice
+        options: [none, green, red, red-environment]
       bundle_bin_cache_branch:
         description: "Bundle refresh reuses and saves payload binaries from this branch's own runs instead of next's (the cache's staleness proof); never next's entries"
         required: true
@@ -187,6 +193,8 @@ jobs:
       # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
       # its shards instead of the changed-crates job. Unset (a fault) shards.
       test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
+      test_whole_repository: ${{ steps.classify.outputs.test_whole_repository || 'true' }}
+      test_shard_count: ${{ steps.classify.outputs.test_shard_count || '8' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
@@ -248,7 +256,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -599,7 +607,7 @@ jobs:
 
       - name: Check canonical naming
         # Pre-install CI calls the same canonical source as the signed Tool.
-        # This is source validation, not evidence of RyeOS runtime admission.
+        # This is source validation, not evidence of ryeos runtime admission.
         run: python3 .ryeos/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check CLI presentation boundaries
@@ -765,7 +773,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           key: workspace-crates-v1
           cache-workspace-crates: false
@@ -834,7 +842,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           # Its own key: the root lint job saves workspace-crates-v1 at the same time.
           key: browser-crates-v1
@@ -846,7 +854,7 @@ jobs:
 
       # The browser renderer is its own Cargo workspace (crates/clients/rune), so the root
       # workspace commands above do not reach it. Its page entry and the runtime's web platform
-      # compile only for wasm32; the native build carries its tests (tests/headless.rs).
+      # compile only for wasm32; the native build carries its tests (tests/client/headless.rs).
       - name: Check browser renderer Clippy policy
         run: |
           cargo clippy --locked -p ryeos-client-runtime --target wasm32-unknown-unknown -- -D warnings
@@ -2678,6 +2686,8 @@ jobs:
         include:
           - label: directive native-resume cuts
             phase: directive
+          - label: directive compaction and continuation cuts
+            phase: compaction
           - label: explicit worker handoff cuts
             phase: handoff
           - label: project schedule deploy cuts
@@ -2690,6 +2700,8 @@ jobs:
             partition: hash:2/2
           - label: child admission lineage cuts
             phase: child-lineage
+          - label: pending-transition quarantine cut
+            phase: pending-removal
     env:
       RUSTC_WRAPPER: ""
     steps:
@@ -3203,7 +3215,7 @@ jobs:
     # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
     # split the matrix's cases. Both splits are by measured time
     # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
-    # suite. The report job below checks that every case and every test ran
+    # suite and shard 3 the launch thread acts suite. The report job below checks that every case and every test ran
     # exactly once.
     strategy:
       fail-fast: false
@@ -3409,7 +3421,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e opencode_session_e2e' || 'handoff_crash_recovery_e2e')) }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e opencode_session_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -3583,6 +3595,11 @@ jobs:
         # protocol, which needs enforced isolation; the count is exact.
         run: |
           "$RUNNER_TEMP/run-suite" opencode_session_e2e 2 0
+
+      - name: Launch thread acts (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 2 0
 
       - name: No suite skips on its own
         run: |
@@ -3913,6 +3930,97 @@ jobs:
           fi
           echo "host setup, start, doctor and retire succeeded on ${{ matrix.os }}"
 
+  systemd-host-service:
+    name: Host service under systemd (installed restart/resume smoke)
+    needs: [reuse]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
+    # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
+    # there has shown the elevation path working end to end.
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.systemd_host_service != 'none' }}
+    env:
+      RYEOS_SMOKE_PREFIX: /ryeos-ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo -n apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Build and install standard distribution
+        run: |
+          # The runner makes /usr/share and /opt world-writable (mode 777), so
+          # Lillux refuses them as a package namespace. Install under a prefix
+          # at the filesystem root, which stays root-owned and 0755.
+          mkdir -p "$RUNNER_TEMP/ryeos-node"
+          CARGO="$CARGO_HOME/bin/cargo" sudo -n --preserve-env=CARGO ./scripts/pkg/install-local-direct.sh \
+            --prefix "$RYEOS_SMOKE_PREFIX" --app-root "$RUNNER_TEMP/ryeos-node" \
+            --populate --all --bundle-set standard --no-init --no-daemon-restart
+
+      - name: Prepare the runner
+        # The durable-root probe refuses an app root on the VM's root disk, so
+        # this places TMPDIR on a loop-mounted volume. No runit: systemd is
+        # PID 1 here and is the service manager host setup must choose.
+        run: |
+          ./scripts/ci/prepare-runner.sh
+          systemctl --version | head -n 1
+          pkaction --version
+
+      - name: Exercise installed restart and resume
+        env:
+          RYEOS_SMOKE_HOST_SERVICE: "1"
+          RYEOS_SMOKE_SERVICE_MANAGER: systemd
+          # red inverts one control assertion (restart must be refused), so
+          # the check is seen failing for its own reason.
+          RYEOS_SMOKE_RED: ${{ inputs.systemd_host_service == 'red' && '1' || inputs.systemd_host_service == 'red-environment' && 'environment' || '0' }}
+          # The manual smoke job populates bundles with the repository's dev
+          # publisher. Trust that exact document explicitly; release artifacts
+          # use the hardcoded official publisher and need no override.
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
+        run: |
+          if [[ "$RYEOS_SMOKE_RED" == 0 ]]; then
+            PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
+            exit 0
+          fi
+          # The red twin counts only when it reached the control checks and
+          # the inverted restart assertion is what failed it.
+          set +e
+          PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh 2>&1 | tee "$RUNNER_TEMP/systemd-red.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$status" == 0 ]]; then
+            echo "::error::the red twin passed: restart was not refused"
+            exit 1
+          fi
+          if [[ "$RYEOS_SMOKE_RED" == environment ]]; then
+            expected='SYSTEMD-ENVIRONMENT FAILED: red twin: planted variable is refused: SMOKE_PLANTED_EXTRA'
+          else
+            expected='SYSTEMD-CONTROL FAILED: red twin: restart is refused'
+          fi
+          grep -qxF "$expected" "$RUNNER_TEMP/systemd-red.log" || {
+            echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
+            exit 1
+          }
+          echo "red twin: failed at the inverted restart assertion, as it must"
+
   browser-smoke:
     name: Installed browser client smoke
     # On request, and on every push to next whose range touched a UI path. It
@@ -4198,7 +4306,7 @@ jobs:
   # tools/merge-one.sh reads this job's conclusion on the exact sha.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:795548cb6935cadbaba00b5b56ae7311e016650914c2cab3021d6a83d2cca91e:1eTyYDrZGC9wPj/ywEiPjaPUwa2B1yqGaYARy3eVOZ5u4IOGoOr3R6iANXPU/bfTCvhZhCicUmZT39Iwd7ZcAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:795548cb6935cadbaba00b5b56ae7311e016650914c2cab3021d6a83d2cca91e:ed25519.pEAuumh8cJHqL7zU/1nnA2vkQfe9WP3+RwiTBC6bYVYJrvOeXaxiGIiOl+DPD1cxTwuAIRrLbMgb/u2z6VJvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:

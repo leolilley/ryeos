@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use clap::Parser;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use crate::lifecycle_bundle_resign::{
@@ -130,7 +130,7 @@ pub(crate) fn seal(
 /// of [`seal`] cannot choose the key; this seam exists so a test can know the
 /// bytes it must not find in any output.
 pub(crate) fn seal_with_key(
-    key: SigningKey,
+    key: Ed25519SigningKey,
     source: &Path,
     profile: &Path,
     trust_out: &Path,
@@ -151,7 +151,7 @@ pub(crate) fn seal_with_key(
     )?;
     refuse_node_state_source(source)?;
     let base_trust = registry_trust(&bound)?;
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
 
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -176,7 +176,7 @@ pub(crate) fn seal_with_key(
     let doc = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         ),
         fingerprint: fingerprint.clone(),
         owner: owner.to_owned(),

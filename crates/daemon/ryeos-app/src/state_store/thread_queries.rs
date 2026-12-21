@@ -1258,14 +1258,15 @@ impl StateStore {
     /// is a member of that chain, not a new one, and a linked child with no
     /// recorded thread yet names no chain.
     ///
-    /// `admit_root_owner` receives the identity stamped on the root chain's
-    /// root thread (none when unstamped) and decides whether the walk runs at all. `None` when the
-    /// start thread is unknown or the owner is not admitted: the two are
-    /// deliberately the same answer.
+    /// `admit_owner` receives the identity stamped on a chain's root thread
+    /// (none when unstamped) and judges each chain on its own. For the root
+    /// chain it decides whether the walk runs at all: `None` when the start
+    /// thread is unknown or the root's owner is not admitted, deliberately
+    /// the same answer.
     ///
-    /// A descendant chain whose root thread is owned by any other identity
-    /// than the root chain's, or by none, is listed with `other_owner` set, carries no
-    /// head and no spawn event, and is not descended into.
+    /// A descendant chain whose root thread's owner is not admitted is
+    /// listed with `other_owner` set, carries no head and no spawn event, and
+    /// is not descended into.
     ///
     /// Snapshot: the whole walk, every chain's head and every spawn event, is
     /// read under one hold of this store's lock, so no store write lands
@@ -1279,7 +1280,7 @@ impl StateStore {
         &self,
         start_thread_id: &str,
         max_chains: usize,
-        admit_root_owner: impl FnOnce(Option<&ryeos_state::principal_id::PrincipalId>) -> bool,
+        admit_owner: impl Fn(Option<&ryeos_state::principal_id::PrincipalId>) -> bool,
     ) -> Result<Option<RunChains>> {
         if max_chains == 0 {
             bail!("a run chain walk needs a chain limit of at least one");
@@ -1294,7 +1295,7 @@ impl StateStore {
             anyhow!("chain {root_chain_id} of thread {start_thread_id} has no root thread")
         })?;
         let root_owner = thread_owner_in(projection, &root_chain_id, &root_chain_id)?;
-        if !admit_root_owner(root_owner.as_ref()) {
+        if !admit_owner(root_owner.as_ref()) {
             return Ok(None);
         }
 
@@ -1334,7 +1335,7 @@ impl StateStore {
                     seen.insert(child_chain_id.clone());
                     let child_root_owner =
                         thread_owner_in(projection, &child_chain_id, &child_chain_id)?;
-                    let other_owner = child_root_owner.is_none() || child_root_owner != root_owner;
+                    let other_owner = !admit_owner(child_root_owner.as_ref());
                     let (spawned_event, head) = if other_owner {
                         (None, None)
                     } else {

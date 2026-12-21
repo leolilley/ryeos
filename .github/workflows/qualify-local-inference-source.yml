@@ -1,10 +1,10 @@
-name: Qualify local-inference against one RyeOS source
+name: Qualify local-inference against one ryeos source
 
 on:
   workflow_call:
     inputs:
       source_sha:
-        description: "Exact RyeOS source revision to qualify"
+        description: "Exact ryeos source revision to qualify"
         required: true
         type: string
       require_promoted_release:
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: "Exact RyeOS source revision to qualify"
+        description: "Exact ryeos source revision to qualify"
         required: true
         type: string
       require_promoted_release:
@@ -37,7 +37,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Check out exact RyeOS source
+      - name: Check out exact ryeos source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           fetch-depth: 0
@@ -154,7 +154,7 @@ jobs:
           done
 
       # These are functional/recovery conformance runs over exact bytes already
-      # trusted by the RyeOS publisher's signed contract. Disabled isolation
+      # trusted by the ryeos publisher's signed contract. Disabled isolation
       # is intentionally honest: same-UID worker observations are not evidence
       # that adversarial third-party code is harmless. Offline acquisition is
       # selected explicitly and has no online fallback; the second run proves

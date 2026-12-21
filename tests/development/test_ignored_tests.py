@@ -71,6 +71,17 @@ class IgnoredTestsGuard(unittest.TestCase):
         problems = run(files, "crates/a.rs\t1\tx\tg\tjob:no-such-job:1\n", "jobs:\n  other:\n    x: 1\n")
         self.assertTrue(any("no count assertion" in p for p in problems), problems)
 
+    def test_the_two_ui_jobs_must_assert_one_count(self):
+        def flow(touched):
+            return (
+                "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"3\"\n"
+                f"  touched-ui-ignored:\n    env:\n      EXPECTED: \"{touched}\"\n"
+            )
+
+        self.assertEqual(run({}, "", flow(3)), [])
+        problems = run({}, "", flow(4))
+        self.assertTrue(any("touched-ui-ignored" in p for p in problems), problems)
+
     def test_a_needs_row_naming_no_known_input_fails(self):
         files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
         self.assertTrue(run(files, "crates/a.rs\t1\tx\tg\tneeds:something-else\n"))

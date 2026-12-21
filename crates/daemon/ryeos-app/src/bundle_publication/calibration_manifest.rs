@@ -1,7 +1,7 @@
 //! Node-scoped bundle-manifest signing for authority calibration.
 //!
 //! Portable/native lanes validate the candidate against the current typed
-//! manifest materialized from the exact verified RyeOS ProjectSnapshot. The
+//! manifest materialized from the exact verified ryeos ProjectSnapshot. The
 //! Core seed lane additionally preserves the exact checked generated manifest
 //! body. This exists only to measure producers before a publication catalog
 //! exists; it emits domain-separated calibration evidence signed by the node
@@ -340,12 +340,11 @@ impl Signer for NodeSigner<'_> {
     }
 
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as _;
-        self.0.signing_key().sign(data).to_bytes().to_vec()
+        self.0.signing_key().sign(data).as_bytes().to_vec()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.0.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.0.verifying_key().clone()
     }
 }
 
@@ -512,6 +511,8 @@ mod tests {
         assert_eq!(body, expected_body);
         let header = header.expect("node-signed output manifest has a signature header");
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
@@ -545,7 +546,12 @@ mod tests {
         fs::write(tree.join(".ryeos/manifest.yaml"), &unsigned).unwrap();
 
         let cas = Arc::new(lillux::CasStore::new(temporary.path().join("cas")));
-        let captured = super::super::tree::capture_bundle_tree(&tree, cas.as_ref()).unwrap();
+        let captured = super::super::tree::capture_bundle_tree(
+            &tree,
+            cas.as_ref(),
+            &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+        )
+        .unwrap();
         let snapshot = "a".repeat(64);
         let source = Arc::new(ExactSource {
             expected_path: project.clone(),
@@ -675,7 +681,12 @@ mod tests {
         )
         .unwrap();
         let cas = Arc::new(lillux::CasStore::new(temporary.path().join("derived-cas")));
-        let captured = super::super::tree::capture_bundle_tree(&tree, cas.as_ref()).unwrap();
+        let captured = super::super::tree::capture_bundle_tree(
+            &tree,
+            cas.as_ref(),
+            &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+        )
+        .unwrap();
         let snapshot = "c".repeat(64);
         let source = Arc::new(ExactSource {
             expected_path: project.to_path_buf(),

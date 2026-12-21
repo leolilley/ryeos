@@ -30,6 +30,10 @@ pub enum Condition {
     Custody { accepted: Vec<KeyCustody> },
     /// The key is of one of these algorithms, by tag (`ed25519`, `p256`).
     Algorithm { accepted: Vec<String> },
+    /// The node runs under a host class that enforces what a member's tool
+    /// needs (an enforcing backend, required process scopes and the member
+    /// tool floor), judged from the isolation policy it booted under.
+    HostEnforcesToolLimits {},
 }
 
 impl Condition {
@@ -43,6 +47,7 @@ impl Condition {
             Self::Delegation {} => "delegation",
             Self::Custody { .. } => "custody",
             Self::Algorithm { .. } => "algorithm",
+            Self::HostEnforcesToolLimits {} => "host_enforces_tool_limits",
         }
     }
 
@@ -73,7 +78,10 @@ impl Condition {
                 }
                 Ok(())
             }
-            Self::LocalSocket {} | Self::BrowserSession {} | Self::Delegation {} => Ok(()),
+            Self::LocalSocket {}
+            | Self::BrowserSession {}
+            | Self::Delegation {}
+            | Self::HostEnforcesToolLimits {} => Ok(()),
         }
     }
 }
@@ -166,6 +174,10 @@ pub struct RequestFacts {
     pub custody: Option<(KeyCustody, CustodyProof)>,
     /// The key's algorithm tag.
     pub algorithm: Option<String>,
+    /// The node's running host class enforces what a member's tool needs.
+    /// A fact of the node, set wherever a launch is judged.
+    #[serde(default)]
+    pub host_enforces_tool_limits: bool,
 }
 
 /// A required fact the request does not carry.
@@ -195,6 +207,7 @@ impl Condition {
             delegation,
             custody,
             algorithm,
+            host_enforces_tool_limits,
         } = facts;
         let unmet = |wanted: String, found: String| ConditionUnmet {
             fact: self.fact(),
@@ -266,6 +279,16 @@ impl Condition {
                 Some(found) if accepted.contains(found) => Ok(()),
                 found => Err(unmet(accepted.join(" or "), shown(found.as_deref()))),
             },
+            Self::HostEnforcesToolLimits {} => {
+                if *host_enforces_tool_limits {
+                    Ok(())
+                } else {
+                    Err(unmet(
+                        "a host class that enforces a member's tool limits".to_owned(),
+                        "absent".to_owned(),
+                    ))
+                }
+            }
         }
     }
 }
@@ -304,6 +327,48 @@ pub fn key_custody(
         .map(|custody| (custody, NodeStatement::Genesis))
         .or(authorized.map(|custody| (custody, NodeStatement::Authorization)));
     stated_custody(node_side, record)
+}
+
+/// Why a statement of where a key is held is not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustodyRefusal {
+    /// The statement names a value this build does not know.
+    Unknown,
+    /// The node's own records for the key disagree with each other, or its
+    /// genesis does not read: no statement can be judged against them.
+    RecordsDisagree,
+    /// The statement contradicts what the node knows of the key: `known` is
+    /// that, and `proof` how the node knows it.
+    Conflict {
+        known: KeyCustody,
+        proof: CustodyProof,
+    },
+}
+
+/// The custody a grant moving to `key` records. With a statement, it stands
+/// unless it contradicts what the node already knows of the key (found on
+/// its volume, a pinned record, its genesis), which is a conflict. With none,
+/// what the node knows stands, or nothing when it knows nothing. Live pass-on
+/// and a key rotation both judge a grant's new key through this one rule.
+pub fn judge_stated_custody(
+    app_root: &std::path::Path,
+    node_fingerprint: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+    key: &str,
+    stated: Option<KeyCustody>,
+) -> Result<Option<KeyCustody>, CustodyRefusal> {
+    if stated == Some(KeyCustody::Unknown) {
+        return Err(CustodyRefusal::Unknown);
+    }
+    let known = key_custody(app_root, node_fingerprint, trust, key, None);
+    match (known, stated) {
+        (Some((KeyCustody::Unknown, _)), _) => Err(CustodyRefusal::RecordsDisagree),
+        (Some((known, proof)), Some(stated)) if known != stated => {
+            Err(CustodyRefusal::Conflict { known, proof })
+        }
+        (Some((known, _)), None) => Ok(Some(known)),
+        (_, stated) => Ok(stated),
+    }
 }
 
 /// The one answer two custody statements give, the node's own record's and
@@ -399,3 +464,34 @@ mod tests;
 #[cfg(test)]
 #[path = "condition_judge_tests.rs"]
 mod judge_tests;
+
+#[cfg(test)]
+mod judge_stated_custody_tests {
+    use super::*;
+
+    #[test]
+    fn a_genesis_that_does_not_read_is_the_nodes_records_disagreeing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = crate::node_genesis::node_genesis_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not a genesis").unwrap();
+        let trust = ryeos_engine::trust::TrustStore::empty();
+        let key = "a".repeat(64);
+        for stated in [None, Some(KeyCustody::File)] {
+            assert_eq!(
+                judge_stated_custody(root.path(), &"b".repeat(64), &trust, &key, stated),
+                Err(CustodyRefusal::RecordsDisagree)
+            );
+        }
+        assert_eq!(
+            judge_stated_custody(
+                root.path(),
+                &"b".repeat(64),
+                &trust,
+                &key,
+                Some(KeyCustody::Unknown)
+            ),
+            Err(CustodyRefusal::Unknown)
+        );
+    }
+}

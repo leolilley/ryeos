@@ -21,7 +21,7 @@ publisher key compiled into the release binary. Fresh init refuses an absent
 profile.
 
 The profile is first-publication authority. Reinstall and restart preserve an
-existing complete node-signed policy generation and validate it through RyeOS;
+existing complete node-signed policy generation and validate it through ryeos;
 a partial or malformed present generation fails rather than falling back to the
 packaged profile.
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T00:43:27Z:788ededdb94cb4c233265a6f9cd8a0e6ce0b510437e952acf0c7274f56d53604:PH2g2vXG8CCK5mORDjdaMIt2xIQen0RucJYd6+jBkuwGgQ5e0XzSQDf/mAsPGwdMsR7xvHRGQtMxbCNAw+rIBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T12:05:58Z:33a81d6a6a6ae97a7b215a3939c98fe8e0e81d14fb5ea8ba5a36453b5a0a9e58:ed25519.mOOA5KU0eXiRHaOIbZQ4KOBV4fLqB5P95Hl0En2kxyp2iPHts6HWJnpVL+3RfyVyGuorbOzRNwGwTffX3n44Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -84,6 +84,7 @@ configured-operator forwarding route to inspect profiles on a remote node.
    roots: {}
    limits:
      max_depth: 8
+     # max_entries counts directories as well as files, plus 7 to 10 import entries
      max_entries: 64
      max_file_bytes: 268435456
      max_total_bytes: 536870912

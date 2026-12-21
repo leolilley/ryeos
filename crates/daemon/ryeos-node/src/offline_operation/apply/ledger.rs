@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::Result;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::Value;
 
@@ -62,7 +62,7 @@ impl ChainEntry for SignedReceipt {
         SignedReceipt::digest(self)
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    fn verify(&self, key: &PublicKey) -> Result<()> {
         SignedReceipt::verify(self, key)
     }
 }

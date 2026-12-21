@@ -86,9 +86,9 @@ fn live_request(node: &Node, name: &str) -> SignedRequest {
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                &node.fixture.node.verifying_key(),
+                &node.fixture.node.public_key(),
             ),
-            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&operator.verifying_key()),
+            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&operator.public_key()),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: "node.bundle.apply-staged".to_owned(),

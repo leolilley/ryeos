@@ -46,7 +46,7 @@ fn ensure_recipe_matches_authorized_digest(
     Err(anyhow::Error::new(refusal))
 }
 
-/// An immutable release source tree backed by RyeOS's verified ProjectSnapshot
+/// An immutable release source tree backed by ryeos's verified ProjectSnapshot
 /// materialization authority. No VCS serialization or mutable pathname is an
 /// identity boundary.
 #[derive(Debug)]
@@ -66,7 +66,7 @@ impl ReleaseSourceGeneration {
         materialization.ensure_path_binding()?;
         anyhow::ensure!(
             materialization.snapshot_hash() == expected_snapshot_hash,
-            "release source materialization names another RyeOS ProjectSnapshot"
+            "release source materialization names another ryeos ProjectSnapshot"
         );
         anyhow::ensure!(
             materialization.owns_path(effective_root)?,
@@ -94,7 +94,7 @@ impl ReleaseSourceGeneration {
         &self.project_identity
     }
 
-    /// The RyeOS ProjectSnapshot this source generation materializes.
+    /// The ryeos ProjectSnapshot this source generation materializes.
     pub(crate) fn source_snapshot_hash(&self) -> &str {
         self.materialization.snapshot_hash()
     }
@@ -516,6 +516,7 @@ pub(crate) async fn execute_pinned_graph(
         None,
         &context.fingerprint,
         &context.scopes,
+        context.caller_grant.as_ref(),
         &state,
     )?;
     let effective_path = project_ctx.effective_path.clone();
@@ -1303,7 +1304,7 @@ mod tests {
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
-            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "release qualification test operator",
                 &scopes,

@@ -125,20 +125,12 @@ fn callee_of(term: &str) -> Option<&'static str> {
         }
         "admit_signer(" => "offline_operation::envelope::admit_signer",
         "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
-        "running_class_enforces_member_tools(" => {
-            "membership_judgement::running_class_enforces_member_tools"
-        }
-        "refuse_member_launch_capability(" => {
-            "membership_judgement::refuse_member_launch_capability"
-        }
-        "member_class_and_ceiling(" => "membership_judgement::member_class_and_ceiling",
-        "judge_membership(" => "membership_judgement::judge_membership",
-        "admit_member_launch(" => "membership_judgement::admit_member_launch",
-        "delegated_capabilities(" => "membership_judgement::delegated_capabilities",
-        "admit_member_launch_inputs(" => "membership_judgement::admit_member_launch_inputs",
-        "admit_member_callback_start(" => "membership_judgement::admit_member_callback_start",
-        "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
+        "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "service_gate::judge(" => "service_gate::judge",
+        "require_surface_admitted(" => "session_surface_policy::require_surface_admitted",
+        ".permits_runtime_method(" => "CallbackRuntimeMethodSurface::permits_runtime_method",
+        ".admit_ingress(" => "CompletedSeatIngressRead::admit_ingress",
+        ".permit_mutation(" => "SelectedMutationPermit::permit_mutation",
         _ => return None,
     })
 }
@@ -153,7 +145,7 @@ const PROBED_HERE: [&str; 9] = [
     "TrustStore::speaks_for",
     "Authorizer::authorize",
     "compiled_binding::capability_refusal",
-    "CallbackRuntimeMethodSurface::authorize",
+    "CallbackRuntimeMethodSurface::permits_runtime_method",
 ];
 const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.rs";
 
@@ -202,8 +194,8 @@ fn bool_cell(admitted: bool) -> String {
 /// the refusal that stops the request before any check (a `before:` cell).
 async fn shape_context(
     state: &AppState,
-    signer: Option<&lillux::crypto::SigningKey>,
-    forwarder: Option<&lillux::crypto::SigningKey>,
+    signer: Option<&lillux::crypto::Ed25519SigningKey>,
+    forwarder: Option<&lillux::crypto::Ed25519SigningKey>,
 ) -> Result<HandlerContext, String> {
     let audience = state.identity.principal_id();
     let body = if forwarder.is_some() {
@@ -343,23 +335,32 @@ fn callback_cases() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "exact_listed_method".to_owned(),
-            cell(exact.authorize("runtime.gate_table_probe")),
+            cell(exact.permits_runtime_method("runtime.gate_table_probe")),
         ),
         (
             "exact_unlisted_method".to_owned(),
-            cell(exact.authorize("runtime.gate_table_other")),
+            cell(exact.permits_runtime_method("runtime.gate_table_other")),
         ),
         (
             "complete_protocol_any_method".to_owned(),
-            cell(Surface::complete_runtime_protocol().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::complete_runtime_protocol()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
         (
             "scoped_producer_unlisted_method".to_owned(),
-            cell(Surface::qualification_scoped_producer().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::qualification_scoped_producer()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
         (
             "remote_consumer_unlisted_method".to_owned(),
-            cell(Surface::qualification_remote_consumer().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::qualification_remote_consumer()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
     ])
 }
@@ -382,7 +383,7 @@ fn setup_of(callee: &str) -> &'static str {
         "Authorizer::authorize" => {
             "policy: require ryeos.execute.service.gate-table/probe, which shapes g02 and on hold"
         }
-        "CallbackRuntimeMethodSurface::authorize" => {
+        "CallbackRuntimeMethodSurface::permits_runtime_method" => {
             "cases: a token's method surface and the runtime method asked for"
         }
         _ => "",
@@ -397,8 +398,8 @@ async fn live_probes() -> Vec<Probe> {
         state,
         keys,
         operator_id: _,
-    } = planted_node(&[PROBE_CAP]);
-    plant_grants(&state, &keys, &[PROBE_CAP.to_owned()]);
+    } = planted_node();
+    plant_grants(&state, &keys, &[PROBE_CAP.to_owned()], false);
     let operator_key = format!("fp:{}", fingerprint(&keys.operator));
     let mut cells: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
     for ((shape, _), signer) in SHAPES.iter().zip(shapes::signers(&keys)) {
@@ -406,7 +407,7 @@ async fn live_probes() -> Vec<Probe> {
         let answers = match shape_context(&state, signer, forwarder).await {
             Ok(context) => {
                 let mut answers = probe_shape(&state, &context, &operator_key);
-                answers.extend(more_probes::per_shape(&state, &context, PROBE_CAP));
+                answers.extend(more_probes::per_shape(&state, &context));
                 answers
             }
             Err(before) => PROBED_HERE[..8]
@@ -423,7 +424,7 @@ async fn live_probes() -> Vec<Probe> {
         }
     }
     cells.insert(PROBED_HERE[8], callback_cases());
-    for (callee, cases) in more_probes::per_case(&state) {
+    for (callee, cases) in more_probes::per_case() {
         cells.insert(callee, cases);
     }
     probed_here()
@@ -460,9 +461,7 @@ fn header() -> String {
      # Probe cells, per grant shape of authority_answer_table.yaml: admit;\n\
      # refuse:<code> (the check's typed refusal; untyped when it carries no\n\
      # code; false when the check answers no); before:<code> (the node's\n\
-     # signed-request verifier refuses the request, so no check runs);\n\
-     # not_judged (membership does not judge the caller's grant, so the check\n\
-     # leaves it to the others).\n\
+     # signed-request verifier refuses the request, so no check runs).\n\
      # A callee that judges another credential has one cell per case.\n\
      #\n\
      # A family row that changes a check edits its rows in the same branch:\n\

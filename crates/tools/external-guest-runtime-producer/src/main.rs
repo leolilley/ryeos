@@ -1,5 +1,5 @@
 //! Produce a retained, credential-free guest-owner runtime from one exact
-//! RyeOS realization. The signed Tool pins the owner binary and supplies only
+//! Ryeos realization. The signed Tool pins the owner binary and supplies only
 //! an authored profile. The product names no controller: the placing
 //! controller's key travels in its signed occurrence assignment. This command
 //! never reads an installed Bundle pathname or qualifies a provider snapshot.

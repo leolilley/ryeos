@@ -22,7 +22,7 @@ const DELEGATED_CONTROL_DIRECTORY_MODE: libc::mode_t = 0o710;
 /// the administrator may alter the namespace or its records.
 const DELEGATED_READONLY_DIRECTORY_MODE: libc::mode_t = 0o750;
 
-/// Administrator-selected host account for a controller, not a RyeOS signing
+/// Administrator-selected host account for a controller, not a ryeos signing
 /// identity. Native account coordinates and credential-drop interpretation
 /// stay in Lillux; applications retain this value without matching on its OS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +339,42 @@ impl ControllerAccount {
         Ok((uid, gid))
     }
 
+    /// The account's login name, for native host configuration that can name
+    /// an account only by name (a polkit rule).
+    pub(crate) fn unix_name(&self) -> Result<String, String> {
+        let (uid, _) = self.unix_ids()?;
+        #[cfg(unix)]
+        {
+            let mut buffer = vec![0_u8; 16 * 1024];
+            let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+            let mut found: *mut libc::passwd = std::ptr::null_mut();
+            // SAFETY: the buffer outlives the call and the result only borrows
+            // it until the name is copied below.
+            let code = unsafe {
+                libc::getpwuid_r(
+                    uid,
+                    &mut entry,
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                    &mut found,
+                )
+            };
+            if code != 0 || found.is_null() {
+                return Err(format!("controller account {uid} has no account name"));
+            }
+            // SAFETY: getpwuid_r returned a NUL-terminated name inside `buffer`.
+            unsafe { std::ffi::CStr::from_ptr(entry.pw_name) }
+                .to_str()
+                .map(str::to_owned)
+                .map_err(|_| format!("controller account {uid} has a non-UTF-8 name"))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = uid;
+            Err("account names are unavailable on this OS".to_owned())
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         match self.0 {
             AccountBackend::Unix { uid, gid }
@@ -443,7 +479,7 @@ impl ControllerAccount {
 
 /// Require the administrator identity for a host-maintenance entrypoint.
 ///
-/// This is deliberately an OS boundary rather than a RyeOS policy decision:
+/// This is deliberately an OS boundary rather than a ryeos policy decision:
 /// callers use it only before creating or replacing administrator-owned host
 /// configuration. It is not an execution capability and must never be
 /// threaded into worker requests, node policy, or durable execution state.
@@ -889,7 +925,7 @@ enum BackendAllocation {
 pub struct ProcessScopeRecovery {
     version: u32,
     // Retain the original admitted node-local generation. Cleanup after a
-    // policy change must not look up a replacement provider or require RyeOS
+    // policy change must not look up a replacement provider or require ryeos
     // to decode platform paths. This grants control only, never new launch.
     configuration: ProcessScopeConfiguration,
     // Selected by the admitting owner, never an OS default. Retaining the
@@ -1194,14 +1230,30 @@ impl ProcessScopeConfiguration {
         Err("OCI lifecycle validation is unavailable on this OS".to_owned())
     }
 
-    /// Provision one administrator-owned host-service delegation and compile
-    /// the current platform's opaque scope contract. Applications supply only
-    /// their already-determined native service label; they never choose a
-    /// cgroup path, backend, or OS-specific delegation mechanism.
+    /// Provision one administrator-owned host-service delegation in Lillux's
+    /// own cgroup namespace and compile the current platform's opaque scope
+    /// contract. Applications supply only their already-determined native
+    /// service label; they never choose a cgroup path, backend, or
+    /// OS-specific delegation mechanism. A caller with no service manager
+    /// (a test harness, a direct placement) uses this on any host.
     pub fn provision_host_delegation(service_label: &str) -> Result<Self, String> {
+        Self::provision_delegation(service_label, false)
+    }
+
+    /// The same for a service realized by `manager`, which the caller read
+    /// from the association's own record, never from a fresh probe: under
+    /// systemd the delegation is the unit's own cgroup.
+    pub fn provision_host_service_delegation(
+        manager: crate::HostServiceManager,
+        service_label: &str,
+    ) -> Result<Self, String> {
+        Self::provision_delegation(service_label, manager == crate::HostServiceManager::Systemd)
+    }
+
+    fn provision_delegation(service_label: &str, unit_backed: bool) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         {
-            let parent = super::cgroup::provision_host_delegation(service_label)?;
+            let parent = super::cgroup::provision_host_delegation(service_label, unit_backed)?;
             let configuration = Self {
                 version: SCOPE_CONFIGURATION_VERSION,
                 backend: BackendConfiguration::LinuxCgroupV2 { parent },
@@ -1211,7 +1263,7 @@ impl ProcessScopeConfiguration {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = service_label;
+            let _ = (service_label, unit_backed);
             Err("the current host has no supported process-scope backend".to_owned())
         }
     }
@@ -2841,7 +2893,7 @@ impl ProcessScope {
     }
 
     // Wiring stays inside Lillux's existing subprocess lifecycle. Do not make
-    // RyeOS configure raw Command hooks or inspect the backend variant.
+    // Ryeos configure raw Command hooks or inspect the backend variant.
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:bbb0d2b0f72303b0b3118938de4b6f19a97a2c5724b0dec937b39ce9fb0ac65a:Kvjxkc29Xto2w7fA1joxLudAIVRzbsUcIfUYuZ+SOeAO9HewgDmRm7E1/0hnbu2gzg7Z6Y6aoH0s8ptvGCRKDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:bbb0d2b0f72303b0b3118938de4b6f19a97a2c5724b0dec937b39ce9fb0ac65a:ed25519.53x/wyYPkHmjjEGVz3IREMlUPSbBb3pe3AFaqcZWN0nQnSltUySNUzeGCa1ow/AmWeM0BCpJF7b12MYZtNvFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.launch-content-qualification
 owner:

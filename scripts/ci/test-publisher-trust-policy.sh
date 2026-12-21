@@ -2,7 +2,7 @@
 
 # Hermetic regression cases for publisher trust at deployment boundaries.
 # This script sources policy helpers only; it does not build, install, or start
-# RyeOS and does not require root.
+# Ryeos and does not require root.
 
 set -euo pipefail
 
@@ -83,7 +83,7 @@ validate_source_publisher_trust "$root_trust" 1 "$official_fingerprint"
 expect_rejected validate_source_publisher_trust "$tmp/missing.toml" 1 "$official_fingerprint"
 
 # The direct installer proposes its mapped profile only for first publication.
-# Any present occupant—including a malformed file—must instead reach RyeOS's
+# Any present occupant—including a malformed file—must instead reach ryeos's
 # signed complete-generation validator without a profile fallback.
 install_policy_root="$tmp/install-policy-root"
 build_install_init_profile_args \

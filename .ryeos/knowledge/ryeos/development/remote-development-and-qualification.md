@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:e1cc502cb95c954d0cb8dbb50971783255398b9b6249c822a836976fd7bbeda7:Ply/SLug7sIkSZXdYUzjdXMNlC9ceCw1C2+l8pJBFIOd6lX8StDiTsSVbKPVQi+kgEzDuK7iCceGekn8Eq5HDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:3217753b7b5cc535db9ba7282adaf00cb0592877e80829b54c8089c7604a51c7:ed25519.ynwNp3vO4E3YJ6CixKTB3WBGzg3Kkn349nNVRuhFvtebb9sbWle8hOUtA3yDz62nfN4rlrAueSVBG4Qq7a0oDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-development-and-qualification"
@@ -397,8 +397,8 @@ rustc --version --verbose
 cargo --version --verbose
 cargo build --release -p ryeos-cli -p ryeosd
 cargo nextest run -p ryeos-state project_sync
-cargo nextest run -p ryeos-api --test remote_descriptor_admission_e2e
-cargo nextest run -p ryeos-api --test remote_import_e2e
+cargo nextest run -p ryeos-api --test remote remote_descriptor_admission_e2e::
+cargo nextest run -p ryeos-api --test remote remote_import_e2e::
 ```
 
 Use `./scripts/gate.sh` for the final source gate. Use

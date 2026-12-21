@@ -66,7 +66,7 @@ impl StateStore {
     pub(crate) fn admit_external_ready_and_author_release(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
     ) -> Result<Option<ryeos_state::external_execution::AuthenticatedExecutionFrame>> {
         self.lock()?
@@ -78,7 +78,7 @@ impl StateStore {
         &self,
         state: &crate::state::AppState,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         live_deadline: lillux::time::MonotonicDeadline,
         admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<Option<ryeos_state::external_execution::AuthenticatedExecutionFrame>> {
@@ -308,7 +308,7 @@ impl StateStore {
         &self,
         placement: &str,
         wire: &[u8],
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         frame_limit: usize,
         byte_limit: usize,
     ) -> Result<runtime_db::external_execution::ExternalSupervisorExchange> {
@@ -325,7 +325,7 @@ impl StateStore {
     pub(crate) fn author_external_owner_frame(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         payload: ryeos_state::external_execution::ExecutionChannelPayload,
     ) -> Result<ryeos_state::external_execution::AuthenticatedExecutionFrame> {
         let _permit = self.acquire_write_permit()?;
@@ -337,7 +337,7 @@ impl StateStore {
     pub(crate) fn author_external_owner_revocation(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<ryeos_state::external_execution::AuthenticatedExecutionFrame> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?
@@ -350,7 +350,7 @@ impl StateStore {
     pub(crate) fn ensure_external_protocol_input_closed(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<ryeos_state::external_execution::AuthenticatedExecutionFrame> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?
@@ -362,7 +362,7 @@ impl StateStore {
         &self,
         placement: &str,
         completion_request_digest: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<ryeos_state::external_execution::AuthenticatedExecutionFrame> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?.runtime_db.ensure_external_candidate_quiesce(
@@ -376,7 +376,7 @@ impl StateStore {
     pub(crate) fn ensure_external_qualification_complete(
         &self,
         placement: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<ryeos_state::external_execution::AuthenticatedExecutionFrame> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?
@@ -627,7 +627,7 @@ impl StateStore {
             supervisor_runtime_hash: intent.supervisor_runtime_hash.clone(),
             guest_runtime_manifest_hash: contract.guest_runtime_manifest_hash.clone(),
             owner_public_key_hex: hex::encode(owner_bytes),
-            controller_public_key_hex: hex::encode(node_key.to_bytes()),
+            controller_public_key_hex: hex::encode(node_key.raw_bytes()),
             attachment_deadline_ms: intent.attachment_deadline_ms,
         };
         let signature = g.signer.sign(&assignment.signing_bytes()?);
@@ -641,7 +641,7 @@ impl StateStore {
         };
         signed.validate_shape()?;
         anyhow::ensure!(
-            signed.assignment.controller_public_key_hex == hex::encode(node_key.to_bytes())
+            signed.assignment.controller_public_key_hex == hex::encode(node_key.raw_bytes())
                 && signed.verify_controller_signature()? == node_key,
             "guest assignment does not verify under this node's own key"
         );

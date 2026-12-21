@@ -449,7 +449,7 @@ fn load_validated_candidate_coordinates(
             let closure = crate::object_closure::collect_object_closure_with_cas_and_limits(
                 &cas,
                 [output_capture_hash.to_owned()],
-                crate::object_closure::ObjectClosureLimits::default(),
+                crate::object_closure::ObjectClosureLimits::for_stored_content(),
             )?;
             ensure!(
                 closure.is_complete() && closure.large_object_hashes.is_empty(),
@@ -737,7 +737,7 @@ mod tests {
 
     fn authenticated(
         binding: &ExecutionChannelBinding,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         payload: ExecutionChannelPayload,
     ) -> AuthenticatedExecutionFrame {
@@ -892,6 +892,7 @@ mod tests {
                 storage: crate::external_content::products::ProductStorage::Content,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),

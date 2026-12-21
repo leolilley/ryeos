@@ -48,6 +48,11 @@ ryeos-state = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-tracing = { workspace = true, features = ["test-harness"] }
 
+# Integration tests live in family directories (guards, resolution), each one
+# binary with a main.rs.
+
+# harness = false: it re-executes itself and answers the runner's listing request,
+# so it cannot share a binary with harness tests.
 [[test]]
 name = "project_mount_native"
 path = "tests/project_mount_native.rs"

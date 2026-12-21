@@ -211,10 +211,10 @@ struct Release {
 /// the public facts a receiver's operator configures trust from.
 struct Origin {
     testimony: ryeos_state::objects::Attestation,
-    node_key: lillux::crypto::VerifyingKey,
+    node_key: lillux::crypto::PublicKey,
     operator_principal: String,
     operator_key: String,
-    operator_signing_key: lillux::crypto::SigningKey,
+    operator_signing_key: lillux::crypto::Ed25519SigningKey,
     site_id: String,
     coordinate_id: String,
     attestation_hash: String,
@@ -412,11 +412,10 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
                         &lillux::time::iso8601_now(),
                     )?;
                     let signed = prepared.unsigned.clone().with_signature(
-                        &lillux::crypto::Signer::sign(
-                            operator_key.signing_key(),
-                            &prepared.unsigned.signing_bytes()?,
-                        )
-                        .to_bytes(),
+                        operator_key
+                            .signing_key()
+                            .sign(&prepared.unsigned.signing_bytes()?)
+                            .as_bytes(),
                     )?;
                     finish_testimony_export(&state, &public, prepared, &signed)
                 })
@@ -451,11 +450,11 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
             .unwrap();
             *out.lock().unwrap() = Some(Origin {
                 testimony: export.testimony,
-                node_key: *state.identity.verifying_key(),
+                node_key: state.identity.verifying_key().clone(),
                 operator_principal: operator.principal_id(),
                 operator_key: base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    operator.verifying_key().as_bytes(),
+                    operator.verifying_key().raw_bytes(),
                 ),
                 operator_signing_key: operator.signing_key().clone(),
                 site_id: state.threads.site_id().to_owned(),
@@ -536,7 +535,7 @@ fn run_receiver(
                 &lillux::crypto::fingerprint(&origin.node_key),
                 &base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    origin.node_key.as_bytes(),
+                    origin.node_key.raw_bytes(),
                 ),
                 &ryeos_node_runtime::identity::GrantContent::for_tests(
                     "portable content testimony origin node",
@@ -708,7 +707,7 @@ fn a_content_testimony_is_usable_exactly_where_the_same_release_is_activated() {
     .unwrap();
     let signer = ryeos_engine::trust::TrustedSigner {
         fingerprint: publisher.fingerprint().to_owned(),
-        verifying_key: *publisher.verifying_key(),
+        verifying_key: publisher.verifying_key().clone(),
         label: Some("portable content testimony release publisher".into()),
     };
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))

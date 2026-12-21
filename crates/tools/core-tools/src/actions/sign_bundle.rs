@@ -92,7 +92,7 @@ pub struct ItemWarning {
 pub fn sign_bundle_items(
     source: &Path,
     registry_roots: &[PathBuf],
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<SignBundleReport> {
     sign_bundle_items_with_trust(source, registry_roots, signing_key, None)
 }
@@ -107,7 +107,7 @@ pub fn sign_bundle_items(
 pub fn sign_bundle_items_with_trust(
     source: &Path,
     registry_roots: &[PathBuf],
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
     sign_bundle_generation(source, registry_roots, signing_key, base_trust_store, false)
@@ -120,7 +120,7 @@ pub fn sign_bundle_items_with_trust(
 pub fn rebuild_and_sign_bundle_items_with_trust(
     source: &Path,
     registry_roots: &[PathBuf],
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
     sign_bundle_generation(source, registry_roots, signing_key, base_trust_store, true)
@@ -220,7 +220,7 @@ pub fn run_bundle_sign(
     app_root: &Path,
     source: &Path,
     registry_roots: Vec<PathBuf>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<SignBundleReport> {
     let trust_store = registry_root_trust(app_root)?;
     run_bundle_sign_with_trust(app_root, source, registry_roots, signing_key, &trust_store)
@@ -233,7 +233,7 @@ pub fn run_bundle_sign_with_trust(
     app_root: &Path,
     source: &Path,
     registry_roots: Vec<PathBuf>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     base_trust: &TrustStore,
 ) -> Result<SignBundleReport> {
     let source_path = canonical_bundle_source(source)?;
@@ -250,7 +250,7 @@ pub fn run_bundle_sign_with_trust(
 fn sign_bundle_generation(
     source: &Path,
     registry_roots: &[PathBuf],
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     base_trust_store: Option<&TrustStore>,
     rebuild_binary_manifest: bool,
 ) -> Result<SignBundleReport> {
@@ -313,11 +313,11 @@ fn remap_report_errors(report: &mut SignBundleReport, staging: &Path, live_root:
 pub(super) fn sign_bundle_items_with_trust_in_place(
     source: &Path,
     registry_roots: &[PathBuf],
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
     let bundle_name = read_bundle_source_name(source)?;
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
 
     // 1. Build a TrustStore seeded with the author's key plus any
     //    caller-provided registry/dependency trust.
@@ -532,7 +532,7 @@ fn sign_bundle_source_units(
     kinds: &KindRegistry,
     parsers: &ParserDispatcher,
     trust_store: &TrustStore,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     pending: &[PendingSourceUnit],
     report: &mut SignBundleReport,
 ) -> Result<()> {
@@ -814,7 +814,7 @@ fn sign_one_item(
     kind_schema: &ryeos_engine::kind_registry::KindSchema,
     ai_root: &Path,
     parsers: &ParserDispatcher,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     bundle_name: &str,
 ) -> Result<SignItemInfo> {
     let content = lillux::read_regular_file_bounded_no_follow(

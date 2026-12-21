@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T23:08:57Z:c54175aa485064eda6f9aed42ce856cd8c85d10b9c502e872d726bdafaf6f368:SJFlvTq6Y0hmiEV6tqGtD91Qi51ExDJa6fzpPDtOypIJ5HRKDN31WFR48uPdQ3Ys1yLgckamJzcbaCy8dilICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:c54175aa485064eda6f9aed42ce856cd8c85d10b9c502e872d726bdafaf6f368:ed25519.pqT5po3egGCH/Sp2npIB0I4TrwydOZ16A7Zl7uW6LcwhV6FAKYJp0VFh+NPpZ0700chwGBHp94JStkAbbAEJAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: substrate-growth-roadmap

@@ -15,7 +15,6 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy;
-use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
 
 pub type Request = ryeos_core_tools::actions::authorize::MintAdmissionTokenRequest;
 
@@ -26,47 +25,40 @@ pub async fn handle(
 ) -> Result<Value> {
     ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
         .context("admission-token minting requires the configured local operator")?;
-    // A `remote_node` token admits a peer node outside membership, so only the
-    // local configured operator acting for itself may mint one: never a
-    // member, never a delegated request.
+    // A `remote_node` token admits a peer node, so only the local configured
+    // operator acting for itself may mint one: never a delegated request.
     if request.class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-        && (context.member_class.is_some() || context.delegated_via.is_some())
+        && context.delegated_via.is_some()
     {
         return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             "remote_node_token_operator_only",
             403,
-            "a remote_node admission token is minted only by the local configured operator, never by a member or on a delegated request",
+            "a remote_node admission token is minted only by the local configured operator, never on a delegated request",
         )));
     }
     let params = request.into_params(state.config.app_root.clone())?;
-    let membership = state
-        .node_policy
-        .require::<MembershipPolicy>()
-        .context("load retained membership policy")?
-        .clone();
-    if !membership.classes.contains_key(&params.membership_class) {
-        return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
-            "membership_class_unknown",
-            400,
-            format!(
-                "membership class `{}` is not a class of this node's membership policy; {}",
-                params.membership_class,
-                if membership.classes.is_empty() {
-                    "the policy names no class, so no admission token can be minted".to_owned()
-                } else {
-                    format!(
-                        "it names {}",
-                        membership
-                            .classes
-                            .keys()
-                            .map(|id| format!("`{id}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-            ),
-        )));
-    }
+    // The token names a role installed on this node, read live now, and the
+    // grant a claim writes gives that role: the minter must hold every
+    // capability of it, with leave to pass it on.
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let role =
+        ryeos_node_runtime::role::Role::read_live(&state.engine, &params.role, &node_fingerprint)
+            .map_err(|refusal| {
+            anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+                "admission_role_unknown",
+                400,
+                format!(
+                    "role `{}` is not a role installed on this node: {refusal}",
+                    params.role
+                ),
+            ))
+        })?;
+    super::grant_terms::require_caller_holds_role(&state, &context, &role)
+        .map_err(anyhow::Error::new)?;
+    // The token's direct scopes are passed on by the minter too: one it could
+    // not pass on is refused here, typed, rather than claimed dead.
+    super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+        .map_err(anyhow::Error::new)?;
     let policy = state
         .node_policy
         .require::<HostedNodePolicy>()
@@ -83,14 +75,23 @@ pub async fn handle(
         &state.engine.trust_store,
         &context.fingerprint,
     )?;
+    // The minting key: the grant a claim of this token writes is passed on
+    // through it, so it holds only what this key still holds.
+    let minted_key = format!(
+        "fp:{}",
+        context
+            .fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&context.fingerprint)
+    );
     let identity = state.identity.clone();
     tokio::task::spawn_blocking(move || {
         let result = ryeos_core_tools::actions::authorize::mint_admission_token_with_policy(
             params,
             &minted_by,
+            Some(&minted_key),
             &policy,
             &policy_source,
-            &membership,
             &identity,
         )?;
         serde_json::to_value(result).map_err(Into::into)

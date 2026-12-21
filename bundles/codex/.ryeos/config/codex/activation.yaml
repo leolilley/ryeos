@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-29T10:19:43Z:611f1f791b146ed9d43a51f704e35d8e367f64a883446f3f5ebf9d6a49153f3d:KU2REscwzBom+0+jfZFY2qPlQOsOgKZ1QaffUmhvFzR5OVxmEGMIJPTSpy+m7inZdWBNnt792qhaC8fC+MrlBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:29Z:611f1f791b146ed9d43a51f704e35d8e367f64a883446f3f5ebf9d6a49153f3d:ed25519.zco4XHkQZTJ+Ob9jD1rfC4Wb1psrf1okky0tsUXBUKi7RbIIYhMcx8q80I9MOEwCwBdT+rlwxugzABjE875RBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 schema: ryeos.external_content_activation.v3
 consumer_ref: worker:codex/hosted

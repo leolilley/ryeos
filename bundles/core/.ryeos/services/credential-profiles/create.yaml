@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:3bc13adc93bc9f9ac825b9be68f3038c4c214c2d640f43c5796695f52795c604:0wfI3Rjj7jbz3vVU+couj9m8Pk2HkPzP/yR59gj5aIRmeChdRPYlOOXGY9+5LYLRI7B57FxdaKvSfNlPyT1IAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:43Z:3bc13adc93bc9f9ac825b9be68f3038c4c214c2d640f43c5796695f52795c604:ed25519.t/AWTb/JKmYUzsGyrMj16bsH4jcGUVWBo3sgqZk+NJU6qEkD7mzzIs6f9XxSH7F6bmZmAxpN/0m/7gt0NQeKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.create
 owner:

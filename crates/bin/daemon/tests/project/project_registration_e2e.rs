@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
-use rand::rngs::OsRng;
+use lillux::crypto::Ed25519SigningKey;
+
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{PublisherTrustDoc, compute_fingerprint};
 use ryeos_node::offline_operation::BareHost;
@@ -31,13 +31,19 @@ fn solo_principal(fingerprint: &str) -> ryeos_state::principal_id::PrincipalId {
 struct StoppedNode {
     root: tempfile::TempDir,
     identity: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl StoppedNode {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("node root");
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        // A node built from keys and grants alone has no completion to record
+        // the offline limits; the test plants the ones the shipped profiles name.
+        ryeos_node::offline_operation::limits::test_support::plant(
+            root.path(),
+            ryeos_node::offline_operation::limits::test_support::FIXTURE,
+        );
         let identity =
             NodeIdentity::create(&runtime.node_signing_key_path()).expect("node identity");
         identity
@@ -57,11 +63,11 @@ impl StoppedNode {
             std::fs::create_dir_all(&directory).expect("authorized keys directory");
             ryeos_node::init::genesis::write_genesis_grant(
                 &directory,
-                &operator.verifying_key(),
+                &operator.public_key(),
                 &ryeos_node::init::genesis::first_holder_content(
                     &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                         root.path(),
-                        &operator.verifying_key(),
+                        &operator.public_key(),
                     ),
                     "full",
                     None,
@@ -88,7 +94,7 @@ impl StoppedNode {
     /// The principal the operator key owns: a key with no succession owns its
     /// own solo principal.
     fn operator_principal(&self) -> ryeos_state::principal_id::PrincipalId {
-        solo_principal(&compute_fingerprint(&self.operator.verifying_key()))
+        solo_principal(&compute_fingerprint(&self.operator.public_key()))
     }
 
     fn try_apply(&self, operation: &str, arguments: Value) -> anyhow::Result<Value> {
@@ -268,13 +274,13 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         "{error:#}"
     );
 
-    let authoring = SigningKey::generate(&mut OsRng);
+    let authoring = Ed25519SigningKey::generate();
     let trust = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(authoring.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(authoring.public_key().raw_bytes())
         ),
-        fingerprint: compute_fingerprint(&authoring.verifying_key()),
+        fingerprint: compute_fingerprint(&authoring.public_key()),
         owner: "e2e-authoring".to_owned(),
     }
     .to_toml();
@@ -290,8 +296,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         },
     )
     .expect("pin the authoring key");
-    let authoring_owner =
-        solo_principal(&compute_fingerprint(&authoring.verifying_key())).to_string();
+    let authoring_owner = solo_principal(&compute_fingerprint(&authoring.public_key())).to_string();
     let error = node
         .register(json!({ "path": text(&demo), "owner": authoring_owner }))
         .unwrap_err();

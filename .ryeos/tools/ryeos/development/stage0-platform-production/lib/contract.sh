@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-11T02:56:41Z:3af67010a62d4d11943a2d50e8d56f56b13ed64d3f22e97d4ff896700c7f9302:F/pa9iiOeyqoatd6YUMawDr+Ak7kBx438wTjo8m3DOJ/9JAeR+8xcJO5FMPDAHT6qu34m5lR/gxpqcbWYVLLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:3af67010a62d4d11943a2d50e8d56f56b13ed64d3f22e97d4ff896700c7f9302:ed25519./sSdeNeoeQe9JwK+xWNQsOYpvFnsa7M39eLms8kua8e0V41FnP8fs6EYcztfqExgbO32uf75XnjsslCCaH+LBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 
 # Canonical parser for the deliberately flat Stage0 input Config. Acquisition
 # and offline production share this owner. Final artifact verification remains

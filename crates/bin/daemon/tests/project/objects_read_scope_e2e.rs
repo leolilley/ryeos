@@ -1,9 +1,9 @@
 //! Root-scoped object reads over a daemon's public signed routes.
 //!
 //! Principal A is the configured operator and pushes a project. Principal B
-//! is a second authorized key holding the object-read capabilities, including
-//! the `objects/get-any` capability, but it is not the node operator. The
-//! proofs:
+//! is a second authorized key holding the object-read capabilities at scope
+//! any, including the `objects/get-any` capability; it is not the node
+//! operator. The proofs:
 //!
 //! - a scoped read under a root the caller owns is served;
 //! - a rootless read, or a hash outside the named root, is refused with the
@@ -11,7 +11,7 @@
 //!   node and one that does not;
 //! - `objects/has` answers present only for the caller's own roots, so it
 //!   never reveals another principal's objects;
-//! - `objects/get-any` is operator-only, whatever capability a caller holds;
+//! - `objects/get-any` is read by any key holding its capability at scope any;
 //! - the project push sequence (open an upload session, ask `objects/has`
 //!   under the project head, upload, publish the head) works under scoping,
 //!   and the objects of a head that does not exist yet are answered absent
@@ -26,7 +26,7 @@ use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const OBJECT_NOT_IN_SCOPE: &str = "object_not_in_scope";
@@ -42,14 +42,14 @@ const READER_SCOPES: &[&str] = &[
     "ryeos.execute.service.objects/get-any",
 ];
 
-fn reader_key() -> SigningKey {
-    SigningKey::from_bytes(&[91_u8; 32])
+fn reader_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[91_u8; 32])
 }
 
 /// POST as `key`, an authorized principal of the daemon.
 async fn post_as(
     harness: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -258,7 +258,7 @@ async fn scoped_get_serves_the_owner_and_refuses_everything_else() -> Result<()>
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn get_any_is_operator_only() -> Result<()> {
+async fn get_any_is_read_at_the_capabilitys_scope_any() -> Result<()> {
     let (harness, _fixture) = DaemonHarness::start_fast_with(plant_reader, |_| {}).await?;
     let (_live, live_path) = live_project()?;
     let source = source_project("beta")?;
@@ -289,12 +289,14 @@ async fn get_any_is_operator_only() -> Result<()> {
         "get-any with a root: {status} {body}"
     );
 
-    // A principal holding the capability, but not the operator, is refused.
+    // Another key holding the capability at scope any reads unscoped too:
+    // the capability's scope decides, not which key calls.
     let (status, body) = post_as(&harness, &reader_key(), "/objects/get-any", request).await?;
-    assert!(
-        status == reqwest::StatusCode::FORBIDDEN && body.to_string().contains("operator"),
-        "get-any by a non-operator holding the capability: {status} {body}"
+    ensure!(
+        status.is_success(),
+        "get-any by another key holding the capability at scope any: {status} {body}"
     );
+    assert_eq!(body["entries"][0]["kind"], "object");
     Ok(())
 }
 

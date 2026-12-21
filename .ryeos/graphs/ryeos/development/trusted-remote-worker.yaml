@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T03:46:06Z:68082c8e619fe4110a12aa308bf45e03664cbab2613502c511833f3531acda64:m35xPm2C3oPiNhyMVQJORVwoKN80pUyt1pGnqbJDrli/DKLpPmG8gYIdebFOrZJCg42xo/ZH2qTLphyu3M/qDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:68082c8e619fe4110a12aa308bf45e03664cbab2613502c511833f3531acda64:ed25519.Z2Wo9GiRAlNhFDibsI9KYm320xhBSaYqL71QlkBFUYAaWT6NIsN5Rb2H3NWGby3Qa8v9hj2ld1Lm07HSl6iPCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Run one bounded Codex turn on an explicitly trusted disposable hosted node

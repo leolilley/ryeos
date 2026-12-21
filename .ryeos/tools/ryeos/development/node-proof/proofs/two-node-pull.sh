@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T03:45:59Z:a90fb93237ad046a522381503c04c326b4c24faff3d408c672c974d95e23e3c9:u1gbiLnIWqSotk3p3hFbta3Ve8q1jHz24cx5qyLhVX50e7FP56Lx1WkPqpH77cZsTfgLbOkGXpTjnQtCc3CDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:20Z:8bc71f4344938962358788bde6c5718d8e765d376b6f137dcde92506bf9f0445:ed25519.VmpJcfmgWa742CdzOZ06cyiujdXOVsuJee+LxW1kIOi4sTiAllmYap183kdCGvOj3HMU+GLBbfbz1oxCSbMYDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -9,7 +9,8 @@
 #
 #   1. The publisher's signed index is served keylessly: a plain `curl` of
 #      /published/index, with no credential, names every published bundle with
-#      the record hash its publication carries.
+#      the record hash its publication carries, and is valid for exactly the
+#      profile's `index_validity_secs`.
 #   2. A pull by name through a pinned registry stages a three-bundle
 #      dependency chain (root requires mid, mid requires base), and one signed
 #      apply-plan installs the three in dependency order at the next start.
@@ -223,6 +224,25 @@ for name, record_hash in want.items():
 ' "$out" "$(python3 -I -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' \
     "$base" "${record_hash[$base]}" "$mid" "${record_hash[$mid]}" "$top" "${record_hash[$top]}")" \
     2>"$err" || fail "$claim1" "the served index does not name the published bundles with their record hashes"
+python3 -I -c '
+import datetime, re, sys
+doc = __import__("json").load(open(sys.argv[1]))
+want = None
+for line in open(sys.argv[2]):
+    found = re.match(r"\s*index_validity_secs:\s*([0-9]+)\s*$", line)
+    if found:
+        want = int(found.group(1))
+if want is None:
+    sys.exit("the profile states no index_validity_secs")
+def instant(text):
+    return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+span = int((instant(doc["body"]["valid_until"]) - instant(doc["body"]["generated_at"])).total_seconds())
+if span != want:
+    sys.exit("the index is valid for %d seconds, the profile states %d" % (span, want))
+print(span)
+' "$out" "$repo_root/bundles/.ryeos/node/init/profiles/standard.yaml" >"$work/validity" 2>"$err" \
+    || fail "$claim1" "the served index validity does not equal the profile's index_validity_secs"
+printf 'PASS claim 1: valid_until minus generated_at is %s seconds, the standard profile'"'"'s index_validity_secs\n' "$(cat "$work/validity")"
 printf 'PASS claim 1: the publisher serves its signed index keylessly, naming %s, %s and %s with their record hashes\n' "$base" "$mid" "$top"
 
 # ---------------------------------------------------------------------------

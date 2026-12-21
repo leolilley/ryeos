@@ -46,6 +46,8 @@ pub const TYPED_EFFECT_EVENT_TYPES: &[&str] = &[
 ];
 
 const MODEL_IO: &str = "model input or output, not an action the run did";
+const HARNESS_FACT: &str =
+    "a harness fact that reports a decision the run folded, not an action the run took";
 const LIFECYCLE: &str = "thread lifecycle or continuation, not an action the run did";
 const RECORD: &str =
     "a record about the run (observation, cost, launch fact, facet), not an action";
@@ -63,6 +65,7 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("cognition_reasoning", MODEL_IO),
     ("cognition_frame", MODEL_IO),
     ("cognition_compaction", MODEL_IO),
+    ("cognition_input_dropped", HARNESS_FACT),
     ("thread_created", LIFECYCLE),
     ("thread_started", LIFECYCLE),
     ("thread_completed", LIFECYCLE),
@@ -119,6 +122,10 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("resource_budget_transition_v1", RECORD),
     ("resource_precontact_budget_transition_v1", RECORD),
     ("hosted_bounded_execution.terminal_outcome", OUTCOME),
+    (
+        "hosted_candidate.integration_process_completed",
+        "durable proof that the sealed integration process exited, not an action the run took",
+    ),
 ];
 
 /// Whether an event type records something the run did.
@@ -236,6 +243,25 @@ mod tests {
                 "registered event type `{event_type}` is neither counted nor excluded"
             );
         }
+    }
+
+    /// The timeline names the empty-reply correction by the prefix of its
+    /// recorded kind; the runtime owns that prefix, so a change to either one
+    /// fails here until the other follows.
+    #[test]
+    fn the_timeline_names_the_empty_reply_prefix_the_runtime_writes() {
+        let timeline = std::fs::read_to_string(
+            repository().join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"),
+        )
+        .expect("read the timeline vocabulary");
+        let literal = format!(
+            "starts_with: [payload.kind, {}]",
+            ryeos_runtime::cognition::KIND_EMPTY_REPLY_PREFIX
+        );
+        assert!(
+            timeline.contains(&literal),
+            "the timeline does not carry `{literal}`"
+        );
     }
 
     #[test]

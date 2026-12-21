@@ -2293,15 +2293,17 @@ pub(crate) async fn dispatch_method(
     //    that subscription and the stream would observe no events.
     //    Launch mode and usage attribution are carried from the request,
     //    not hardcoded.
-    // A member's method thread passes the same membership launch gate as
-    // every other launch, before its row exists. Method threads hold no caps,
+    // A method thread passes the same launch gate as every other launch,
+    // before its row exists. Method threads hold no caps,
     // so the gate judges the method target's own execute capability.
-    crate::execution::launch::admit_member_launch_gate(
+    crate::execution::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
             request.acting_principal,
             handler_context.as_ref(),
             Some(canonical_ref),
+            &[],
             &[],
         ),
         &canonical_ref.to_string(),
@@ -2907,22 +2909,28 @@ pub(crate) async fn dispatch_method(
             {
                 return Err(map_method_error(kind, method_name, error));
             }
-            return Err(DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!(
+            return Err(method_run_failed(
+                state,
+                &thread_id,
+                kind,
+                method_name,
+                &format!(
                     "exit_code={}, stderr={}",
                     result.exit_code,
                     result.stderr.trim()
                 ),
-            });
+            ));
         }
 
         let batch_result = decode_method_runtime_result(runtime_protocol, &result.stdout)
-            .map_err(|e| DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!("failed to parse MethodCallResult: {e}"),
+            .map_err(|e| {
+                method_run_failed(
+                    state,
+                    &thread_id,
+                    kind,
+                    method_name,
+                    &format!("failed to parse MethodCallResult: {e}"),
+                )
             })?;
 
         // The runtime must echo back the dispatched kind/method. A mismatch
@@ -3145,8 +3153,13 @@ pub(crate) fn finalize_method_thread_with_params(
 pub(crate) fn finalize_child_link_failure_if_current(
     state: &AppState,
     thread_id: &str,
-    error: Value,
+    code: &str,
+    reason: &str,
 ) -> anyhow::Result<ryeos_app::thread_lifecycle::FinalizeCreatedUnattachedOutcome> {
+    // The stored error names a code and a step only; the redacted reason goes
+    // to the thread's diagnostics record.
+    crate::execution::runner::record_reason_text(state, thread_id, "link", reason);
+    let error = crate::execution::runner::typed_failure(code, "link");
     let mut params = finalize_params(thread_id, "failed", Some(error));
     params.outcome_code = Some("child_link_failed".to_string());
     state
@@ -3173,10 +3186,8 @@ pub(crate) fn settle_child_after_failed_admission(
     if let Err(cleanup_error) = finalize_child_link_failure_if_current(
         state,
         thread_id,
-        json!({
-            "code": "child_link_failed",
-            "reason": format!("{error:#}"),
-        }),
+        "child_link_failed",
+        &format!("{error:#}"),
     ) {
         tracing::error!(
             thread_id,
@@ -3217,6 +3228,27 @@ fn map_method_error(
             method: method.to_string(),
             reason,
         },
+    }
+}
+
+/// The fixed `reason` of a method run that failed in the process (an exit
+/// status, unreadable output). The detail goes to the thread's diagnostics
+/// record, not to the caller.
+const METHOD_RUN_FAILED_REASON: &str =
+    "the method run failed at step `run`; the reason is in the thread's diagnostics";
+
+fn method_run_failed(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    kind: &str,
+    method: &str,
+    detail: &str,
+) -> DispatchError {
+    crate::execution::runner::record_reason_text(state, thread_id, "run", detail);
+    DispatchError::MethodFailed {
+        kind: kind.to_string(),
+        method: method.to_string(),
+        reason: METHOD_RUN_FAILED_REASON.to_owned(),
     }
 }
 
@@ -3515,8 +3547,10 @@ struct MethodDispatchTarget {
 fn resolve_method_dispatch_target(
     wrapper: &ResolvedItem,
     params: &Value,
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
     caller_scopes: &[String],
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> Result<MethodDispatchTarget, DispatchError> {
     let wrapper_ref = wrapper.canonical_ref.to_string();
 
@@ -3561,7 +3595,14 @@ fn resolve_method_dispatch_target(
         "ryeos.execute.{}.{}",
         target_canonical.kind, target_canonical.bare_id
     );
-    enforce_runtime_caps(authorizer, &target_ref, &[required], caller_scopes)?;
+    enforce_runtime_caps(
+        state,
+        acting_principal,
+        handler_context,
+        caller_scopes,
+        &target_ref,
+        &[required],
+    )?;
 
     let mut args = params.clone();
     if let Some(obj) = args.as_object_mut() {
@@ -3625,8 +3666,10 @@ async fn dispatch_via_method_executor(
     } = resolve_method_dispatch_target(
         &resolved.resolved_item,
         &request.params,
+        state,
+        request.acting_principal,
+        handler_context.as_ref(),
         &ctx.caller_scopes,
-        &state.authorizer,
     )?;
 
     // Fresh context carrying the synthesized method call — the single source of
@@ -3634,7 +3677,7 @@ async fn dispatch_via_method_executor(
     let exec_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
-        caller_grant: None,
+        caller_grant: ctx.caller_grant.clone(),
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: Some(ryeos_engine::method_call::MethodCall {
@@ -3825,9 +3868,18 @@ fn admit_tool_node_requirements(
                 .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
             {
                 Some(refused) => DispatchError::NodeRequirementRefused(refused.clone()),
-                None => DispatchError::CapabilityRejected {
-                    reason: format!("{error:#}"),
-                },
+                None => {
+                    // The cause stays in the node log; the caller is told the
+                    // admission step that refused.
+                    tracing::warn!(
+                        item_ref = %item_ref,
+                        error = %format!("{error:#}"),
+                        "node requirement admission failed"
+                    );
+                    DispatchError::CapabilityRejected {
+                        reason: "node requirement admission failed".to_owned(),
+                    }
+                }
             }
         })
 }
@@ -4106,7 +4158,7 @@ fn dispatch_daemon_owned_inner(
     let ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
-        caller_grant: None,
+        caller_grant: ctx.caller_grant.clone(),
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
@@ -4410,9 +4462,13 @@ async fn dispatch_inner(
         );
         state
             .authorizer
-            .authorize(
-                &ctx.caller_scopes,
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
+                &ryeos_runtime::grant_check::Target::caller_owned(ctx.caller_grant.as_ref()),
             )
             .map_err(|_| DispatchError::LaunchPolicyForbidden {
                 code: "ref_binding_unauthorized".to_owned(),
@@ -6654,8 +6710,10 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                         } = resolve_method_dispatch_target(
                                             &v.resolved,
                                             params,
+                                            state,
+                                            &ctx.principal_fingerprint,
+                                            None,
                                             &ctx.caller_scopes,
-                                            &state.authorizer,
                                         )?;
                                         let inner_params = args.clone();
                                         let inner_ctx = ExecutionContext {
@@ -6663,7 +6721,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 .principal_fingerprint
                                                 .clone(),
                                             caller_scopes: ctx.caller_scopes.clone(),
-                                            caller_grant: None,
+                                            caller_grant: ctx.caller_grant.clone(),
                                             engine: ctx.engine.clone(),
                                             plan_ctx: ctx.plan_ctx.clone(),
                                             requested_call: Some(
@@ -6749,10 +6807,12 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                 && let SubprocessRole::RuntimeTarget { verified_runtime } = &role
                             {
                                 enforce_runtime_caps(
-                                    &state.authorizer,
+                                    state,
+                                    &ctx.principal_fingerprint,
+                                    None,
+                                    &ctx.caller_scopes,
                                     &hop_ref.to_string(),
                                     &verified_runtime.yaml.required_caps,
-                                    &ctx.caller_scopes,
                                 )?;
                             }
                             let (subject, profile) = root_subject.clone().ok_or_else(|| {
@@ -6955,7 +7015,7 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
     let resolution_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
-        caller_grant: None,
+        caller_grant: ctx.caller_grant.clone(),
         engine: scope.request_engine().clone(),
         plan_ctx: scope
             .resolution_plan_context_for(&ctx.plan_ctx)
@@ -7286,7 +7346,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::contracts::ItemSpace;
     use ryeos_engine::engine::Engine;
     use ryeos_engine::kind_registry::KindRegistry;
@@ -7512,12 +7572,12 @@ mod tests {
         }
     }
 
-    fn signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[71u8; 32])
+    fn signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[71u8; 32])
     }
 
-    fn trust_store_for_key(sk: &SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+    fn trust_store_for_key(sk: &Ed25519SigningKey) -> TrustStore {
+        let vk = sk.public_key();
         let fp = compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -8411,7 +8471,7 @@ metadata:
     fn write_signed_manifest_with_key(
         ai_dir: &std::path::Path,
         body: &str,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
     ) {
         fs::create_dir_all(ai_dir).unwrap();
         let signed = lillux::signature::sign_content(body, signing_key, "#", None);
@@ -8426,7 +8486,7 @@ metadata:
         source_root: &std::path::Path,
         item_ref: &str,
         source_space: ryeos_engine::contracts::ItemSpace,
-        item_signing_key: &SigningKey,
+        item_signing_key: &Ed25519SigningKey,
     ) -> ResolvedExecutionRequest {
         let ai_dir = source_root.join(ryeos_engine::AI_DIR);
         let source_path = ai_dir.join("tools/example-bundle/send.yaml");
@@ -9995,116 +10055,6 @@ runtime_authority:
         let msg = err.to_string();
         assert!(msg.contains("directive-runtime"), "got: {msg}");
         assert!(msg.contains("unexpected shape"), "got: {msg}");
-    }
-
-    fn test_authorizer() -> ryeos_runtime::authorizer::Authorizer {
-        ryeos_runtime::authorizer::Authorizer::new()
-    }
-
-    /// **B1 unit test**: `enforce_runtime_caps` itself is unconditional
-    /// (it always checks). The CALLER (`dispatch_native_runtime`) is
-    /// what gates the call on `original_root_kind == "runtime"`. This
-    /// test pins the caller-side gate by simulating the indirect-alias
-    /// posture: an empty `required_caps` cannot accidentally deny, and
-    /// a non-empty list with no caller scopes WOULD deny if invoked —
-    /// proving the gate is the only thing protecting indirect chains
-    /// from retroactive cap broadening. Combined with the e2e test
-    /// `e2e_directive_via_registry_does_not_require_runtime_execute`
-    /// in `runtime_e2e.rs` (which exercises the actual gate end-to-end),
-    /// this fully covers B1.
-    #[test]
-    fn enforce_runtime_caps_skipped_for_indirect_alias_chain() {
-        let auth = test_authorizer();
-        // If `dispatch_native_runtime` skips the call entirely (B1
-        // gate), then a missing cap does NOT translate to an error.
-        // We model this by simply never calling `enforce_runtime_caps`
-        // and asserting the synthetic outcome is `Ok`.
-        let required = vec!["runtime.execute".to_string()];
-        let caller_scopes: Vec<String> = vec![]; // would normally fail
-
-        // SIMULATED indirect path — gate skips the call.
-        let original_root_kind = "directive";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            outcome.is_ok(),
-            "indirect alias chain (original_root_kind='directive') must skip runtime.execute \
-             gate, got: {outcome:?}"
-        );
-
-        // SIMULATED direct path — gate fires.
-        let original_root_kind = "runtime";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            matches!(outcome, Err(DispatchError::InsufficientCaps { .. })),
-            "direct runtime invocation (original_root_kind='runtime') with missing cap must \
-             produce InsufficientCaps, got: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_when_caller_has_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["runtime.execute".to_string(), "execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_wildcard_scope() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["*".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_denies_when_caller_lacks_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["execute".to_string()];
-        let err = enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller)
-            .expect_err("missing cap must error");
-        // DispatchError::InsufficientCaps maps to 403 via http_status();
-        // its Display also contains "insufficient capabilities".
-        let msg = err.to_string();
-        assert!(
-            msg.contains("insufficient capabilities"),
-            "wording must trigger 403 mapping, got: {msg}"
-        );
-        assert!(
-            msg.contains("runtime:directive-runtime"),
-            "error must name the ref, got: {msg}"
-        );
-        assert!(
-            matches!(err, DispatchError::InsufficientCaps { .. }),
-            "must be the InsufficientCaps variant for HTTP 403 mapping"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_no_op_when_runtime_yaml_declares_no_required_caps() {
-        let auth = test_authorizer();
-        let req: Vec<String> = vec![];
-        let caller = vec!["execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:test", &req, &caller).is_ok());
     }
 
     // ── B2 unit test ────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:d69a959685d9a832c406b746a63a24d6ce83c0c9c82fc5685b2f7ec3e06540dd:zTEr9HTxfpHjAUUyl0WpTkfxR+QmjLXoomE6pXlkI17OvLBoCWO7d2AE0bkkNBp8VCOWJt151RrPdHXWvf8yCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:d69a959685d9a832c406b746a63a24d6ce83c0c9c82fc5685b2f7ec3e06540dd:ed25519.RPX89Iy76pY3j1vuhUlNicN/fmLnZVtG3tdWeJXEmP8juAExNNSNR5z/kyQEfRi/0M0uD0FdFmNP4gn/l/8sCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Export exact development-owned static-link inputs; grant no RyeOS authority."""
 
 import argparse

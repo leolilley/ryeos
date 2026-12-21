@@ -742,8 +742,8 @@ mod tests {
     #[test]
     fn substrate_recipe_response_rejects_other_receipts_and_bodies() {
         let request = substrate_request();
-        let key = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
-        let publisher = lillux::crypto::fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
+        let publisher = lillux::crypto::fingerprint(&key.public_key());
         let body = request.config_body().unwrap();
         let signed = lillux::signature::sign_content(&body, &key, "#", None);
         let response = json!({
@@ -970,6 +970,8 @@ mod tests {
             lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
                 .unwrap();
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

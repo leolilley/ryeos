@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:9b9def875d327dd5ca78cc2f924ecd5003837872d9f67e0f5caff08dbce1f2c9:AfgCy+wvNzymnc275pUUvPX4ic2XYmHk7441SQjUZUIoCd5+oyUmHA8+Lg4vmjLc0P0K7+D9xwX6ooNy7JSeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:43Z:9b9def875d327dd5ca78cc2f924ecd5003837872d9f67e0f5caff08dbce1f2c9:ed25519.FSqm6+GT8ZsxfiMtAxbYll+nQKA6FqJKjtWGy215Tb/l0u1hO9qsua981HX5PFVNmTBVLKueBW4aoqx22XX6Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.delete
 owner:

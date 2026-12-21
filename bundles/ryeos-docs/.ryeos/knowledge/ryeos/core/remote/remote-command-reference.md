@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T03:24:14Z:aafbf67c21148a9d286b37e87ffe24f9e96f6333af95ef4de7d1e674b2486af7:SLet2fSbBbGSr/76bqCWgTM8VpUyWfI346hTi4x7xp+2+Rbvn7aaRY3nqJSnDiUEX816LH1TuJfTaPR6k+nGCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:f34b77d181fe335eec9bf166d88daa5761e9eaf5a93c05022ac3ad5aedb6f93b:ed25519.kMhDh0ME8bKnM8cV01A00WdvitPe4lKxtg1eIEBbhCb3Bz34NwBNuIOlwePjJudLWlufKcUYMVvfmfHp6eOAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -284,7 +284,7 @@ Mint a one-time, node-local bootstrap token file on the target node.
 ```bash
 ryeos admission-token \
   --class remote_node \
-  --membership-class guest \
+  --role guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600
@@ -304,20 +304,18 @@ the claimant must also sign the claim with the key being admitted.
 | `remote_node` | another RyeOS node's key | the claimant signature and its own `origin_site_id` |
 | `remote_principal` | a principal key forwarded by its home site | the principal signature and a co-signature by an admitted node of the token's origin site |
 
-`--membership-class` is required and names a class of the node's membership
-policy (`guest` above). The node signs the token record, the class included,
-and keeps it after the claim. A person's key (`--class local_client` or
-`remote_principal`) admitted by it is a member of that class: whatever scopes
-the claim holds, its effective scopes are cut by the class scope ceiling on
-every request, and an unsigned or altered record admits nothing. A class the
-policy does not name is refused at mint with `membership_class_unknown`. A
-`--class remote_node` token admits a peer node, which is never a member and
-keeps the scopes the token grants (including
+`--role` is required and names a role installed on the node (`guest` above,
+one the operator installed under `node/roles/`). The node signs the token
+record, the role included. The grant the claim writes gives that role beside
+the token's scopes, and the role is read live at each request, so a change to
+the role reaches the key's next request. A role the node does not install is
+refused at mint with `admission_role_unknown`, and a role giving a
+capability the minter does not hold, with leave to pass it on, with
+`issuer_not_holding`. A `--class remote_node` token admits a peer node with
+the scopes the token grants (including
 `ryeos.attest.request.forwarded-operator` for a forwarding node); only the
-local operator may mint one. The operator (the configured operator key or an
-Active Operator-role signer) and a key the operator authorizes directly
-(`authorize-key`) are never members. Another key of the operator's principal
-is not the operator: it acts only on its own grant. To give a key on
+local operator may mint one. Another key of the operator's principal is not
+the operator: it acts only on its own grant. To give a key on
 another node operator authority here, register it with
 `ryeos trust pin --role operator <key>`.
 
@@ -331,7 +329,7 @@ admitted on this node as a `remote_node` of that site holding the
 ```bash
 ryeos admission-token \
   --class remote_principal \
-  --membership-class guest \
+  --role guest \
   --origin-site-id "site:home" \
   --scopes "ryeos.execute.service.remote/run"
 ```
@@ -342,11 +340,7 @@ Claims are refused with a typed code that names the cure:
 `admission_token_invalid`. A token minted by an earlier release is refused
 at claim with the same single refusal as an unknown, spent, expired or forged
 token (403, `invalid or already-used admission token`); tokens are not converted, so mint a new
-one with `--membership-class`. A key admitted by a token minted before
-membership classes existed has no class, and its requests are refused
-`membership_class_unknown` until its grant is revoked and the key is admitted
-again by a new token; so are the requests of a key whose class the policy no
-longer names.
+one with `--role`.
 
 ## `ryeos remote admit`
 

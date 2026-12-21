@@ -1,5 +1,7 @@
 pub mod accounting;
 pub mod approval_ceiling;
+pub mod authority_change;
+pub mod authority_log;
 pub mod authorization;
 pub mod bundle_publication;
 pub mod bundle_staging;
@@ -16,7 +18,6 @@ pub mod isolation;
 pub mod key_custody;
 pub mod launch_trust;
 pub mod maintenance;
-pub mod membership;
 pub mod native_capacity;
 pub mod object_closure;
 pub mod persistent_sessions;
@@ -65,11 +66,6 @@ pub fn section_judge(section: &str) -> Option<SectionJudge> {
             widens: command_registration::widens,
             parses: command_registration::parses,
             grants_nothing: command_registration::grants_nothing,
-        }),
-        membership::SECTION_NAME => Some(SectionJudge {
-            widens: membership::widens,
-            parses: membership::parses,
-            grants_nothing: membership::grants_nothing,
         }),
         self_enrolment::SECTION_NAME => Some(SectionJudge {
             widens: self_enrolment::widens,

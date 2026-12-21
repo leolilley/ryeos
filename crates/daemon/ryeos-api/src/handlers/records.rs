@@ -695,12 +695,15 @@ pub struct KindsRequest {
     pub if_revision: Option<String>,
 }
 
-fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
+/// Whether the caller may read a record that failed verification: the one
+/// check, at no owner, so only a scope-any entry for the capability admits.
+pub(super) fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
     state
         .authorizer
-        .authorize(
-            &ctx.scopes,
+        .check(
+            &ctx.grant_at_gate(),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(INCLUDE_UNVERIFIED_CAP),
+            &ryeos_runtime::grant_check::Target::undeclared(),
         )
         .is_ok()
 }

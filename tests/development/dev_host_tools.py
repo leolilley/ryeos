@@ -431,7 +431,7 @@ class RenderProviderShape(unittest.TestCase):
 
 
 class NodeEntries(Scratch):
-    """The `.ryeos/tools` entries map one RyeOS request to a helper's argv."""
+    """The `.ryeos/tools` entries map one ryeos request to a helper's argv."""
 
     site_config = GuardedCargo.site_config
 

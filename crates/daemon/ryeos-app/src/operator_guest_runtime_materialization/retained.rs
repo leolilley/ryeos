@@ -100,7 +100,7 @@ pub(super) struct VerifiedMaterializationTestimony {
 pub(super) fn verify_testimony(
     cas: &lillux::CasStore,
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<VerifiedMaterializationTestimony> {
     ensure!(
         lillux::canonical_json(&attestation.to_value())?.len() as u64 <= 64 * 1024,
@@ -193,7 +193,7 @@ pub(super) fn verify_source_closure(
     let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
         cas,
         [evidence_hash.to_owned()],
-        ryeos_state::object_closure::ObjectClosureLimits::default(),
+        ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
     )?;
     ensure!(
         closure.is_complete(),
@@ -309,7 +309,7 @@ pub(super) fn verify_output_closure(
     let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
         cas,
         [source.runtime_manifest_hash.clone()],
-        ryeos_state::object_closure::ObjectClosureLimits::default(),
+        ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
     )?;
     ensure!(
         closure.is_complete(),

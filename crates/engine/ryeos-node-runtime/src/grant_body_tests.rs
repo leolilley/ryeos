@@ -41,6 +41,7 @@ fn named_owners_must_name_someone() {
         scope: GrantScope::NamedOwners(Vec::new()),
         resources: None,
         pass_on: true,
+        conditions: Vec::new(),
     }])
     .unwrap_err();
     assert_eq!(error.field, "capabilities[0].scope.named_owners");
@@ -68,7 +69,7 @@ fn an_issue_states_a_key_only_when_passed_on_and_evidence_only_on_admission() {
 }
 
 #[test]
-fn a_receivers_custody_is_stated_only_on_a_passed_on_or_genesis_grant() {
+fn a_receivers_custody_is_stated_only_on_a_passed_on_genesis_or_token_grant() {
     use ryeos_engine::trust::KeyCustody;
     let issuer = test_identity();
     Issuance::passed_on(issuer.clone(), &"a".repeat(64))
@@ -77,6 +78,10 @@ fn a_receivers_custody_is_stated_only_on_a_passed_on_or_genesis_grant() {
         .unwrap();
     Issuance::genesis(issuer.clone())
         .with_receiver_custody(KeyCustody::NodeVolumeFile)
+        .validate()
+        .unwrap();
+    Issuance::admission(issuer.clone(), "admission:0123456789ab")
+        .with_receiver_custody(KeyCustody::File)
         .validate()
         .unwrap();
     let admission =
@@ -96,14 +101,35 @@ fn only_any_scope_with_no_narrowing_reaches_the_gate() {
 }
 
 #[test]
-fn only_an_admission_may_name_a_role() {
+fn only_an_admission_or_a_token_claim_may_name_a_role() {
     let mut content = GrantContent::for_tests("g", &["ryeos.execute.service.x".to_owned()]);
     let passed = Issuance::passed_on(test_identity(), &"a".repeat(64));
     let admitted = Issuance::admission(test_identity(), "token");
+    let claimed = Issuance::passed_on_by_token(
+        test_identity(),
+        &"a".repeat(64),
+        format!("{TOKEN_EVIDENCE_PREFIX}0123456789ab"),
+    );
     assert!(passes_on_no_role(&passed, &content));
     content.roles = vec!["full".to_owned()];
     assert!(!passes_on_no_role(&passed, &content));
     assert!(passes_on_no_role(&admitted, &content));
+    assert!(passes_on_no_role(&claimed, &content));
+}
+
+#[test]
+fn a_passed_on_grant_states_evidence_only_from_a_token_claim() {
+    let claimed = Issuance::passed_on_by_token(
+        test_identity(),
+        &"a".repeat(64),
+        format!("{TOKEN_EVIDENCE_PREFIX}0123456789ab"),
+    );
+    assert!(claimed.validate().is_ok());
+    assert!(claimed.is_token_passed_on());
+    let mut other = claimed.clone();
+    other.evidence = Some("genesis".to_owned());
+    assert_eq!(other.validate().unwrap_err().field, "issued.evidence");
+    assert!(!other.is_token_passed_on());
 }
 
 #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T13:27:47Z:06dc0fc0fd2a74b62c97d0611301abcbec284dc07be689a1ed814eb46ff0c23d:Zpqj8eF9y+Onb9XUqcMDg4T8r1rOIxzqRE/rlzMQvCIdk4eoq9al5AeqNfLUdY7b/oqmqspNuLcmV6MdX37TCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:06dc0fc0fd2a74b62c97d0611301abcbec284dc07be689a1ed814eb46ff0c23d:ed25519.q2uezgkN32aiFb6OtWnE4NLLRGeAc3AwITsFHaKsiU8cCr6UNJsRxNjzdft9DzdimdyWMdojwpkjSXeScpQ/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, import]
 description: Import external bytes through a node-admitted named root
 defaults:

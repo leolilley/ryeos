@@ -5,7 +5,8 @@
 //! (terminal) and `timed_out` flags so a caller that hit the deadline can tell a
 //! still-pending command from a settled one.
 //!
-//! Ownership is enforced through `commands.get`'s shared loader.
+//! The service gate judges the caller's scope at the owner of the command's
+//! thread, as for `commands.get`, whose loader this shares.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +38,7 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership + existence up front; also gives the current status.
+    // Existence up front; also gives the current status.
     let record = super::commands_get::load_owned_command(&state, &ctx, req.command_id)?;
     if is_settled(&record.status) {
         return respond(record, false);

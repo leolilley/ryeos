@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T02:19:19Z:e1923a6832b015a71b4cf2a72cda75810c5e4972b73df6a5b0c866b68a1b327f:+z4bFNIhWYA6RH0THUWwjMT8PvV0vDajQXeZhr92Wm5xtw3VamLXIKmA6hpawIjNHZkXjrG46Uxy2Xvi7seNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:18Z:e1923a6832b015a71b4cf2a72cda75810c5e4972b73df6a5b0c866b68a1b327f:ed25519.NGT0WEmAHwJWTrth7Nt2yWqF8PPOzDCvpcIvLyu+E55PNAhDZ2ftJzRUoHaPJfsxiFQF+YStWIettHWpKImiCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-keys.sh. Needs openssl; touches only a temp directory.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

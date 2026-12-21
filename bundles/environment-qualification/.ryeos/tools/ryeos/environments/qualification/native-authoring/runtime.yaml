@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-18T02:33:39Z:027b3c3ef2f3006df84af70e8dad0aeda2cc27d96d8b407abed976ef7a11c035:y6EiFDLfuceURxdJAjIhhTOpMitCYbno3yeD2xSJL0DOlODiE28teSf8hPADJttdpCkNBsy/BXfHY9qbPdFxBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:027b3c3ef2f3006df84af70e8dad0aeda2cc27d96d8b407abed976ef7a11c035:ed25519.t1wZQMJBJOd+gwi8gS6eGxG6A0QZs9d/iyu1N0HCH28bSGUgiGb7JqEwxAwQATUktVV+2XOdpVyDovkh33w5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification/native-authoring
 name: runtime
 version: "1.0.0"

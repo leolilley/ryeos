@@ -2,7 +2,7 @@ name: Lillux native lifecycle qualification
 
 # Deliberately separate from releases and the full workspace gate. A fresh
 # hosted VM supplies administrator authority; no human sudo prompt or live
-# RyeOS node is part of the test contract.
+# Ryeos node is part of the test contract.
 on:
   workflow_dispatch:
   # Allows qualification of this workflow before it is on the default branch.

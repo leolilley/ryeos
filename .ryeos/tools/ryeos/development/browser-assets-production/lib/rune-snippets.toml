@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-23T22:42:26Z:bc02746041850ce14bf107aa171bff74a0d96bf42d6448cede2d5a01686c040a:b5+PFOzpy3XzTCDA7AufEOskX6l7fSoWKkfomU7j1etfCQ9/WXZ2byHK2IKDxu8EkR0S940FtJ5eWkhKbSl/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:bc02746041850ce14bf107aa171bff74a0d96bf42d6448cede2d5a01686c040a:ed25519.uAaFtXzvgqjsWR7i0CZ8q17HDT1RNeQ2Rx+A+8bob2vV87XbfNrB5P5zNMTEtlpyOuLYk/dCeL8yE343ZPRJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
 # the Rune package name and `path` is relative to that package's root. Rune is several
 # packages, and each can declare snippets. This is the one declared list: build-rune-web.sh

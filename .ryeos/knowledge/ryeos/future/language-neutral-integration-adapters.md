@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:d5f3ea957733a07e6814c93b437ada2077302a524231bdcfd657ffbbccece4e7:0zuprdMcwh4k7ElzJZxJ64vVMwB5g4UGJ9AGW5JL0k7QJiWtgWRl0h9GA+MT+/IKxb8rTS3DfVr1soE1CC5bDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:d5f3ea957733a07e6814c93b437ada2077302a524231bdcfd657ffbbccece4e7:ed25519.lTrxf73ewCUVOvYlQSMyrK9v4cgoYPwqcxeba6rmopILI8i1YfMmZ1jGC2pUk6IW/q+C5C4fTqbgMubkMRiNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: language-neutral-integration-adapters

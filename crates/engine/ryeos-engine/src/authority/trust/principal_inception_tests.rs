@@ -1,4 +1,4 @@
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::super::{
     KeyCustody, PrincipalEventKind, PrincipalHeadRelation, PrincipalRecord, PrincipalRecordRefusal,
@@ -6,8 +6,8 @@ use super::super::{
 };
 use super::*;
 
-fn key(byte: u8) -> SigningKey {
-    SigningKey::from_bytes(&[byte; 32])
+fn key(byte: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[byte; 32])
 }
 
 fn incept(custody: KeyCustody) -> PrincipalRecord {
@@ -22,7 +22,7 @@ fn inception(record: &PrincipalRecord) -> &SignedPrincipalInception {
 /// `signer`.
 fn resigned(
     record: &PrincipalRecord,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     change: impl FnOnce(&mut PrincipalInceptionBody),
 ) -> PrincipalRecord {
     let mut body = inception(record).body.clone();

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T06:28:31Z:e16390cac0ddb623f4d214cabba689d0e5168e8558271d1a156fa9ee4a948e6f:UU9m+pnduXk565D2uwLBj6ukKoyJMlaSiiovIHIJwdIAjixEU1IgnlTIR4VCBD9wDl7FPKi/JgQN093ch+/hAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:e16390cac0ddb623f4d214cabba689d0e5168e8558271d1a156fa9ee4a948e6f:ed25519.PpztyMscNGcF2/qbd1GI9sJKy/JD5oO4t3KVxxSqfnM3q2ut46xN4CzVRrh3TmnK9iyUeHjyyhiTzn8P0gpnDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.1.0"
 category: ryeos/development
 description: Produce the exact locked Cargo vendor closure as one retained named product

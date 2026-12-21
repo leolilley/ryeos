@@ -17,6 +17,10 @@ fn each_fact_kind_reads_and_names_itself() {
         ("fact: delegation", "delegation"),
         ("fact: custody\naccepted: [file, hardware_store]", "custody"),
         ("fact: algorithm\naccepted: [ed25519]", "algorithm"),
+        (
+            "fact: host_enforces_tool_limits",
+            "host_enforces_tool_limits",
+        ),
     ];
     for (yaml, fact) in cases {
         let condition = parse(yaml).unwrap_or_else(|error| panic!("{yaml}: {error}"));

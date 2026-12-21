@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:12Z:217e6d7cf5db6d6d99fcfffb79c6bda6e4847c6295e128d691b010d5b8440173:CAdcFN2XVuaG6auPZO0fYiAvlKUx2sD5QdJSJ7CovT8NWgB0E536CAbsuot2ed4Lw7YBiqJKjUjzz9OZ+a3CDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:7460cd7440bbb54f4ebabf8f7b80580b183b5eb316b1d17ceb503635b58eb7e0:ed25519.QXWvLRYMYZxUTH854hw7WhMTRuOjNwtryq+0gZDXl4W5bXLLI7KB0ng/HHJRid4JZSzbwFwAsh91Tfh4KH3gBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/update"]
 name: ryeos-ui/config/update
@@ -6,7 +6,8 @@ version: "1.0.0"
 description: Update principal-owned UI preferences and reusable/particular view-set and Surface libraries with independent expected revisions. Saved Surface records do not grant authority or resume live sessions.
 endpoint: ui.ryeos.config.update
 owner:
-  none: true
+  record_kind: config
+  of: caller
 issues_authority: false
 availability: daemon_only
 disclosure:

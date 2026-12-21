@@ -92,13 +92,17 @@ const fn default_limit() -> usize {
 
 pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
+    // The seat's bound project, as the request's field names it and the
+    // service gate judged its owner.
+    let mut params = params;
+    let project = crate::seat_project_field::take_seat_project(&caller, &state, &mut params)?;
     let request: RunsRequest = serde_json::from_value(params).map_err(|error| {
         HandlerError::BadRequest(format!("invalid field runs request: {error}"))
     })?;
     let limit = request.limit.clamp(1, MAX_LIMIT);
     let facets = normalize_facet_filters(request.facets)
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
-    let project_root = caller.project_query_identity()?;
+    let project_root = project.identity().map(std::path::Path::to_path_buf);
     let filter = ThreadListFilter {
         // A mutable SQL scope cannot be a negative authorization proof: it
         // could omit a signed in-scope run before the signed reader sees it.
@@ -960,7 +964,7 @@ fn normalize_facet_filters(facets: BTreeMap<String, Value>) -> Result<BTreeMap<S
             }
         };
         // An unresolved optional selection facet is an absent filter, matching
-        // the established RyeOS UI filter semantics.
+        // the established ryeos UI filter semantics.
         if value.is_empty() {
             continue;
         }

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:21:01Z:1d2fd5ae508dbf1d509cc2b88878f832685fb6dcf4e675fec36b87b688a109da:8X8qhWugmg7irUBZw7aYYFyuu1s6z/9abaZPeReLmQfBUMtCC+TzAjOdJ8qF6hbxMDCR5aWHSfgN1h8dM8HlDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:1d2fd5ae508dbf1d509cc2b88878f832685fb6dcf4e675fec36b87b688a109da:ed25519.zWOSZn9pmEQb2ON7/w2w1TIs/m6PzvB5cOHimGHapqDVQTzvBlnn1aqWDH9dK4wGiJkhSrsA/at+fkM21YBMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, acceptance, evaluation, hosted-workers, authoring-key]

@@ -31,26 +31,41 @@ pub(super) fn require_terminal_executor_id(
     Ok(())
 }
 
-/// Enforce runtime-declared capabilities against caller scopes.
+/// Admit the capabilities an item declares it needs (a runtime's
+/// `required_caps`, a method target's execute capability) by the one check of
+/// the acting key's live grant, at the owner a launch by that key runs as; a
+/// route invoker's against `caller_scopes`, the list its signed route sealed.
 pub(super) fn enforce_runtime_caps(
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    state: &ryeos_app::state::AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
+    caller_scopes: &[String],
     item_ref: &str,
     needed: &[String],
-    caller_scopes: &[String],
 ) -> Result<(), DispatchError> {
     if needed.is_empty() {
         return Ok(());
     }
-    let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
-        &needed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-    );
-    authorizer
-        .authorize(caller_scopes, &policy)
-        .map_err(|_| DispatchError::InsufficientCaps {
-            runtime: item_ref.to_string(),
-            required: needed.to_vec(),
-            caller_scopes: caller_scopes.to_vec(),
-        })
+    ryeos_app::launch_authority::admit_launch_capabilities(
+        state,
+        acting_principal,
+        handler_context,
+        &[],
+        needed,
+        caller_scopes,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            DispatchError::InsufficientCaps {
+                runtime: item_ref.to_string(),
+                required: needed.to_vec(),
+                refusal: format!("{code}: {message}"),
+            }
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => DispatchError::Internal(
+            anyhow::anyhow!("judge the capabilities `{item_ref}` needs: {reason}"),
+        ),
+    })
 }
 
 /// Pure resolution output for a managed subprocess launch.
@@ -87,10 +102,11 @@ pub(super) fn prepare_managed_launch(
             let canonical = CanonicalRef::parse(&subject.item_ref)
                 .map_err(|e| DispatchError::InvalidRef(subject.item_ref.clone(), e.to_string()))?;
             let resolved = ctx.engine.resolve(&ctx.plan_ctx, &canonical).map_err(|e| {
-                DispatchError::SchemaMisconfigured {
-                    kind: canonical.kind.clone(),
-                    detail: format!("subject resolution failed for '{}': {e}", subject.item_ref),
-                }
+                crate::dispatch_error::schema_misconfigured(
+                    &canonical.kind,
+                    "subject resolution",
+                    &e,
+                )
             })?;
             ctx.engine.verify(&ctx.plan_ctx, resolved).map_err(|e| {
                 DispatchError::InvalidRef(
@@ -210,14 +226,49 @@ mod tests {
         assert!(strip_binary_ref_prefix("runtime").is_err());
     }
 
+    /// A route invoker's declared-capability check reads the list its route
+    /// sealed: covered is admitted, uncovered is insufficient_caps.
     #[test]
-    fn runtime_cap_policy_allows_wildcard_and_rejects_missing_scope() {
-        let auth = ryeos_runtime::authorizer::Authorizer::new();
-        let required = vec!["runtime.execute".to_string()];
+    fn a_route_invokers_runtime_caps_are_judged_against_its_sealed_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let needed = vec!["ryeos.execute.tool.test/runtime".to_owned()];
+        let sealed = vec!["ryeos.execute.tool.test/*".to_owned()];
+        enforce_runtime_caps(
+            &state,
+            "route:test/route",
+            None,
+            &sealed,
+            "runtime:test",
+            &needed,
+        )
+        .unwrap();
+        let refused = enforce_runtime_caps(
+            &state,
+            "route:test/route",
+            None,
+            &["ryeos.execute.tool.other/*".to_owned()],
+            "runtime:test",
+            &needed,
+        )
+        .unwrap_err();
         assert!(
-            enforce_runtime_caps(&auth, "runtime:test", &required, &["runtime.*".to_string()])
-                .is_ok()
+            matches!(refused, DispatchError::InsufficientCaps { .. }),
+            "{refused:?}"
         );
-        assert!(enforce_runtime_caps(&auth, "runtime:test", &required, &[]).is_err());
+        // A key with no grant on the node is refused the same way.
+        let keyless = enforce_runtime_caps(
+            &state,
+            &format!("fp:{}", "5".repeat(64)),
+            None,
+            &sealed,
+            "runtime:test",
+            &needed,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(keyless, DispatchError::InsufficientCaps { .. }),
+            "{keyless:?}"
+        );
     }
 }

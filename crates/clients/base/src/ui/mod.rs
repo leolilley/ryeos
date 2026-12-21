@@ -40,9 +40,14 @@ pub mod seat;
 pub mod seat_digest;
 pub mod seat_project;
 pub mod source_key;
+mod status_words;
 #[cfg(test)]
 mod surface_discovery_tests;
 pub mod timeline;
+#[cfg(test)]
+mod timeline_correction_tests;
+#[cfg(test)]
+mod timeline_integration_tests;
 pub mod tokenize;
 pub mod transfer_cancellation_proof_frame;
 mod transfer_capture;

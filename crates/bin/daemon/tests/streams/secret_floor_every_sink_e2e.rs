@@ -43,7 +43,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, LIVE_PROJECT_WRITE_CAPABILITY,
 };
@@ -196,7 +196,7 @@ fn plant_sealed_vault_secrets(state_path: &Path) -> anyhow::Result<()> {
 /// or write the value.
 fn write_sealed_vault_names(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     recipients: &[&str],
     writers: &[&str],
 ) -> anyhow::Result<()> {
@@ -222,7 +222,7 @@ fn write_sealed_vault_names(
 fn plant_mock_providers(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -245,7 +245,7 @@ fn plant_provider(
     provider_id: &str,
     mock_base_url: &str,
     auth_block: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let body = format!(
         r#"family: chat_completions
@@ -274,7 +274,7 @@ pricing:
     Ok(())
 }
 
-fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_project(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n  open:\n    provider: noauth\n    model: mock-model\n    context_window: 200000\n";
@@ -306,7 +306,7 @@ fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 /// A signed request as `key`, returning the status and the raw body text.
 async fn request_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     method: reqwest::Method,
     path: &str,
     body: Option<&Value>,
@@ -341,7 +341,7 @@ async fn request_as(
 /// tails stay open after a terminal head, so a full-body read would hang.
 async fn stream_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     method: reqwest::Method,
     path: &str,
     body: Option<&Value>,
@@ -439,7 +439,7 @@ fn launch_body(item_ref: &str, project: &Path) -> Value {
 
 async fn service_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     service: &str,
     parameters: Value,
 ) -> (reqwest::StatusCode, String) {
@@ -496,7 +496,7 @@ fn judge(expect: Expect, status: reqwest::StatusCode, text: &str) -> Result<(), 
 
 async fn read_sink(
     h: &DaemonHarness,
-    reader: &SigningKey,
+    reader: &Ed25519SigningKey,
     project: &Path,
     run: &Run,
     read: Read,
@@ -561,7 +561,7 @@ async fn read_sink(
 async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
     // The reader is a plain key with an operator-issued grant: not the node's
     // operator, not an Operator-role signer, and not a recipient of the value.
-    let reader = SigningKey::from_bytes(&[0x5c_u8; 32]);
+    let reader = Ed25519SigningKey::from_seed(&[0x5c_u8; 32]);
     let reader_for_plant = reader.clone();
 
     // One answer per launch, in order: the reader's stream launch, the

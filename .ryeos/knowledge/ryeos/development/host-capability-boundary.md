@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-11T09:41:52Z:50c1942bb3b8b1d9e5b1ae141267df1a87fc1445cdb26d0adda888655bfb48bb:RWeACyNuCG13uwebzzOwF+Fqb/XQGZfHaGorVB+vIFsF0rWeJL5JacYy/Vy26SFiELvSWZKWPAK5x2FgS+PgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:50c1942bb3b8b1d9e5b1ae141267df1a87fc1445cdb26d0adda888655bfb48bb:ed25519.is/0hpa/WM0UlozsmoepdDQJX/hcfUIz26K9Ehv5NmSU/BRWAr8LFV7XxS0pEotnEx7JDUVfZT3AgaIWZYmPCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: host-capability-boundary

@@ -1,16 +1,16 @@
-//! `threads.diagnostics` — why a launch failed, for the node's operator only.
+//! `threads.diagnostics` — why a launch failed, for a node-wide reader only.
 //!
 //! A launch that ends in `engine_error` stores on the thread only the code and
-//! the step that failed, because the thread is readable by its non-operator
-//! owner. The redacted, bounded reason is kept beside the thread's runtime row
-//! and is served here, to the admitted operator and nobody else.
+//! the step that failed, because the thread is readable by its owner. The
+//! redacted, bounded reason is kept beside the thread's runtime row and is
+//! served here. The item declares no owner, so the service gate admits only
+//! a caller holding the capability at scope any.
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
@@ -22,8 +22,7 @@ pub struct Request {
     pub thread_id: String,
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     state
         .state_store
         .get_thread(&req.thread_id)
@@ -43,10 +42,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/diagnostics",
     endpoint: "threads.diagnostics",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, state).await
         })
     },
 };

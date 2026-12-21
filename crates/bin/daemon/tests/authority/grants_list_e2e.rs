@@ -16,19 +16,19 @@ use base64::Engine as _;
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const LIST_CAP: &str = "ryeos.execute.service.identity/grants/list";
 
-fn second_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x74_u8; 32])
+fn second_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x74_u8; 32])
 }
 
-fn typed_fingerprint(key: &SigningKey) -> String {
+fn typed_fingerprint(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -165,8 +165,8 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             LABEL_SECRET.to_owned(),
         )]),
     )?;
-    let subject = second_key().verifying_key();
-    let node = lillux::signature::compute_fingerprint(&fixture.node.verifying_key());
+    let subject = second_key().public_key();
+    let node = lillux::signature::compute_fingerprint(&fixture.node.public_key());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -174,7 +174,7 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("auth")
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
-        &base64::engine::general_purpose::STANDARD.encode(subject.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(subject.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             LABEL_SECRET,
             &[LIST_CAP.to_owned()],

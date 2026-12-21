@@ -350,7 +350,7 @@ impl fmt::Debug for AppServerLaunchFailure {
 impl AppServerLaunchFailure {
     /// Exact-child settlement only. Timeout or failure returns the unchanged
     /// ownership obligation to the caller; descendant containment remains
-    /// with the enclosing RyeOS process scope.
+    /// with the enclosing ryeos process scope.
     pub fn settle(self, deadline: MonotonicDeadline) -> std::result::Result<anyhow::Error, Self> {
         match self {
             Self::BeforeSpawn(error) => Ok(error),
@@ -364,7 +364,7 @@ impl AppServerLaunchFailure {
 
 impl AppServerObservation {
     /// Launch one exact parent app-server child from a pinned executable and
-    /// cwd. This owns only the direct child and its pipes; RyeOS's enclosing
+    /// cwd. This owns only the direct child and its pipes; ryeos's enclosing
     /// execution authority must still settle any descendants.
     pub fn launch(
         request: PinnedSubordinateProcessRequest,

@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn request_is_the_adapters_exact_canonical_shape() {
         let bytes = canonical_request("test-adapter", SPEC, &inputs()).unwrap();
-        // The adapter re-serializes the request as RyeOS canonical JSON (keys
+        // The adapter re-serializes the request as ryeos canonical JSON (keys
         // sorted at every level) and must get these exact bytes back.
         let expected = format!(
             "{{\"activation_deadline_seconds\":300,\"adapter_id\":\"test-adapter\",\"guest_network_allow\":[\"controller.example.com\"],\"maximum_lifetime_seconds\":14400,\"provider_spec_sha256\":\"{SPEC}\",\"requires_before_spend\":[{{\"accept\":[\"provider_attested\"],\"name\":\"lease.network_policy\"}},\"time\",{{\"accept\":[\"provider_attested\"],\"name\":\"lease.lifetime_bound\"}}],\"requires_from_guest\":[{{\"accept\":[\"provider_attested\"],\"name\":\"guest.exec_route_closed\"}}],\"schema\":3,\"workload\":\"codex.authoring.remote\"}}"

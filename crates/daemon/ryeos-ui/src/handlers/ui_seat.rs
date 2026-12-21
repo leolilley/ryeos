@@ -1,4 +1,4 @@
-//! Session-authenticated RyeOS UI seat services for browser renderers.
+//! Session-authenticated ryeos UI seat services for browser renderers.
 //!
 //! Renderers arrive through a `session:<id>` wrapper and open a seat against
 //! one exact retained binding-attachment triple. The triple is only a lookup
@@ -2079,7 +2079,10 @@ pub(crate) async fn read_completed_seat_history(
 impl CompletedSeatIngressRead {
     /// Caller holds the transition lock. Actual publication must additionally
     /// hold every returned anchor through the existing atomic action owner.
-    pub(crate) fn authorize(
+    /// Whether the presented session and producer match this completed read
+    /// of the seat. It judges the seat's own state, not a capability: the
+    /// capability check is `Authorizer::check`.
+    pub(crate) fn admit_ingress(
         &self,
         state: &AppState,
         session: &BrowserSession,
@@ -2189,7 +2192,7 @@ impl CompletedSeatIngressRead {
         operation_id: &str,
         request: &ryeos_client_base::ui::UiBindingRequest,
     ) -> Result<ryeos_client_base::ui::admission_operation::UiPreparedPresentationOperation> {
-        self.authorize(state, session, producer)?;
+        self.admit_ingress(state, session, producer)?;
         if !canonical_operation_id(operation_id) {
             return Err(
                 HandlerError::BadRequest("invalid presentation operation UUID".into()).into(),

@@ -1,7 +1,7 @@
 //! Complete node-owned project ingest-ignore policy.
 //!
 //! Conventional project exclusions are signed node data, not engine defaults.
-//! RyeOS-owned identity, state, cache, and transaction paths are protected by
+//! Ryeos-owned identity, state, cache, and transaction paths are protected by
 //! the separate non-bypassable project snapshot floor.
 
 use std::sync::Arc;

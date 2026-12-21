@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-14T11:51:10Z:39dcdbb09a94938d28815a0610b0be291c19d1d0965f8145f71200b9ae47f063:MBadpB8g4+UI0KIINqSctAR5Ai+b4VOtG5skd3geJlaJOdrPK/hPx8Sbg6zVLe3wdmsfQXSNs95DEr7tbZwVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:32Z:39dcdbb09a94938d28815a0610b0be291c19d1d0965f8145f71200b9ae47f063:ed25519.R0NMiw7lJX+3FRcg2st65pmAntsu6zAWUAWZv/bBLKs9UPytLLEbWwiEW5Xag7u+ut4lRLdBjovGvLPJOSKQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [content, pin]
 description: Observe current project bytes and atomically complete signed external-content pins
 help:

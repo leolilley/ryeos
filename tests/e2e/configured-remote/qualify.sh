@@ -1,5 +1,5 @@
 #!/bin/bash -p
-# Exercise one already-configured RyeOS remote through the generic full-project
+# Exercise one already-configured ryeos remote through the generic full-project
 # push -> execute -> pull path and retain a compact operational evidence set.
 
 set -euo pipefail
@@ -31,9 +31,9 @@ usage() {
         '' \
         'The source and target nodes must already be running, mutually authorized, and' \
         'the named remote and exact full-project binding must already be configured.' \
-        'RYEOS_APP_ROOT must name the exact initialized source node used by the RyeOS' \
+        'RYEOS_APP_ROOT must name the exact initialized source node used by the ryeos' \
         'client. The helper canonicalizes and freezes that root and its daemon endpoint' \
-        'before contacting RyeOS.' \
+        'before contacting ryeos.' \
         "The script never provisions, installs, starts, stops, or changes either node's" \
         'identity, authorization, or project bindings.' >&2
     exit 2
@@ -67,7 +67,7 @@ done
 [[ -n "$remote" && -n "$project" && -n "$remote_project" ]] || usage
 [[ -n "$item_ref" && -n "$evidence_dir" ]] || usage
 [[ -n "${RYEOS_APP_ROOT:-}" ]] || {
-    echo "RYEOS_APP_ROOT must explicitly name the source RyeOS node" >&2
+    echo "RYEOS_APP_ROOT must explicitly name the source ryeos node" >&2
     exit 2
 }
 [[ "$RYEOS_APP_ROOT" == /* ]] || {
@@ -225,13 +225,13 @@ PATH="$trusted_path"
 export PATH
 
 [[ -d "$RYEOS_APP_ROOT" ]] || {
-    echo "source RyeOS app root does not exist: $RYEOS_APP_ROOT" >&2
+    echo "source ryeos app root does not exist: $RYEOS_APP_ROOT" >&2
     exit 2
 }
 source_app_root="$("$realpath_bin" -e -- "$RYEOS_APP_ROOT")"
 case "$source_app_root" in
     "$project"|"$project/"*)
-        echo "source RyeOS app root must be outside the synchronized project" >&2
+        echo "source ryeos app root must be outside the synchronized project" >&2
         exit 2
         ;;
 esac
@@ -256,16 +256,16 @@ require_source_authority_directory() {
 source_ai_root="$source_app_root/.ryeos"
 source_node_config_root="$source_ai_root/node"
 source_signing_key="$source_node_config_root/operator/signing/private_key.pem"
-require_source_authority_directory "source RyeOS authority root" "$source_ai_root"
-require_source_authority_directory "source RyeOS node configuration" "$source_node_config_root"
+require_source_authority_directory "source ryeos authority root" "$source_ai_root"
+require_source_authority_directory "source ryeos node configuration" "$source_node_config_root"
 [[ -f "$source_signing_key" && ! -L "$source_signing_key" ]] || {
-    echo "source RyeOS operator signing key must be a regular non-symlink file" >&2
+    echo "source ryeos operator signing key must be a regular non-symlink file" >&2
     exit 2
 }
 resolved_source_signing_key="$("$realpath_bin" -e -- "$source_signing_key")"
 case "$resolved_source_signing_key" in
     "$project"|"$project/"*)
-        echo "source RyeOS operator signing key must be outside the synchronized project" >&2
+        echo "source ryeos operator signing key must be outside the synchronized project" >&2
         exit 2
         ;;
 esac
@@ -281,24 +281,24 @@ import urllib.parse
 
 raw = sys.argv[1]
 if not raw or any(ord(character) < 32 or ord(character) == 127 for character in raw):
-    raise SystemExit("source RyeOS daemon URL is empty or contains a control character")
+    raise SystemExit("source ryeos daemon URL is empty or contains a control character")
 normalized = raw.rstrip("/")
 parsed = urllib.parse.urlsplit(normalized)
 if parsed.scheme not in ("http", "https") or not parsed.netloc:
-    raise SystemExit("source RyeOS daemon URL must be an absolute HTTP(S) URL")
+    raise SystemExit("source ryeos daemon URL must be an absolute HTTP(S) URL")
 if parsed.username is not None or parsed.password is not None:
-    raise SystemExit("source RyeOS daemon URL must not contain credentials")
+    raise SystemExit("source ryeos daemon URL must not contain credentials")
 if parsed.query or parsed.fragment:
-    raise SystemExit("source RyeOS daemon base URL must not contain a query or fragment")
+    raise SystemExit("source ryeos daemon base URL must not contain a query or fragment")
 host = parsed.hostname
 if host is None:
-    raise SystemExit("source RyeOS daemon URL has no host")
+    raise SystemExit("source ryeos daemon URL has no host")
 try:
     loopback = ipaddress.ip_address(host).is_loopback
 except ValueError:
     loopback = host.lower() == "localhost"
 if parsed.scheme != "https" and not loopback:
-    raise SystemExit("source RyeOS daemon URL must use HTTPS except HTTP loopback")
+    raise SystemExit("source ryeos daemon URL must use HTTPS except HTTP loopback")
 print(normalized)
 PY
 }
@@ -316,13 +316,13 @@ import sys
 status = json.loads(sys.argv[1])
 running = status.get("Running")
 if not isinstance(running, dict):
-    raise SystemExit("source RyeOS node is not in the running lifecycle state")
+    raise SystemExit("source ryeos node is not in the running lifecycle state")
 metadata = running.get("metadata")
 if not isinstance(metadata, dict) or metadata.get("app_root") != sys.argv[2]:
-    raise SystemExit("source RyeOS lifecycle identity does not match RYEOS_APP_ROOT")
+    raise SystemExit("source ryeos lifecycle identity does not match RYEOS_APP_ROOT")
 bind = metadata.get("bind")
 if not isinstance(bind, str) or not bind:
-    raise SystemExit("running source RyeOS lifecycle has no HTTP bind address")
+    raise SystemExit("running source ryeos lifecycle has no HTTP bind address")
 print("http://" + bind)
 PY
 }
@@ -346,7 +346,7 @@ run_ryeos() {
         local live_url
         live_url="$(normalize_source_daemon_url "$(live_source_daemon_url)")"
         [[ "$live_url" == "$source_daemon_url" ]] || {
-            echo "source RyeOS lifecycle bind changed during qualification" >&2
+            echo "source ryeos lifecycle bind changed during qualification" >&2
             return 1
         }
     fi
@@ -366,7 +366,7 @@ case "$evidence_dir" in
         exit 2
         ;;
     "$source_app_root"|"$source_app_root/"*)
-        echo "evidence directory must be outside the source RyeOS app root" >&2
+        echo "evidence directory must be outside the source ryeos app root" >&2
         exit 2
         ;;
 esac

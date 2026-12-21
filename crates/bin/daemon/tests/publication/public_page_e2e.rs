@@ -16,7 +16,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::json;
 
 const FRONT: &str = "public/front";
@@ -48,7 +48,7 @@ fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Resul
     register_presigned_fixture_bundle(state_path, "public-page-fixture", &bundle, fixture)
 }
 
-fn name_front_route(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let body = serde_yaml::to_string(&json!({
         "schema": 1,
         "routes": { FRONT: { "daily_bytes": 1_048_576, "concurrent_max": 8 } },

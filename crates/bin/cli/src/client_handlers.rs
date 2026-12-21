@@ -422,7 +422,7 @@ pub(crate) async fn endorse_items(
         if let Some(kind) = kinds.iter().find(|kind| !allowed.contains(&kind.as_str())) {
             return Err(refused(
                 format!(
-                    "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing \
+                    "endorsement_kind_not_standing: kind `{kind}` is not a standing \
                  grant (kinds that can: {}). A standing grant would trust everything the \
                  authoring key signs of it from now on",
                     if allowed.is_empty() {
@@ -1077,6 +1077,21 @@ pub(crate) async fn admission_claim(
                 "the token file is not a minted admission token: {error}"
             ))
         })?;
+    // Where the claiming key is held, as the claimant states it: required
+    // when the token's role asks for custody, and signed into the claim.
+    let custody = match parameters.get("custody").and_then(Value::as_str) {
+        None => None,
+        Some(word) => Some(
+            serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
+                .ok()
+                .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
+                .ok_or_else(|| {
+                    usage(format!(
+                        "--custody `{word}` is not file, hardware_store or browser_non_extractable"
+                    ))
+                })?,
+        ),
+    };
     let signer = crate::transport::signing::Signer::resolve(app_root)?;
     let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
@@ -1090,6 +1105,7 @@ pub(crate) async fn admission_claim(
         |bytes| signer.sign_bytes_base64(bytes),
         lillux::time::unix_secs_now(),
         &nonce,
+        custody,
     )
     .map_err(|refusal| usage(refusal.to_string()))?;
     let body = serde_json::to_vec(&request).map_err(bug_error)?;
@@ -1184,6 +1200,7 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         &scopes,
         signed_at,
         &nonce,
+        None,
     );
     let digest = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = signer.sign_bytes_base64(digest.as_bytes());
@@ -1577,17 +1594,12 @@ pub(crate) async fn thread_verify_attestation(
     Ok(rendered)
 }
 
-fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliError> {
-    let encoded = text
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| node_bug("the node's signing key is not ed25519:<base64>"))?;
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|error| node_bug(format!("the node's signing key is not base64: {error}")))?
-        .try_into()
-        .map_err(|_| node_bug("the node's signing key is not 32 bytes"))?;
-    lillux::crypto::VerifyingKey::from_bytes(&bytes)
-        .map_err(|error| node_bug(format!("the node's signing key is invalid: {error}")))
+fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::PublicKey, CliError> {
+    lillux::crypto::PublicKey::parse_ed25519(text).map_err(|error| {
+        node_bug(format!(
+            "the node's signing key is not ed25519:<base64>: {error}"
+        ))
+    })
 }
 
 #[cfg(test)]

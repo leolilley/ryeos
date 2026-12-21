@@ -811,7 +811,7 @@ mod rebind_tests {
         .expect("shipped runtime descriptor signature");
         let protocol_document = lillux::signature::sign_content(
             "protocol fixture\n",
-            &lillux::crypto::SigningKey::from_bytes(&[22; 32]),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[22; 32]),
             "#",
             None,
         );

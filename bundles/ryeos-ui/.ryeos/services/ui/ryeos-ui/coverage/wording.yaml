@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:c355cd602a302e15a62eb443517e7d92216c8ced9b8f0c2d258771bafb50b593:R/u4Kz0zYsSBI5nVAzosdCL3vHVAxaNNJ7NBqDihJuM8hnvrty9yDpgeH2oBr6bMRtmOvJZSrHfBeHAUfuRwCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:102f73373475b3b6d0d9e49d5b32318e1e1fb2f78de664c9e8aa74543d717c57:ed25519.2z20tOnb4cfBmB0PAedVguKWLaTINBaNbIBRiTTQ29fZbFTMkgi5osMmX6mhfHV/4DSJKsjBKz9ULpc1ZyagDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/coverage/wording"]
 name: ryeos-ui/coverage/wording
 version: "1.0.0"
 description: >-

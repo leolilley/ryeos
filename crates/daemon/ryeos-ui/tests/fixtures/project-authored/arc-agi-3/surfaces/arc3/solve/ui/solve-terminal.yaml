@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T14:44:46Z:693587f0b9213652c4cceb7fb02f9ddc79176762971ed8c2037fe27075ae9eea:hl5GsVM8kLhr2bfexUcvUv/ezQMTCK7fZPWe+ju0HWByfozZCvfF5Eb4oPYXMYAEDiZCKt2X63MIv3XUgih3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:12Z:693587f0b9213652c4cceb7fb02f9ddc79176762971ed8c2037fe27075ae9eea:ed25519.lwtvYuH+ZKpswjtIx+r5V0tlxmamePni99dwA7+ZlvStaJb4NTaiMRbAVwXfjrpZQUJn98eJ92WDT8HGkmo5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: arc-solve-terminal
 version: "1.0.0"
 description: "Terminal ARC execution-field workspace using the same views, stable identities, and shared intents as web."

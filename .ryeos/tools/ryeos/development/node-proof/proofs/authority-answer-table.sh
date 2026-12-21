@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T08:19:15Z:0b2c1c98608a214b0a77acbe2f0aadfd53d2a35588e1dcf3275aee471d644dfa:xH4YZ7uYvz1AV6mC+1rs0C8N++gr3Kl6+dwCZqU/E9cOIQJBux5DIRkvgWbIpHrf68LA7JNEwBj0PghUbmCIBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:19Z:c62be83eed953cf1eb9e12ed5d1ce65126923956661056594c4c9d279371fe31:ed25519.5bZ0yPzhJuI+kQDBa/6+mJ6XpI+QVkJ0UsLFFw7qmMz8XPUwCEI1V7i6Lg0NesAqBqvXUQVC4L8FrAaaVpBvDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -30,8 +30,8 @@
 #                         of S that holds the forwarded-operator attestation
 #                         scope, and the origin named in the body
 #   g07_remote_node       a remote-node key of S holding the row's capabilities
-#   g08_class             a key admitted by token into membership class
-#                         `member`, whose ceiling is every replayed capability
+#   g08_class             a key admitted by token for node role `member`,
+#                         which gives every replayed capability
 #   g09_lapsed            a key whose grant of the row's capabilities lapsed
 #   g10_no_key            an unsigned request
 # No shipped command writes record events yet, so this proof writes the
@@ -131,12 +131,9 @@ PY
 every_cap="$(python3 -I -c 'import json,sys; print(",".join(sorted({c for r in json.load(open(sys.argv[1])).values() for c in r["caps"]} | {sys.argv[2]})))' "$work/rows.json" "$none_scope")"
 note "capabilities replayed: $every_cap"
 
-# The class for g08.
-member_policy "$every_cap" >"$work/membership.json"
-"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
-    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
-    --section membership --source "$work/membership.json" >"$work/apply.json"
-note "membership applied: $(tr -d '\n' <"$work/apply.json" | cut -c1-300)"
+# The role for g08.
+member_role "$every_cap"
+note "role member installed"
 
 op() { RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "$@" </dev/null; }
 grant() { # NAME SCOPES_CSV [extra authorize-client flags...]

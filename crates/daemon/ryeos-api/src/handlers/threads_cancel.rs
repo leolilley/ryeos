@@ -4,7 +4,8 @@
 //! `cancelled`, and broadcasts the `thread_cancelled` event to any
 //! live subscribers via `ThreadEventHub`.
 //!
-//! Ownership check: callers can only cancel their own threads.
+//! The service gate judges the caller's scope at the thread's owner: a
+//! thread outside that scope answers as one that does not exist.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,12 +92,8 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // Ownership check: callers can only cancel their own threads.
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
-            .as_ref(),
-    )?;
+    // The service gate judged the caller's scope at the thread's owner.
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
     cancel_loaded_thread(req, thread, state).await
 }
 

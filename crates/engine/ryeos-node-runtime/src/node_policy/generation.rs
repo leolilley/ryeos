@@ -171,6 +171,32 @@ impl std::fmt::Display for SectionSchemaMissing {
 
 impl std::error::Error for SectionSchemaMissing {}
 
+/// A generation or profile holds a section this release does not read: one
+/// a release retired, or one from a newer release. Nothing in it is
+/// honoured, so the node refuses it whole rather than run without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionUnknown {
+    pub section: String,
+}
+
+impl SectionUnknown {
+    pub const CODE: &'static str = "node_policy_section_unknown";
+}
+
+impl std::fmt::Display for SectionUnknown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: node policy section `{}` is not a section this release reads; with the \
+             daemon stopped replace the generation with `{POLICY_GENERATION_RESET_COMMAND}`",
+            Self::CODE,
+            self.section
+        )
+    }
+}
+
+impl std::error::Error for SectionUnknown {}
+
 /// The installed generation holds a section at a schema this release no
 /// longer reads, so the node does not load. The cure is the stopped-node
 /// policy generation replacement. `profile` and `host_class` are the node's
@@ -263,6 +289,11 @@ pub struct NodeInitProfile {
     /// initialization; absent is refused there, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genesis_roles: Option<GenesisRoles>,
+    /// The bounds on offline requests the node starts with. Read only by a
+    /// first initialization, which records them in the signed init
+    /// completion; nothing reads them from the profile afterwards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
     pub policies: BTreeMap<String, Value>,
 }
 
@@ -284,8 +315,10 @@ impl NodeInitProfile {
         if self.exact_bundles.is_empty() {
             bail!("node policy set exact_bundles is empty");
         }
+        if let Some(limits) = &self.offline_limits {
+            limits.validate()?;
+        }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        super::sections::membership::check_generation(&self.policies)?;
         for host_class in self.host_classes()? {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
@@ -575,9 +608,12 @@ pub fn validate_policy_bodies(
     }
     for (section_name, body) in policies {
         validate_policy_name("node policy section", section_name)?;
-        let section = policy_table
-            .get(section_name)
-            .with_context(|| format!("unknown node policy section `{section_name}`"))?;
+        let Some(section) = policy_table.get(section_name) else {
+            return Err(SectionUnknown {
+                section: section_name.clone(),
+            }
+            .into());
+        };
         if !body.is_object() {
             bail!("node policy section `{section_name}` must contain a YAML mapping");
         }
@@ -630,7 +666,6 @@ fn validate_policy_generation(
         }
     }
     super::sections::host_access::check_generation(&policies)?;
-    super::sections::membership::check_generation(&policies)?;
     for section in operator_sections.iter().flatten() {
         if !policies.contains_key(section) {
             bail!(
@@ -1139,7 +1174,7 @@ pub fn load_signed_policy_member(
     let directory = lillux::PinnedDirectory::open(&policy_directory(app_root))?
         .context("node has no explicit signed policy generation")?;
     let trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*node.verifying_key(), Vec::new())
+        ryeos_engine::trust::TrustStore::from_registry(node.verifying_key().clone(), Vec::new())
             .context("build the node-key trust root")?;
     let mut bodies = read_signed_policy_bodies(&directory, &trust_store)?;
     bodies
@@ -1386,6 +1421,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_section_this_release_does_not_read_is_refused_typed() {
+        let table = NodePolicyTable::new();
+        let mut policies = authored_profile("standard")
+            .for_host_class("local_unconfined")
+            .unwrap()
+            .policies;
+        policies.insert(
+            "membership".to_owned(),
+            serde_json::json!({ "schema": 2, "classes": {} }),
+        );
+        let error = validate_policy_bodies(&table, &policies, Path::new("standard.yaml"))
+            .expect_err("a retired section must not load");
+        let unknown = error
+            .downcast_ref::<SectionUnknown>()
+            .unwrap_or_else(|| panic!("expected the typed refusal, got {error:#}"));
+        assert_eq!(unknown.section, "membership");
+        assert!(error.to_string().starts_with(SectionUnknown::CODE));
+    }
+
     fn authored_profile(name: &str) -> NodeInitProfile {
         let raw = std::fs::read_to_string(
             ryeos_engine::test_support::workspace_root()
@@ -1521,7 +1576,7 @@ mod tests {
         let app_root = tempfile::tempdir().unwrap();
         let mut profile = authored_profile("core").for_host_class("local").unwrap();
         let mut body = serde_json::json!({
-            "schema": 3,
+            "schema": 4,
             "roots": {},
             "declared_roots": {"inline": {"path": "{app_root}/imports/inline"}},
             "limits": {
@@ -1531,6 +1586,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": false, "limits": null}
         });
@@ -1665,7 +1726,8 @@ mod tests {
         let identity_path = node.join("identity/private_key.pem");
         std::fs::create_dir_all(identity_path.parent().unwrap()).unwrap();
         let identity = NodeIdentity::create(&identity_path).unwrap();
-        let trust = TrustStore::from_registry(*identity.verifying_key(), Vec::new()).unwrap();
+        let trust =
+            TrustStore::from_registry(identity.verifying_key().clone(), Vec::new()).unwrap();
         let directory = policy_directory(root.path());
         std::fs::create_dir_all(&directory).unwrap();
         let profile_path = ryeos_engine::test_support::workspace_root()
@@ -1806,7 +1868,8 @@ mod tests {
                 .join("node/identity/private_key.pem");
             std::fs::create_dir_all(identity_path.parent().unwrap()).unwrap();
             let identity = NodeIdentity::create(&identity_path).unwrap();
-            let trust = TrustStore::from_registry(*identity.verifying_key(), Vec::new()).unwrap();
+            let trust =
+                TrustStore::from_registry(identity.verifying_key().clone(), Vec::new()).unwrap();
             let table = NodePolicyTable::new();
             let profile = authored_profile("standard")
                 .for_host_class("local")

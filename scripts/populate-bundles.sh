@@ -161,21 +161,30 @@ sign_seed_yaml() {
 
   sed '/^# ryeos:signed:/d' "$file" > "$body_tmp"
   hash="$(sha256sum "$body_tmp" | cut -d' ' -f1)"
-  printf '%s' "$hash" > "$hash_tmp"
-  openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp" -out "$sig_tmp" 2>/dev/null
-  sig="$(base64_one_line < "$sig_tmp")"
-
-  # Idempotent: the signature covers the body hash only (the timestamp is
-  # envelope metadata), and ed25519 is deterministic, so an unchanged body
-  # yields the same hash:sig:fp tail. If the existing signature already matches,
-  # leave the file untouched — re-stamping a fresh timestamp would churn the
-  # committed seed files on every populate run for no content change.
-  if head -1 "$file" | grep -qF ":${hash}:${sig}:${PUBLISHER_FP}"; then
-    rm -f "$body_tmp" "$hash_tmp" "$sig_tmp"
-    return 0
-  fi
-
   timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The signature covers the digest of a domain-framed payload that names the
+  # signed time, so a re-stamped file gets a fresh signature.
+  printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$timestamp" "$hash" "$PUBLISHER_FP" > "$hash_tmp"
+  sha256sum "$hash_tmp" | cut -d' ' -f1 | tr -d '\n' > "$hash_tmp.msg"
+  openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp.msg" -out "$sig_tmp" 2>/dev/null
+  rm -f "$hash_tmp.msg"
+  sig="ed25519.$(base64_one_line < "$sig_tmp")"
+
+  # Idempotent: if the file's own line already names this body, this signer
+  # and a signature that verifies for its own signed time, leave it untouched
+  # so a populate run does not churn the committed seed files.
+  existing_at="$(head -1 "$file" | sed -n "s/^# ryeos:signed:\(.*\):${hash}:ed25519\.[^:]*:${PUBLISHER_FP}\$/\1/p")"
+  if [[ -n "$existing_at" ]]; then
+    existing_sig="$(head -1 "$file" | sed -n "s/^# ryeos:signed:.*:${hash}:\(ed25519\.[^:]*\):${PUBLISHER_FP}\$/\1/p")"
+    printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$existing_at" "$hash" "$PUBLISHER_FP" > "$hash_tmp"
+    sha256sum "$hash_tmp" | cut -d' ' -f1 | tr -d '\n' > "$hash_tmp.msg"
+    openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp.msg" -out "$sig_tmp" 2>/dev/null
+    rm -f "$hash_tmp.msg"
+    if [[ "$existing_sig" == "ed25519.$(base64_one_line < "$sig_tmp")" ]]; then
+      rm -f "$body_tmp" "$hash_tmp" "$sig_tmp"
+      return 0
+    fi
+  fi
 
   {
     printf '# ryeos:signed:%s:%s:%s:%s\n' "$timestamp" "$hash" "$sig" "$PUBLISHER_FP"

@@ -1184,7 +1184,7 @@ mod tests {
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: signer.fingerprint().to_owned(),
-                verifying_key: *signer.verifying_key(),
+                verifying_key: signer.verifying_key().clone(),
                 label: None,
             },
         ]);

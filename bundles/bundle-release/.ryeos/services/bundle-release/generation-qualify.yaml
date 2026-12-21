@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:998e2f8e01281d7d7429c4c948caced7b9df5c218b4c9e12dc76c354ac2df247:2BBZvw96yuk2TILQbT7fzUZVYMxLYMgVJfDBA3ktJ1+0BXXV7na/eFpMglRAY6lIwosYYdeKTaRTx4cld/KRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:998e2f8e01281d7d7429c4c948caced7b9df5c218b4c9e12dc76c354ac2df247:ed25519.2Ozt2jYv6DfHjTBv+gA4yNbRkAp4XAaEFStRVOWGEVwzK88VNrUptMchRg//u/lGsKcDr+aPqb05mcGq3BnRAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-qualify
 version: "1.1.0"

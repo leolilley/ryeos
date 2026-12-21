@@ -31,7 +31,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::SignatureEnvelope;
 use ryeos_engine::kind_registry::{KindRegistry, KindSchema, validate_metadata_anchoring};
@@ -92,7 +92,7 @@ pub fn run_sign(
     item_ref: &str,
     project_path: Option<&Path>,
     source: SignSource,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<BatchReport> {
     run_sign_batch(
         app_root,
@@ -111,12 +111,12 @@ pub(crate) struct OfflineAuthoring {
     pub(crate) kinds: KindRegistry,
     pub(crate) parsers: ParserDispatcher,
     pub(crate) node_trust_store: TrustStore,
-    pub(crate) signing_key: SigningKey,
+    pub(crate) signing_key: Ed25519SigningKey,
 }
 
 pub(crate) fn load_offline_authoring(
     app_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<OfflineAuthoring> {
     let isolation = ryeos_node_runtime::engine_init::load_locked_registered_isolation(app_root)
         .context("load retained node isolation generation")?;
@@ -136,7 +136,7 @@ pub(crate) fn load_offline_authoring(
         Arc::clone(&isolation),
     )?;
     ensure_operator_key_is_trusted(&node_trust_store, signing_key)?;
-    let signing_key = SigningKey::from_bytes(&signing_key.to_bytes());
+    let signing_key = signing_key.clone();
     Ok(OfflineAuthoring {
         isolation,
         kinds,
@@ -153,7 +153,7 @@ pub fn run_sign_batch(
     item_refs: &[String],
     project_path: Option<&Path>,
     source: SignSource,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -205,7 +205,7 @@ pub fn run_sign_online(
     project_path: &Path,
     engine: &ryeos_engine::engine::Engine,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<BatchReport> {
     run_sign_online_batch(
         &[item_ref.to_owned()],
@@ -224,7 +224,7 @@ pub fn run_sign_online_batch(
     project_path: &Path,
     engine: &ryeos_engine::engine::Engine,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<BatchReport> {
     let trust_store = engine.node_trust_store.clone();
     ensure_operator_key_is_trusted(&trust_store, signing_key)?;
@@ -250,9 +250,9 @@ pub fn run_sign_online_batch(
 
 fn ensure_operator_key_is_trusted(
     trust_store: &TrustStore,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<()> {
-    let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
     if !trust_store.is_trusted(&fingerprint) {
         bail!("operator signing key is not trusted for this project");
     }
@@ -269,7 +269,7 @@ fn run_sign_prepared_batch(
     trust_store: &TrustStore,
     node_trust_store: &TrustStore,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<BatchReport> {
     if item_refs.is_empty() {
         bail!("sign requires at least one item ref");
@@ -321,7 +321,7 @@ fn sign_target_descriptors(
     source: SignSource,
     kinds: &KindRegistry,
     parsers: &ParserDispatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<PreparedSignTarget> {
     let parsed_target = parse_sign_target(item_ref);
     if parsed_target.is_err() && !looks_path_arg(item_ref) {
@@ -536,7 +536,7 @@ fn sign_one(
     kind_schema: &KindSchema,
     ai_root: &Path,
     parsers: &ParserDispatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<SignOneResult> {
     let content = lillux::read_regular_file_bounded_no_follow(
         file_path,
@@ -640,7 +640,7 @@ fn sign_project_source_units(
     trust_store: &TrustStore,
     node_trust_store: &TrustStore,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     pending: &[PendingProjectSourceUnit],
     report: &mut BatchReport,
 ) -> Result<()> {
@@ -1193,7 +1193,7 @@ pub(super) fn sign_in_place_with_key(
     input: &Path,
     validated_content: &str,
     envelope: &SignatureEnvelope,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     source_selection: Option<(&KindSchema, &str)>,
 ) -> Result<SignOutcome> {
     let parent_path = input
@@ -1222,7 +1222,7 @@ pub(super) fn sign_in_place_with_key(
         bail!("sign refuses a source item with set-id or sticky permission bits");
     }
     let incumbent_mode = observation.permission_mode()?;
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
 
     let (stripped, _) = lillux::signature::strip_canonical_signature_with_envelope(
@@ -1372,7 +1372,7 @@ pub(super) fn sign_validated_in_place_with_key(
     input: &Path,
     validated_content: &str,
     envelope: &SignatureEnvelope,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<bool> {
     Ok(matches!(
         sign_validated_in_place_with_key_outcome(input, validated_content, envelope, signing_key)?,
@@ -1384,7 +1384,7 @@ pub(super) fn sign_validated_in_place_with_key_outcome(
     input: &Path,
     validated_content: &str,
     envelope: &SignatureEnvelope,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<SignOutcome> {
     sign_in_place_with_key(input, validated_content, envelope, signing_key, None)
 }
@@ -1399,7 +1399,7 @@ pub(super) fn sign_validated_in_place_with_key_outcome(
 fn is_already_validly_signed_operator(
     existing: &str,
     body: &str,
-    verifying_key: &lillux::crypto::VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     fingerprint: &str,
     envelope: &SignatureEnvelope,
 ) -> bool {
@@ -1409,6 +1409,8 @@ fn is_already_validly_signed_operator(
     };
 
     lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
@@ -1432,7 +1434,7 @@ struct SignOneResult {
 /// operator's key.
 fn record_signed_revision(
     project_path: Option<&Path>,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     item_ref: &str,
     file_path: &Path,
     content_before: &str,
@@ -1507,11 +1509,10 @@ fn extract_signature_line(content: &str, prefix: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
 
-    fn live_bundle_engine(operator: &SigningKey) -> ryeos_engine::engine::Engine {
-        let operator_vk = operator.verifying_key();
+    fn live_bundle_engine(operator: &Ed25519SigningKey) -> ryeos_engine::engine::Engine {
+        let operator_vk = operator.public_key();
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: lillux::signature::compute_fingerprint(
@@ -1603,7 +1604,7 @@ mod tests {
         let item = project.join(".ryeos/knowledge/notes/a.yaml");
         std::fs::create_dir_all(item.parent().unwrap()).unwrap();
         std::fs::write(&item, "title: first\n").unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore = no_ignore();
         let sign = || {
@@ -1634,7 +1635,7 @@ mod tests {
         assert_eq!(bodies.len(), 3);
         let fingerprint = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         );
         assert!(bodies.iter().all(|body| {
             body.actor.fingerprint == fingerprint
@@ -1665,7 +1666,7 @@ mod tests {
     #[test]
     fn revision_records_cannot_be_signed_or_removed_by_hand() {
         let project_dir = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore = no_ignore();
         let error = run_sign_online(
@@ -1728,7 +1729,7 @@ mod tests {
             "not-a-ref",
             None,
             SignSource::Project,
-            &SigningKey::generate(&mut OsRng),
+            &Ed25519SigningKey::generate(),
         )
         .unwrap_err();
         assert!(
@@ -1769,7 +1770,7 @@ mod tests {
     #[test]
     fn sign_in_place_refuses_bytes_that_moved_after_validation() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
 
         let item_path = tmp.path().join("item.yaml");
         std::fs::write(&item_path, "name: unvalidated\n").unwrap();
@@ -1793,7 +1794,7 @@ mod tests {
     #[test]
     fn sign_in_place_preserves_crlf_and_verifies_the_exact_resolution_body() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\r\nname: fixture\r\n";
         std::fs::write(&item_path, body.as_bytes()).unwrap();
@@ -1813,13 +1814,15 @@ mod tests {
                 .unwrap();
         assert_eq!(stripped, body);
         let header = header.unwrap();
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &stripped,
-            &key.verifying_key(),
+            &key.public_key(),
             &fingerprint,
         ));
         assert!(signed.contains("\r\nversion: \"1.0.0\"\r\n"));
@@ -1828,7 +1831,7 @@ mod tests {
     #[test]
     fn phase_two_refuses_a_source_owner_replaced_after_phase_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\nname: fixture\n";
         std::fs::write(&item_path, body).unwrap();
@@ -1937,7 +1940,7 @@ printf '%s\n' fixture
             "#!/usr/bin/env bash\nprintf '%s\\n' fixture\n",
         )
         .unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
@@ -1992,7 +1995,7 @@ printf '%s\n' fixture
     #[test]
     fn sign_in_place_keeps_canonical_source_authority_during_quarantine() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\nname: fixture\n";
         std::fs::write(&item_path, body).unwrap();

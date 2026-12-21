@@ -1,10 +1,10 @@
 //! `scheduler.explain_fire` — explain one scheduler fire from what was recorded.
 //!
 //! Read-only: nothing is written and nothing is inferred. Every answer is a
-//! recorded value, or the literal `not_recorded`. Ownership fails closed as
-//! `scheduler.explain` does: the owner sees their fire, the configured local
-//! operator also sees node-owned schedules' fires, and anyone else gets the
-//! same refusal whether or not the fire exists.
+//! recorded value, or the literal `not_recorded`. The service gate judges the
+//! caller's capability scope at the owner of the fire's schedule, as
+//! `scheduler.explain` is judged; a caller it does not reach gets the same
+//! refusal whether or not the fire exists.
 
 use std::sync::Arc;
 
@@ -76,20 +76,10 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // The owner is judged before the fire is looked up, so a caller who may
-    // not see the schedule learns nothing about its fires.
-    let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
-    if sees_node_owned
-        && super::scheduler_list::visible_to(
-            &spec.execution,
-            ctx.acting_identity(&state.engine.trust_store).as_ref(),
-            true,
-        )
-    {
-        // visible
-    } else {
-        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
-    }
+    // The service gate judged the caller at the schedule's owner before the
+    // fire is looked up, so a caller who may not see the schedule learns
+    // nothing about its fires.
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let journal = read_fire_journal_entries(scheduler.app_root(), &schedule_id, &req.fire_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;

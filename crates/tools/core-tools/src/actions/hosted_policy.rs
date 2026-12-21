@@ -62,28 +62,10 @@ pub fn load_authorization_policy(
     Ok(*snapshot.require::<ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy>()?)
 }
 
-/// Load the required membership policy (the classes a token-admitted key can
-/// belong to) for `app_root`.
-pub fn load_membership_policy(
-    app_root: &Path,
-) -> Result<ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy> {
-    let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-        .context("membership policy: load trust store")?;
-    let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
-        app_root,
-        &trust_store,
-        &NodePolicyTable::new(),
-    )
-    .context("membership policy: load verified node policy generation")?;
-    Ok(snapshot
-        .require::<ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy>()?
-        .clone())
-}
-
 #[cfg(test)]
 pub(crate) fn write_required_non_hosted_test_policies(
     app_root: &Path,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
 ) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -112,8 +94,7 @@ pub(crate) fn write_required_non_hosted_test_policies(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
+
     const POLICY: &str = r#"
 schema: 1
 admission_enabled: true
@@ -124,13 +105,13 @@ allow_loopback_http: true
     struct Fixture {
         _tmp: tempfile::TempDir,
         system: std::path::PathBuf,
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
     }
 
     impl Fixture {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate();
             let system = tmp.path().join("system");
             write_node_bootstrap(&system, &key);
 
@@ -146,7 +127,7 @@ allow_loopback_http: true
         }
     }
 
-    fn write_policy(path: &Path, key: &lillux::crypto::SigningKey) {
+    fn write_policy(path: &Path, key: &lillux::crypto::Ed25519SigningKey) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             path,
@@ -155,15 +136,11 @@ allow_loopback_http: true
         .unwrap();
     }
 
-    fn write_node_bootstrap(app_root: &Path, key: &lillux::crypto::SigningKey) {
+    fn write_node_bootstrap(app_root: &Path, key: &lillux::crypto::Ed25519SigningKey) {
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
-        std::fs::write(
-            &identity_path,
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
-        )
-        .unwrap();
+        std::fs::write(&identity_path, key.to_pkcs8_pem().unwrap().as_bytes()).unwrap();
         ryeos_node_runtime::identity::NodeIdentity::load(&identity_path)
             .unwrap()
             .write_public_identity(&ryeos_engine::trust::node_public_identity_path(app_root))

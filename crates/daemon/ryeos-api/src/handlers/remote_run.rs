@@ -167,7 +167,7 @@ pub async fn handle(
     let principal = if retained_current_head {
         OutboundPrincipal::Delegated
     } else {
-        OutboundPrincipal::resolve_admitted(req.outbound_principal, &state, &ctx)?
+        OutboundPrincipal::admit(req.outbound_principal, &state, &ctx)?
     };
     let client = principal.client(&state, &remote_cfg, &ctx)?;
     let accepted =
@@ -544,7 +544,7 @@ mod tests {
                 signing_key: format!(
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD
-                        .encode(fixture.state.identity.verifying_key().as_bytes())
+                        .encode(fixture.state.identity.verifying_key().raw_bytes())
                 ),
                 site_id: "site:fixture-peer".into(),
                 vault_fingerprint: "sha256:fixture-vault".into(),

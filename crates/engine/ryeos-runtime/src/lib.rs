@@ -9,6 +9,7 @@ pub mod callback_contract;
 pub mod callback_uds;
 pub mod checkpoint;
 pub mod cognition;
+pub mod cognition_dropped;
 pub mod command;
 pub mod compiled_template;
 pub mod daemon_rpc;
@@ -88,7 +89,7 @@ pub use hooks_loader::{
     HookContextSchema, HookDefinition, HookLayer, HookResultMode, HookSources,
     compile_effective_hook_plan, compile_hooks,
 };
-pub use lillux::crypto::SigningKey;
+pub use lillux::crypto::Ed25519SigningKey;
 pub use paths::AI_DIR;
 pub use progress::{ProgressEvent, StatusEvent};
 pub use resolver::{ResolveError, ResolvedCommand, resolve_command};
@@ -106,7 +107,7 @@ pub use ryeos_state::{
 /// omission cannot create an unwindowed cohort or divergent defaults.
 pub const DEFAULT_LIVE_FANOUT_WINDOW_WIDTH: u32 = 8;
 
-/// Canonical daemon callback method used to dispatch one ordinary RyeOS child
+/// Canonical daemon callback method used to dispatch one ordinary ryeos child
 /// action. Shared by clients and callback-capability admission so the method
 /// name cannot drift into separate string authorities.
 pub const RUNTIME_DISPATCH_ACTION_METHOD: &str = "runtime.dispatch_action";

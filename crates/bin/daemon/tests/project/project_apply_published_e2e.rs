@@ -16,7 +16,7 @@ use ryeosd::test_support as common;
 use std::path::Path;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node::offline_operation::BareHost;
 use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ fn declare(root: &Path) {
 }
 
 /// Register `project` as the operator's checkout while the node is stopped.
-async fn register(h: &mut DaemonHarness, operator: &SigningKey, project: &Path) {
+async fn register(h: &mut DaemonHarness, operator: &Ed25519SigningKey, project: &Path) {
     h.kill_daemon().await.expect("stop the daemon");
     apply_local(
         &h.state_path,

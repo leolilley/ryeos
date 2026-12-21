@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:25:20Z:be0ac9d32dbc4b303c9ddfd727a893b4affad2dfe7d09c45ad722467f88147ac:8QyKVR9DDviDSLCapLM5axLRHdniMLfCA+mxjumeFTQgsODwPtVN44DE1BU6PgIlDWtx02IxL+KK9JR8ZbqqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T17:55:52Z:430403fb6a9992c9b350ec36f2d994fc51536bd10505003dcf3c515c17a8bb8a:ed25519.uqvyXlBL0klJFJgH+CdlAvrpL09lEuWM4g8VjMj9lhbG65HZZxVCi1x1lDi9qDLddALp37LPofOKKEf3ikr7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -255,6 +255,23 @@ node that runs this way. Afterwards `ryeos start`, `stop` and `status` go
 through the service. `ryeos node host retire --confirm` removes the association
 again; the node must be stopped first.
 
+Host setup probes the host's service manager and prints which one it uses and
+why. runit is used when a root-owned `runsvdir` supervises
+`/etc/runit/runsvdir/default`, even on a host whose PID 1 is systemd. Otherwise
+systemd is used when it is PID 1. A host with neither is refused
+(`host_service_manager_unsupported`). Under systemd, setup
+writes an administrator-owned unit that is never enabled, so nothing starts the
+node at boot until `ryeos start`. It also writes one polkit rule that lets only
+your account run `start`, `stop` and `kill` on that unit. Setup is refused when
+polkit is missing or too old to read `rules.d` rules
+(`host_service_control_unavailable`), and when systemd is older than 254
+(`systemd_delegate_subgroup_unsupported`; Debian 12 ships 252). The node's
+memory and task ceilings sit on the unit's delegated cgroup. Stopping the
+service signals only the daemon: jobs still running are ended by the next
+start's recovery, as under runit. Because of that, systemd logs a "left-over
+process" warning for the unit on that start, which is expected. The service's
+log lines go to the journal (`journalctl -u ryeos-<digest>.service`).
+
 ## What init does not do
 
 `ryeos init` does not start the daemon and does not depend on it. Runtime
@@ -321,9 +338,10 @@ The `member` profile is the `standard` bundle set on a durable hosted node that
 hosts members: its only host class is `hosted`, whose floor requires
 `storage:durable_root`, so an ephemeral root is refused before any key is
 created (`ryeos init --node-profile member --host-class hosted`). Sign-up is
-enabled, and no member class ships yet. A profile whose `membership` section
-declares a class is refused at policy compile unless every host class it
-declares requires durable storage (`membership_requires_durable_storage`).
+enabled. A node policy generation or profile holding a section this release
+does not read (a `membership` section, for one) is refused
+(`node_policy_section_unknown`); the stopped-node policy generation
+replacement is the cure.
 
 The `hosted-node`, `hosted-workflow` and `hosted-controller` profiles are
 single-operator nodes, and their `ui_browser_sessions.session_scopes` give a

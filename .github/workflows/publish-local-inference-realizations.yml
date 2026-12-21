@@ -165,8 +165,8 @@ jobs:
               --draft \
               --prerelease \
               --latest=false \
-              --title "RyeOS Qwen3-0.6B local-inference realizations v1" \
-              --notes "Exact publisher-authored realizations for the signed RyeOS local-inference fixture."
+              --title "Ryeos Qwen3-0.6B local-inference realizations v1" \
+              --notes "Exact publisher-authored realizations for the signed ryeos local-inference fixture."
             RELEASE_ID="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
           fi
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]

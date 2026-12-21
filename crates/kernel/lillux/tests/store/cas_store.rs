@@ -41,6 +41,19 @@ fn shard_path_uses_two_level_hex_prefix() {
 }
 
 #[test]
+fn one_hash_length_constant_backs_valid_hash_and_the_digest_text() {
+    let digest = lillux::sha256_hex(b"x");
+    assert_eq!(digest.len(), lillux::HASH_HEX_LEN);
+    assert!(valid_hash(&digest));
+    assert!(!valid_hash(&digest[..lillux::HASH_HEX_LEN - 1]));
+    assert!(!valid_hash(&format!("{digest}0")));
+    assert_eq!(
+        lillux::Sha256Digest::of(b"x").to_bare_hex().len(),
+        lillux::HASH_HEX_LEN
+    );
+}
+
+#[test]
 fn valid_hash_edge_cases() {
     assert!(valid_hash(&"a".repeat(64)), "64 lowercase hex is valid");
     assert!(valid_hash(&"A".repeat(64)), "uppercase hex is valid");
@@ -372,7 +385,7 @@ fn canonical_json_reader_rejects_hash_valid_noncanonical_json() {
         .expect_err("hash-valid noncanonical bytes must fail closed");
     let message = format!("{error:#}");
     assert!(
-        message.contains("violate the RyeOS canonical JSON contract"),
+        message.contains("violate the ryeos canonical JSON contract"),
         "{message}"
     );
     assert!(

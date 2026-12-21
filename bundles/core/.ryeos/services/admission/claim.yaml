@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:27aa5413be79b361c083b1ff57e3d5887073a9c1b0aaf02cdba74ba478d9efa6:XK/P8srnAAxR5020vg+8ERMgQ2hOzYEjdLgBPREv5JIF5xfemNY0kngKfbiZFaydYfE/jJElgowOync7iKyvBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:1503cbe0c7b8df00e2a024757f1d9c493c643482a49c1d80f5c2abd89ecc6832:ed25519.hMMnt+9IATHub/0WbYT/ejjH7rb4Qt/BxgYmHgkZrA+d9PijVpcSBC645nIlLEzKa2yCcI2YFBO5+Io2QrN0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.claim
 owner:
@@ -17,6 +17,7 @@ schema:
   scopes: string[]
   signed_at: number
   nonce: string
+  custody: string?
   signature: string
 description: "Claim a one-time node-local admission token and materialize an authorized-key grant"
 disclosure:

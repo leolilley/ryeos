@@ -8,6 +8,12 @@
 //! * `Admitted`: the value is admitted as a live project path before use.
 //! * `OperatorOnly`: the service is refused to any key that is not the node's
 //!   operator before the request is read.
+//! * `NodeSignature`: the node's key signs the service's outbound calls, so
+//!   a caller that is not the node's key is refused without the
+//!   node-signature capability before the request is read.
+//! * `ScopeAnyOnly`: the service item declares `owner: none`, so the service
+//!   gate admits a caller only at scope any of the service's capability before
+//!   the request reaches the handler; no handler call is required.
 //! * `OwnerFiltered`: the value is only honoured against what the caller's
 //!   owner holds, or the caller acts under its own grant.
 //! * `LocalOnly`: the service is `availability: local`, so it has no daemon
@@ -31,6 +37,8 @@ use serde_json::Value;
 enum Class {
     Admitted,
     OperatorOnly,
+    NodeSignature,
+    ScopeAnyOnly,
     OwnerFiltered,
     LocalOnly,
     StoppedNodeOnly,
@@ -47,9 +55,9 @@ impl Class {
             Self::OperatorOnly => &[
                 "require_admitted_operator(",
                 "require_local_configured_operator(",
-                "resolve_admitted(",
                 "operator_caller(",
             ],
+            Self::NodeSignature => &["require_node_signature(", "OutboundPrincipal::admit("],
             // Spelled in two parts so the owner-resolver guard, which reads
             // every source for this call, does not count a name in this list
             // as a call.
@@ -65,7 +73,9 @@ impl Class {
                 "named_remote_client(",
                 "require_authenticated_source_node(",
             ],
-            Self::LocalOnly | Self::StoppedNodeOnly | Self::NoHostResource => &[""],
+            Self::ScopeAnyOnly | Self::LocalOnly | Self::StoppedNodeOnly | Self::NoHostResource => {
+                &[""]
+            }
         }
     }
 }
@@ -463,9 +473,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "project/snapshot-status",
         "project_path",
-        Class::OperatorOnly,
+        Class::Admitted,
         "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
-        "require_local_configured_operator(",
+        "admit_handler_live_path(",
     ),
     (
         "project/status",
@@ -484,51 +494,45 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/bind-project",
         "project",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_bind_project.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "remote/configure",
         "expect_fingerprint",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
-    (
-        "remote/configure",
-        "url",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
-        "require_local_configured_operator(",
-    ),
+    ("remote/configure", "url", Class::ScopeAnyOnly, "", ""),
     (
         "remote/descriptor",
         "url",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/descriptor",
         "fetch_url",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/descriptor",
         "expect_fingerprint",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/doctor",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_doctor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/execute",
@@ -540,31 +544,19 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/project-status",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_project_status.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/import-admitted-root-advanced",
         "expected_signing_key",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_import_admitted_root.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
-    (
-        "remote/pull",
-        "output_dir",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_pull.rs",
-        "require_admitted_operator(",
-    ),
-    (
-        "remote/pull",
-        "root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_pull.rs",
-        "require_admitted_operator(",
-    ),
+    ("remote/pull", "output_dir", Class::ScopeAnyOnly, "", ""),
+    ("remote/pull", "root", Class::ScopeAnyOnly, "", ""),
     (
         "remote/pull-worker-result",
         "project",
@@ -575,9 +567,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/push",
         "outbound_principal",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_push.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/push",
@@ -603,9 +595,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/run",
         "outbound_principal",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_run.rs",
-        "resolve_admitted(",
+        "OutboundPrincipal::admit(",
     ),
     (
         "remote/run",
@@ -617,9 +609,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/sync-project-ai",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_sync_project_ai.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "revisions/get",
@@ -856,6 +848,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 struct Service {
     availability: String,
     fields: Vec<String>,
+    /// Whether the item declares `owner: none`.
+    owner_none: bool,
 }
 
 /// Every service item in every bundle, by its name under `.ryeos/services`.
@@ -884,11 +878,16 @@ fn services() -> BTreeMap<String, Service> {
                 .and_then(Value::as_object)
                 .map(|schema| schema.keys().cloned().collect())
                 .unwrap_or_default();
+            let owner_none = value
+                .pointer("/owner/none")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             found.insert(
                 name,
                 Service {
                     availability,
                     fields,
+                    owner_none,
                 },
             );
         }
@@ -1041,6 +1040,19 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
         if *class == Class::LocalOnly {
             if !file.is_empty() || !call.is_empty() {
                 problems.push(format!("{id}.{field}: a local-only entry names no handler"));
+            }
+            continue;
+        }
+        if *class == Class::ScopeAnyOnly {
+            if !service.owner_none {
+                problems.push(format!(
+                    "{id}.{field}: a scope-any-only entry whose item does not declare `owner: none`"
+                ));
+            }
+            if !file.is_empty() || !call.is_empty() {
+                problems.push(format!(
+                    "{id}.{field}: a scope-any-only entry names no handler"
+                ));
             }
             continue;
         }

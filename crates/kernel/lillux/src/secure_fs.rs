@@ -33,6 +33,24 @@ pub type PlannedRemovalHook = fn(&OsStr, &OsStr) -> PlannedRemovalCut;
 #[cfg(feature = "crash-qualification-test-support")]
 static PLANNED_REMOVAL_HOOK: std::sync::OnceLock<PlannedRemovalHook> = std::sync::OnceLock::new();
 
+/// Called with the child name and its quarantine name after a conditional
+/// removal's move and checks succeeded and before its unlink. The hook may
+/// block forever to park the process at that boundary. It has its own slot, so
+/// it never competes with the planned-removal hook for installation.
+#[cfg(feature = "crash-qualification-test-support")]
+pub type ConditionalRemovalHook = fn(&OsStr, &OsStr);
+
+#[cfg(feature = "crash-qualification-test-support")]
+static CONDITIONAL_REMOVAL_HOOK: std::sync::OnceLock<ConditionalRemovalHook> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide conditional-removal hook. The first installation
+/// wins; later calls with another hook are ignored.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn install_conditional_removal_hook(hook: ConditionalRemovalHook) {
+    CONDITIONAL_REMOVAL_HOOK.get_or_init(|| hook);
+}
+
 /// Install the process-wide planned-removal hook. The first installation
 /// wins; later calls with another hook are ignored.
 #[cfg(feature = "crash-qualification-test-support")]
@@ -449,7 +467,7 @@ pub fn normalized_portable_mode(mode: u32) -> u32 {
     if mode & 0o111 == 0 { 0o644 } else { 0o755 }
 }
 
-/// Normalize one descriptor-observed regular file to RyeOS's portable
+/// Normalize one descriptor-observed regular file to ryeos's portable
 /// project-snapshot mode contract. OS-specific permission inspection remains
 /// inside Lillux; callers consume only the stable 0o644/0o755 result.
 pub fn normalized_portable_regular_mode(metadata: &std::fs::Metadata) -> Result<u32> {
@@ -529,7 +547,7 @@ pub struct OpenRegularFileObservation {
 }
 
 /// Stable platform identity and mutation-relevant metadata for one already-
-/// open file. RyeOS may retain these values as an in-process fence, while all
+/// open file. Ryeos may retain these values as an in-process fence, while all
 /// raw metadata extraction and effective-user interpretation stay in Lillux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenFileIdentity {
@@ -4879,7 +4897,7 @@ impl PinnedDirectory {
     /// mode 0700. Descendant directories and regular files must have the same
     /// owner as that root, but their group/other mode bits are workload state:
     /// they grant no access through an untraversable root and are not rewritten
-    /// or treated as RyeOS credential metadata. Links remain opaque and are
+    /// or treated as ryeos credential metadata. Links remain opaque and are
     /// never followed. Device, inode, namespace, hard-link, special-entry,
     /// depth, entry-count, and byte limits retain the strict tree walk above.
     pub fn require_owner_enclosed_tree_bounded(
@@ -8407,6 +8425,10 @@ impl PinnedDirectory {
                         ),
                     )),
                 };
+            }
+            #[cfg(all(target_os = "linux", feature = "crash-qualification-test-support"))]
+            if let Some(hook) = CONDITIONAL_REMOVAL_HOOK.get() {
+                hook(name, &quarantine_name);
             }
             #[cfg(target_os = "linux")]
             if unsafe { libc::unlinkat(self.directory.as_raw_fd(), quarantine_name_c.as_ptr(), 0) }

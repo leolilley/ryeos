@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Shared terminal presentation for operator-facing RyeOS scripts. This file is
+# Shared terminal presentation for operator-facing ryeos scripts. This file is
 # intentionally safe to source: it does not change the caller's shell options.
 
 _RYEOS_TERM_MODE=plain
@@ -97,7 +97,12 @@ _ryeos_term_stop_spinner() {
     local pid="$_RYEOS_TERM_SPINNER_PID"
     _RYEOS_TERM_SPINNER_PID=""
     if [[ -n "$pid" ]]; then
-        kill "$pid" 2>/dev/null || true
+        # KILL, not TERM: a TERM that lands while the spinner subshell waits on
+        # one of its command substitutions makes bash print "wait_for: No
+        # record of process N" on the shared stderr, which lands inside the
+        # terminal frames (the wide-cells flake, X-152). The spinner holds no
+        # state to clean up.
+        kill -KILL "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
 }

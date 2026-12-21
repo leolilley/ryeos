@@ -3,6 +3,7 @@
 // Public surface for integration tests.
 
 pub mod arg_bind;
+mod authority_log_check;
 mod bundle_set_update;
 mod client_handlers;
 pub mod client_key;
@@ -11,6 +12,7 @@ pub mod daemon_preflight;
 pub mod dispatcher;
 mod doctor_external_bindings;
 mod doctor_external_status;
+mod doctor_graph_replay;
 mod doctor_idle_outbound;
 mod doctor_public_routes;
 mod doctor_record_keys;

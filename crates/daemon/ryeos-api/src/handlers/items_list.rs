@@ -420,6 +420,7 @@ fn admit_project(
     let logical = ryeos_app::project_registry::live_logical_project(
         state,
         reader.key(),
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
         &admitted.canonical,
     );

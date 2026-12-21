@@ -5,12 +5,14 @@
 //! to avoid duplication.
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::check_principal;
 use crate::routes::invocation::RouteInvocationContext;
 use crate::routes::secret_floor_gate::mask_envelope;
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::{GrantRefusalReason, Owner, Refusal, Target};
 
 /// Number of events to replay per batch during lag recovery.
 pub const REPLAY_BATCH_SIZE: usize = 200;
@@ -126,15 +128,86 @@ pub fn require_tail_capability(ctx: &RouteInvocationContext) -> Result<(), Route
         .principal
         .as_ref()
         .ok_or(RouteDispatchError::Unauthorized)?;
-    ctx.state
-        .authorizer
-        .authorize(
-            &principal.scopes,
-            &AuthorizationPolicy::require(TAIL_CAPABILITY),
-        )
-        .map_err(|_| {
-            RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
-        })
+    // The chain the stream reads is named later, by the owner check that
+    // follows, so the capability is judged at no declared owner.
+    check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &Target::undeclared(),
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
+    })
+}
+
+/// Refuse a caller that holds the tail capability at no scope at all. A
+/// caller holding it at a narrower scope passes here: the thread's owner is
+/// judged once the record is read ([`require_tail_at_owner`]), so a caller
+/// without the capability learns nothing of which threads exist.
+pub fn require_tail_capability_held(
+    ctx: &RouteInvocationContext,
+) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    match check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &Target::undeclared(),
+    ) {
+        Ok(_) => Ok(()),
+        Err(Refusal::Grant(grant))
+            if matches!(
+                grant.reason,
+                GrantRefusalReason::ScopeOutside { .. }
+                    | GrantRefusalReason::ResourceOutside { .. }
+            ) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err(RouteDispatchError::Forbidden(format!(
+            "missing required capability: {TAIL_CAPABILITY}"
+        ))),
+    }
+}
+
+/// Judge the tail capability at the owner of the thread `thread_id`, as the
+/// `threads.tail` service is judged. A scope that does not reach the owner
+/// answers as a thread that does not exist.
+pub fn require_tail_at_owner(
+    ctx: &RouteInvocationContext,
+    thread_id: &str,
+    owner: Option<ryeos_state::principal_id::PrincipalId>,
+) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    let target = Target {
+        owner: owner.map_or(Owner::NoneDeclared, Owner::Known),
+        resource: Some(thread_id.to_owned()),
+    };
+    match check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &target,
+    ) {
+        Ok(_) => Ok(()),
+        Err(Refusal::Grant(grant))
+            if matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
+        {
+            Err(RouteDispatchError::NotFound)
+        }
+        Err(Refusal::Machine(machine)) => Err(RouteDispatchError::Internal(machine.cause)),
+        Err(_) => Err(RouteDispatchError::Forbidden(format!(
+            "missing required capability: {TAIL_CAPABILITY}"
+        ))),
+    }
 }
 
 pub fn is_ephemeral(ev: &PersistedEventRecord) -> bool {

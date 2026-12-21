@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Empty-root, offline runtime-closure probe; does not operate any RyeOS node."""
+"""Empty-root, offline runtime-closure probe; does not operate any ryeos node."""
 
 import argparse
 import hashlib

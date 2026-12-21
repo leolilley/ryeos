@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:07Z:60dab071fbe77b7d1baa6d3f65c2935f8d0ebc36e501abccc057b9ae88c0cff3:zo5/BJde0vKkdXogG2waGVH90C5D2sJq+u79UcOj+PLSaxI/ECPIXL1Bkgm2Dtt6/E+zivgs0LIWQILx6JXOAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:60dab071fbe77b7d1baa6d3f65c2935f8d0ebc36e501abccc057b9ae88c0cff3:ed25519.zCCp1dn/r1qOpTg41dhFwgwtFRssoOfqc46Av7FuBw5PlABniNDIEFTIjkzlVjMfnfBk+3y8X1VUYXncWttNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-placements.adopt
 owner:

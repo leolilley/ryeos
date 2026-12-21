@@ -32,7 +32,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -171,8 +171,8 @@ impl Link {
 /// What the verifier holds: the node's key, the operator keys it knows, and
 /// what the ledger says of a request.
 pub(super) struct Verifier<'a> {
-    pub(super) node_key: &'a VerifyingKey,
-    pub(super) operator_key: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+    pub(super) node_key: &'a PublicKey,
+    pub(super) operator_key: &'a dyn Fn(&str) -> Result<PublicKey>,
     /// The operations whose request may authorize a root completion: the
     /// chain's root is judged exactly as a completion with no chain is.
     pub(super) root_operations: &'a [&'a str],
@@ -653,8 +653,8 @@ pub(super) fn verify_head_chain(
     app_root: &Path,
     head_path: &Path,
     head_bytes: &[u8],
-    node_key: &VerifyingKey,
-    operator_key: &dyn Fn(&str) -> Result<VerifyingKey>,
+    node_key: &PublicKey,
+    operator_key: &dyn Fn(&str) -> Result<PublicKey>,
     root_operations: &[&str],
 ) -> Result<()> {
     let onboarding = head_path
@@ -725,11 +725,9 @@ fn set_aside_unpublished(onboarding: &Path, chain: &Chain) -> Result<()> {
 #[cfg(feature = "test-support")]
 pub fn write_test_fixture_successor(
     app_root: &Path,
-    node_key: &lillux::crypto::SigningKey,
+    node_key: &lillux::crypto::Ed25519SigningKey,
     request: &SignedRequest,
 ) -> Result<()> {
-    use lillux::crypto::Signer as _;
-
     let head_path = super::init_completion_path(app_root);
     let onboarding = head_path
         .parent()

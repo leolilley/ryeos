@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Entrypoint for RyeOS daemon containers.
+# Entrypoint for ryeos daemon containers.
 #
 # Ordinary mode seeds an absent installed generation exactly once. Subsequent
 # boots never reconcile installed bundles from image contents: native bundle

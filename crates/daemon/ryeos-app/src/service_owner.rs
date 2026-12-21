@@ -21,6 +21,12 @@
 //!   must name a record) or `creates` (the request makes a record the caller
 //!   will own). `when_absent` is
 //!   required beside a list and refused beside a single field.
+//! - Beside one field, `when_record_absent: creates` says the request makes
+//!   the record it names when no such record exists: a named record that is
+//!   absent is judged at the caller's own identity, so a capability at scope
+//!   own admits the create; a record that exists is judged at its owner as
+//!   always, and one that exists with no owner stays scope any only.
+//!   Refused beside any other form.
 //! - `owner: { record_kind: <kind>, of: caller }`: a collection of the
 //!   caller's own records of that kind; the handler returns only records the
 //!   caller's identity owns, and a scope-any holder sees every owner's.
@@ -57,6 +63,18 @@ pub enum WhenAbsent {
     Creates,
 }
 
+/// What a request naming a record that does not exist asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WhenRecordAbsent {
+    /// The absent record answers as one owned by someone else would: only
+    /// a scope-any entry admits it.
+    #[default]
+    Hidden,
+    /// The request creates the record, owned by the caller's identity; a
+    /// capability at scope own admits it.
+    Creates,
+}
+
 /// What a service acts on, as its item declares it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceOwner {
@@ -72,6 +90,9 @@ pub enum ServiceOwner {
         /// What a request with none of the optional fields asks for; `None`
         /// when the one field is required.
         when_absent: Option<WhenAbsent>,
+        /// What a named record that does not exist asks for; `Creates` only
+        /// beside one required field.
+        when_record_absent: WhenRecordAbsent,
         non_owner_refusal: NonOwnerRefusal,
     },
     /// The caller's own records of a kind.
@@ -96,6 +117,10 @@ pub enum ServiceOwnerRefusal {
     WhenAbsentMissing,
     WhenAbsentNotAllowed,
     WhenAbsentUnknown(String),
+    /// `when_record_absent` is declared beside a form other than one
+    /// required field, or has another value.
+    WhenRecordAbsentNotAllowed,
+    WhenRecordAbsentUnknown(String),
 }
 
 impl ServiceOwnerRefusal {
@@ -109,6 +134,8 @@ impl ServiceOwnerRefusal {
             Self::WhenAbsentMissing => "service_when_absent_missing",
             Self::WhenAbsentNotAllowed => "service_when_absent_not_allowed",
             Self::WhenAbsentUnknown(_) => "service_when_absent_unknown",
+            Self::WhenRecordAbsentNotAllowed => "service_when_record_absent_not_allowed",
+            Self::WhenRecordAbsentUnknown(_) => "service_when_record_absent_unknown",
         }
     }
 }
@@ -143,6 +170,14 @@ impl std::fmt::Display for ServiceOwnerRefusal {
                 f,
                 "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide | refused | creates"
             ),
+            Self::WhenRecordAbsentNotAllowed => write!(
+                f,
+                "`when_record_absent` is declared only beside a `request_field` that is one field"
+            ),
+            Self::WhenRecordAbsentUnknown(value) => write!(
+                f,
+                "service field 'when_record_absent' has invalid value '{value}'; expected creates"
+            ),
             Self::RefusalUnknown(value) => write!(
                 f,
                 "service field 'non_owner_refusal' has invalid value '{value}'; expected not_found | forbidden"
@@ -153,7 +188,14 @@ impl std::fmt::Display for ServiceOwnerRefusal {
 
 impl std::error::Error for ServiceOwnerRefusal {}
 
-const OWNER_KEYS: &[&str] = &["none", "record_kind", "request_field", "when_absent", "of"];
+const OWNER_KEYS: &[&str] = &[
+    "none",
+    "record_kind",
+    "request_field",
+    "when_absent",
+    "when_record_absent",
+    "of",
+];
 
 fn text<'a>(
     map: &'a serde_json::Map<String, Value>,
@@ -259,6 +301,23 @@ pub fn extract_service_owner(
         }),
         Some(other) => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_string())),
     };
+    let when_record_absent = match map.get("when_record_absent") {
+        None => None,
+        Some(Value::String(value)) if value == "creates" => Some(WhenRecordAbsent::Creates),
+        Some(Value::String(value)) => {
+            return Err(ServiceOwnerRefusal::WhenRecordAbsentUnknown(value.clone()));
+        }
+        Some(other) => {
+            return Err(ServiceOwnerRefusal::WhenRecordAbsentUnknown(
+                other.to_string(),
+            ));
+        }
+    };
+    let single_field =
+        matches!(&request_fields, Some((_, false))) && !none && map.get("of").is_none();
+    if when_record_absent.is_some() && !single_field {
+        return Err(ServiceOwnerRefusal::WhenRecordAbsentNotAllowed);
+    }
     let of = match map.get("of") {
         None => false,
         Some(Value::String(value)) if value == "caller" => true,
@@ -285,6 +344,7 @@ pub fn extract_service_owner(
                 record_kind: kind.to_owned(),
                 request_fields: fields,
                 when_absent,
+                when_record_absent: when_record_absent.unwrap_or_default(),
                 non_owner_refusal: refusal.ok_or(ServiceOwnerRefusal::RefusalMissing)?,
             })
         }

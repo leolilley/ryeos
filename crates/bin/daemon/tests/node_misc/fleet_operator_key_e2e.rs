@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use base64::Engine as _;
-use lillux::crypto::EncodePrivateKey as _;
+
 use serde_json::Value;
 
 fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
@@ -105,13 +105,15 @@ fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
 }
 
 /// Every byte sequence of the key's private material a file could hold.
-fn private_material(key: &lillux::crypto::SigningKey) -> Vec<Vec<u8>> {
-    let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
+fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
+    let pem = key.to_pkcs8_pem().expect("encode key");
     let body: String = pem
         .lines()
         .filter(|line| !line.starts_with("-----"))
         .collect();
-    let secret = key.to_bytes();
+    let der = key.to_pkcs8_der().expect("encode key");
+    assert_eq!(&der[14..16], &[0x04, 0x20], "PKCS#8 Ed25519 seed header");
+    let secret: [u8; 32] = der[16..48].try_into().expect("32-byte seed");
     vec![
         body.into_bytes(),
         secret.to_vec(),
@@ -138,7 +140,7 @@ fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::SigningKey) {
+fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::Ed25519SigningKey) {
     let needles = private_material(key);
     let mut files = Vec::new();
     files_under(app_root, &mut files);
@@ -161,7 +163,7 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = held.path().join("roadmap-operator.pem");
     let key = lillux::crypto::create_signing_key(&key_path).expect("operator key");
-    let operator = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+    let operator = ryeos_engine::trust::compute_fingerprint(&key.public_key());
 
     let mut node_fingerprints = Vec::new();
     let mut roots = Vec::new();

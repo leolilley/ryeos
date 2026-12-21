@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:ca861a8612f86fc89ec9f1788a8d41337f43cead36cabd3bdc0ae3cd12ebd00b:xya8EiSyo7D8/I6tgnuJEwJ0hlXHUwB3urBLPykN73RE1nT18sZuTswvjh0j5HdkNVBqO04pRcpvQ2rhP17mBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:ca861a8612f86fc89ec9f1788a8d41337f43cead36cabd3bdc0ae3cd12ebd00b:ed25519.kEBNNWtnQW2sxDX+EszfrwZabndvwB0gRup3y/10ddujKtAaaID/3n7qrm3Nq+6IFTBOGkJ72Sn5MzmUwvS+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "login"

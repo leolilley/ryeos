@@ -112,6 +112,15 @@ def check_job_counts(table, asserted):
     return problems
 
 
+def check_ui_jobs_agree(asserted):
+    """The branch gate's UI ignored-test job (touched-ui-ignored) runs the same tests as the full job
+    (ui-ignored-tests), so the two must assert one count: a count moved in only one is a test one run skips."""
+    full, touched = asserted.get("ui-ignored-tests"), asserted.get("touched-ui-ignored")
+    if full is not None and touched is not None and full != touched:
+        return [f"ci.yml asserts {full} ignored UI tests in ui-ignored-tests but {touched} in touched-ui-ignored"]
+    return []
+
+
 def check(workflow_text=None):
     table = read_table(); tree = scan(); problems = []
     for key, n in tree.items():
@@ -135,7 +144,9 @@ def check(workflow_text=None):
                 problems.append(f"{key[0]}: a needs: row has an empty reason")
         elif not (disp.startswith("job:") and disp.count(":") == 2 and disp.rsplit(":", 1)[1].isdigit()):
             problems.append(f"{key[0]}: disposition {disp!r} is not job:<name>:<count> or needs:<input>")
-    problems += check_job_counts(table, asserted_counts(workflow_text if workflow_text is not None else (TOP / WORKFLOW).read_text()))
+    asserted = asserted_counts(workflow_text if workflow_text is not None else (TOP / WORKFLOW).read_text())
+    problems += check_job_counts(table, asserted)
+    problems += check_ui_jobs_agree(asserted)
     return problems
 
 

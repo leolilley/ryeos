@@ -60,7 +60,7 @@ use super::process_attachment::{
 
 #[cfg(all(test, target_os = "linux"))]
 mod detached_input_checkout_tests;
-mod discarded_writes;
+pub(crate) mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -185,6 +185,28 @@ fn record_deadline_cut(completion: &mut ExecutionCompletion, cut_at_deadline: bo
             }
         }
     }
+    completion.error = Some(error);
+}
+
+/// A tool stopped by a timeout while the daemon was still writing a project
+/// snapshot for it: the write is not cut by the stop, so say where its outcome
+/// will be readable. A tool that ended any other way is left as it is.
+fn record_snapshot_in_progress(completion: &mut ExecutionCompletion, snapshot_write_running: bool) {
+    let stopped = matches!(
+        completion.outcome_code.as_deref(),
+        Some("timeout") | Some(ryeos_app::run_deadline::TOOL_INTERRUPTED_OUTCOME)
+    );
+    if !snapshot_write_running || !stopped {
+        return;
+    }
+    let mut marker = serde_json::json!({});
+    ryeos_app::run_deadline::mark_snapshot_in_progress(&mut marker);
+    let mut error = match completion.error.take() {
+        Some(error) if error.is_object() => error,
+        Some(other) => serde_json::json!({ "message": other }),
+        None => serde_json::json!({}),
+    };
+    error["snapshot_in_progress"] = marker["snapshot_in_progress"].clone();
     completion.error = Some(error);
 }
 
@@ -1964,14 +1986,29 @@ fn post_execution_foldback(
                 unreachable!("advance-head branch is guarded by the publication variant")
             };
             // The sealed ref is the only head this fold-back may advance; it
-            // is never rebuilt. It must still be the acting principal's own.
+            // is never rebuilt. The acting key's live grant must still write
+            // that head's project: the one check at the head's owner, as the
+            // launch judged it.
             let sealed = ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(head_ref)
                 .context("sealed terminal publication ref")?;
-            if !ryeos_app::project_owner::speaks_for(state, acting_principal, sealed.owner()) {
-                anyhow::bail!(
-                    "sealed terminal publication ref {head_ref:?} is not the acting principal's own head"
-                );
-            }
+            ryeos_app::launch_authority::admit_launch(
+                state,
+                &ryeos_app::launch_authority::LaunchInputs {
+                    acting_principal: acting_principal.to_owned(),
+                    capabilities: vec![
+                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                    ],
+                    owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                        sealed.owner().clone(),
+                    )),
+                    request_facts: None,
+                },
+            )
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "sealed terminal publication ref {head_ref:?}: the acting key may not write its head: {refusal}"
+                )
+            })?;
             Some((head_ref, expected_hash))
         } else {
             None
@@ -6290,8 +6327,11 @@ fn recovered_direct_protocol(
         .node_trust_store
         .get(protocol_signer_fingerprint)
         .ok_or_else(|| anyhow::anyhow!("admitted direct protocol signer was revoked"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         protocol_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &protocol_signer.verifying_key,
     ) {
@@ -6548,8 +6588,8 @@ pub async fn run_and_wait(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<WaitOutcome> {
-    // A member's launch is judged before anything is reserved or written.
-    admit_direct_member_launch(&state, &params)?;
+    // The launch is judged before anything is reserved or written.
+    admit_direct_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // Pre-mint and reserve the launch ID before its row is published. An SSE
@@ -7148,6 +7188,10 @@ pub async fn run_and_wait(
     let spawn_handle = task::spawn_blocking(move || {
         let _spawn_owner = wait_spawn_owner;
         let _spawn_workspace_lifeline = spawn_workspace_lifeline;
+        #[cfg(feature = "test-support")]
+        if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Spawn) {
+            panic!("{text}");
+        }
         thread_lifecycle::spawn_item(thread_lifecycle::SpawnItemParams {
             state: &wait_spawn_state,
             engine: &engine,
@@ -7214,9 +7258,29 @@ pub async fn run_and_wait(
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "task panic while spawning waited execution");
+            // The panic text is the operator-side reason; the answer names
+            // the step only.
+            let reason = match join_err.try_into_panic() {
+                Ok(payload) => payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| {
+                        payload
+                            .downcast_ref::<&str>()
+                            .map(|text| (*text).to_owned())
+                    })
+                    .unwrap_or_else(|| "spawn task panicked".to_owned()),
+                Err(other) => other.to_string(),
+            };
+            record_anyhow_diagnostics(
+                &state,
+                &created.thread_id,
+                "spawn",
+                &anyhow::anyhow!("spawn task panic: {reason}"),
+            );
             guard.fail_thread("task_panic");
             guard.cleanup();
-            return Err(anyhow::anyhow!("spawn task panic: {join_err}"));
+            return Err(anyhow::anyhow!("spawn task failed").context(RunStep("spawn")));
         }
     };
     let wait_coord = LaunchOwnerCoordinate::thread(&created.thread_id, &wait_launch_owner);
@@ -7398,26 +7462,36 @@ pub async fn run_and_wait(
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
-                return Err(anyhow::Error::new(
-                    wait_settlement.into_unsettled_failure(error),
-                ));
+                record_anyhow_diagnostics(&state, &running.thread_id, "settle", &error);
+                return Err(
+                    anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
+                        .context(RunStep("settle")),
+                );
             }
             wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
+            record_snapshot_in_progress(
+                &mut c,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &running.thread_id,
+                ),
+            );
             c
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "failed to observe waiting execution");
+            record_anyhow_diagnostics(&state, &running.thread_id, "observe", &join_err);
             if let Err(error) = wait_settlement.settle_after_reap() {
                 return Err(
                     anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
-                        .context(format!("observe waiting execution: {join_err:#}")),
+                        .context(format!("observe waiting execution: {join_err:#}"))
+                        .context(RunStep("observe")),
                 );
             }
             wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
-            return Err(join_err);
+            return Err(join_err.context(RunStep("observe")));
         }
     };
 
@@ -7467,11 +7541,19 @@ pub async fn run_and_wait(
             .unwrap_or_default();
         guard.fail_thread_with_error(outcome_code, failure);
         guard.cleanup();
-        anyhow::bail!(
-            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
-            running.thread_id,
-            named.join(", ")
-        );
+        // The refusal names the caller's own project paths and carries its
+        // code; it is typed so the wire keeps both.
+        return Err(anyhow::Error::new(
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: outcome_code.to_owned(),
+                message: format!(
+                    "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+                    running.thread_id,
+                    named.join(", ")
+                ),
+                binding: None,
+            },
+        ));
     }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
@@ -7601,7 +7683,7 @@ pub async fn run_and_wait(
     // `snapshot_publication` and released it after launch-metadata attachment.
     release_tree_publication(tree_publication, "waited execution completion");
 
-    // A session-bound worker finishing its process is not the terminal RyeOS
+    // A session-bound worker finishing its process is not the terminal ryeos
     // execution boundary. Freeze and durably bind the retained candidate while
     // the ordinary root thread/event chain is still running, then wait for the
     // owner-authorized publish/discard disposition. This keeps validation and
@@ -7782,8 +7864,8 @@ pub async fn run_detached(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<DetachedResult> {
-    // A member's launch is judged before anything is reserved or written.
-    admit_direct_member_launch(&state, &params)?;
+    // The launch is judged before anything is reserved or written.
+    admit_direct_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // See `run_and_wait` for the pre-publish launch reservation contract.
@@ -8993,6 +9075,12 @@ async fn dispatch_detached_bg_task(
                 ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
             }
             record_deadline_cut(&mut completion, bg_deadline_cut);
+            record_snapshot_in_progress(
+                &mut completion,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &bg_thread_id,
+                ),
+            );
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(
                 &bg_state,
@@ -9634,7 +9722,26 @@ fn integration_view_refusal_within(
 /// non-operator owner, so the reason lives in the operator-side diagnostics
 /// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
-    json!({ "code": "engine_error", "step": step })
+    typed_failure("engine_error", step)
+}
+
+/// The step of a run that failed after its thread existed (`settle`,
+/// `observe`): attached to the error as context, answered as the typed `step`
+/// of `subprocess_run_failed`.
+#[derive(Debug)]
+pub(crate) struct RunStep(pub(crate) &'static str);
+
+impl std::fmt::Display for RunStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "run step {}", self.0)
+    }
+}
+
+/// The stored error of a failed thread: a code and the step that failed, never
+/// a cause chain, path or OS message. The reason goes to the diagnostics
+/// record through [`record_engine_error_diagnostics`].
+pub(crate) fn typed_failure(code: &str, step: &str) -> serde_json::Value {
+    json!({ "code": code, "step": step })
 }
 
 /// The reason a launch ended in `engine_error`: the error's cause chain,
@@ -9679,10 +9786,21 @@ fn bound_reason(reason: String) -> String {
     format!("{}...", &reason[..end])
 }
 
+/// Record a reason given as text (redacted and bounded) for `step`.
+pub(crate) fn record_reason_text(state: &AppState, thread_id: &str, step: &str, reason: &str) {
+    record_failure_reason(state, thread_id, step, redacted_reason(reason));
+}
+
+/// [`record_engine_error_diagnostics`] for an `anyhow` error.
+fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, error: &anyhow::Error) {
+    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+    record_engine_error_diagnostics(state, thread_id, step, cause);
+}
+
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
 /// the failure path it describes.
-fn record_engine_error_diagnostics(
+pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
@@ -10332,12 +10450,11 @@ pub fn readmit_resumed_live_project(
 }
 
 /// Admit `project_root` as a live project for the key `requested_by` acts
-/// with, through the same admission a launch of that path goes through. The
-/// key is judged by key alone: the configured operator key or an active
-/// operator signer names any directory the node allows; any other key,
-/// including another key of the operator's principal, needs a checkout registered
-/// to an owner it speaks for. A key that has been revoked or retired and a
-/// checkout that has been unregistered all refuse.
+/// with, through the same admission a launch of that path goes through. A
+/// key whose stored grant holds live project reads at scope any, by the one
+/// check, names any directory the node allows; any other key needs a
+/// checkout registered to its own identity. A key that has been revoked or
+/// retired and a checkout that has been unregistered all refuse.
 pub fn readmit_live_project(
     state: &AppState,
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
@@ -10352,12 +10469,19 @@ fn admit_resumed_live_directory(
     project_root: &Path,
 ) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
-    let operator = ryeos_app::operator_authority::is_operator_key(
-        &state.config.app_root,
-        &state.engine.trust_store,
-        key,
-    );
-    ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
+    let every_owner = ryeos_app::launch_authority::admit_launch(
+        state,
+        &ryeos_app::launch_authority::LaunchInputs {
+            acting_principal: key.to_owned(),
+            capabilities: vec![
+                ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY.to_owned(),
+            ],
+            owner: Ok(ryeos_runtime::grant_check::Owner::NoneDeclared),
+            request_facts: None,
+        },
+    )
+    .is_ok();
+    ryeos_app::live_project_path::admit_live_project_path(state, key, every_owner, project_root)
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
@@ -11167,20 +11291,26 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
     ))
 }
 
-/// The membership launch gate for the direct spawn family (fresh waiting and
-/// detached roots, and their recoveries).
-fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
-    super::launch::admit_member_launch_gate(
+/// The launch gate for the direct spawn family (fresh waiting and detached
+/// roots, and their recoveries).
+fn admit_direct_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
+    super::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
             &params.acting_principal,
             params.handler_context.as_ref(),
             Some(&params.resolved.resolved_item.canonical_ref),
             &params.effective_caps,
+            &params
+                .pre_minted_thread_id
+                .iter()
+                .chain(params.parent_thread_id.iter())
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
         ),
         &params.resolved.item_ref,
     )
-    .map(|_| ())
     .map_err(direct_gate_error)
 }
 
@@ -11195,10 +11325,10 @@ fn direct_gate_error(error: super::launch::BuildAndLaunchError) -> anyhow::Error
     }
 }
 
-/// End a recovered thread the membership launch gate refused: its own row is
+/// End a recovered thread the launch gate refused: its own row is
 /// failed with the gate's code, before anything is allocated or spawned for
 /// it. Returns the code.
-fn end_refused_member_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error) -> String {
+fn end_refused_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error) -> String {
     let code = error
         .downcast_ref::<crate::dispatch_error::DispatchError>()
         .and_then(|dispatch| match dispatch {
@@ -11207,7 +11337,7 @@ fn end_refused_member_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error
             }
             _ => None,
         })
-        .unwrap_or_else(|| "membership_judgement_unavailable".to_owned());
+        .unwrap_or_else(|| "launch_authority_unavailable".to_owned());
     guard.fail_thread_with_error(
         &code,
         json!({
@@ -11443,11 +11573,11 @@ async fn run_existing_recovered_thread(
         guard.cleanup();
         return Err(ResumeError::Other(error));
     }
-    // A member's recovered tool is judged again against the current grant,
-    // membership policy and running isolation class; a refusal ends the
-    // thread with the gate's code before any process contact.
-    if let Err(error) = admit_direct_member_launch(&state, &params) {
-        end_refused_member_recovery(&mut guard, &error);
+    // A recovered tool is judged again against the acting key's live grant;
+    // a refusal ends the thread with the gate's code before any process
+    // contact.
+    if let Err(error) = admit_direct_launch(&state, &params) {
+        end_refused_recovery(&mut guard, &error);
         return Err(ResumeError::Other(error));
     }
 
@@ -12006,6 +12136,7 @@ mod tests {
                 storage: ryeos_state::external_content::products::ProductStorage::LargeContent,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -12146,6 +12277,36 @@ mod tests {
                 .as_str()
                 .is_some_and(|message| message.contains("side effects may have partially happened"))
         );
+    }
+
+    #[test]
+    fn a_tool_stopped_while_its_snapshot_write_runs_says_where_the_outcome_will_be() {
+        let mut stopped = timed_out_completion();
+        record_snapshot_in_progress(&mut stopped, true);
+        let error = stopped.error.expect("error");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert_eq!(error["stderr"], "partial");
+        // An error that is not an object is kept under `message`, not dropped.
+        let mut text = timed_out_completion();
+        text.error = Some(serde_json::json!("plain text"));
+        record_snapshot_in_progress(&mut text, true);
+        let error = text.error.expect("error");
+        assert_eq!(error["message"], "plain text");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        // No write running, or a tool that ended on its own, is left alone.
+        let mut idle = timed_out_completion();
+        record_snapshot_in_progress(&mut idle, false);
+        assert!(idle.error.unwrap().get("snapshot_in_progress").is_none());
+        let mut exited = timed_out_completion();
+        exited.outcome_code = Some("exit:0".to_owned());
+        record_snapshot_in_progress(&mut exited, true);
+        assert!(exited.error.unwrap().get("snapshot_in_progress").is_none());
     }
 
     #[test]
@@ -13178,22 +13339,75 @@ mod tests {
 mod member_recovery_tests {
     use super::*;
 
-    /// A recovered member job whose grant was revoked: the recovery claims
+    /// A recovered job whose chain carries no owner stamp: the key holds the
+    /// launched item's capability, and the recovery is still refused typed,
+    /// never judged as owned by the key that acts.
+    #[test]
+    fn a_recovery_of_an_unstamped_thread_is_refused_typed() {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let mut record =
+            crate::augmentations::compose_context_positions::tests::augmentation_child_record(
+                "T-unstamped",
+            );
+        let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.item_ref).unwrap();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+        std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fingerprint,
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "recovering key",
+                &[ryeos_runtime::authorizer::canonical_cap(
+                    &launched.kind,
+                    &launched.bare_id,
+                    "execute",
+                )],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        record.requested_by = Some(format!("fp:{fingerprint}"));
+        assert!(record.owner.is_none());
+        state.state_store.create_thread_for_test(&record).unwrap();
+        let error = super::super::launch::admit_launch_gate(
+            &state,
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                record.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+                &["T-unstamped"],
+            ),
+            &record.item_ref,
+        )
+        .map_err(direct_gate_error)
+        .expect_err("an unstamped thread's recovery is refused");
+        match error.downcast_ref::<crate::dispatch_error::DispatchError>() {
+            Some(crate::dispatch_error::DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "thread_owner_missing")
+            }
+            _ => panic!("not a typed launch refusal: {error:#}"),
+        }
+    }
+
+    /// A recovered job whose key's grant was revoked: the recovery claims
     /// its own row, the gate refuses the key the row records, and the row
     /// ends failed with the gate's code, with no scope reserved and no other
     /// row written.
     #[test]
     fn a_refused_recovery_ends_its_own_row_with_the_gate_code() {
         let root = tempfile::tempdir().unwrap();
-        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        ryeos_app::membership_test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let member = ryeos_app::membership_test_support::register_member_key(
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let member = ryeos_app::test_support_grants::register_granted_key(
             &state,
             72,
-            "guest",
             &["ryeos.fetch.item.*".to_owned()],
         );
         let mut record =
@@ -13202,7 +13416,7 @@ mod member_recovery_tests {
             );
         record.requested_by = Some(member.clone());
         state.state_store.create_thread_for_test(&record).unwrap();
-        ryeos_app::membership_test_support::revoke_member_grant(&state, &member);
+        ryeos_app::test_support_grants::revoke_grant(&state, &member);
 
         let ThreadLaunchClaimOutcome::Claimed(claim) =
             ThreadLaunchClaim::acquire(&state, "T-recovered-member").unwrap()
@@ -13217,22 +13431,21 @@ mod member_recovery_tests {
             .unwrap()
             .unwrap();
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&row.item_ref).unwrap();
-        let error = super::super::launch::admit_member_launch_gate(
+        let error = super::super::launch::admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
                 row.requested_by.as_deref().unwrap(),
                 None,
                 Some(&launched),
                 &[],
+                &["T-recovered-member"],
             ),
             &row.item_ref,
         )
         .map_err(direct_gate_error)
-        .expect_err("a revoked member's recovery is refused");
-        assert_eq!(
-            end_refused_member_recovery(&mut guard, &error),
-            "member_grant_not_live"
-        );
+        .expect_err("a revoked key's recovery is refused");
+        assert_eq!(end_refused_recovery(&mut guard, &error), "grant_revoked");
         drop(guard);
         drop(claim);
 
@@ -13340,7 +13553,7 @@ recording_depth: {depth}\n"
     /// `key` and requires `required`, retaining `depths` as the executor's
     /// declarations. Only the fields recovery reads for the protocol are real.
     fn direct_capsule(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         required: &str,
         depths: &[(&str, &str)],
     ) -> ryeos_state::objects::AdmittedLaunchCapsule {
@@ -13351,7 +13564,7 @@ recording_depth: {depth}\n"
         };
         let body = depth_body(required);
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         ryeos_state::objects::AdmittedLaunchCapsule {
             schema: ryeos_state::objects::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION,
             kind: "admitted_launch_capsule".to_owned(),
@@ -13411,12 +13624,12 @@ recording_depth: {depth}\n"
 
     fn engine_trusting(
         state: &AppState,
-        key: Option<&lillux::crypto::SigningKey>,
+        key: Option<&lillux::crypto::Ed25519SigningKey>,
     ) -> ryeos_engine::engine::Engine {
         let signers = key
             .map(|key| ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             })
             .into_iter()
@@ -13441,7 +13654,7 @@ recording_depth: {depth}\n"
     /// passes the same judgement; and the signer refusals still come first.
     #[test]
     fn a_recovered_direct_item_without_the_required_depth_ends_with_the_typed_code() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let root = tempfile::tempdir().unwrap();
         let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let engine = engine_trusting(&state, Some(&key));
@@ -13534,5 +13747,94 @@ recording_depth: {depth}\n"
         .expect_err("an untrusted protocol signer was admitted");
         assert!(!is_depth_refusal(&error), "{error:#}");
         assert!(error.to_string().contains("no longer trusted"), "{error:#}");
+    }
+
+    /// A launcher refusal after the target pid, translated by the engine's
+    /// real `translate_result`, reaches `finalize_completion` as
+    /// `engine_error`/`spawn` with the diagnostic as the operator-side reason. The thread's stored terminal and its read carry the
+    /// code and step only; the reason is only in the failure diagnostics.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refusal_after_the_pid_finalizes_as_spawn_failure_with_the_reason_only_in_diagnostics() {
+        use crate::augmentations::compose_context_positions::tests::{
+            augmentation_child_record, lifecycle_test_state,
+        };
+        let (_temp, _store_owner, state) = lifecycle_test_state();
+        let thread_id = "T-00000000-0000-4000-8000-000000000064";
+        state
+            .state_store
+            .create_thread_for_test(&augmentation_child_record(thread_id))
+            .unwrap();
+        let ThreadLaunchClaimOutcome::Claimed(claim) =
+            ThreadLaunchClaim::acquire(&state, thread_id).unwrap()
+        else {
+            panic!("fixture row was already claimed");
+        };
+        let owner = state
+            .state_store
+            .get_launch_claim(thread_id)
+            .unwrap()
+            .unwrap()
+            .claimed_by;
+        let diagnostic = r#"{"code":"launch_refused","message":"sandbox setup failed","details":{"stage":"after_target_pid"}}"#;
+        // The real translation of a finished subprocess whose launcher
+        // refused the launch after the target pid, with an exit status and
+        // stderr that say nothing of it.
+        let result = lillux::SubprocessResult {
+            success: false,
+            stdout: String::new(),
+            stderr: "all well".into(),
+            exit_code: 0,
+            signal: None,
+            duration_ms: 1.0,
+            pid: 4242,
+            timed_out: false,
+            launcher_refusal: Some(diagnostic.to_owned()),
+            aborted_before_attachment: None,
+            target_not_executed: None,
+            output_limit_exceeded: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            process_creation_busy: None,
+        };
+        let completion = ryeos_engine::dispatch::translate_result_for_tests(result);
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        let finalized = finalize_completion(&state, thread_id, completion, None, &owner);
+        assert!(finalized.is_ok(), "the refusal completion finalizes");
+        drop(claim);
+
+        let ended = state.threads.get_thread(thread_id).unwrap().unwrap();
+        assert_eq!(ended.status, "failed");
+        let terminal = state
+            .threads
+            .get_thread_terminal_authority(thread_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            terminal.error,
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+        );
+        for rendered in [
+            serde_json::to_string(&ended).unwrap(),
+            format!("{terminal:?}"),
+        ] {
+            assert!(!rendered.contains("sandbox setup failed"), "{rendered}");
+        }
+        let recorded = state
+            .state_store
+            .read_thread_failure_diagnostics(thread_id)
+            .unwrap()
+            .expect("the reason is recorded for the operator");
+        assert_eq!(recorded.step, "spawn");
+        assert!(
+            recorded.reason.contains("after_target_pid"),
+            "{}",
+            recorded.reason
+        );
+        assert!(
+            recorded.reason.contains("sandbox setup failed"),
+            "{}",
+            recorded.reason
+        );
     }
 }

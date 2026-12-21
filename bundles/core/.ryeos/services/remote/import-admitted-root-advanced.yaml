@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:75d0bed50374305b83d30b5284bfc09ed3ed0611851a17ce96de7373886e04d6:vk0p+7HW5BAn5PxlLqZC1r9JH9Yv86d5gSGsn+OLGMZmOBHGkjZPUIDKxHkZWTcMNYseAsumpijFm+JsEGA1Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:48Z:75d0bed50374305b83d30b5284bfc09ed3ed0611851a17ce96de7373886e04d6:ed25519.x78ZblvAkj552t8/FXnvZJQh4aObKw+/ZGNWZ4Efb32Lu/gnHMeLVT9lmhlixx2d9lnAin3iVL+iwvNWKzdzCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.import-admitted-root-advanced
 owner:

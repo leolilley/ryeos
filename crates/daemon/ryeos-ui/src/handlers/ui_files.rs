@@ -44,27 +44,13 @@ fn no_project_bound() -> HandlerError {
 
 fn resolve_allowed_root(
     root_type: &str,
-    caller: &crate::seat_auth::SeatCaller,
-    operator_project_path: Option<&str>,
+    project: &crate::seat_project_field::ReadProject,
     app_root: &Path,
 ) -> Result<PinnedDirectory> {
-    let project = match caller.project_access()? {
-        Some(project) => project.try_clone_directory()?,
-        None => {
-            // A seat with no project of its own may name one only when its key
-            // is the node operator's. Any other key is refused, so a seat
-            // minted for another principal cannot read an arbitrary directory.
-            let operator =
-                ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
-                    .map_err(|_| no_project_bound())?;
-            if !operator.is_key(caller.principal_id()) {
-                return Err(no_project_bound().into());
-            }
-            let path = operator_project_path.ok_or_else(no_project_bound)?;
-            PinnedDirectory::open(Path::new(path))?
-                .ok_or_else(|| anyhow::anyhow!("operator-selected project does not exist"))?
-        }
-    };
+    // The project the request's field names, as the service gate judged its
+    // owner: the seat's bound project, or a registered checkout a direct
+    // caller named. A call that names none reads nothing.
+    let project = project.directory()?.ok_or_else(no_project_bound)?;
     // Re-checked on every read: a registry entry written before the rule
     // existed must not stay a way into the node's own state.
     let pinned = std::fs::canonicalize(project.path())
@@ -120,25 +106,14 @@ pub async fn handle_files_list(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
-    let operator_project_path = params
-        .get("project_path")
-        .and_then(Value::as_str)
-        .map(String::from);
     let mut params = params;
-    if let Some(map) = params.as_object_mut() {
-        map.remove("project_path");
-    }
+    let project = crate::seat_project_field::take_read_project(&caller, &state, &mut params)?;
 
     let req: FilesListRequest = serde_json::from_value(params)
         .map_err(|e| HandlerError::BadRequest(format!("invalid request: {e}")))?;
 
-    let allowed_root = resolve_allowed_root(
-        &req.root,
-        &caller,
-        operator_project_path.as_deref(),
-        &state.config.app_root,
-    )
-    .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
+    let allowed_root = resolve_allowed_root(&req.root, &project, &state.config.app_root)
+        .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
     let (directory, _) = open_relative_directory(&allowed_root, &req.path)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
 
@@ -288,25 +263,14 @@ pub async fn handle_files_tree(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
-    let operator_project_path = params
-        .get("project_path")
-        .and_then(Value::as_str)
-        .map(String::from);
     let mut params = params;
-    if let Some(map) = params.as_object_mut() {
-        map.remove("project_path");
-    }
+    let project = crate::seat_project_field::take_read_project(&caller, &state, &mut params)?;
 
     let req: FilesTreeRequest = serde_json::from_value(params)
         .map_err(|e| HandlerError::BadRequest(format!("invalid request: {e}")))?;
 
-    let allowed_root = resolve_allowed_root(
-        &req.root,
-        &caller,
-        operator_project_path.as_deref(),
-        &state.config.app_root,
-    )
-    .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
+    let allowed_root = resolve_allowed_root(&req.root, &project, &state.config.app_root)
+        .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
     let (directory, relative_directory) = open_relative_directory(&allowed_root, &req.path)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
 
@@ -453,25 +417,14 @@ pub async fn handle_files_read(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
-    let operator_project_path = params
-        .get("project_path")
-        .and_then(Value::as_str)
-        .map(String::from);
     let mut params = params;
-    if let Some(map) = params.as_object_mut() {
-        map.remove("project_path");
-    }
+    let project = crate::seat_project_field::take_read_project(&caller, &state, &mut params)?;
 
     let req: FilesReadRequest = serde_json::from_value(params)
         .map_err(|e| HandlerError::BadRequest(format!("invalid request: {e}")))?;
 
-    let allowed_root = resolve_allowed_root(
-        &req.root,
-        &caller,
-        operator_project_path.as_deref(),
-        &state.config.app_root,
-    )
-    .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
+    let allowed_root = resolve_allowed_root(&req.root, &project, &state.config.app_root)
+        .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
     let file = allowed_root
         .open_pinned_regular_descendant(Path::new(&req.path), false)?
         .ok_or_else(|| HandlerError::BadRequest("path is not a regular file".into()))?;
@@ -568,35 +521,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_projectless_seat_may_name_a_project_only_under_the_operator_key() {
+    async fn a_direct_caller_reads_only_a_registered_project_it_names() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
-        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-            &state.config.app_root,
-        )
-        .expect("fixture operator");
-        let project = tempfile::tempdir().expect("project");
-        let named = project.path().to_str().unwrap();
         let app_root = state.config.app_root.clone();
-
-        let other = crate::seat_auth::SeatCaller::Operator {
-            principal_id: "fp:not-the-operator".to_owned(),
+        let caller = crate::seat_auth::SeatCaller::Direct {
+            principal_id: "fp:any-key-the-gate-admitted".to_owned(),
+            every_owner: false,
         };
-        for root in ["project", "project_ai"] {
-            let refused = resolve_allowed_root(root, &other, Some(named), &app_root)
-                .expect_err("a non-operator key names no project");
-            assert!(
-                format!("{refused:#}").contains("no_project_bound"),
-                "{refused:#}"
-            );
-        }
 
-        let operator_seat = crate::seat_auth::SeatCaller::Operator {
-            principal_id: operator.principal_id(),
-        };
-        resolve_allowed_root("project", &operator_seat, Some(named), &app_root)
-            .expect("the operator's seat may name a project");
-        let unnamed = resolve_allowed_root("project", &operator_seat, None, &app_root)
-            .expect_err("no project named");
+        // A folder no registration lists is not found, however it is named.
+        let unregistered = tempfile::tempdir().expect("folder");
+        let mut params = serde_json::json!({
+            "root": "project",
+            "project_path": unregistered.path().to_str().unwrap(),
+        });
+        let refused = crate::seat_project_field::take_read_project(&caller, &state, &mut params)
+            .err()
+            .expect("an unregistered folder is refused");
+        assert!(matches!(refused, HandlerError::NotFound), "{refused:?}");
+
+        // A registered checkout opens at its canonical path, and the field is
+        // taken from the request the handler parses.
+        let registered = tempfile::tempdir().expect("checkout");
+        crate::test_support::register_operator_checkout(&state, registered.path(), "files");
+        let mut params = serde_json::json!({
+            "root": "project",
+            "project_path": registered.path().to_str().unwrap(),
+        });
+        let project =
+            crate::seat_project_field::take_read_project(&caller, &state, &mut params).unwrap();
+        assert_eq!(
+            project.path(),
+            Some(registered.path().canonicalize().unwrap().as_path())
+        );
+        assert!(params.get("project_path").is_none());
+        resolve_allowed_root("project", &project, &app_root).expect("the registered project");
+
+        // A call that names no project reads nothing.
+        let mut params = serde_json::json!({ "root": "project" });
+        let none =
+            crate::seat_project_field::take_read_project(&caller, &state, &mut params).unwrap();
+        let unnamed =
+            resolve_allowed_root("project", &none, &app_root).expect_err("no project named");
         assert!(format!("{unnamed:#}").contains("no_project_bound"));
     }
 

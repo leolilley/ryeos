@@ -582,7 +582,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         .callback_tokens
         .validate_token_and_thread(&params.callback_token, &params.thread_id)?;
     cap.runtime_method_surface
-        .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
+        .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
     refuse_unjudged_route_under_ceiling(&cap.thread_ceiling, &params)?;
     if let Some(grant) = cap.workload_client_grant.as_ref() {
         if params.hook_dispatch.is_some() || params.effect_dispatch.is_some() {
@@ -1590,7 +1590,13 @@ fn enforce_callback_caps(
     }
 
     let policy = AuthorizationPolicy::require_all(&[&required]);
-    if authorizer.authorize(effective_caps, &policy).is_err() {
+    if authorizer
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
+            &policy,
+        )
+        .is_err()
+    {
         return Err(crate::dispatch_error::DispatchError::MissingCap { required });
     }
     Ok(())
@@ -2826,12 +2832,13 @@ fn awaited_root_terminal_failure(
     status: &str,
     retained_error: &str,
 ) -> anyhow::Error {
-    let retained_error = ryeos_runtime::workload_client::bounded_error_message(retained_error);
+    // The producer's own error stays on its thread; the answer names the
+    // thread and its status.
+    tracing::warn!(thread_id, retained_error, "retained producer thread failed");
     anyhow::Error::new(crate::dispatch_error::DispatchError::SubprocessRunFailed {
         item_ref: item_ref.to_owned(),
-        detail: format!(
-            "retained producer thread {thread_id} ended with status {status}: {retained_error}"
-        ),
+        step: "producer".to_owned(),
+        detail: format!("retained producer thread {thread_id} ended with status {status}"),
     })
 }
 
@@ -3624,7 +3631,9 @@ pub(crate) mod tests {
             assert_eq!(dispatch.code(), "subprocess_run_failed");
             assert!(!dispatch.retryable());
             assert!(dispatch.to_string().contains(status));
-            assert!(dispatch.to_string().contains("fixture_failure"));
+            // The producer's own error stays on its thread.
+            assert!(dispatch.to_string().contains("T-producer"));
+            assert!(!dispatch.to_string().contains("fixture_failure"));
         }
 
         let oversized =

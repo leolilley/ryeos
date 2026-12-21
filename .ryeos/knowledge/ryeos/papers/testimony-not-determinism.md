@@ -21,7 +21,7 @@ vocabulary used downstream.
 > Signed testimony makes claims attributable; independent evaluation tests
 > them under an explicit procedure.
 
-RyeOS's opportunity is to connect these forms of evidence to exact executable
+Ryeos's opportunity is to connect these forms of evidence to exact executable
 capability, admitted authority and retained consequences. Testimony complements
 recomputation rather than replacing it.
 
@@ -124,7 +124,7 @@ These are proposed evidence requirements, not a current release certification:
   executed stack under its threat model. It does not prove an answer useful.
 - **Does testimony make reproduction unnecessary?** No. Exact computation and
   independent tests can strengthen or refute a signed claim.
-- **Is this exclusive to RyeOS?** No. The hypothesis concerns integrating these
+- **Is this exclusive to ryeos?** No. The hypothesis concerns integrating these
   contracts as common execution infrastructure rather than inventing them
   separately for each application.
 

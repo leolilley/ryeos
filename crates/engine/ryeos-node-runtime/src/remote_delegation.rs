@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};
@@ -195,11 +195,16 @@ impl DelegationBody {
         })
     }
 
-    /// Whether the delegation lends a capability that covers `required`.
+    /// Whether the delegation lends a capability that covers `required`,
+    /// judged by the one check over the lent list sealed when the delegation
+    /// was stored.
     pub fn covers(&self, required: &str) -> bool {
-        self.scopes
-            .iter()
-            .any(|scope| ryeos_state::capability::grant_matches(scope, required))
+        ryeos_runtime::authorizer::Authorizer::new()
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&self.scopes),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+            )
+            .is_ok()
     }
 
     fn validate_shape(&self) -> Result<(), DelegationError> {
@@ -265,11 +270,11 @@ pub struct SignedDelegation {
 
 impl SignedDelegation {
     /// Sign a body with the delegator's own key.
-    pub fn sign(body: DelegationBody, delegator_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: DelegationBody, delegator_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = delegator_key.sign(&body.signing_bytes()?);
         Ok(Self {
             body,
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 
@@ -287,7 +292,7 @@ impl SignedDelegation {
 
     /// Verify the signature under the delegator's key. The key must be the one
     /// the delegator's fingerprint names.
-    pub fn verify(&self, delegator_key: &VerifyingKey) -> Result<(), DelegationError> {
+    pub fn verify(&self, delegator_key: &PublicKey) -> Result<(), DelegationError> {
         self.body.validate_shape()?;
         let fingerprint = self.body.delegator_fingerprint()?;
         if lillux::signature::compute_fingerprint(delegator_key) != fingerprint {
@@ -299,8 +304,7 @@ impl SignedDelegation {
             .body
             .signing_bytes()
             .map_err(|error| DelegationError::Malformed(format!("{error:#}")))?;
-        lillux::crypto::PublicKey::from_ed25519(*delegator_key)
-            .map_err(|_| DelegationError::BadSignature)?
+        delegator_key
             .verify(&signing_bytes, &signature)
             .map_err(|_| DelegationError::BadSignature)
     }
@@ -421,10 +425,15 @@ pub(crate) fn read_node_signed(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("record {name} is tampered");
     }
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("record signature is not base64")?;
-    node.verify_hash(&header.content_hash, &signature)?;
+    lillux::signature::envelope::verify_field(
+        node.verifying_key(),
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|refusal| anyhow::anyhow!("record signature refused: {}", refusal.code()))?;
     Ok(Some(body))
 }
 
@@ -673,16 +682,16 @@ pub fn is_revoked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn principal(seed: u8) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key(seed).verifying_key())
+            lillux::signature::compute_fingerprint(&key(seed).public_key())
         )
     }
 
@@ -748,7 +757,7 @@ mod tests {
     fn delegation_sign_verify_round_trip() {
         let parties = Parties::new();
         let delegation = signed(&parties, 2_000);
-        delegation.verify(&key(5).verifying_key()).unwrap();
+        delegation.verify(&key(5).public_key()).unwrap();
         delegation.validate_at(1_000, parties.view()).unwrap();
         let header = delegation.to_header_value().unwrap();
         let parsed = SignedDelegation::from_header_value(&header).unwrap();
@@ -801,30 +810,35 @@ mod tests {
     }
 
     #[test]
+    fn a_wildcard_lent_name_covers_and_an_empty_list_covers_nothing() {
+        let parties = Parties::new();
+        let mut delegation = signed(&parties, 2_000);
+        delegation.body.scopes = vec!["ryeos.execute.service.remote/*".to_owned()];
+        assert!(delegation.body.covers("ryeos.execute.service.remote/push"));
+        assert!(!delegation.body.covers("ryeos.execute.service.trust/list"));
+        delegation.body.scopes = Vec::new();
+        assert!(!delegation.body.covers("ryeos.execute.service.remote/run"));
+    }
+
+    #[test]
     fn delegation_tamper_detected() {
         let parties = Parties::new();
         let mut delegation = signed(&parties, 2_000);
         delegation.body.not_after = 9_999_999;
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         let mut widened = signed(&parties, 2_000);
         widened.body.scopes = vec!["*".to_owned()];
         assert_eq!(
-            widened.verify(&key(5).verifying_key()).unwrap_err().code(),
+            widened.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         // Another principal's key never verifies it, even with a good signature.
         let delegation = signed(&parties, 2_000);
         assert_eq!(
-            delegation
-                .verify(&key(6).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(6).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
     }
@@ -837,10 +851,7 @@ mod tests {
         body.scopes = vec!["b.c".to_owned(), "a.b".to_owned()];
         let delegation = SignedDelegation::sign(body, &key(5)).unwrap();
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_malformed"
         );
     }

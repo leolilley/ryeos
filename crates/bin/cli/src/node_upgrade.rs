@@ -3302,6 +3302,16 @@ fn plan_lines(plan: &Plan, digest: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if plan.is_empty() {
         lines.push("nothing to upgrade".to_owned());
+        lines.push(
+            "  the new binaries run on this node in place: its runtime epoch and installed bundles match this build, so no reset and no reinstall is planned"
+                .to_owned(),
+        );
+        lines.extend(
+            plan.findings
+                .iter()
+                .filter(|finding| finding.starts_with("runtime epoch:"))
+                .map(|finding| format!("  {finding}")),
+        );
         return lines;
     }
     lines.push(format!("upgrade plan for {}", plan.app_root.display()));
@@ -3960,10 +3970,37 @@ mod tests {
     fn a_settled_node_has_an_empty_plan() {
         let plan = build_plan(&settled());
         assert!(plan.is_empty());
-        assert_eq!(plan_lines(&plan, None), vec!["nothing to upgrade"]);
+        let lines = plan_lines(&plan, None);
+        assert_eq!(lines[0], "nothing to upgrade");
+        assert!(
+            lines[1].contains("in place") && lines[1].contains("no reset and no reinstall"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[2], "  runtime epoch: 7 (current)");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         let mut running = settled();
         running.running = true;
         assert!(build_plan(&running).is_empty());
+    }
+
+    #[test]
+    fn a_moved_epoch_alone_resets_the_store_and_a_moved_bundle_alone_reinstalls() {
+        // The epoch moved, nothing installed did: the reset runs, no init.
+        let mut epoch_moved = settled();
+        epoch_moved.stored_epoch = Ok(Some(6));
+        let plan = build_plan(&epoch_moved);
+        assert!(!plan.is_empty());
+        assert!(plan.steps.iter().any(|step| step.kind == "epoch_reset"));
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(plan_lines(&plan, None)[0].starts_with("upgrade plan"));
+
+        // An installed bundle moved, the epoch did not: the init runs, no reset.
+        let plan = build_plan(&drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.steps.iter().any(|step| step.kind == "init"));
+        assert!(plan.steps.iter().all(|step| step.kind != "epoch_reset"));
     }
 
     #[test]
@@ -5574,81 +5611,6 @@ mod tests {
         );
     }
 
-    fn membership_body(sessions: serde_json::Value) -> serde_json::Value {
-        json!({
-            "schema": 2,
-            "classes": {"guest": {
-                "admitted_through": ["admission_token"],
-                "scope_ceiling": ["ryeos.fetch.item.*"],
-                "surfaces": ["surface:ryeos/ui/member-home"],
-                "execute_allowlist": [],
-                "runtime_cap_bundles_reviewed": [],
-                "interpreter_products": [],
-                "quotas": {
-                    "sessions": sessions,
-                    "requests_per_minute": 60,
-                    "max_request_bytes": 1048576,
-                    "max_response_bytes": 1048576,
-                    "enrolled_keys": 3,
-                    "storage_bytes": null,
-                    "live_threads": 0,
-                    "schedules": 0,
-                    "provider_contacts_per_day": 0
-                },
-                "lifetime": {
-                    "session_sliding_days": 7,
-                    "retention_days_after_last_renewal": 90,
-                    "purge_after_retention": true
-                },
-                "directory_listed_by_default": false,
-                "self_enrolment": {"enabled": false},
-                "owner_head_statements": "not_required",
-                "record_self_extension": "not_allowed"
-            }}
-        })
-    }
-
-    #[test]
-    fn a_retaken_membership_section_with_a_raised_limit_is_wider_and_needs_a_choice() {
-        let node = membership_body(json!(2));
-        let shipped = membership_body(json!(3));
-        let sections = one_section("membership", node.clone(), Some(shipped.clone()), false);
-        assert_eq!(sections[0].judgement, Judgement::Wider);
-        assert!(!sections[0].unparsed);
-        assert!(
-            sections[0]
-                .verdict_text()
-                .contains("shipped value is WIDER")
-        );
-        let mut facts = with_sections(sections, true);
-        let plan = build_plan(&facts);
-        assert_eq!(plan.section_choices_needed, ["membership"]);
-        assert_eq!(
-            apply_preconditions(&plan, everything_allowed())
-                .unwrap_err()
-                .code,
-            CODE_SECTION_CHOICE_REQUIRED
-        );
-        facts.section_choices.keep.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
-
-        let mut reset = with_sections(
-            one_section("membership", node.clone(), Some(shipped.clone()), false),
-            true,
-        );
-        reset.section_choices.reset.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&reset), everything_allowed()).is_ok());
-
-        // A shipped limit that is lower, or the same, needs no choice.
-        let lowered = one_section("membership", shipped, Some(node), false);
-        assert_eq!(lowered[0].judgement, Judgement::NotWider);
-        assert!(
-            build_plan(&with_sections(lowered, true))
-                .section_choices_needed
-                .is_empty()
-        );
-    }
-
     #[test]
     fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
         let new = only_in_profile(
@@ -5889,7 +5851,7 @@ mod tests {
 
     /// A signed kind schema for `kind` that a launch may admit
     /// `untrusted_project` for, written to `<bundle>/.ryeos/<kind schemas>`.
-    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::SigningKey) {
+    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::Ed25519SigningKey) {
         let dir = bundle
             .join(ryeos_engine::AI_DIR)
             .join(ryeos_engine::KIND_SCHEMAS_DIR)
@@ -5916,8 +5878,8 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::write(ai.join("manifest.yaml"), "").unwrap();
     }
 
-    fn trust_of(key: &lillux::crypto::SigningKey) -> ryeos_engine::trust::TrustStore {
-        let vk = key.verifying_key();
+    fn trust_of(key: &lillux::crypto::Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
+        let vk = key.public_key();
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
             verifying_key: vk,
@@ -5936,7 +5898,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kind_tree() -> KindTree {
         let dir = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         let app = dir.path().join("app");
         let source = dir.path().join("source");
         for (name, kind) in [("core", "directive"), ("extra", "gadget")] {
@@ -5983,7 +5945,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                 .contains("unknown kind `gadget`")
         );
         // A signature that does not verify makes the kinds unreadable.
-        let stranger = trust_of(&lillux::crypto::SigningKey::from_bytes(&[9u8; 32]));
+        let stranger = trust_of(&lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]));
         assert!(kind_check_of(&roots, &stranger, &[("launch_trust", &fit)]).is_err());
     }
 
@@ -6079,7 +6041,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     impl SignedNode {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
             let app = dir.path().join("app");
             let source = dir.path().join("source");
             let core = source.join("core");
@@ -6093,7 +6055,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             // Pinning creates the node key and its public identity.
             ryeos_engine::test_support::pin_signer(
                 &app,
-                &key.verifying_key(),
+                &key.public_key(),
                 "publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),

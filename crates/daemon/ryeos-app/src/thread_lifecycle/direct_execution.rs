@@ -2609,13 +2609,16 @@ fn capture_signed_descriptor_document(
         || header.content_hash != expected_content_hash
         || header.signer_fingerprint != expected_signer
     {
-        bail!("admitted descriptor document contradicts its verified identity");
+        bail!("admitted descriptor document contradicts its admitted content digest");
     }
     let signer = trust_store
         .get(expected_signer)
         .ok_or_else(|| anyhow!("admitted descriptor signer is no longer trusted"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -5191,7 +5194,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let store =
             crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
                 .unwrap();
@@ -5210,7 +5216,7 @@ mod tests {
                 .unwrap();
         let kind_root = root.join("member-fixture-kinds");
         std::fs::create_dir_all(kind_root.join("tool")).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         std::fs::write(
             kind_root.join("tool/tool.kind-schema.yaml"),
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-23T00:00:00Z"),
@@ -5218,8 +5224,8 @@ mod tests {
         .unwrap();
         let kind_trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: Some("isolated current tool contract fixture".into()),
             },
         ]);
@@ -5758,7 +5764,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let kind_dir = root.path().join("fixture");
         std::fs::create_dir(&kind_dir).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         let schema = "\
 location:
   directory: tools
@@ -5787,8 +5793,8 @@ execution:
         .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -6100,8 +6106,8 @@ execution:
         )
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
-        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let raw_content_digest = lillux::signature::content_hash(&body);
         let descriptor_path = root.path().join("protocol.yaml");
         std::fs::write(
@@ -6121,7 +6127,7 @@ execution:
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: signer_fingerprint,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

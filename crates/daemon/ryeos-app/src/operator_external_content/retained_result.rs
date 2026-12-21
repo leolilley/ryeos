@@ -1,4 +1,7 @@
 //! Exact owner-authorized retained result admission, using ordinary import staging.
+//!
+//! The call needs the import capability at scope any, and the result must
+//! have been requested by the calling key.
 
 use super::*;
 use ryeos_state::external_content::products::{ProductDeclaration, ProductShape, ProductStorage};
@@ -9,7 +12,7 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedResultImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator = super::require_every_owner(&context)?;
     import_inner(state, context, request, None, operator)?
         .context("retained result selection is absent")
 }
@@ -39,9 +42,9 @@ pub(super) fn import_product(
     {
         bail!("retained product request contradicts its admitted declaration");
     }
-    // Only the exact product-capture owner enters this lane. Public retained
-    // result import remains local-only; no remote filesystem import is granted.
-    let operator = crate::operator_authority::require_admitted_operator(&state, &context)?;
+    // Only the exact product-capture owner enters this lane: the result must
+    // have been requested by the calling key, as for a retained result.
+    let operator = super::require_every_owner(&context)?;
     import_inner(state, context, request, Some(product), operator)
 }
 
@@ -97,21 +100,15 @@ fn import_inner(
         &cas,
         &request.result_project_snapshot_hash,
     )?;
-    let mut bounds = ryeos_state::LargeContentCaptureBounds {
-        max_depth: policy.limits.max_depth,
-        max_entries: policy.limits.max_entries,
-        max_file_bytes: policy.limits.max_file_bytes.min(request.maximum_bytes),
-        max_total_bytes: request.maximum_bytes,
+    let storage = match request.storage {
+        ImportStorage::Content => ryeos_state::external_content::products::ProductStorage::Content,
+        ImportStorage::LargeContent => {
+            ryeos_state::external_content::products::ProductStorage::LargeContent
+        }
     };
-    if request.storage == ImportStorage::Content {
-        bounds.max_depth = bounds.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH);
-        bounds.max_entries = bounds.max_entries.min(ryeos_state::MAX_CAPTURE_ENTRIES);
-        bounds.max_total_bytes = bounds.max_total_bytes.min(ryeos_state::MAX_CAPTURE_BYTES);
-        bounds.max_file_bytes = bounds
-            .max_file_bytes
-            .min(ryeos_state::MAX_CAPTURE_FILE_BYTES)
-            .min(bounds.max_total_bytes);
-    }
+    let mut bounds = policy.capture_bounds(storage);
+    bounds.max_total_bytes = bounds.max_total_bytes.min(request.maximum_bytes);
+    bounds.max_file_bytes = bounds.max_file_bytes.min(bounds.max_total_bytes);
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),
         state.ignore_matcher.as_ref(),

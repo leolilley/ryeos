@@ -11,7 +11,7 @@ latency-profiling = []
 # Allows an exact runtime-owned phase to be selected by the daemon's
 # process-kill qualification harness. Production daemon builds never enable
 # this environment channel.
-crash-qualification-test-support = []
+crash-qualification-test-support = ["lillux/crash-qualification-test-support"]
 
 [dependencies]
 ryeos-node-runtime = { workspace = true }

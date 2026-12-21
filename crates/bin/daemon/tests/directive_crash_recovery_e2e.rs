@@ -27,9 +27,12 @@ use fanout_budget::{
     labels_in_request, launch_fanout_at_limit, launch_free_fanout, plant_model_routing,
     read_fanout_ledger, requests_per_label, wait_for_fanout_children, wait_for_fanout_progress,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value, json};
+
+#[path = "common/stub_rig.rs"]
+mod stub_rig;
 
 const DIRECTIVE_REF: &str = "directive:test/recovery";
 const TOOL_NAME: &str = "marker_marker";
@@ -67,7 +70,7 @@ impl CrashCut {
 fn plant_recorded_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -114,7 +117,7 @@ fn register_recorded_mock_provider_bundle(
 
 fn plant_retry_execution_policy(
     root: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     backoff_base_ms: u64,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
@@ -142,7 +145,7 @@ tool_preload: false
 
 fn plant_recovery_directive(
     root: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     tool_call_limit: u32,
     declares_outputs: bool,
 ) -> anyhow::Result<()> {
@@ -196,7 +199,7 @@ fn plant_knowledge_item(
     root: &Path,
     rel: &str,
     body: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/knowledge/{rel}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent"))?;
@@ -218,7 +221,7 @@ fn plant_marker_tool(
     root: &Path,
     marker_path: &Path,
     sleep_after_marker: Duration,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/tools/marker");
     std::fs::create_dir_all(&dir)?;
@@ -264,13 +267,17 @@ async fn projection_events(
     harness.existing_thread_events(thread_id).await
 }
 
-/// The directive root thread, by item ref, through `service:threads/list`.
-async fn root_thread_id(harness: &DaemonHarness) -> anyhow::Result<Option<String>> {
+/// The chain root thread of `item_ref`, through `service:threads/list`. A
+/// continuation successor shares the item ref but is not a chain root.
+async fn root_thread_id_of(
+    harness: &DaemonHarness,
+    item_ref: &str,
+) -> anyhow::Result<Option<String>> {
     Ok(harness
         .list_threads(500)
         .await?
         .into_iter()
-        .find(|thread| thread.item_ref == DIRECTIVE_REF)
+        .find(|thread| thread.item_ref == item_ref && thread.thread_id == thread.chain_root_id)
         .map(|thread| thread.thread_id))
 }
 
@@ -412,10 +419,20 @@ async fn start_execute_request(
     harness: &DaemonHarness,
     project_path: &Path,
 ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
+    start_execute_request_for(harness, DIRECTIVE_REF, project_path).await
+}
+
+/// Start a restart-recoverable execute of the directive `item_ref` in the
+/// background.
+async fn start_execute_request_for(
+    harness: &DaemonHarness,
+    item_ref: &str,
+    project_path: &Path,
+) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
     let url = format!("http://{}/execute", harness.bind);
     let body = json!({
-        "item_ref": DIRECTIVE_REF,
-        "ref_bindings": {"model": DIRECTIVE_REF},
+        "item_ref": item_ref,
+        "ref_bindings": {"model": item_ref},
         "project_path": project_path.to_str().expect("UTF-8 project path"),
         "parameters": {"name": "recovery"},
         "execution_policy": {
@@ -464,13 +481,21 @@ async fn await_root_thread(
     harness: &mut DaemonHarness,
     request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
 ) -> String {
+    await_root_thread_of(harness, DIRECTIVE_REF, request).await
+}
+
+async fn await_root_thread_of(
+    harness: &mut DaemonHarness,
+    item_ref: &str,
+    request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
+) -> String {
     // The first execute on a cold node builds the request engine, verifies
     // the bundle set and runs the directive's augmentation subprocess, which
     // a slow debug host can stretch well past half a minute.
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut last_read_error = None;
     loop {
-        match root_thread_id(harness).await {
+        match root_thread_id_of(harness, item_ref).await {
             Ok(Some(thread_id)) => return thread_id,
             Ok(None) => {}
             Err(error) => last_read_error = Some(format!("{error:#}")),
@@ -954,7 +979,10 @@ async fn resumes_once_across_every_durable_directive_cut() {
 }
 
 /// An execution policy that lets two consecutive turns end at the output limit.
-fn plant_output_limit_execution_policy(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_output_limit_execution_policy(
+    root: &Path,
+    signer: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"category: "ryeos-runtime"
@@ -1365,7 +1393,10 @@ enum MidflightStop {
 /// the minimum 60 s cleanup occupancy and drain margin, so the planned
 /// rollover begins 180 s after the daemon starts. The window must exceed the
 /// margin plus the cleanup occupancy the reservation requires.
-fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn lengthen_short_service_window(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
@@ -1570,7 +1601,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 
 /// A graph that follows the recovery directive: the directive runs as its own
 /// managed thread, detached from the parent, with the marker tool in flight.
-fn plant_follow_parent_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_follow_parent_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -1873,7 +1904,7 @@ async fn orderly_stop_with_a_runtime_request_in_flight_closes_clean_and_exits_0(
 
 /// A graph that cuts a machine continuation after every step: four gates on
 /// four threads, with no tool or model dependency.
-fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_segment_chain_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -2363,4 +2394,212 @@ async fn a_fan_out_resumes_its_cohort_after_a_restart() {
 
     drop(project);
     drop(mock);
+}
+
+/// Wait until the daemon announces the parked in-process cut on stderr.
+async fn await_crash_cut_line(harness: &mut DaemonHarness, site_and_boundary: &str) {
+    let marker = format!(
+        "{}{site_and_boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let stderr = harness.drain_stderr_nonblocking().await;
+        if stderr.lines().any(|line| line == marker) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "daemon did not reach the {site_and_boundary} cut within 120s\n--- daemon stderr ---\n{stderr}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A graph suspends at a follow node while its followed directive runs. The
+/// daemon is killed after the directive's terminal is stored on the follow
+/// waiter and before it reaches the graph. The restarted node delivers it
+/// once: the graph resumes past the follow node once with the child's result,
+/// and the child is neither run again nor asked for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_terminal_is_delivered_once_after_a_crash() {
+    const CUT: &str = "terminal_marked";
+    let mock = MockProvider::start(vec![
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            plant_vault_with_zen_key(state_path)
+        };
+    let log_env = |command: &mut tokio::process::Command| {
+        command.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+        );
+    };
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        log_env(command);
+        command.env(ryeos_app::env_contract::FOLLOW_DELIVERY_TEST_CUT_ENV, CUT);
+    })
+    .await
+    .expect("start daemon with the follow-delivery cut");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_recovery_directive(project.path(), &fixture.publisher, 2, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::ZERO,
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+    plant_follow_parent_graph(project.path(), &fixture.publisher).expect("plant parent graph");
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        harness.post_execute(
+            "graph:follow_parent",
+            project.path().to_str().expect("UTF-8 project path"),
+            json!({}),
+        ),
+    )
+    .await
+    .expect("the parent graph suspends at its follow node")
+    .expect("post the parent graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    assert_eq!(
+        body["result"]["status"], "continued",
+        "the parent suspends at the follow node; body={body:#}"
+    );
+
+    await_crash_cut_line(&mut harness, &format!("follow_delivery:{CUT}")).await;
+    let delivered_before = harness
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event_type, payload)| {
+            event_type == "graph_step_completed"
+                && payload.get("node").and_then(Value::as_str) == Some("fetch")
+        })
+        .count();
+    harness.kill_daemon().await.expect("kill daemon at the cut");
+    assert_eq!(
+        delivered_before, 0,
+        "nothing reached the graph before the cut"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the child ran its tool once before the cut"
+    );
+
+    harness
+        .respawn_with(log_env)
+        .await
+        .expect("respawn daemon without the cut");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let events = loop {
+        let events = harness.principal_events().await;
+        if events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "graph_completed")
+        {
+            break events;
+        }
+        if Instant::now() >= deadline {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the graph did not resume to completion; events={events:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // Let any second delivery that recovery might make land before counting.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let events = {
+        let later = harness.principal_events().await;
+        if later.len() >= events.len() {
+            later
+        } else {
+            events
+        }
+    };
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop recovered daemon before evidence inspection");
+
+    let count = |event_type: &str, node: Option<&str>| {
+        events
+            .iter()
+            .filter(|(_, kind, payload)| {
+                kind == event_type
+                    && node.is_none_or(|node| {
+                        payload.get("node").and_then(Value::as_str) == Some(node)
+                    })
+            })
+            .count()
+    };
+    assert_eq!(
+        count("graph_follow_suspended", Some("fetch")),
+        1,
+        "the graph suspended once and never re-suspended; events={events:#?}"
+    );
+    let fetch_completions = events
+        .iter()
+        .filter(|(_, kind, payload)| {
+            kind == "graph_step_completed"
+                && payload.get("node").and_then(Value::as_str) == Some("fetch")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fetch_completions.len(),
+        1,
+        "the child's terminal reached the graph exactly once; events={events:#?}"
+    );
+    assert_eq!(
+        fetch_completions[0].2.get("status").and_then(Value::as_str),
+        Some("ok"),
+        "the delivered terminal carried the child's settled result; events={events:#?}"
+    );
+    assert_eq!(
+        count("graph_completed", None),
+        1,
+        "the graph completed once; events={events:#?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, kind, payload)| {
+                kind == "thread_created"
+                    && payload.get("item_ref").and_then(Value::as_str) == Some(DIRECTIVE_REF)
+            })
+            .count(),
+        1,
+        "the followed child was born once; events={events:#?}"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the followed child's tool ran once"
+    );
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        2,
+        "the followed child asked the model only its two turns"
+    );
 }

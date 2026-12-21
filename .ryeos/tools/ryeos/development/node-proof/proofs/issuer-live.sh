@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T05:23:35Z:b657013c72ae2762d4a06572703799a74a69bf9c64682560eccbba6ae8d74611:BfJBEDdPxzUv5uyU1Vc5pPNRuIMCX/6qTs0DMQB7HQ1v0DDPp9JbYzcho0nrc+qgrYUUtFzPKXOaAEJjGWE0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:19Z:b657013c72ae2762d4a06572703799a74a69bf9c64682560eccbba6ae8d74611:ed25519.6+wohQz2Q5HwkuNI2cA4tFi9BNIlNGOM67btV7Qp2OtLydpuIyqnX7ueXsM0eb0U3QLe9DZxegBF6NIqjXDnBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.

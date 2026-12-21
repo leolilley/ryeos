@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T20:01:46Z:3ae83f0bc242c7c37f7a0747ae03ea6bace2604c7f547cbbbda7ad54ed7328e8:UUfiMg1mPMpEB+N/nq+uBfY2k7IY2j7PXxxiH4K/Bci0jZA7xmqwSgsPkMopSJDQ5ue8PKouY+L+dKQggNsIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:3ae83f0bc242c7c37f7a0747ae03ea6bace2604c7f547cbbbda7ad54ed7328e8:ed25519.y4F0pJ3KBsX8Ooofj0b/qQN/QEnAZlrXgS4JvFwoXF6HMK/pN+EnprynkMjyuAe3SshPECZ5G+NfTgsZQV31Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 tags: [models, providers, routing, tiers, llm]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:34412d87a27154d3c6596c34cd8719458a1f7107ed1ccf47fd9d12e563530383:/NCtol4H8dtlQElFJZA5YG1y1r1y8bxMaWKwOxevsof+J21xqON3z7qCoPVGpxEqXT3miQCNTpUCNll5ubVWAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:34412d87a27154d3c6596c34cd8719458a1f7107ed1ccf47fd9d12e563530383:ed25519.mCOV7HQzXs36MwiSCrzYIyzk1YtfG+NTZkn3ltYpV7kYhu4IsbZtBNKHyUlXoQ3e1tsTLIFiztQeIiOyE/THCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, verify, signatures, offline]

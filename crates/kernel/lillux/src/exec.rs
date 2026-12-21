@@ -5179,7 +5179,7 @@ unsafe fn kill_occupancy_target_and_exit(kill_fd: i32, namespace_init: bool) -> 
 /// carry authority across `fork(2)` (notably advisory file locks).
 ///
 /// A direct attachment launch deliberately remains between fork and exec while
-/// RyeOS persists its exact identity. `FD_CLOEXEC` cannot help during that
+/// Ryeos persists its exact identity. `FD_CLOEXEC` cannot help during that
 /// interval: the child has not executed yet. Callers that hold fork-sensitive
 /// descriptor authority retain this shared lease for the same lexical scope.
 /// Lillux takes the exclusive side only across the direct fork/readiness
@@ -7569,7 +7569,7 @@ impl ProcessAwaitingAttachment {
             Ok(()) => (String::new(), true),
             Err(error) => {
                 // A release error may escape only after exact cleanup proof;
-                // otherwise RyeOS could compare-clear the durable attachment
+                // otherwise ryeos could compare-clear the durable attachment
                 // while this process remained live.
                 complete_attachment_cleanup(self.pidfd.as_raw_fd(), self.pgid);
                 (

@@ -200,7 +200,7 @@ pub struct LaunchContractDecl {
     pub execution_dependencies: LaunchExecutionDependencyPolicy,
     // Keep deferred child execution out of this contract. The targets below
     // belong to the managed runtime being launched, not to future ordinary
-    // RyeOS children. A child owns a separately admitted effective program;
+    // Ryeos children. A child owns a separately admitted effective program;
     // its content, command, effects, limits, and recovery authority must not
     // be copied into this parent runtime declaration.
     /// Signed mechanical ceiling for non-executable bound items whose exact
@@ -802,8 +802,11 @@ fn load_and_verify_runtime_yaml(
         }
     })?;
 
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &sig_header.timestamp,
         &sig_header.content_hash,
+        &sig_header.signer_fingerprint,
         &sig_header.signature_b64,
         &signer.verifying_key,
     ) {

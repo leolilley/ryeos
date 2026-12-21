@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-17T01:32:58Z:59d2921d6cf55b039022fb6dddaa39bb2350908b8761068ac472400c646930b3:6/8zMHlAWMJE65MuSGLur6IhNbjig9ariJB+fujCwzfJH1FhpdoR1B6mw3BKluEqn7FeahHbwsbKfBWEky7wCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:03Z:59d2921d6cf55b039022fb6dddaa39bb2350908b8761068ac472400c646930b3:ed25519.WrQds6pG2VivdPgPVwiNlXpp1025HRGM28KVyzYNvEZmFzg6lWb4Zqy9KA9yB3K1YVnhPnL8t8ype5xx2+dRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, threads, lifecycle]

@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    ryeos_engine::trust::compute_fingerprint(&key.public_key())
 }
 
 fn hex(seed: char) -> String {
@@ -19,8 +19,8 @@ fn hex(seed: char) -> String {
 }
 
 struct Keys {
-    node: SigningKey,
-    operator: SigningKey,
+    node: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 fn keys() -> Keys {
@@ -31,10 +31,10 @@ fn keys() -> Keys {
 }
 
 impl Keys {
-    fn operator_key(&self) -> impl Fn(&str) -> Result<VerifyingKey> + '_ {
+    fn operator_key(&self) -> impl Fn(&str) -> Result<PublicKey> + '_ {
         move |wanted: &str| {
             if wanted == fingerprint(&self.operator) {
-                Ok(self.operator.verifying_key())
+                Ok(self.operator.public_key())
             } else {
                 anyhow::bail!("{wanted} is not this node's operator")
             }
@@ -79,7 +79,7 @@ fn root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
     Link::parse(encode(&json!({ "body": body, "signature": signature }))).unwrap()
 }
 
-fn encode_signature(key: &SigningKey, bytes: &[u8]) -> String {
+fn encode_signature(key: &Ed25519SigningKey, bytes: &[u8]) -> String {
     crate::offline_operation::contract::encode_signature(&key.sign(bytes))
 }
 
@@ -89,7 +89,7 @@ struct Shape {
     judged_against: Option<String>,
     expected_set: Option<String>,
     policy: String,
-    operator: Option<SigningKey>,
+    operator: Option<Ed25519SigningKey>,
     authority_alone: bool,
     previous: Option<String>,
 }
@@ -169,8 +169,8 @@ fn successor(
 
 fn verifier<'a>(
     k: &'a Keys,
-    node: &'a VerifyingKey,
-    operator: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+    node: &'a PublicKey,
+    operator: &'a dyn Fn(&str) -> Result<PublicKey>,
 ) -> Verifier<'a> {
     let _ = k;
     Verifier {
@@ -194,7 +194,7 @@ fn a_successor_that_chains_adds_one_bundle_and_names_its_request_is_accepted() {
     let pred = root(&k, &registrations(&[("core", 'a'), ("docs", 'b')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
     let next = successor(&k, &pred, &after, "docs", Shape::good());
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let accepted =
         check_successor(&pred, &next, &verifier(&k, &node, &operator), &unspent).unwrap();
@@ -209,7 +209,7 @@ fn a_successor_not_chaining_to_the_pinned_digest_is_stale() {
     let other = root(&k, &registrations(&[("core", 'x')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
     let next = successor(&k, &other, &after, "docs", Shape::good());
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -226,7 +226,7 @@ fn a_successor_not_chaining_to_the_pinned_digest_is_stale() {
 fn a_successor_that_changes_or_removes_a_predecessor_registration_is_refused() {
     let k = keys();
     let pred = root(&k, &registrations(&[("core", 'a'), ("docs", 'b')]));
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let verifier = verifier(&k, &node, &operator);
 
@@ -257,7 +257,7 @@ fn a_successor_with_no_request_or_an_unverified_one_is_refused() {
     let k = keys();
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let verifier = verifier(&k, &node, &operator);
 
@@ -293,7 +293,7 @@ fn a_next_start_request_cannot_authorize_a_successor() {
         ..Shape::good()
     };
     let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -316,7 +316,7 @@ fn a_request_judged_against_a_superseded_completion_is_refused() {
         ..Shape::good()
     };
     let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -335,7 +335,7 @@ fn a_request_with_a_receipt_is_consumed_and_cannot_replay() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
     let next = successor(&k, &pred, &after, "docs", Shape::good());
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let spent = |_: &str| -> Result<bool> { Ok(true) };
     assert_eq!(
@@ -359,7 +359,7 @@ fn a_successor_whose_set_is_not_the_one_the_request_expects_is_refused() {
         ..Shape::good()
     };
     let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -382,7 +382,7 @@ fn a_successor_that_also_changes_policy_or_identity_is_refused() {
         ..Shape::good()
     };
     let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -400,7 +400,7 @@ fn a_root_cannot_stand_as_a_successor() {
     let k = keys();
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let other_root = root(&k, &registrations(&[("core", 'b')]));
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     assert_eq!(
         code(check_successor(
@@ -457,7 +457,7 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
     assert_eq!(disk.head_bytes(), next.bytes);
 
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let chain = read_chain(
         disk.onboarding(),
@@ -496,7 +496,7 @@ fn boot_refuses_a_broken_chain_and_names_why() {
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
     let next = successor(&k, &pred, &after, "docs", Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let verifier = verifier(&k, &node, &operator);
     let read = |ledger: &dyn Fn(&str) -> Result<Receipt>| {
@@ -576,7 +576,7 @@ fn a_chain_that_does_not_begin_at_a_root_is_refused() {
         .unwrap();
     }
     std::fs::write(disk.head(), &tip.bytes).unwrap();
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let error = read_chain(
         disk.onboarding(),
@@ -617,7 +617,7 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
     )
     .unwrap();
 
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let chain = read_chain(
         disk.onboarding(),
@@ -704,7 +704,7 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
     );
     let fresh = root(&k, &registrations(&[("core", 'a'), ("docs", 'c')]));
     disk.publish_root(&fresh);
-    let node = k.node.verifying_key();
+    let node = k.node.public_key();
     let operator = k.operator_key();
     let chain = read_chain(
         disk.onboarding(),

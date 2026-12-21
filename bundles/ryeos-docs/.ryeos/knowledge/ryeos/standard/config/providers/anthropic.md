@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T23:09:12Z:d2f34d74686ea3c3e97bd5e20e6202eb5d4f94a3e8650575f39d75371b4a0988:oDzb2JRc0rjqMU2jXEUZ0tAZQwMxkLUOKmcU4dm4IJLVGHUvmBY4Y+JSlnRvH7vm1Iclb9sKBhL5o8c5Gt4BAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:d2f34d74686ea3c3e97bd5e20e6202eb5d4f94a3e8650575f39d75371b4a0988:ed25519.TeUpI+Fa9t8YGFuUuogAQSSY+Gq3c0JfMztpQUjXJX5XSSgbgG+YxLuwpa4gjgfa4D1PwQMQwRNaJva1OFeMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, anthropic, models]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:27Z:ecb4b30bf74e9bef7cb301151a7afd3616d82bab4293a539e0a19d7f9c999e30:kkSzmPaifflQsAsk/JZoBMN+kUuucyj7XmsOx9HWTmBd+MTYdaC1/zSyawqO8jvrn9XLIszdgHVOD+mHWMlODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:53Z:ecb4b30bf74e9bef7cb301151a7afd3616d82bab4293a539e0a19d7f9c999e30:ed25519.AVfa66zv7k6KDA5llr2IWdW0TsogOKVJ2JGCJs1Jui/nfRj7BuhNsb7aPZb+R5bR0pHTHAnHmcl2nLQyBbrABg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Generate the continuation prompt for a handed-off or resumed thread."
 version: "1.0.0"

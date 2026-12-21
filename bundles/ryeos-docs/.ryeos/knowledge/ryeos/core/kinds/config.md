@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T08:43:19Z:be6e72198c7d3b50c42a0f09064810f49008e51025cb205cd921c348c59d47f9:xRZjg3QivsC7FZLndGrImRlDezXTLdpQALCSOIRlFCO3tEYfSqJczgNevTbKCeO+chsdUib2GB1oTdRKodczDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:be6e72198c7d3b50c42a0f09064810f49008e51025cb205cd921c348c59d47f9:ed25519.Nup/Sj4h3nB+QXRYp/4LpkN5UraQ1OYuJQbwyYJKon8oUY5+Zy+MINjv2ZYvQFtQRxfytgqWSR3ghGBVTDh8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, config]

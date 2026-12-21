@@ -63,7 +63,7 @@ pub(crate) fn observe_authorized_subjects(
     // A seat with no project binding lists its own identity's threads; a seat
     // whose key acts for no identity is refused by cause (the node's or its).
     let owner = match &project_root {
-        None => Some(caller.require_identity(state)?),
+        None => caller.list_owner(state)?,
         Some(_) => None,
     };
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
@@ -330,8 +330,11 @@ pub const ACTIVITY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/activity",
     endpoint: "ui.ryeos.node.activity",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
-        Box::pin(async move { handle_activity(params, ctx, state).await })
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle_activity(params, ctx, state).await
+        })
     },
 };
 

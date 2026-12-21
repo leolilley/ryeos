@@ -168,12 +168,38 @@ async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Resu
         "a peer that never admitted this node accepted a bundle install: {}",
         printed(&refused)
     );
-    // Today the peer's 401 reaches the CLI wrapped in the origin's own 500
-    // `internal` answer; the test pins that the peer refused, not its code.
-    let stderr = String::from_utf8_lossy(&refused.stderr);
+    // The peer's 401 reaches the CLI as the origin's typed `remote_http_error`, not its 500 `internal`.
+    // The CLI prints the daemon's body as the text of its own `cli_daemon_request_failed` message, so
+    // the typed body is read back out of that message (the peer's refusal here is `{"error":..}`
+    // with no typed code of its own, so `remote.code` is absent; X-6d's crate tests cover a typed body).
+    let stdout = String::from_utf8_lossy(&refused.stdout);
+    let value: Value = serde_json::from_str(stdout.trim_end())
+        .with_context(|| format!("the refusal printed no JSON error: {}", printed(&refused)))?;
+    let message = value["error"]["message"].as_str().unwrap_or_default();
+    let body: Value = message
+        .strip_prefix("daemon returned HTTP 401: ")
+        .and_then(|text| serde_json::from_str(text).ok())
+        .with_context(|| {
+            format!(
+                "the origin did not answer 401 with a typed body: {}",
+                printed(&refused)
+            )
+        })?;
     ensure!(
-        stderr.contains("/bundle/export returned 401 Unauthorized"),
-        "the refusal was not the peer's: {}",
+        body["code"] == "remote_http_error" && body["remote"]["status"] == 401,
+        "the refusal was not typed with the peer's status: {}",
+        printed(&refused)
+    );
+    ensure!(
+        body["remote"]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with("/bundle/export")),
+        "the refusal does not name the peer's route: {}",
+        printed(&refused)
+    );
+    ensure!(
+        body["retryable"] == false && body["remote"].get("code").is_none(),
+        "a peer's untyped 401 must be a non-retryable refusal with no invented code: {}",
         printed(&refused)
     );
     Ok(())

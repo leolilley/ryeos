@@ -86,7 +86,7 @@ fn assert_refused(outcome: &StartOutcome, attempt: &str, cause: &str) {
     assert!(
         !outcome
             .text
-            .contains("timed out waiting for RyeOS daemon lifecycle readiness"),
+            .contains("timed out waiting for ryeos daemon lifecycle readiness"),
         "the {attempt} start waited out the readiness timeout:\n{}",
         outcome.text
     );

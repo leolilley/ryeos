@@ -309,7 +309,7 @@ fn sync_directory_entry(_directory: &Path) -> std::io::Result<()> {
 
 /// Atomically exchange two existing sibling filesystem entries.
 ///
-/// RyeOS uses this for live bundle generations: the installed path always
+/// Ryeos uses this for live bundle generations: the installed path always
 /// names either the complete old tree or the complete staged tree. Platforms
 /// without an atomic exchange primitive are rejected rather than using a
 /// remove-then-rename compatibility path.

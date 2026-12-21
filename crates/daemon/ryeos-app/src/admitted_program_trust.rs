@@ -27,8 +27,11 @@ pub fn verify_admitted_signed_descriptor_document(
     let signer = trust_store.get(expected_signer).ok_or_else(|| {
         anyhow!("admitted descriptor signer is no longer trusted: {expected_signer}")
     })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -178,7 +181,7 @@ pub fn validate_hook_plan_trust(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{
         RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus,
     };
@@ -189,8 +192,8 @@ mod tests {
     /// A node store holding one publisher record in `status`, and that
     /// publisher's fingerprint. A retired publisher holds [`HELD_DIGEST`].
     fn node_store_with_contributor(status: SignerStatus) -> (TrustStore, String) {
-        let node = SigningKey::from_bytes(&[3; 32]).verifying_key();
-        let contributor = SigningKey::from_bytes(&[4; 32]).verifying_key();
+        let node = Ed25519SigningKey::from_seed(&[3; 32]).public_key();
+        let contributor = Ed25519SigningKey::from_seed(&[4; 32]).public_key();
         let mut record = SignerRecord::new(
             &contributor,
             "contributor",

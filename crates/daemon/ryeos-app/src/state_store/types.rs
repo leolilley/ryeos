@@ -59,16 +59,15 @@ impl NodeIdentitySigner {
 
 impl Signer for NodeIdentitySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as Ed25519Signer;
-        self.identity.signing_key().sign(data).to_bytes().to_vec()
+        self.identity.signing_key().sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
         self.identity.fingerprint()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.identity.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.identity.verifying_key().clone()
     }
 }
 
@@ -746,12 +745,12 @@ pub struct RunChainRow {
     pub chain_root_id: String,
     /// `None` for the run's root chain.
     pub link: Option<RunChainLink>,
-    /// The chain's root thread was requested by a principal other than the
-    /// one who requested the run's root chain. Such a chain carries no head
-    /// and no spawn event, and the walk does not descend below it.
+    /// The chain's root thread is owned by an identity the reader's scope
+    /// does not reach (or by none, outside scope any). Such a chain carries
+    /// no head and no spawn event, and the walk does not descend below it.
     pub other_owner: bool,
     /// The chain's highest projected event. `None` when the chain has none,
-    /// and always `None` for a chain with another owner.
+    /// and always `None` for a chain outside the reader's scope.
     pub head: Option<ChainEventRef>,
 }
 

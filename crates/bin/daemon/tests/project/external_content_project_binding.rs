@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use common::fast_fixture::{FastFixture, write_authorized_key_with_own_scopes};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy,
@@ -126,7 +126,7 @@ print("{{}}")
 /// changes the Tool's signed bytes without changing what it declares.
 fn write_consumer_tool(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     manifest_hash: &str,
     revision: u32,
 ) -> Result<()> {
@@ -247,7 +247,7 @@ fn completed(body: &Value) -> bool {
 /// POST `body` to `route` signed by `key` instead of the harness's own key.
 async fn post_json_as(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -299,14 +299,15 @@ struct Scenario {
 }
 
 impl Scenario {
-    /// `narrow` is a second key the node authorizes with exactly `scopes`.
-    async fn start(narrow: Option<(SigningKey, &'static [&'static str])>) -> Result<Self> {
+    /// `narrow` is a second key the node authorizes with exactly `scopes`, each
+    /// at scope own.
+    async fn start(narrow: Option<(Ed25519SigningKey, &'static [&'static str])>) -> Result<Self> {
         Self::start_with(narrow, None).await
     }
 
     /// `bundle_declares` installs a bundle whose Tool declares that content.
     async fn start_with(
-        narrow: Option<(SigningKey, &'static [&'static str])>,
+        narrow: Option<(Ed25519SigningKey, &'static [&'static str])>,
         bundle_declares: Option<String>,
     ) -> Result<Self> {
         let inputs = tempfile::tempdir()?;
@@ -320,7 +321,8 @@ impl Scenario {
                     install_declaring_bundle(state, user, fixture, digest)?;
                 }
                 if let Some((key, scopes)) = &narrow {
-                    write_authorized_key_with_scopes(state, key, &fixture.node, scopes)?;
+                    // A member's key: each capability at scope own.
+                    write_authorized_key_with_own_scopes(state, key, &fixture.node, scopes)?;
                 }
                 Ok(())
             },
@@ -396,7 +398,7 @@ impl Scenario {
     /// `signer`, and push it as the caller's next head after `parent`.
     async fn push_revision(
         &self,
-        signer: &SigningKey,
+        signer: &Ed25519SigningKey,
         manifest_hash: &str,
         revision: u32,
         parent: &str,
@@ -683,7 +685,7 @@ async fn no_project_identity_refused_typed() -> Result<()> {
 async fn untrusted_signer_revision_refused() -> Result<()> {
     let scenario = Scenario::start(None).await?;
     // A key the node does not trust for the project signs the next revision.
-    let untrusted = SigningKey::from_bytes(&[0x5cu8; 32]);
+    let untrusted = Ed25519SigningKey::from_seed(&[0x5cu8; 32]);
     let head2 = scenario
         .push_revision(&untrusted, &scenario.manifest_hash, 2, &scenario.head1)
         .await?;
@@ -710,7 +712,7 @@ async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Resu
     // Execute and live-read rights, but no registration of the checkout and
     // no live write: the live launch is refused before any project identity
     // is judged, so the project binding can never authorize it.
-    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let narrow = Ed25519SigningKey::from_seed(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((
         narrow.clone(),
         &["ryeos.execute.*", "ryeos.read.project.live"],
@@ -909,7 +911,7 @@ async fn a_binding_the_head_no_longer_declares_is_offered_for_release() -> Resul
 /// and a refused caller learns neither a binding nor how many there are.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_that_is_not_the_operator_gets_no_listing_and_no_count() -> Result<()> {
-    let narrow = SigningKey::from_bytes(&[0x6du8; 32]);
+    let narrow = Ed25519SigningKey::from_seed(&[0x6du8; 32]);
     let scenario = Scenario::start(Some((narrow.clone(), &[STRANDED_CAPABILITY]))).await?;
     let (status, body) = post_json_as(
         &scenario.h,

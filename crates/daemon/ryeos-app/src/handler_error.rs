@@ -112,6 +112,14 @@ pub fn extract_handler_error(err: &anyhow::Error) -> Option<HandlerError> {
         if let Some(refusal) = typed_operator_refusal(e) {
             return Some(refusal);
         }
+        // A remote node's HTTP refusal is found by type, never by its text, so no handler has to
+        // remember to map it: the peer's status, typed code and body reach the caller as sent.
+        if let Some(http) = e.downcast_ref::<crate::remote_http_error::RemoteHttpError>() {
+            return Some(crate::remote_http_error::remote_http_handler_error(
+                http,
+                "remote call",
+            ));
+        }
         source = e.source();
     }
     None
@@ -264,6 +272,21 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
         .downcast_ref::<crate::operator_external_content::qualification_testimony::SelectedQualificationRefused>()
     {
         return Some(selected_qualification_handler_error(refused));
+    }
+    if let Some(immutable) = error
+        .downcast_ref::<crate::operator_external_content::qualification_testimony::AcceptedTestimonyImmutable>()
+    {
+        return Some(HandlerError::Structured {
+            code: immutable.code().to_owned(),
+            status: ryeos_state::caller_refusal::ACCEPTED_TESTIMONY_IMMUTABLE
+                .class
+                .status(),
+            body: serde_json::json!({
+                "code": immutable.code(),
+                "error": immutable.to_string(),
+                "retryable": false,
+            }),
+        });
     }
     if let Some(refused) = error.downcast_ref::<ryeos_state::external_content::products::qualification::QualificationRefused>() {
         return Some(qualification_refusal_handler_error(refused));

@@ -2,7 +2,7 @@ use std::{fs, sync::Arc};
 
 use anyhow::{Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::external_content::products::composition::ProductRelationships;
 use ryeos_state::external_content::products::qualification::{
@@ -29,7 +29,7 @@ fn signed_codex_consumer_definitions_share_one_checked_bundle_generation() -> Re
     let test_bundle = root.path().join("test-bundle");
     let policy_path = test_bundle.join(".ryeos/config/test/consumer-qualification.yaml");
     fs::create_dir_all(policy_path.parent().unwrap())?;
-    let signer = SigningKey::from_bytes(&[7u8; 32]);
+    let signer = Ed25519SigningKey::from_seed(&[7u8; 32]);
     let policy = r#"category: test
 version: "1.0.0"
 product_qualification_policy:
@@ -53,7 +53,7 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(codex);
     roots.push(test_bundle);
-    let verifier = signer.verifying_key();
+    let verifier = signer.public_key();
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
         fingerprint: lillux::signature::compute_fingerprint(&verifier),
         verifying_key: verifier,
@@ -342,7 +342,7 @@ fn signed_consumer_environment_requires_its_exact_retained_binding() -> Result<(
                 max_links_per_object: 100_000,
                 local_verification: None,
             },
-        )]),
+        ), Arc::new(ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord::test_record())]),
     );
     let authority = state.state_store.pinned_state_authority()?;
     let cas = authority.cas_store()?;
@@ -365,7 +365,7 @@ fn signed_consumer_environment_requires_its_exact_retained_binding() -> Result<(
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let codex = ryeos_engine::test_support::workspace_root().join("bundles/codex");
     let test_bundle = root.path().join("test-bundle");
-    let signer = SigningKey::from_bytes(&[7u8; 32]);
+    let signer = Ed25519SigningKey::from_seed(&[7u8; 32]);
     let environment_path = test_bundle.join(".ryeos/config/test/external-authoring.yaml");
     fs::create_dir_all(environment_path.parent().unwrap())?;
     let environment = format!(
@@ -423,7 +423,7 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(codex);
     roots.push(test_bundle);
-    let verifier = signer.verifying_key();
+    let verifier = signer.public_key();
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
         fingerprint: lillux::signature::compute_fingerprint(&verifier),
         verifying_key: verifier,
@@ -494,7 +494,7 @@ product_qualification_policy:
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "fixture operator",
             &["ryeos.execute.service.node/status".into()],

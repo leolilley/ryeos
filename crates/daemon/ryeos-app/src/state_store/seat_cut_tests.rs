@@ -18,7 +18,7 @@ fn new_store() -> super::test_native::TestStateStore {
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let store = super::test_native::TestStateStore::open(&root, signer, Arc::new(trust))
         .expect("state store");

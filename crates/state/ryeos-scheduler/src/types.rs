@@ -446,7 +446,7 @@ pub fn fire_id(schedule_id: &str, scheduled_at_ms: i64) -> String {
 /// Compute the deterministic thread_id from a fire_id.
 /// Uses `lillux::cas::sha256_hex` (same hash used throughout ryeosd).
 /// Takes the first 32 hex chars (128 bits) and formats them as a
-/// canonical RyeOS execution thread id (`T-{uuid}`). Scheduler-specific
+/// canonical ryeos execution thread id (`T-{uuid}`). Scheduler-specific
 /// identity remains in `fire_id`; execution threads must stay in the
 /// global `T-*` namespace enforced by thread lifecycle.
 pub fn thread_id_from_fire(fire_id: &str) -> String {

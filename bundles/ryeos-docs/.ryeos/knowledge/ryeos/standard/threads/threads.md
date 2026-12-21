@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T07:48:25Z:23823ea9c0be941834b3faf5d8d44799e4732a169c6a3f8e5fb618591d796018:gPE9rC4ogL0zdxfwvUveBvESActKxZkhRTqjD5PbXnHTp5EwP4WSCGh0f/qv95iHi1ANAI0dY1uDsXgAuWYaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T12:37:06Z:8b29d1e9cfb52b3f5b7122cf366515169b1ea64895054ac37cc0c72f5e66747b:ed25519.R3Wgt1TIthWbhrVo+jZVTrmN28diRzKENyWDbQ3up2zY50Y5fCXSPehfeEwlq3PDH9yr32KstKCi2aDQoEYJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -128,9 +128,10 @@ spend for one named window. It takes `window` (`last_hour`, `today` or
 `[window_start, window_end)`, and ends at the node's clock; `today` starts at
 00:00 UTC. Both bounds come back as RFC 3339 UTC. `scope` echoes the scope the
 read used. `own` is the caller's own usage subjects, the same confinement as
-`threads.usage.summary`; `node` is every subject on the node and is the
-operator's alone. A caller who is not the operator and asks for `node` is
-refused with `node_scope_requires_operator`; it is not silently narrowed.
+`threads.usage.summary`; `node` is every subject on the node and is read
+only with the service's capability at scope any. A browser seat that asks for
+`node` is refused with `node_scope_requires_scope_any`; it is not silently
+narrowed.
 
 A thread counts by the instant its latest usage settled (`settled_at`):
 `attribution: "thread_settled_in_window"`. A thread settled exactly at
@@ -141,10 +142,9 @@ not split. Continuation lineage is resolved by the same query base as
 thread is not counted twice.
 
 Access: `scope: own` is reachable by any key whose grant holds
-`ryeos.execute.service.threads/usage/window`; an operator can add that
-capability to a membership class's scopes. The shipped profiles grant it to no
-member class (nor do they grant `threads/usage/summary`), and `scope: node`
-stays operator-only.
+`ryeos.execute.service.threads/usage/window`; an operator can give that
+capability in a grant or a role. No shipped role but `full` gives it (nor
+`threads/usage/summary`), and `scope: node` stays operator-only.
 
 | Field | Meaning |
 |---|---|

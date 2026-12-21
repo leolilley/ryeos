@@ -1,6 +1,6 @@
 //! Thin protocol adapter for Lillux's native Linux confinement primitive.
 //!
-//! RyeOS owns the signed plan and descriptor roles. Lillux owns every raw OS
+//! Ryeos owns the signed plan and descriptor roles. Lillux owns every raw OS
 //! operation. This crate only validates and translates between those typed
 //! contracts; it does not discover paths, tools, projects, or policy.
 

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T03:55:17Z:272cb99735108bc67244309c1adcd30279f2414c84aec7f44d830dd8a7060229:OXR66TCR+Taphlsah/e2EV+ATnZ/qtE8s76fGTA7Ce4vSIPQAp7KctHG8SICFERnPPai428xfyDATIMs+rbAAA==:ae0ca349cdef0b514a7589669b7b5ff12ac666d38374eb657abd94b53aeccbfb
+# ryeos:signed:2026-12-18T18:30:10Z:272cb99735108bc67244309c1adcd30279f2414c84aec7f44d830dd8a7060229:ed25519.lWjck0IwC3nTc0hbAiHOezCiKnQqykyOMs12iyUGfL1XCG1W3TLTL7ijqrWWlB66dUOlKQJ+x2nXbKT5iXH5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: test
 description: A greeting, a foreach over names, a node that fails and retries, then a recovery node

@@ -77,13 +77,16 @@ pub(crate) fn scratch_writes_refusal(
                 error_payload(&paths, &created, &deleted),
             ))
         }
-        Err(error) => Some((
-            SOURCED_RUN_WRITE_CHECK_UNOBSERVED,
-            json!({
-                "code": SOURCED_RUN_WRITE_CHECK_UNOBSERVED,
-                "message": format!("the run's file writes could not be checked: {error:#}"),
-            }),
-        )),
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "the run's file writes could not be checked");
+            Some((
+                SOURCED_RUN_WRITE_CHECK_UNOBSERVED,
+                json!({
+                    "code": SOURCED_RUN_WRITE_CHECK_UNOBSERVED,
+                    "message": "the run's file writes could not be checked",
+                }),
+            ))
+        }
     }
 }
 

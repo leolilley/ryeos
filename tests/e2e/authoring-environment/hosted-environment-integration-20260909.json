@@ -62,6 +62,6 @@
     "exact completion fence and frozen candidate",
     "independent negative and positive candidate evaluation",
     "restart/reattachment and source-fenced remote result return",
-    "full RyeOS repository development qualification and real remote deployment"
+    "full ryeos repository development qualification and real remote deployment"
   ]
 }

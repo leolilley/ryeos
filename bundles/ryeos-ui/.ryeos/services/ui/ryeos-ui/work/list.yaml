@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-15T02:47:18Z:062749524adf8b297b0e68d7feb5f2fe5bd7a99a9d25fc089d5c833d5693794a:k2XvQp/ZpO5rjPGrPIM7G/4dndVnIbBKbqwgzlqRj396IF1EMTtRVG6iFJb7oN+3MwOE09kFOSzzNCFU/jlgBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:c32edb0d52b89598f20d6778de952cdd5b8a0ce841a4a9c1667a59f49e2a4be1:ed25519.tnMEzYiF9cusHAAQrUm6nigPEdkh9KU+gQLpSxrB+JdttUEEXCIXNc2xqw7xCKNwO9CinuQD02v5xujDJieuCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/list"]
 name: ryeos-ui/work/list
 version: "1.0.0"
 description: Principal-scoped logical work summaries grouped by durable chain root.

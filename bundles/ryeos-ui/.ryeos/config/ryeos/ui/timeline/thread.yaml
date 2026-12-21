@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-10T08:53:34Z:b25a9e8e6831adb5b973ffa963a8d791146148bb4407a4ebaf826e09c3a76563:9BbiIhk5YXkynaqKX39rGm280I8B90C3RvjxmymdUx4X0F7HYwJX2JAXFPnTr+Us041yqh6wRA9eaIaQgNSrAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T22:09:50Z:35f9bc25aed742e6742dfb16e72b41e33f43be8b6d2fb0278f35a807a8fb57f5:ed25519.llFW1r9qCnJEUdNk8JazcYaWH9uas5EZgw2pCX6lP9bBa3QNXiTlW0dkoUMnyNOLKW6mD8VyUEc2Q8vAG2E1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -30,6 +30,18 @@ lane:
   - {type: activity, state: retrying, label: Retrying}
   - {type: activity, state: running, label: Working}
   - {status: running, label: Working}
+
+# The words and tone of each status a thread read returns. A status not listed
+# here is drawn as its raw name, marked unworded.
+statuses:
+  - {status: created, label: Created, tone: neutral}
+  - {status: running, label: Running, tone: accent}
+  - {status: completed, label: Completed, tone: good}
+  - {status: failed, label: Failed, tone: danger}
+  - {status: cancelled, label: Cancelled, tone: warn}
+  - {status: killed, label: Killed, tone: danger}
+  - {status: timed_out, label: Timed out, tone: warn}
+  - {status: continued, label: Continued, tone: neutral}
 
 events:
   # Bookkeeping that contributes no entry, declared deliberately.
@@ -128,6 +140,16 @@ events:
       emit:
         - type: marker
           project: {headline: {join: [{path: payload.origin, prefix: "context "}]}}
+    # The correction a malformed empty reply earns. Its entry is keyed by its
+    # recorded kind and stays carried until the run records that it stopped
+    # carrying it (cognition_input_dropped).
+    - when: {eq: [payload.origin, harness], starts_with: [payload.kind, empty_reply_turn_]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: carried
+          tone: [{default: warn}]
+          project: {headline: {join: [payload.origin, payload.kind]}}
     - when: {has: payload.origin}
       emit:
         - type: marker
@@ -166,6 +188,17 @@ events:
     - emit:
         - type: marker
           project: {headline: {join: [{path: payload.reason, prefix: "context compacted · "}]}}
+
+  # The run stopped carrying one of its recorded inputs: the entry the input
+  # opened, keyed by its recorded kind, is answered and no longer carried.
+  cognition_input_dropped:
+    - when: {eq: [payload.reason, answered]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: answered
+          tone: [{default: good}]
+    - drop: true
 
   # What the launch prepared the run with: the model and provider it was bound
   # to. A quiet row; a run with no model binding draws nothing.
@@ -552,30 +585,31 @@ events:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivery_expired, tone: [{default: warn}]}
   # A command sent to a hosted worker is one entity, keyed by its sequence in
-  # the session: it is committed, then contacts the worker, then settles, fails
+  # the session and the placement thread that hosts it (a sequence restarts at 1
+  # on each placement thread): it is committed, then contacts the worker, then settles, fails
   # before any contact (safe to retry) or ends with an unknown outcome.
   hosted_command.committed:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: committed
           tone: [{default: accent}]
           project: {headline: {join: [{path: payload.command_kind, prefix: "command "}]}, route: payload.route_id}
   hosted_command.contacting:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: contacting}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: contacting}
   hosted_command.settled:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: {from: payload.succeeded, map: {"true": settled, "false": failed}, default: settled}
           tone: [{default: good}]
   hosted_command.failed_uncontacted:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: not_sent, tone: [{default: warn}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: not_sent, tone: [{default: warn}]}
   hosted_command.outcome_unknown:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: unknown, tone: [{default: danger}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: unknown, tone: [{default: danger}]}
   worker_session.restored:
     - emit:
         - type: marker
@@ -591,6 +625,15 @@ events:
   hosted_candidate.qualified:
     - emit:
         - {type: activity, key: [payload.candidate_evaluation.candidate_snapshot_hash], state: qualified, tone: [{default: good}]}
+  # The one sealed integration process exited successfully; the candidate it
+  # integrated is the entry's key, and the outcome code rides beside it.
+  hosted_candidate.integration_process_completed:
+    - emit:
+        - type: activity
+          key: [payload.source_candidate_snapshot_hash]
+          state: integrated
+          tone: [{default: good}]
+          project: {detail: payload.terminal_outcome_code}
   hosted_candidate.publication_reserved:
     - emit:
         - {type: activity, key: [payload.candidate_snapshot_hash], state: publishing}

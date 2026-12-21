@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:a21e200c955b7ebde50add9ae01675ed388a7f8c1ba01ef6e577eddbf2a66aed:1/KhCIOzGtw0VK6nVy3vDD0ePTyLG91/aVHwzBvZuWHlPrH+SbpVBv0Xcxe40aZouzeQbIBmoJ9MgNJJmF8uDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:50Z:a21e200c955b7ebde50add9ae01675ed388a7f8c1ba01ef6e577eddbf2a66aed:ed25519.KKR6v75M8KJrDVmdzKJVQZKJFgifApp4c2AS0Jxpny0rGSQyr7HG4+vUXL5/qiwZuB2YQgxtiZfAAEUReNxDBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.accounting.summary
 owner:

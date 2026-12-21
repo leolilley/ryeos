@@ -112,7 +112,7 @@ pub fn require_initialized(app_root: &Path) -> Result<()> {
     match init_state(app_root)? {
         InitState::Initialized => Ok(()),
         InitState::NotInitialized { diagnostics } => bail!(
-            "RyeOS is not initialized ({}): {}\nRun: ryeos init",
+            "Ryeos is not initialized ({}): {}\nRun: ryeos init",
             diagnostics.code.as_str(),
             diagnostics.message
         ),
@@ -160,7 +160,7 @@ mod tests {
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: identity.fingerprint().to_owned(),
-                verifying_key: identity.signing_key().verifying_key(),
+                verifying_key: identity.signing_key().public_key(),
                 label: None,
             },
         ]);

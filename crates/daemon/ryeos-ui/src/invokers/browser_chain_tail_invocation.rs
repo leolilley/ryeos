@@ -1,6 +1,6 @@
 //! Browser-session adapter for the signed chain-tail source.
 //!
-//! Native `EventSource` cannot attach RyeOS request-signature headers. This
+//! Native `EventSource` cannot attach ryeos request-signature headers. This
 //! UI-owned source accepts the already-verified browser session, restores the
 //! session's authenticated user principal for the chain ownership check, and
 //! emits every upstream envelope as an unnamed SSE message so the browser does
@@ -155,8 +155,9 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
         // The seat may see this chain only when the signed subject of its root
         // thread says so. An absent chain, a thread that is not a chain root
         // and an unauthorized chain are the same answer.
-        let caller = SeatCaller::Operator {
+        let caller = SeatCaller::Direct {
             principal_id: session.principal_id.clone(),
+            every_owner: false,
         };
         let subjects = crate::thread_authorization::authorize_exact_thread_subjects_for(
             &ctx.state,

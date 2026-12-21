@@ -159,7 +159,7 @@ pub struct CallerGrant {
 impl CallerGrant {
     /// A context with no grant behind it: its capability names at scope any,
     /// conditions met.
-    pub fn carried(scopes: &[String]) -> Self {
+    pub(crate) fn carried(scopes: &[String]) -> Self {
         Self {
             identity: None,
             entries: scopes
@@ -172,8 +172,7 @@ impl CallerGrant {
     /// What the gate judges for a context holding `scopes`, the unnarrowed
     /// capability names it may hand on, and `grant`, the grant behind it when
     /// it has one. The scope-any part is `scopes` exactly, so whatever
-    /// narrowed that list (a membership ceiling, a forwarding node's own
-    /// grant) narrows the gate too; the grant adds only its entries that are
+    /// narrowed that list (a forwarding node's own grant) narrows the gate too; the grant adds only its entries that are
     /// not unnarrowed (scope own or named owners, narrowed to resources, or
     /// with an unmet condition), each judged by its own scope.
     pub fn at_gate(grant: Option<&CallerGrant>, scopes: &[String]) -> Self {
@@ -225,12 +224,39 @@ impl CallerGrant {
     }
 }
 
+/// The capability names a thread was minted with when it launched, sealed
+/// then and read back from the thread's own record. They hold at scope any,
+/// because they were judged where they were sealed. Built only at the sites
+/// that read a thread's minted list (pinned by `thread_caps_sites_guard`),
+/// never from a request.
+#[derive(Debug, Clone, Copy)]
+pub struct ThreadCaps<'a>(&'a [String]);
+
+impl<'a> ThreadCaps<'a> {
+    /// The thread's minted capability names, as its record holds them.
+    pub fn from_minted(names: &'a [String]) -> Self {
+        Self(names)
+    }
+}
+
+/// Whether the capability name `pattern` covers `required`. It only words a
+/// refusal (which broken link to name); it admits nothing.
+pub fn name_covers(pattern: &str, required: &str) -> bool {
+    crate::authorizer::cap_matches(pattern, required)
+}
+
 /// Whose object a service acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Owner {
     Known(PrincipalId),
     /// The service names no owner for what it acts on.
     NoneDeclared,
+    /// Whichever owners the caller's entry reaches: a collection read, or a
+    /// call judged again at its record's owner further on. An entry at any
+    /// scope that can name an owner admits it (scope own only for a caller
+    /// with an identity); what the call then returns is narrowed to that
+    /// entry's scope.
+    Reachable,
     /// The node could not work out the owner.
     Unresolved {
         cause: String,
@@ -246,6 +272,26 @@ pub struct Target {
 }
 
 impl Target {
+    /// What launching an item acts on: a new thread owned by the caller's own
+    /// identity. A grant that names no identity (or no grant) acts on no
+    /// declared owner, so only a scope-any entry reaches it.
+    pub fn caller_owned(grant: Option<&CallerGrant>) -> Self {
+        Self {
+            owner: grant
+                .and_then(|grant| grant.identity.clone())
+                .map_or(Owner::NoneDeclared, Owner::Known),
+            resource: None,
+        }
+    }
+
+    /// A target whose owner is whichever owners the caller's entry reaches.
+    pub fn reachable() -> Self {
+        Self {
+            owner: Owner::Reachable,
+            resource: None,
+        }
+    }
+
     /// A target that names no owner and no resource.
     pub fn undeclared() -> Self {
         Self {
@@ -408,6 +454,16 @@ fn specificity(pattern: &str) -> (u8, usize) {
 }
 
 impl Authorizer {
+    /// Judge a thread's minted capabilities against `policy`: the one check,
+    /// over the names at scope any, on a target that names no owner.
+    pub fn check_thread(
+        &self,
+        caps: &ThreadCaps<'_>,
+        policy: &AuthorizationPolicy,
+    ) -> Result<Proof, Refusal> {
+        self.check(&CallerGrant::carried(caps.0), policy, &Target::undeclared())
+    }
+
     /// Judge `grant` against `policy` for `target`.
     pub fn check(
         &self,
@@ -578,13 +634,15 @@ fn judge_entry(
             }
             match &target.owner {
                 Owner::Known(owner) if is_own(identity, Some(owner)) => Ok(()),
+                Owner::Reachable => Ok(()),
                 Owner::Known(_) | Owner::NoneDeclared => Err(outside()),
                 Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
             }
         }
         Scope::NamedOwners(owners) => match &target.owner {
             Owner::Known(owner) if owners.contains(owner) => Ok(()),
-            Owner::Known(_) | Owner::NoneDeclared => Err(outside()),
+            Owner::Reachable if !owners.is_empty() => Ok(()),
+            Owner::Known(_) | Owner::NoneDeclared | Owner::Reachable => Err(outside()),
             Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
         },
     }

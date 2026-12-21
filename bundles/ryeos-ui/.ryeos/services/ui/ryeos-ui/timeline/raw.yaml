@@ -1,11 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:13Z:95b43b28c78ea0b88d1cdcc58e311d36558e483d342fa49bdba9b4622df97c50:G529FKxB9D3tbAS7FUPgyl/f2Rm71icdQcxhgHbSPSF1tEAuP7u3Vd/1DOEOZPO+MrgvyfBTMu8JjdzwD4TCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:1ce4ccbacf0b83e577a13ed5f10f1014d119f22021f5568362f5afcd94fd1b28:ed25519.ae7pHYR39rUTQ487R0/iRnTk9CkwgBJi1KG7rbOXRs8j3OOK6OEaOSZ2RVHXI7sKprbWwmKK3rt4gBJyOg3MDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/raw"]
 name: ryeos-ui/timeline/raw
 version: "1.0.0"
 description: The raw durable events of one chain_seq range of an authorized chain, capped per call, behind a timeline item.
 endpoint: ui.ryeos.timeline.raw
 owner:
-  none: true
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

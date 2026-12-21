@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:7a7180e19e4a905a1b2892a0f344fbab60cdbd682463c72792f0c785d49e7df8:BgxI/irE4n6g3pL86DwPjxytVHGScIoQoE735Y+Z1O7SMPDIK/u0kjicmBS7KJP5WT31UzZmWxdgkFSurS8OBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:47Z:7a7180e19e4a905a1b2892a0f344fbab60cdbd682463c72792f0c785d49e7df8:ed25519.xCeyrLZvFpOsp7W7Moh1R1UoDuAVcb78W0qAcrTXiFYZg1Fhsb+Mu6WfQrn1fsvfEeqzXhR+jGwwMYPFb97vCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.machine.list
 owner:

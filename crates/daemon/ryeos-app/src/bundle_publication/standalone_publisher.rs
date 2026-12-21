@@ -908,7 +908,7 @@ mod policy_invariant_tests {
 pub struct StandalonePublisherProof {
     cas: Arc<lillux::CasStore>,
     policy: StandalonePublisherPolicy,
-    qualification_key: lillux::crypto::VerifyingKey,
+    qualification_key: lillux::crypto::PublicKey,
     /// `Some` pins the ownership every release input must select; `None`
     /// resolves each input's ownership from the proof's CAS by the content
     /// hash the input commits to.
@@ -963,10 +963,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -987,10 +984,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -1074,10 +1068,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         anyhow::ensure!(
             lillux::crypto::fingerprint(&build_key)
                 == self.policy.substrate_build_signer_fingerprint,
@@ -1260,10 +1251,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         for (result, witness_hash) in [
             (accepted, &generation.selected_product_witness),
             (
@@ -2180,7 +2168,7 @@ mod declared_publisher_tests {
         tool: &ObservedPublisherToolIdentity,
     ) -> BundlePublicationPolicy {
         use ryeos_bundle_publication_contract as contract;
-        let signer_key = publisher.verifying_key().to_bytes();
+        let signer_key = publisher.verifying_key().raw_bytes();
         let signer_fingerprint = lillux::crypto::fingerprint(publisher.verifying_key());
         BundlePublicationPolicy {
             schema: 2,
@@ -2196,7 +2184,7 @@ mod declared_publisher_tests {
                 frozen: false,
                 calibration_run_attestation_hash: hash('9'),
                 calibration_execution_environment: environment(),
-                qualification_signer_public_key: signer_key,
+                qualification_signer_public_key: signer_key.try_into().unwrap(),
                 qualification_signer_fingerprint: signer_fingerprint.clone(),
                 portable_qualification_policy: qualification(
                     "config:bundle-release/portable-qualification",
@@ -2238,7 +2226,7 @@ mod declared_publisher_tests {
                 required_core_seed_qualification_claims: vec![
                     contract::CORE_SEED_QUALIFICATION_CLAIM.to_owned(),
                 ],
-                substrate_build_signer_public_key: signer_key,
+                substrate_build_signer_public_key: signer_key.try_into().unwrap(),
                 substrate_build_signer_fingerprint: signer_fingerprint,
                 publisher_tool_effective_definition_digest: tool
                     .effective_definition_digest

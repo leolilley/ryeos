@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_runtime::CheckpointWriter;
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// completion writes a checkpoint whose cursor is the NEXT node, so the
 /// run produces an intermediate, resumable checkpoint at `b`. No action
 /// nodes ⇒ no tool/LLM dependency, fully deterministic.
-fn plant_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_chain_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // A branch with no `when` is the default/fallback (always taken) —
@@ -409,7 +409,10 @@ async fn graph_resumes_from_checkpoint_after_daemon_crash() {
 /// Rewrite the fixture's signed native-capacity policy to a 300 s window with
 /// the minimum 60 s cleanup occupancy and drain margin, so the planned
 /// rollover begins 180 s after the daemon starts.
-fn plant_planned_rollover_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn plant_planned_rollover_window(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);

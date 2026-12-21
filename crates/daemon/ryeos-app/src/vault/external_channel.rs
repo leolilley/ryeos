@@ -12,6 +12,10 @@ use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+/// The document's schema. Schema 1 held the owner key as a base64 seed; it is
+/// refused, never converted (cut-list row X-120b, vault document).
+const SCHEMA: u32 = 2;
+
 const PHYSICAL_PREFIX: &str = "INTERNAL_PLACEMENT_VAULT_CHANNEL_";
 
 #[derive(Serialize, Deserialize)]
@@ -19,7 +23,7 @@ const PHYSICAL_PREFIX: &str = "INTERNAL_PLACEMENT_VAULT_CHANNEL_";
 struct ExternalChannelAuthorityDocument {
     schema: u32,
     generation: String,
-    owner_signing_key: String,
+    owner_signing_key_pem: String,
     bootstrap_capability: String,
 }
 
@@ -43,14 +47,14 @@ impl ExternalChannelAuthorityAccess {
     }
 
     pub(crate) fn generate_value(&self) -> Result<String> {
-        let owner = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let owner = lillux::crypto::Ed25519SigningKey::generate();
         let mut bootstrap = Zeroizing::new([0_u8; 32]);
         rand::rngs::OsRng.fill_bytes(bootstrap.as_mut());
         Ok(lillux::canonical_json(&serde_json::to_value(
             ExternalChannelAuthorityDocument {
-                schema: 1,
+                schema: SCHEMA,
                 generation: self.generation.clone(),
-                owner_signing_key: STANDARD.encode(owner.to_bytes()),
+                owner_signing_key_pem: owner.to_pkcs8_pem()?.to_string(),
                 bootstrap_capability: STANDARD.encode(bootstrap.as_ref()),
             },
         )?)?)
@@ -64,17 +68,15 @@ impl ExternalChannelAuthorityAccess {
         let document: ExternalChannelAuthorityDocument =
             serde_json::from_str(value).context("decode protected external channel authority")?;
         ensure!(
-            document.schema == 1 && document.generation == self.generation,
+            document.schema == SCHEMA && document.generation == self.generation,
             "protected external channel authority contradicts its generation"
         );
         ensure!(
             lillux::canonical_json(&serde_json::to_value(&document)?)? == value,
             "protected external channel authority is not canonical"
         );
-        decode_32(
-            "external channel owner signing key",
-            &document.owner_signing_key,
-        )?;
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&document.owner_signing_key_pem)
+            .context("external channel owner signing key")?;
         decode_32(
             "external channel bootstrap capability",
             &document.bootstrap_capability,
@@ -84,15 +86,9 @@ impl ExternalChannelAuthorityAccess {
 
     pub(crate) fn decode(&self, value: Zeroizing<String>) -> Result<ExternalChannelAuthority> {
         let document = self.decode_document(value.as_str())?;
-        let owner_bytes: [u8; 32] = decode_32(
-            "external channel owner signing key",
-            &document.owner_signing_key,
-        )?;
-        let owner_signing_key = lillux::crypto::signing_key_from_seed(&owner_bytes);
-        ensure!(
-            !owner_signing_key.verifying_key().is_weak(),
-            "external channel owner signing key is weak"
-        );
+        let owner_signing_key =
+            lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&document.owner_signing_key_pem)
+                .context("external channel owner signing key")?;
         Ok(ExternalChannelAuthority {
             generation: document.generation,
             owner_signing_key,
@@ -109,7 +105,7 @@ impl ExternalChannelAuthorityAccess {
 /// deliberately implements neither `Debug`, serialization nor cloning.
 pub(crate) struct ExternalChannelAuthority {
     generation: String,
-    owner_signing_key: lillux::crypto::SigningKey,
+    owner_signing_key: lillux::crypto::Ed25519SigningKey,
     bootstrap_capability: Zeroizing<String>,
 }
 
@@ -118,12 +114,12 @@ impl ExternalChannelAuthority {
         &self.generation
     }
 
-    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.owner_signing_key
     }
 
     pub(crate) fn owner_public_key(&self) -> String {
-        STANDARD.encode(self.owner_signing_key.verifying_key().to_bytes())
+        STANDARD.encode(self.owner_signing_key.public_key().raw_bytes())
     }
 
     pub(crate) fn bootstrap_capability(&self) -> &str {
@@ -283,5 +279,43 @@ mod tests {
             .collect();
         assert!(digests.iter().all(|digest| digest == &digests[0]));
         assert_eq!(vault.read_all().unwrap(), std::collections::HashMap::new());
+    }
+    #[test]
+    fn a_generated_authority_decodes_to_the_same_owner_key() {
+        let access = ExternalChannelAuthorityAccess::new(&"b".repeat(64)).unwrap();
+        let value = access.generate_value().unwrap();
+        let document: serde_json::Value = serde_json::from_str(&value).unwrap();
+        assert_eq!(document["schema"], 2);
+        assert!(
+            document["owner_signing_key_pem"]
+                .as_str()
+                .unwrap()
+                .starts_with("-----BEGIN PRIVATE KEY-----")
+        );
+        let first = access.decode(Zeroizing::new(value.clone())).unwrap();
+        let second = access.decode(Zeroizing::new(value)).unwrap();
+        assert_eq!(
+            first.owner_signing_key().public_key(),
+            second.owner_signing_key().public_key()
+        );
+    }
+
+    #[test]
+    fn a_schema_1_document_with_a_base64_seed_is_refused() {
+        let generation = "c".repeat(64);
+        let access = ExternalChannelAuthorityAccess::new(&generation).unwrap();
+        let old = lillux::canonical_json(&serde_json::json!({
+            "schema": 1,
+            "generation": generation,
+            "owner_signing_key": STANDARD.encode([5_u8; 32]),
+            "bootstrap_capability": STANDARD.encode([6_u8; 32]),
+        }))
+        .unwrap();
+        let error = access.validate_value(&old).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("decode protected external channel authority"),
+            "{error:#}"
+        );
+        assert!(access.decode(Zeroizing::new(old)).is_err());
     }
 }

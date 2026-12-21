@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:099836af380783857b07d5202389bae6c0f88c89262d30d6e1b6180665b26155:yAABrZQdaOj2TNW0TcD87pE1HdA6PP1ok9LKrU7wqkzjpeJtMf6bRdzqQ4GE8qByx9Bn9kzbkcKyQyh7TeUYDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:5d9c27e7940027376463c649d759bb060ef321265227bd973995faacde01654b:ed25519.24ouRYBY20qq5BxecG9gFl5Fku3CvZkbjXLUbGZ2ukcz3X75TYANPrLswDB4XNFmG6XIIRa0GMi8VvsX1b4wAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "persistence-schema-evolution"
@@ -38,8 +38,12 @@ the time of writing; the code is authoritative) include:
   never a project mountpoint; predecessor admitted launch capsules are not reinterpreted);
 - runtime launch metadata schema 40;
 - the standalone runtime project-authority envelope epoch 6; and
-- the owned runtime SQLite operator schema epoch 146 (encoded in the RyeOS
-  `PRAGMA application_id` family).
+- the owned runtime SQLite operator schema epoch (encoded in the RyeOS
+  `PRAGMA application_id` family). Its value is derived at build time from the
+  change fragments and freeze markers under
+  `crates/daemon/ryeos-app/runtime-epoch/`, and `ryeos node upgrade` and the
+  execution-history reset read the node's stored epoch against the build's, so
+  this note names no number and needs no re-sign when it moves.
 
 Hosted command-outbox startup replay preserves an exact predecessor persistent-session
 capsule as opaque history only after authoritative terminal-thread testimony,

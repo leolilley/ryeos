@@ -1,6 +1,6 @@
 # Render controller deployment
 
-`controller.render.yaml.example` is the Render packaging for one RyeOS
+`controller.render.yaml.example` is the Render packaging for one ryeos
 controller. It pins the hosted-controller image built from a release's officially
 signed bundle assets by the controller-from-release workflow; the example
 carries a `<DIGEST>` placeholder in two places, to be replaced with the digest

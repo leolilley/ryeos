@@ -455,6 +455,11 @@ pub struct ThreadView {
     #[serde(flatten)]
     pub thread: ThreadDetail,
     pub execution: ExecutionFacts,
+    /// The acts the thread's item signed and its launch sealed, for a kind
+    /// that declares them per item. Left out when nothing is sealed, which is
+    /// not the same as `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acts: Option<crate::thread_acts::SealedThreadActs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFact>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -558,7 +563,7 @@ pub struct CurrentNode {
 }
 
 /// Project context attached to a thread from its launch metadata. This is
-/// display/scoping metadata for the RyeOS UI, not an authorization boundary.
+/// display/scoping metadata for the ryeos UI, not an authorization boundary.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectSummary {
     pub path: String,
@@ -4618,8 +4623,7 @@ impl ThreadLifecycleService {
         // OPERATOR follow-up gate: the source kind must accept operator input,
         // not merely support (machine) continuation. A graph self-continues by
         // machine only, so it is refused here even though it IS continuable.
-        let profile = self.kind_profiles().get(&source.kind);
-        if !profile.is_some_and(|p| p.supports_continuation && p.supports_operator_followup) {
+        if !self.supports_operator_followup_for_thread(&source.kind, source_thread_id)? {
             bail!(
                 "operator follow-up is not supported for kind '{}'",
                 source.kind
@@ -6558,6 +6562,80 @@ impl ThreadLifecycleService {
             .is_some_and(|p| p.supports_continuation && p.supports_operator_followup)
     }
 
+    /// Whether this thread takes an operator follow-up: continuation, and then
+    /// either the kind's own fact or, for a kind that reads its acts from the
+    /// item, the follow-up mode its launch sealed. A thread that sealed none
+    /// takes none. Unknown kinds fail closed.
+    pub fn supports_operator_followup_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<bool> {
+        let Some(profile) = self.kind_profiles().get(kind) else {
+            return Ok(false);
+        };
+        if !profile.supports_continuation {
+            return Ok(false);
+        }
+        if !profile.acts_from_item {
+            return Ok(profile.supports_operator_followup);
+        }
+        Ok(self
+            .sealed_acts_of(kind, thread_id)?
+            .is_some_and(|acts| acts.takes_followup()))
+    }
+
+    /// The refusal for an operator follow-up on a thread of a kind that reads
+    /// its acts from the item and whose sealed acts do not take it: mode `none`
+    /// when the item signed it so, `not_sealed` when the launch sealed none.
+    /// `None` when the kind does not read its acts from the item (its own facts
+    /// decide) or the thread takes the follow-up.
+    pub fn follow_up_refusal_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::ThreadActNotSupported>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
+        }
+        let mode = match self.sealed_acts_of(kind, thread_id)? {
+            Some(acts) if acts.takes_followup() => return Ok(None),
+            Some(_) => "none",
+            None => "not_sealed",
+        };
+        Ok(Some(crate::thread_acts::ThreadActNotSupported {
+            act: "follow_up".to_string(),
+            thread_id: thread_id.to_string(),
+            mode,
+        }))
+    }
+
+    /// The acts sealed with a thread's launch, for a kind whose profile reads
+    /// them per item; `None` for any other kind and for a thread that sealed
+    /// none.
+    fn sealed_acts_of(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::SealedThreadActs>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
+        }
+        let Some(capsule) = self.state_store.admitted_launch_capsule(thread_id)? else {
+            return Ok(None);
+        };
+        crate::thread_acts::SealedThreadActs::from_capsule(&capsule)
+            .with_context(|| format!("read the acts sealed for thread {thread_id}"))
+    }
+
     fn execution_facts(&self, kind: &str) -> ExecutionFacts {
         ExecutionFacts {
             supports_continuation: self.supports_continuation_for_kind(kind),
@@ -6615,7 +6693,19 @@ impl ThreadLifecycleService {
     /// not state-store row data. Single-thread path: for the top-level list use
     /// `decorate_list_items`, which batches the follow-waiter read.
     fn decorate_thread(&self, thread: ThreadDetail) -> Result<ThreadView> {
-        let execution = self.execution_facts(&thread.kind);
+        let acts = self.sealed_acts_of(&thread.kind, &thread.thread_id)?;
+        let mut execution = self.execution_facts(&thread.kind);
+        if let Some(acts) = &acts {
+            execution.supports_operator_followup =
+                execution.supports_continuation && acts.takes_followup();
+        } else if self
+            .kind_profiles()
+            .get(&thread.kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            // Nothing sealed: the thread takes no follow-up, whatever the kind says.
+            execution.supports_operator_followup = false;
+        }
         let follow = self.follow_fact_for(
             &thread.thread_id,
             &thread.status,
@@ -6630,6 +6720,7 @@ impl ThreadLifecycleService {
         Ok(ThreadView {
             thread,
             execution,
+            acts,
             follow,
             project,
             pending,

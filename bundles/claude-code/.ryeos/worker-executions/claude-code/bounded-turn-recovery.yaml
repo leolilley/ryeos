@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T01:34:29Z:6f8d01074ca940aac6f33285ff471fdcc2e1e64d7e3f1ccab167fedb8fa780ae:PeP04bMyZB82+xYha4E7W4eyrMiHl7a9ZNnaLCf4wYETSYxfxgFsMYO2Ft4l2lUW6OHm3sHz8Q8iJMczfr8CCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:19Z:4ae7d7b8cf83dd56e242b070d311740d49769ea7164ddcc65373c1efe821e0ce:ed25519.Z2H/24DOBqrIuZyqvBWxdXxfnLZAf1wQsyC3S043fky0IBxDlJn1fHss40mIDuzcDRExtpxxOFcvtz5lJX0gAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-write Claude Code turn, require a recovered worker epoch, and retain its private candidate for owner review."
@@ -32,6 +32,12 @@ config:
       tools: [Read, Grep, Glob, Edit, Write, Bash]
   # The worker never calls back into RyeOS tools.
   workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

@@ -41,9 +41,11 @@ pub(crate) fn load_signed_maintenance_snapshot(
     config: &Config,
     identity: &NodeIdentity,
 ) -> Result<NodePolicySnapshot> {
-    let trust =
-        ryeos_engine::trust::TrustStore::from_registry(*identity.verifying_key(), Vec::new())
-            .context("build node-only trust for offline maintenance")?;
+    let trust = ryeos_engine::trust::TrustStore::from_registry(
+        identity.verifying_key().clone(),
+        Vec::new(),
+    )
+    .context("build node-only trust for offline maintenance")?;
     let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
         &config.app_root,
         &trust,
@@ -458,7 +460,10 @@ pub fn reset_external_content_bindings(
     let identity = NodeIdentity::load(&config.node_signing_key_path)
         .context("load node identity for external-content binding reset")?;
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let trust = Arc::new(trust);
     let session = OfflineNativeSession::open(
         config,

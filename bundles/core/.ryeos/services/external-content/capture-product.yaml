@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:c7ac04fb0ee2a5061ff73abe76c2970bd96da69f70d40956fbee109a447f47ba:8smO91+ESseW9KnQGjaqX+NPdO9hJ89kOtJpftuXT7MEgSkflKE9umjgXXmk5p2nrZBK1kZeig8MEYRQWGZ5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:c7ac04fb0ee2a5061ff73abe76c2970bd96da69f70d40956fbee109a447f47ba:ed25519.8VGsvrHT8ISQZeUAVQi3UxNZGQhHxFsqMyGuMp3uL/mUlFlbqeukTm8aYbXSE+qYgtM3/rAN4Yvw92yn3ECtAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.capture-product
 owner:

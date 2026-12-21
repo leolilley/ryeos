@@ -128,7 +128,7 @@ impl ProductBuildAcceptedResult {
     /// a producer, create a replay entry, or infer current-head eligibility.
     pub fn from_authenticated_products(
         owner: &str,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         inputs: &[ProductBuildAcceptance<'_>],
     ) -> anyhow::Result<Self> {
         if inputs.is_empty() || inputs.len() > MAX_PRODUCTS {
@@ -238,7 +238,7 @@ impl ProductBuildAcceptedResult {
     pub fn validate_against_authenticated_products(
         &self,
         owner: &str,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         inputs: &[ProductBuildAcceptance<'_>],
     ) -> anyhow::Result<()> {
         self.validate()?;
@@ -252,7 +252,7 @@ impl ProductBuildAcceptedResult {
 fn authenticate_product(
     witness: &VerifiedProductWitness,
     owner: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<ProductCaptureEvidence> {
     let evidence = ProductCaptureEvidence::verify_attestation_for_owner(
         &witness.attestation,
