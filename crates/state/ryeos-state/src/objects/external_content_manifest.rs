@@ -16,27 +16,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::external_large_content_manifest::{
+    MAX_LARGE_CONTENT_FILE_BYTES, MAX_LARGE_CONTENT_MANIFEST_BYTES,
+    MAX_LARGE_CONTENT_MANIFEST_ENTRIES, MAX_LARGE_CONTENT_TOTAL_BYTES,
+};
+
 pub const EXTERNAL_CONTENT_MANIFEST_KIND: &str = "external_content_manifest";
 pub const EXTERNAL_CONTENT_TREE_SCHEMA: &str = "ryeos.external_content.tree.v2";
 pub const EXTERNAL_REALIZATIONS_DERIVED_KEY: &str = "effective_external_realizations";
 /// The single manifest path a file-shaped realization stores its content
 /// under. Wire-level: both manifest kinds spell file shape the same way.
 pub const FILE_REALIZATION_ENTRY_PATH: &str = "content";
-/// Ordinary CAS-content tier. Its byte/entry ceilings are deliberately smaller
-/// than the large-content tier and must not constrain the tier-blind wire.
-pub const MAX_EXTERNAL_CONTENT_ENTRIES: usize = 10_000;
 /// Meaning-blind per-launch entry ceiling across both storage tiers. Admission
 /// still applies the selected manifest tier and the node's narrower policy.
 /// This fits the existing remote closure link ceiling; large manifests retain
 /// their independent serialized-byte ceiling as well.
 pub const MAX_EXTERNAL_REALIZATION_ENTRIES: usize = 65_536;
-pub const MAX_EXTERNAL_CONTENT_MANIFEST_BYTES: usize = 1024 * 1024;
-pub const MAX_EXTERNAL_CONTENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_EXTERNAL_CONTENT_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// Pure DoS sanity for byte claims on the tier-blind realization wire. The
 /// real byte policy is per storage tier and lives where the manifest kind is
-/// known: the content caps above on this object and in its capture walk, and
-/// the large-content caps on that manifest object and at ingest.
+/// known: the node's `content_tier` policy where ordinary content is captured,
+/// and the large-content caps on that manifest object and at ingest.
 pub const MAX_REALIZATION_CLAIMED_BYTES: u64 = 1024 * 1024 * 1024 * 1024;
 pub const MAX_EXTERNAL_CONTENT_PATH_BYTES: usize = 4096;
 pub const MAX_INLINE_SYMLINK_TARGET_BYTES: usize = 4096;
@@ -546,6 +545,9 @@ impl ExternalContentManifestObject {
         Ok(manifest)
     }
 
+    /// Judges the manifest against what the format allows, never against a
+    /// node's policy: the policy figures apply where content first arrives,
+    /// so an object stored under a figure the owner later lowers still reads.
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.kind != EXTERNAL_CONTENT_MANIFEST_KIND {
             anyhow::bail!("unexpected external content manifest kind: {}", self.kind);
@@ -559,22 +561,22 @@ impl ExternalContentManifestObject {
         if self.entry_count != self.entries.len() {
             anyhow::bail!("external content manifest entry count disagrees with its entries");
         }
-        if self.entries.len() > MAX_EXTERNAL_CONTENT_ENTRIES {
+        if self.entries.len() > MAX_LARGE_CONTENT_MANIFEST_ENTRIES {
             anyhow::bail!(
-                "external content manifest carries {} entries; the bound is {MAX_EXTERNAL_CONTENT_ENTRIES}",
+                "external content manifest carries {} entries; the bound is {MAX_LARGE_CONTENT_MANIFEST_ENTRIES}",
                 self.entries.len()
             );
         }
         let canonical = lillux::canonical_json(&serde_json::to_value(self)?)?;
-        if canonical.len() > MAX_EXTERNAL_CONTENT_MANIFEST_BYTES {
+        if canonical.len() > MAX_LARGE_CONTENT_MANIFEST_BYTES {
             anyhow::bail!(
-                "external content manifest is {} bytes; the bound is {MAX_EXTERNAL_CONTENT_MANIFEST_BYTES}",
+                "external content manifest is {} bytes; the bound is {MAX_LARGE_CONTENT_MANIFEST_BYTES}",
                 canonical.len()
             );
         }
-        if self.total_bytes > MAX_EXTERNAL_CONTENT_TOTAL_BYTES {
+        if self.total_bytes > MAX_LARGE_CONTENT_TOTAL_BYTES {
             anyhow::bail!(
-                "external content manifest declares {} bytes; the bound is {MAX_EXTERNAL_CONTENT_TOTAL_BYTES}",
+                "external content manifest declares {} bytes; the bound is {MAX_LARGE_CONTENT_TOTAL_BYTES}",
                 self.total_bytes
             );
         }
@@ -625,9 +627,9 @@ impl ExternalContentManifestObject {
                     let size = entry.size.ok_or_else(|| {
                         anyhow::anyhow!("manifest file entry `{}` has no size", entry.path)
                     })?;
-                    if size > MAX_EXTERNAL_CONTENT_FILE_BYTES {
+                    if size > MAX_LARGE_CONTENT_FILE_BYTES {
                         anyhow::bail!(
-                            "manifest file entry `{}` is {size} bytes; the bound is {MAX_EXTERNAL_CONTENT_FILE_BYTES}",
+                            "manifest file entry `{}` is {size} bytes; the bound is {MAX_LARGE_CONTENT_FILE_BYTES}",
                             entry.path
                         );
                     }
@@ -749,6 +751,22 @@ mod tests {
         )]);
         let error = object.validate().unwrap_err().to_string();
         assert!(error.contains("cannot be reconstructed"), "got: {error}");
+    }
+
+    #[test]
+    fn a_stored_manifest_above_the_old_ordinary_figures_still_validates() {
+        // The read path judges only the format's ceilings, so content stored
+        // under a figure an owner later lowers (here, past the old 10000
+        // entries) is not re-judged against it.
+        let entries: Vec<_> = (0..10_001)
+            .map(|index| {
+                entry(
+                    &format!("f{index:05}"),
+                    ExternalContentManifestEntryKind::Dir,
+                )
+            })
+            .collect();
+        manifest(entries).validate().unwrap();
     }
 
     #[test]
@@ -995,7 +1013,7 @@ mod tests {
     #[test]
     fn realization_entry_budget_is_tier_neutral_and_aggregate_bounded() {
         let mut large = realization("large", "large");
-        large.entry_count = MAX_EXTERNAL_CONTENT_ENTRIES + 1;
+        large.entry_count = 10_001;
         ExternalContentRealizationSet::new(vec![large.clone()]).unwrap();
         large.entry_count = MAX_EXTERNAL_REALIZATION_ENTRIES;
         ExternalContentRealizationSet::new(vec![large.clone()]).unwrap();

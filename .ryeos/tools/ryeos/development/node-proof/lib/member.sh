@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T11:58:44Z:5aa720f304fc799c64890f0171d92861407575609b91f1b6dc9e2dc9fdba94a0:ed25519.wbPVRJJzbmKAfgPZ8tW8ljmUETgyTB8Pf3VE7hd9sjbtfAFDgc4FWIOazPdISRgosDAlRa9apyWb53w+26VFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T01:01:04Z:dc56504ca77e9a9641628cd0929df44a878b2b1c4dcef694721282d8f92ce731:ed25519.zuvwjoIb+LoPDgJ/HG5qQN5VzmFe+10m5SPQnSkSWRixIkDwB0CrCsl3ACtuWvulYjdZfCjb5yzisq0v9a4/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -20,9 +20,12 @@
 # is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
 # check, so no restart is needed.
 member_role() {
+    # On a hosted node the app root belongs to the service user, so the node
+    # key is read and the role written with sudo when the runner cannot.
     local node_pem="$app_root/.ryeos/node/identity/private_key.pem"
-    mkdir -p "$app_root/.ryeos/node/roles"
-    python3 -I - "$1" "$node_pem" "$work" "$app_root/.ryeos/node/roles/member.yaml" <<'PY'
+    local roles="$app_root/.ryeos/node/roles"
+    (umask 077; { cat "$node_pem" 2>/dev/null || sudo -n cat "$node_pem"; } >"$work/node.pem")
+    python3 -I - "$1" "$work/node.pem" "$work" "$work/member.yaml" <<'PY'
 import base64, datetime, hashlib, os, subprocess, sys, tempfile
 scopes, node_pem, work, path = sys.argv[1].split(","), sys.argv[2], sys.argv[3], sys.argv[4]
 def launches(scope):
@@ -66,6 +69,9 @@ line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).de
 with open(path, "w") as out:
     out.write(line + "\n" + body)
 PY
+    rm -f "$work/node.pem"
+    { mkdir -p "$roles" 2>/dev/null && cp "$work/member.yaml" "$roles/member.yaml" 2>/dev/null; } \
+        || { sudo -n mkdir -p "$roles" && sudo -n cp "$work/member.yaml" "$roles/member.yaml"; }
 }
 
 # make_key NAME: an Ed25519 PKCS#8 key at $work/NAME.pem, mode 0600.

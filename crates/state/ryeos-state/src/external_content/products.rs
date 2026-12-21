@@ -119,6 +119,8 @@ impl ProductBounds {
             max_depth: self.maximum_depth,
             max_file_bytes: self.maximum_file_bytes,
             max_total_bytes: self.maximum_total_bytes,
+            // Authored bounds do not carry the blob switch; the node's seals it.
+            max_blob_file_bytes: 0,
         }
         .validate()?;
         Ok(())
@@ -139,6 +141,7 @@ impl ProductBounds {
                 .min(node.max_file_bytes)
                 .min(max_total_bytes),
             max_total_bytes,
+            max_blob_file_bytes: node.max_blob_file_bytes,
         })
     }
 }
