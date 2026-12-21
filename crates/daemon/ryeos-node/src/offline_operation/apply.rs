@@ -78,6 +78,9 @@ pub enum Skipped {
     LedgerUnreadable(String),
     /// The offline-operation directories could not be established.
     LayoutUnavailable(String),
+    /// What a crash left between an authority act's steps could not be
+    /// settled; no further act is applied until it is.
+    AuthorityActTorn(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,6 +299,21 @@ pub fn apply_with_options(
     if let Err(error) = lock.ensure_protects_app_root(app_root) {
         report.skipped = Some(Skipped::LockHeld(format!("{error:#}")));
         return Ok(report);
+    }
+    // Under the lock and before any act: finish or discard what a crash
+    // left between an earlier act's steps.
+    match super::act::recover(app_root, &node, &lock) {
+        Ok(recovered) => {
+            for seq in recovered.finished {
+                report.problems.push(format!(
+                    "authority act {seq}: finished after an interruption"
+                ));
+            }
+        }
+        Err(error) => {
+            report.skipped = Some(Skipped::AuthorityActTorn(format!("{error:#}")));
+            return Ok(report);
+        }
     }
     let store = Store::for_app_root(app_root);
     if let Err(error) = store.create_layout() {

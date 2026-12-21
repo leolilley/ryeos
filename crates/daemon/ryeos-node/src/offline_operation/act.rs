@@ -72,3 +72,27 @@ pub(super) fn identity_of(
         .map_err(|error| anyhow!("load the node signer registry: {error}"))?;
     ryeos_node_runtime::identity::identity_of_key(&trust, fingerprint)
 }
+
+/// Finish or discard what a crash left between an act's steps, under the
+/// state lock `held`. A node with nothing staged reads nothing, not even
+/// its policy.
+pub(super) fn recover(
+    app_root: &std::path::Path,
+    node: &ryeos_node_runtime::identity::NodeIdentity,
+    held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
+) -> Result<ryeos_node_runtime::act_applier::RecoverReport> {
+    if !ryeos_node_runtime::act_applier::has_staged_acts(app_root)? {
+        return Ok(Default::default());
+    }
+    let retention = AuthorityLogPolicy::load_offline(app_root, node)
+        .context("read the authority log's retention")?
+        .retention();
+    Applier {
+        app_root,
+        held,
+        node_key: node.signing_key(),
+        retention: &retention,
+        now: lillux::time::unix_secs_now(),
+    }
+    .recover()
+}

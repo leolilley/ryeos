@@ -447,6 +447,16 @@ impl Applier<'_> {
     }
 }
 
+/// Whether a crash left an act staged on this node, for [`Applier::recover`].
+pub fn has_staged_acts(app_root: &Path) -> Result<bool> {
+    let dir = recover::pending_dir(app_root);
+    match std::fs::read_dir(&dir) {
+        Ok(mut read) => Ok(read.next().is_some()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("read {}", dir.display())),
+    }
+}
+
 /// A target under the app root, as a relative path with no `..`.
 fn relative_target(target: &Path) -> Result<PathBuf> {
     if target.is_absolute()

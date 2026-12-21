@@ -117,3 +117,35 @@ fn an_offline_authorization_reset_writes_one_entry_for_the_whole_namespace() {
     );
     assert_eq!(body.act["files"][0]["change"], "tree");
 }
+
+#[test]
+fn an_offline_pass_finishes_an_act_a_crash_left_before_applying_any() {
+    let fx = fixture();
+    let (key, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let target = fingerprint(&key);
+    let grant = authorized_keys_dir(fx.path()).join(format!("{target}.toml"));
+    let bytes = std::fs::read(&grant).unwrap();
+    fx.drop_request(&revoke_request(&fx, &target, "key compromised"));
+    assert_eq!(fx.run().applied.len(), 1);
+    let seq = log_entries(&fx).last().unwrap().envelope.seq;
+    // As if the crash came after the tombstone and before the grant's
+    // removal: the grant is back and its removal is still staged.
+    std::fs::write(&grant, &bytes).unwrap();
+    let staging = ryeos_node_runtime::authority_log::authority_log_dir(fx.path())
+        .join("pending")
+        .join(seq.to_string());
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("1"), b"").unwrap();
+    let report = fx.run();
+    assert!(report.skipped.is_none(), "{:?}", report.skipped);
+    assert!(!grant.exists(), "the staged removal was finished");
+    assert!(!staging.exists());
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|line| line.contains(&format!("authority act {seq}"))),
+        "{:?}",
+        report.problems
+    );
+}
