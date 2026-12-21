@@ -366,3 +366,88 @@ async fn a_token_whose_minting_key_does_not_act_for_its_minter_is_refused() {
     let result = claim_planted(state.clone(), "moved").await;
     assert_eq!(code_of(&result), "admission_token_minter_moved");
 }
+
+/// The operator's grant with `*` and two exact offline names: one it may pass
+/// on and one it holds kept.
+fn operator_holds_offline_names(state: &ryeos_app::state::AppState, passes: &str, kept: &str) {
+    use ryeos_node_runtime::grant_body::GrantCapability;
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(operator.fingerprint())
+        .expect("the operator's identity")
+        .principal;
+    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        identity.clone(),
+        "operator",
+        &["*".to_owned()],
+    );
+    content.capabilities.push(GrantCapability::any(passes));
+    content.capabilities.push(GrantCapability::any(kept).kept());
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        operator.fingerprint(),
+        &base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            operator.verifying_key().raw_bytes(),
+        ),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(identity, "genesis"),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .expect("the operator's grant");
+}
+
+async fn mint_naming(
+    state: &Arc<ryeos_app::state::AppState>,
+    scope: &str,
+) -> anyhow::Result<serde_json::Value> {
+    admission_token::handle(
+        ryeos_core_tools::actions::authorize::MintAdmissionTokenRequest {
+            scopes: scope.to_owned(),
+            label: None,
+            ttl_secs: 60,
+            class: AuthorizedKeyPrincipalClass::LocalClient,
+            role: "full".to_owned(),
+            origin_site_id: None,
+            grant_lifetime_secs: None,
+        },
+        operator_context(state),
+        state.clone(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_token_names_an_offline_operation_only_through_an_entry_the_minter_may_pass_on() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    const PASSES: &str = "ryeos.offline.node.allow-restart";
+    const KEPT: &str = "ryeos.offline.node.reset.authorization";
+    // The operator holds `*` with leave to pass it on: an offline name rides
+    // on it like any other name.
+    test_state::operator_passes_on(&state);
+    let state = Arc::new(state);
+    mint_naming(&state, PASSES)
+        .await
+        .expect("a name under an entry that may be passed on is minted");
+    // Now the operator also holds one offline name kept (no leave to pass on):
+    // a wildcard role can no longer be given, because the kept entry sits
+    // inside its reach and refuses to cover it.
+    operator_holds_offline_names(&state, PASSES, KEPT);
+    let refused = mint_naming(&state, KEPT)
+        .await
+        .expect_err("a kept entry is not minted");
+    match ryeos_app::handler_error::extract_handler_error(&refused) {
+        Some(HandlerError::Structured { code, .. }) => assert_eq!(code, "issuer_not_holding"),
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}

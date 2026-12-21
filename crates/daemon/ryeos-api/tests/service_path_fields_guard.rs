@@ -8,6 +8,9 @@
 //! * `Admitted`: the value is admitted as a live project path before use.
 //! * `OperatorOnly`: the service is refused to any key that is not the node's
 //!   operator before the request is read.
+//! * `NodeSignature`: the node's key signs the service's outbound calls, so
+//!   a caller that is not the node's key is refused without the
+//!   node-signature capability before the request is read.
 //! * `ScopeAnyOnly`: the service item declares `owner: none`, so the service
 //!   gate admits a caller only at scope any of the service's capability before
 //!   the request reaches the handler; no handler call is required.
@@ -34,6 +37,7 @@ use serde_json::Value;
 enum Class {
     Admitted,
     OperatorOnly,
+    NodeSignature,
     ScopeAnyOnly,
     OwnerFiltered,
     LocalOnly,
@@ -51,9 +55,9 @@ impl Class {
             Self::OperatorOnly => &[
                 "require_admitted_operator(",
                 "require_local_configured_operator(",
-                "resolve_admitted(",
                 "operator_caller(",
             ],
+            Self::NodeSignature => &["require_node_signature(", "OutboundPrincipal::admit("],
             // Spelled in two parts so the owner-resolver guard, which reads
             // every source for this call, does not count a name in this list
             // as a call.
@@ -505,30 +509,30 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/descriptor",
         "url",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/descriptor",
         "fetch_url",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/descriptor",
         "expect_fingerprint",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/doctor",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_doctor.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/execute",
@@ -540,16 +544,16 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/project-status",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_project_status.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/import-admitted-root-advanced",
         "expected_signing_key",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_import_admitted_root.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     ("remote/pull", "output_dir", Class::ScopeAnyOnly, "", ""),
     ("remote/pull", "root", Class::ScopeAnyOnly, "", ""),
@@ -563,9 +567,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/push",
         "outbound_principal",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_push.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "remote/push",
@@ -591,9 +595,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/run",
         "outbound_principal",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_run.rs",
-        "resolve_admitted(",
+        "OutboundPrincipal::admit(",
     ),
     (
         "remote/run",
@@ -605,9 +609,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/sync-project-ai",
         "project",
-        Class::OperatorOnly,
+        Class::NodeSignature,
         "crates/daemon/ryeos-api/src/handlers/remote_sync_project_ai.rs",
-        "require_admitted_operator(",
+        "require_node_signature(",
     ),
     (
         "revisions/get",
