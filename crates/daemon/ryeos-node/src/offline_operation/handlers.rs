@@ -3384,10 +3384,14 @@ managed_activation:
         let node =
             NodeIdentity::load(&RuntimeRoot::new(state.clone()).node_signing_key_path()).unwrap();
         let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
+        // The node's operator signs, holding its genesis grant for the
+        // operation, on the operator socket.
+        let operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state).unwrap();
         let request = RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: "b".repeat(64),
+            signer_fingerprint: operator.fingerprint().to_owned(),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: "node.policy-apply".to_owned(),
@@ -3411,14 +3415,24 @@ managed_activation:
             inputs: &inputs,
             host: &BareHost,
             node: &node,
-            arrived_local: false,
+            arrived_local: true,
+        };
+        let logged = || {
+            ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, node.verifying_key())
+                .unwrap()
+                .entries()
+                .iter()
+                .filter(|entry| entry.envelope.kind == "policy_change")
+                .count()
         };
         policy_apply(&context).expect("first application");
+        assert_eq!(logged(), 1, "the change is one logged act");
         let first = crate::verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(first.policy_generation_digest, pinned);
         // The node died before the receipt: the very same request runs again.
         policy_apply(&context).expect("rerun after the crash");
         let second = crate::verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(second.policy_generation_digest, pinned);
+        assert_eq!(logged(), 2, "the rerun is logged again");
     }
 }
