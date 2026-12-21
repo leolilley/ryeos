@@ -2690,6 +2690,11 @@ async fn ordinary_recorded_pass_of(
                     || line.contains("ordinary-direct")
             })
             .collect();
+        let tail: Vec<&str> = stderr.lines().collect();
+        eprintln!(
+            "recorded external daemon stderr, unfiltered tail:\n{}",
+            tail[tail.len().saturating_sub(50)..].join("\n")
+        );
         eprintln!(
             "recorded external daemon stderr, {} noteworthy lines (last 60):\n{}",
             noteworthy.len(),
