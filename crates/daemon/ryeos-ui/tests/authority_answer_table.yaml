@@ -3654,6 +3654,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so every shape that passes the gate stops on the input itself (`delegator is not a canonical principal`), an answer an owner could act on; who may revoke is tested in authority/delegation_revoke
 - kind: service
   id: identity/revoke-key
   gap: none
@@ -5873,6 +5874,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the head reconciled is the one the requesting key's identity owns, read after the route is resolved, which needs an absolute project path the placeholder does not give, so every shape that passes the gate stops on the input itself (`project_path_not_absolute`), an answer an owner could act on
 - kind: service
   id: remote/revoke
   gap: none

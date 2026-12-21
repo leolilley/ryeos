@@ -142,9 +142,14 @@ fn plant(services: &[Service]) -> Keys {
         state,
         ..
     } = planted_node();
+    // The gate asks for each service's own execute capability, and the
+    // handler for the item's `required_caps`.
     let mut caps: Vec<String> = services
         .iter()
-        .flat_map(|service| service.caps.iter().cloned())
+        .flat_map(|service| {
+            std::iter::once(format!("ryeos.execute.service.{}", service.id))
+                .chain(service.caps.iter().cloned())
+        })
         .collect();
     caps.sort();
     caps.dedup();
