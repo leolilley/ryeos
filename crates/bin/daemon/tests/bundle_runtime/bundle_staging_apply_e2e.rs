@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
+    FastFixture, register_workflow_bundles, write_authorized_key_with_own_scopes,
+    write_authorized_key_with_scopes,
 };
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
@@ -981,7 +982,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_can() {
+async fn a_holder_of_the_clear_capability_clears_the_stages_its_scope_reaches() {
     let (_a, mut b, fixture, publication, digest) = puller_with_a_stage().await;
     let principal = principal_key();
     write_authorized_key_with_scopes(&b.state_path, &principal, &fixture.node, &[LIST_CAP])
@@ -1000,6 +1001,29 @@ async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_
     assert!(
         stage_dir(&b, &digest).is_dir(),
         "a key without the capability cleared a stage"
+    );
+
+    // Another identity holding the capability only at scope own does not find
+    // this stage, and it stays.
+    let other = stranger_key();
+    write_authorized_key_with_own_scopes(
+        &b.state_path,
+        &other,
+        &fixture.node,
+        &[LIST_CAP, CLEAR_CAP],
+    )
+    .expect("authorize the other identity at scope own");
+    let (status, refused) = execute_with(
+        &b,
+        &other,
+        "service:bundle/stage-clear",
+        json!({ "digests": [digest] }),
+    )
+    .await;
+    assert_eq!(status, 404, "{refused:#}");
+    assert!(
+        stage_dir(&b, &digest).is_dir(),
+        "a scope-own holder cleared another identity's stage"
     );
 
     // Exactly one selector, and a stage the node does not hold is typed.

@@ -1,14 +1,15 @@
 //! `bundle.stage-clear` — remove staged bundles from the node's staging area.
 //!
-//! A stage is inert bytes, so clearing one is safe while the node runs. Only
-//! the node's admitted operator may clear: the capability names the action,
-//! but the key that requested a stage must never be able to delete another
-//! key's stage, nor free its own share of the caps.
+//! A stage is inert bytes, so clearing one is safe while the node runs. The
+//! capability names the action and the stage's owner (the identity that
+//! staged it) bounds it: a holder at scope own clears its own stages, a
+//! holder at scope any clears every stage, and another identity's stage is
+//! not found to a scope-own holder.
 //!
 //! Stages are chosen by digest, by a refused apply, or all of them. There is
 //! no age selector. The clear is not an offline operation and writes no
 //! ledger receipt: it answers with what was removed and logs one line per
-//! removed stage naming the operator.
+//! removed stage naming the caller.
 
 use std::sync::Arc;
 
@@ -79,7 +80,7 @@ pub async fn handle(
         &proof,
         "ryeos.execute.service.bundle/stage-clear",
     );
-    let operator = ctx.fingerprint.clone();
+    let caller = ctx.fingerprint.clone();
 
     let app_root = state.config.app_root.clone();
     let node_key = state.identity.signing_key().public_key();
@@ -122,7 +123,7 @@ pub async fn handle(
 
     for stage in &cleared.removed {
         tracing::info!(
-            operator = %operator,
+            caller = %caller,
             tree_digest = %stage.tree_digest,
             bundle = %stage.name,
             requested_by = %stage.requested_by,
@@ -132,7 +133,7 @@ pub async fn handle(
     }
     if cleared.remnants > 0 {
         tracing::info!(
-            operator = %operator,
+            caller = %caller,
             remnants = cleared.remnants,
             "cleared remnants of the bundle staging area"
         );
