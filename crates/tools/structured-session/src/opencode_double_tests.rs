@@ -81,15 +81,29 @@ fn start_with(without_cwd: bool) -> std::result::Result<Value, String> {
     let workspace = root.path().to_str().unwrap().to_owned();
     let started = workload
         .handle(json!({"route_id":"session.start","payload":{}}), &workspace)
-        .unwrap_or_else(|error| panic!("session.start was refused: {error:#}"));
-    assert_eq!(
-        started["response"]["result"]["id"], SESSION_ID,
-        "{started:#}"
-    );
-    assert_eq!(workload.bound_session_id.as_deref(), Some(SESSION_ID));
+        .map_err(|error| format!("{error:#}"));
+    if started.is_ok() {
+        assert_eq!(workload.bound_session_id.as_deref(), Some(SESSION_ID));
+    }
     assert!(
         lifecycle
             .shutdown_until(MonotonicDeadline::after(BRIDGE_EXIT_GRACE))
             .settled()
+    );
+    started
+}
+
+#[test]
+fn the_shipped_session_start_names_a_field_its_own_schema_refuses() {
+    let refused = start_with(false).expect_err("the shipped start is refused");
+    assert!(refused.contains("schema_violation"), "{refused}");
+}
+
+#[test]
+fn without_that_field_the_double_answers_start_and_persist() {
+    let started = start_with(true).unwrap_or_else(|error| panic!("start was refused: {error}"));
+    assert_eq!(
+        started["response"]["result"]["id"], SESSION_ID,
+        "{started:#}"
     );
 }
