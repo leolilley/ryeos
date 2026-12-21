@@ -516,6 +516,14 @@ Detector: none: an item owner form and an answer field; no stored record changes
 Operator steps:
 - None: a key that registered at scope any keeps doing so.
 
+## Remote setup, pull and sync-job services are judged by their capability at scope any
+
+`remote/configure`, `remote/pin`, `remote/bind-project`, `remote/pull`, `sync/jobs/list` and `sync/jobs/inspect` no longer check for the configured or admitted operator key: their items declare no owner, so any key holding the service's capability at scope any is admitted, and a key holding it only at scope own is refused at the gate. A pull still goes out as the caller, under the caller's own delegation. `federation/heads/list` with a `chain_root_id` is judged at the chain's owner by its item's owner field: a key at scope own of that identity is admitted, and another identity's chain answers as one that does not exist.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let configure remotes.
+
 ## Node machine, maintenance, doctor, logs and status are judged by their capability
 
 Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
