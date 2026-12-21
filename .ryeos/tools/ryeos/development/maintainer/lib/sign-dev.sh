@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:18Z:a3e687815e279cbbb9312026f381d030edcad2e72f7be89ceb85f2b9e31e7d50:ed25519.Fhi+S3hU0pvGUa/eWlUapF9G8xFKyVOZ3wADqNqnNOifg7RZsTS1Aerqc2R3V4CF9Zmpnjrz4ayPWHFcqQEdCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T13:54:30Z:aae638fb116603d04056b9f0f922cc99fa8a583e24f5a94d1f05198209c73310:ed25519.LqAstIX3bKL8aUaS0FXDTwQZ3CbArMGg0m5WvwSWGXrmksOH9n7tZeIw5GRUehgcHKGYKZQQk8DgWH/0h+54Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -17,7 +17,13 @@
 # bytes only: validate them through the normal resolver/admission separately.
 #
 # Usage: .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh <file> [<file> ...]
+#        .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh --check
 # Env:   RYEOS_DEV_KEY  override the key path (default: .dev-keys/PUBLISHER_DEV.pem)
+#
+# `--check` signs nothing. It exits 0 only when the key file exists, parses as
+# an Ed25519 key and its fingerprint equals the one in
+# .dev-keys/PUBLISHER_DEV_TRUST.toml; otherwise it exits 1 with one line saying
+# which of the three failed. It prints no key material.
 #
 # Envelope is chosen by extension: `# ryeos:signed:...` for
 # .yaml/.yml/.toml, the same comment after a `.sh` or `.py` shebang, and
@@ -27,13 +33,32 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../../../.." && pwd)"
 KEY="${RYEOS_DEV_KEY:-$ROOT/.dev-keys/PUBLISHER_DEV.pem}"
 
+# Fingerprint = sha256 of the raw 32-byte ed25519 public key (matches
+# populate-bundles.sh `publisher_fingerprint`). Empty when the key does not
+# parse as an Ed25519 key (an Ed25519 public key in DER is 44 bytes).
+key_fingerprint() {
+  local der
+  der="$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | base64 -w0 2>/dev/null)" || true
+  [[ -n "$der" && "$(printf '%s' "$der" | base64 -d 2>/dev/null | wc -c)" -eq 44 ]] || return 0
+  printf '%s' "$der" | base64 -d | tail -c 32 | sha256sum | cut -d' ' -f1
+}
+
+if [[ "${1:-}" == "--check" ]]; then
+  [[ $# -eq 1 ]] || { echo "sign-dev: --check takes no other argument" >&2; exit 2; }
+  [[ -f "$KEY" ]] || { echo "sign-dev: check failed: the dev key file is missing" >&2; exit 1; }
+  fp="$(key_fingerprint)"
+  [[ -n "$fp" ]] || { echo "sign-dev: check failed: the dev key file is not an Ed25519 key" >&2; exit 1; }
+  trusted="$(sed -n 's/^fingerprint *= *"\([0-9a-f]*\)".*/\1/p' "$ROOT/.dev-keys/PUBLISHER_DEV_TRUST.toml" 2>/dev/null | head -n 1)"
+  [[ -n "$trusted" ]] || { echo "sign-dev: check failed: .dev-keys/PUBLISHER_DEV_TRUST.toml has no fingerprint" >&2; exit 1; }
+  [[ "$fp" == "$trusted" ]] || { echo "sign-dev: check failed: the dev key's fingerprint is not the trusted dev fingerprint" >&2; exit 1; }
+  exit 0
+fi
+
 [[ -f "$KEY" ]] || { echo "sign-dev: dev key not found: $KEY" >&2; exit 2; }
 [[ $# -ge 1 ]] || { echo "Usage: .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh <file> [<file> ...]" >&2; exit 2; }
 
 base64_one_line() { base64 -w0 2>/dev/null || base64 | tr -d '\n'; }
 
-# Fingerprint = sha256 of the raw 32-byte ed25519 public key (matches
-# populate-bundles.sh `publisher_fingerprint`).
 PUBLISHER_FP="$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null \
   | tail -c 32 | sha256sum | cut -d' ' -f1)"
 
