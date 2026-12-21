@@ -90,6 +90,7 @@ impl NodePolicyTable {
         Self::from_sections(vec![
             Box::new(sections::accounting::NodeAccountingPolicySection),
             Box::new(sections::approval_ceiling::ApprovalCeilingPolicySection),
+            Box::new(sections::authority_change::AuthorityChangePolicySection),
             Box::new(sections::authority_log::AuthorityLogPolicySection),
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),

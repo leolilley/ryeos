@@ -1,5 +1,6 @@
 pub mod accounting;
 pub mod approval_ceiling;
+pub mod authority_change;
 pub mod authority_log;
 pub mod authorization;
 pub mod bundle_publication;

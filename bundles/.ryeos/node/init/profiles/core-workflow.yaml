@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T09:34:29Z:217595d2fbef7cc4766654fbe6b2cb91d78d2afa17e4db6763eb645a70e46009:ed25519.4WLTNj0rZVeux0h4eRLbVH3JqSGjYniCYjpjUF0Aajki/N6kR0lvvk9T0KQJJ5me2kaG9B0SU5DunW1aCEzdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T14:58:21Z:9dba9e8441188fa80e0b7082d2107985fb2b71e5f4ea3918d7ce614685ec2cad:ed25519.gcnXbzuqLzaUNtjxCJBc87EMmtKcOVfflrtR7fL98UcWon+q8ul4aEii+99SJzML7TT2eR9Mmt9LbSdUbL8DBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -16,6 +16,16 @@ offline_limits:
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
 policies:
+  # What happens when authority changes. Each value is the profile's starting
+  # statement; a node's owner changes them as data.
+  authority_change:
+    schema: 1
+    # A run whose owner's grant is withdrawn stops at once.
+    run_on_grant_narrowing: at_once
+    # An act that would leave nobody able to issue grants or change roles is refused.
+    node_may_be_sealed: false
+    # Seconds a high-impact change signed by one key waits; 0 is no wait.
+    one_key_change_delay_secs: 0
   bundle_publication:
     schema: 2
     # Publication is disabled until the operator installs measured release authority.
