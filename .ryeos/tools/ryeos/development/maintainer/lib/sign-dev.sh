@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T13:54:30Z:aae638fb116603d04056b9f0f922cc99fa8a583e24f5a94d1f05198209c73310:ed25519.LqAstIX3bKL8aUaS0FXDTwQZ3CbArMGg0m5WvwSWGXrmksOH9n7tZeIw5GRUehgcHKGYKZQQk8DgWH/0h+54Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:08:35Z:6cd19939d1b8b5ec975c3dd47c365983a8262644ac18358b32a195fab8846fed:ed25519.iUeQc0gCF31gJL/ypJk7ESXEegqZuRRA7vX53u5PlmKjT5ZwKbWT5x8f4gwIbAsujlYEy81WLZaZ6lqY7M45AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -37,10 +37,14 @@ KEY="${RYEOS_DEV_KEY:-$ROOT/.dev-keys/PUBLISHER_DEV.pem}"
 # populate-bundles.sh `publisher_fingerprint`). Empty when the key does not
 # parse as an Ed25519 key (an Ed25519 public key in DER is 44 bytes).
 key_fingerprint() {
-  local der
-  der="$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | base64 -w0 2>/dev/null)" || true
-  [[ -n "$der" && "$(printf '%s' "$der" | base64 -d 2>/dev/null | wc -c)" -eq 44 ]] || return 0
-  printf '%s' "$der" | base64 -d | tail -c 32 | sha256sum | cut -d' ' -f1
+  local der_file
+  der_file="$(mktemp)"
+  if openssl pkey -in "$KEY" -pubout -outform DER > "$der_file" 2>/dev/null \
+    && [[ "$(wc -c < "$der_file")" -eq 44 ]] \
+    && openssl pkey -in "$KEY" -noout -text_pub 2>/dev/null | grep -qi 'ED25519'; then
+    tail -c 32 "$der_file" | sha256sum | cut -d' ' -f1
+  fi
+  rm -f "$der_file"
 }
 
 if [[ "${1:-}" == "--check" ]]; then
