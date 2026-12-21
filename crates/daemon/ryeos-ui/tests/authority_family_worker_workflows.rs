@@ -25,8 +25,12 @@ use shapes::{Planted, fingerprint, key, planted_node, scoped_grant_until};
 /// The read the family judges.
 const QUERY: &str = "remote-worker-workflows/query";
 
-/// The capability the read asks for.
-const CAP: &str = "ryeos.execute.service.remote/admin";
+/// The capabilities the read asks for: the service's own, and the remote
+/// administration its item requires.
+const CAPS: [&str; 2] = [
+    "ryeos.execute.service.remote-worker-workflows/query",
+    "ryeos.execute.service.remote/admin",
+];
 
 /// Stack for the test's threads: a debug build's handler futures overflow
 /// the default two megabytes.
@@ -73,7 +77,7 @@ fn plant() -> Family {
                 &[&a_second, &a_retired],
             )),
     );
-    let caps = [CAP.to_owned()];
+    let caps = CAPS.map(str::to_owned);
     for signer in [&a_second, &a_retired, &b] {
         scoped_grant_until(&state, signer, &caps, GrantScope::Own, UNTIL);
     }
