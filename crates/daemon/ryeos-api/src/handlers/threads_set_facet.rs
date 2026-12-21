@@ -9,6 +9,11 @@
 //! Scope: the service gate judges the caller's scope at the thread's owner, so
 //! a caller may only tag a thread its scope reaches (absent and out of scope
 //! both surface as `NotFound` — no existence leak).
+//!
+//! The `title` facet is the thread's title, so setting it is a rename, judged
+//! the same way; the new title is held to the one title check `threads.input`
+//! runs (trimmed, 1..=160 characters, no control characters). The old title
+//! stays in the thread's events.
 
 use std::sync::Arc;
 
@@ -57,6 +62,15 @@ pub async fn handle(
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy>()
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+    // The `title` facet is the thread's title, so setting it is a rename: judged
+    // like any facet change by the caller's capability and scope over the
+    // thread (a caller whose scope does not reach it gets `NotFound`), and the
+    // new title is held to the one title check `threads.input` runs.
+    let value = if req.key == ryeos_app::thread_lifecycle::TITLE_FACET_KEY {
+        ryeos_app::thread_lifecycle::validate_title(&req.value).map_err(HandlerError::BadRequest)?
+    } else {
+        req.value.clone()
+    };
     let attachments = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::thread_attachments::ThreadAttachmentsPolicy>()
@@ -68,7 +82,7 @@ pub async fn handle(
                 thread_id: req.thread_id.clone(),
                 event: EventAppendItem {
                     event_type: RuntimeEventType::ThreadFacetSet.as_str().to_string(),
-                    payload: json!({ "key": req.key, "value": req.value }),
+                    payload: json!({ "key": req.key, "value": value }),
                 },
             },
             storage,
