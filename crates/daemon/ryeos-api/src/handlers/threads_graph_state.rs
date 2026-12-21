@@ -44,7 +44,7 @@ fn not_found(code: &str, message: String) -> HandlerError {
 
 /// The recorded event that answers: the latest one for `step`, or, with no
 /// step named, the latest one of the highest step.
-fn answering<'a>(events: &'a [Value], step: Option<u32>) -> Option<&'a Value> {
+fn answering(events: &[Value], step: Option<u32>) -> Option<&Value> {
     let step_of = |event: &Value| event.get("step").and_then(Value::as_u64);
     let wanted = match step {
         Some(step) => u64::from(step),

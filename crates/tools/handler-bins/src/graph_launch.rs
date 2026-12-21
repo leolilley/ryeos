@@ -82,7 +82,7 @@ fn prepare_inner(
     let walker_limits = walker_limits(&request.handler_config).map_err(|reason| {
         wire_error(
             "graph_launch_config_invalid",
-            &format!("graph launch preparer configuration is invalid: {reason}"),
+            format!("graph launch preparer configuration is invalid: {reason}"),
             LaunchPrepareErrorClass::Internal,
         )
     })?;
