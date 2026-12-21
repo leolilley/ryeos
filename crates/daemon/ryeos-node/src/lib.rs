@@ -365,3 +365,5 @@ impl LifecycleController {
         stop::stop_with_progress(&self.env, opts, Some(observer)).await
     }
 }
+
+// Proof of X-153 piece 3: a comment-only change, to be dropped with this branch.

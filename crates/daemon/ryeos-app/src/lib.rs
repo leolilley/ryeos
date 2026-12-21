@@ -193,3 +193,5 @@ pub mod test_support {
         seed_node_state, settle_refused_open, shared_test_host,
     };
 }
+
+// Proof of X-153 piece 3: a comment-only change, to be dropped with this branch.
