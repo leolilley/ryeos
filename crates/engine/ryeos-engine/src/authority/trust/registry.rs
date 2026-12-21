@@ -285,6 +285,31 @@ impl From<SignerStandingRefusal> for TrustError {
 }
 
 impl TrustError {
+    /// Whether this refusal says a signer's standing keeps an item from
+    /// verifying, so a caller is told its own code and not a generic failure:
+    /// a revoked, retired or retired-unheld signer, a key its principal's record
+    /// revoked, a conflicting owner record, or a signer outside its scope.
+    /// These are the refusals item verification can return per item; the
+    /// record and event-chain errors are made when the registry loads.
+    pub fn is_signer_standing(&self) -> bool {
+        matches!(
+            self,
+            TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::SignerOutOfScope { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
+                | TrustError::OwnerRecordConflict { .. }
+        )
+    }
+
+    /// The HTTP status a signer-standing refusal answers with, wherever it
+    /// surfaces (launch roots, command input, ref binding): the one place
+    /// that says it. All are launch-policy refusals of the caller's request.
+    pub fn signer_standing_status(&self) -> u16 {
+        403
+    }
+
     /// Stable machine code.
     pub fn code(&self) -> &'static str {
         match self {

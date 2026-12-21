@@ -122,7 +122,7 @@ impl RouteDispatchError {
         match error.trust_code {
             Some(code) => Self::Structured {
                 code: code.to_owned(),
-                status: axum::http::StatusCode::FORBIDDEN.as_u16(),
+                status: error.trust_status,
                 body: ryeos_executor::structured_error::StructuredErrorPayload::generic(
                     code,
                     error.message,
