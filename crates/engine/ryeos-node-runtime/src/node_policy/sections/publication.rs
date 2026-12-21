@@ -4,7 +4,9 @@
 //! serve over a rolling 24 hours, counted across every publication and every
 //! reader. It bounds the node's bill, not its availability: a stranger can use
 //! up the day's cap. `max_lifetime_days` is how far ahead a publication's
-//! `not_after` may be; code adds a hard maximum that node data cannot raise.
+//! `not_after` may be; `max_stored`, `retired_report_days` and
+//! `clock_skew_secs` are the store's capacity, how long a retired publication
+//! is reported and how far a record's clock may differ.
 //! `max_in_flight` bounds how many `/published` requests are worked at once.
 //! `index_validity_secs` is how long the signed index the node serves stays
 //! valid after it is generated; code holds its bounds.
@@ -37,23 +39,27 @@ pub struct PublicationPolicy {
     /// Seconds the signed index stays valid after it is generated: at least
     /// [`MIN_INDEX_VALIDITY_SECS`] and at most `max_lifetime_days`.
     pub index_validity_secs: u64,
+    /// Most publications the store holds, live and retired together.
+    pub max_stored: u32,
+    /// Days the capability report lists a retired publication.
+    pub retired_report_days: u32,
+    /// Seconds a record's creation time may differ from the node's clock.
+    pub clock_skew_secs: u64,
 }
 
 impl PublicationPolicy {
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 2 {
+        if self.schema != 3 {
             bail!("node publication policy schema is not current");
         }
         if self.daily_bytes == 0 {
             bail!("node publication policy daily_bytes must be positive");
         }
-        if self.max_lifetime_days == 0
-            || self.max_lifetime_days > ryeos_engine::trust::PUBLICATION_HARD_MAX_LIFETIME_DAYS
-        {
-            bail!(
-                "node publication policy max_lifetime_days must be 1 to {}",
-                ryeos_engine::trust::PUBLICATION_HARD_MAX_LIFETIME_DAYS
-            );
+        if self.max_lifetime_days == 0 {
+            bail!("node publication policy max_lifetime_days must be positive");
+        }
+        if self.max_stored == 0 {
+            bail!("node publication policy max_stored must be positive");
         }
         if self.max_in_flight == 0 || self.max_in_flight > MAX_IN_FLIGHT_CEILING {
             bail!("node publication policy max_in_flight must be 1 to {MAX_IN_FLIGHT_CEILING}");
@@ -76,11 +82,14 @@ impl PublicationPolicy {
     #[cfg(any(test, feature = "test-support"))]
     pub fn as_shipped() -> Self {
         Self {
-            schema: 2,
+            schema: 3,
             daily_bytes: 1 << 30,
             max_lifetime_days: 90,
             max_in_flight: 16,
             index_validity_secs: 3 * 24 * 60 * 60,
+            max_stored: 256,
+            retired_report_days: 30,
+            clock_skew_secs: 300,
         }
     }
 }
@@ -93,7 +102,7 @@ pub struct PublicationPolicySection;
 
 impl NodePolicySection for PublicationPolicySection {
     fn accepted_schemas(&self) -> &'static [u32] {
-        &[2]
+        &[3]
     }
 
     fn name(&self) -> &'static str {
@@ -122,9 +131,9 @@ mod tests {
         let mut zero = PublicationPolicy::as_shipped();
         zero.daily_bytes = 0;
         assert!(zero.validate().is_err());
-        let mut far = PublicationPolicy::as_shipped();
-        far.max_lifetime_days = ryeos_engine::trust::PUBLICATION_HARD_MAX_LIFETIME_DAYS + 1;
-        assert!(far.validate().is_err());
+        let mut empty = PublicationPolicy::as_shipped();
+        empty.max_stored = 0;
+        assert!(empty.validate().is_err());
         let mut busy = PublicationPolicy::as_shipped();
         busy.max_in_flight = 0;
         assert!(busy.validate().is_err());
@@ -143,10 +152,21 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_without_index_validity_does_not_parse() {
-        let mut value = serde_json::to_value(PublicationPolicy::as_shipped()).unwrap();
-        serde_json::from_value::<PublicationPolicy>(value.clone()).unwrap();
-        value.as_object_mut().unwrap().remove("index_validity_secs");
-        assert!(serde_json::from_value::<PublicationPolicy>(value).is_err());
+    fn a_policy_omitting_any_required_field_does_not_parse() {
+        let shipped = serde_json::to_value(PublicationPolicy::as_shipped()).unwrap();
+        serde_json::from_value::<PublicationPolicy>(shipped.clone()).unwrap();
+        for field in [
+            "index_validity_secs",
+            "max_stored",
+            "retired_report_days",
+            "clock_skew_secs",
+        ] {
+            let mut value = shipped.clone();
+            value.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<PublicationPolicy>(value).is_err(),
+                "{field}"
+            );
+        }
     }
 }

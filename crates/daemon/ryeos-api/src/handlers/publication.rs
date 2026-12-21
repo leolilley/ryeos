@@ -78,14 +78,15 @@ fn policy(state: &AppState) -> HandlerResult<&PublicationPolicy> {
 /// Re-read the publication store into the capability report. A failure is
 /// reported in the response and logged; the publication change stands.
 fn refresh_report(state: &AppState) -> Value {
-    let daily = match policy(state) {
-        Ok(policy) => policy.daily_bytes,
+    let (daily, retired_days) = match policy(state) {
+        Ok(policy) => (policy.daily_bytes, policy.retired_report_days),
         Err(_) => return json!({ "refreshed": false }),
     };
     match ryeos_node::capability_report::refresh_publications(
         &state.config.app_root,
         state.identity.signing_key(),
         daily,
+        retired_days,
     ) {
         Ok(refreshed) => json!({ "refreshed": refreshed }),
         Err(error) => {
@@ -258,9 +259,7 @@ pub async fn freeze(
         "largest_file_bytes": largest,
         "manifest_bytes": manifest_bytes,
         "node_fingerprint": state.identity.fingerprint(),
-        "max_lifetime_days": policy
-            .max_lifetime_days
-            .min(ryeos_engine::trust::PUBLICATION_HARD_MAX_LIFETIME_DAYS),
+        "max_lifetime_days": policy.max_lifetime_days,
         "now": lillux::time::iso8601_now(),
     }))
 }
@@ -363,7 +362,11 @@ pub async fn publish(
         &signer,
         record,
         req.signature,
-        policy.max_lifetime_days,
+        ryeos_engine::trust::PublishLimits {
+            max_lifetime_days: policy.max_lifetime_days,
+            max_stored: policy.max_stored as usize,
+            clock_skew_secs: policy.clock_skew_secs,
+        },
         lillux::time::unix_secs_now(),
     )
     .map_err(|refusal| refusal_error(&refusal))?;
