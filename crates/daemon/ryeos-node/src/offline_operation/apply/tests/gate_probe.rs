@@ -174,6 +174,7 @@ fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey, grant_digest: Option<
         inputs: &inputs,
         host: &BareHost,
         node: &fx.node,
+        arrived_local: false,
     };
     match context.operator_authorized() {
         Ok(_) => "admit".to_owned(),
