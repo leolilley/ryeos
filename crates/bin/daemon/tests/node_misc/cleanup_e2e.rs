@@ -796,6 +796,11 @@ fn write_node_key_grant(
             .expect("the node key's own grant");
         }
         Some(site) => {
+            // The local grant gives way to the forwarded one.
+            for entry in std::fs::read_dir(&directory).expect("the grants directory") {
+                std::fs::remove_file(entry.expect("a grant file").path())
+                    .expect("remove the grant");
+            }
             ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
                 &directory,
                 &fingerprint,
