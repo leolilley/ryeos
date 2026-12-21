@@ -120,15 +120,33 @@ fn found_response(
 /// the key acts for, at the service gate. A thread with no stored key, or a
 /// root that is not the named chain's, is refused typed.
 fn producing_key(state: &AppState, request: &ProductRequest) -> anyhow::Result<String> {
+    let refuse = |code: &str, status: u16, text: &str| -> anyhow::Error {
+        crate::handler_error::typed_refusal(code, status, text).into()
+    };
     let root = state
         .state_store
         .get_authoritative_root_thread_snapshot(&request.chain_root_id)?
-        .context("product producer root does not exist")?;
+        .ok_or_else(|| {
+            refuse(
+                "product_producer_root_missing",
+                404,
+                "product producer root does not exist",
+            )
+        })?;
     if root.thread_id != request.chain_root_id || root.chain_root_id != request.chain_root_id {
-        bail!("product producer root is not the named chain's root");
+        return Err(refuse(
+            "product_producer_root_mismatch",
+            409,
+            "product producer root is not the named chain's root",
+        ));
     }
-    root.requested_by
-        .context("product producer has no stored creating key")
+    root.requested_by.ok_or_else(|| {
+        refuse(
+            "product_producer_key_missing",
+            409,
+            "product producer has no stored creating key",
+        )
+    })
 }
 
 pub async fn get(
