@@ -31,6 +31,9 @@ use serde_json::{Value, json};
 
 const SERVICE_CAP: &str = "ryeos.execute.service.remote/descriptor";
 const GRAPH_CAP: &str = "ryeos.execute.graph.operator_service_probe";
+/// The descriptor service has the node's key sign, so its step asks for the
+/// node-signature capability too; a graph passes on only what it declares.
+const NODE_SIGNATURE_CAP: &str = "ryeos.sign.node.outbound";
 
 /// Every refusal an operator-only handler can answer a non-operator with.
 const OPERATOR_REFUSAL_CODES: &[&str] = &[
@@ -69,6 +72,7 @@ requires:
   capabilities:
     declared:
       - {SERVICE_CAP}
+      - {NODE_SIGNATURE_CAP}
 config:
   start: probe
   nodes:
