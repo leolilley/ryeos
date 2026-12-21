@@ -483,26 +483,6 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
     let generation = lillux::sha256_hex(b"ordinary-direct-fixture-generation-v1");
     let (mut harness, fixture) = DaemonHarness::start_fast_with(|state, _user, fixture| {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        // The synthetic bundle below declares the `codex-hosted` provider the
-        // shipped codex bundle also declares; a node refuses two owners of one
-        // declaration. This node's own state carries only the synthetic one.
-        let records = state.join(".ryeos/node/bundles");
-        if records.is_dir() {
-            for entry in std::fs::read_dir(&records)? {
-                let path = entry?.path();
-                let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("");
-                if name == "codex" || name.starts_with("codex-") {
-                    eprintln!("dropping bundle record {}", path.display());
-                    std::fs::remove_file(&path)?;
-                }
-            }
-            eprintln!(
-                "bundle records kept: {:?}",
-                std::fs::read_dir(&records)?
-                    .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
-                    .collect::<Vec<_>>()
-            );
-        }
         ordinary_direct::install_before_start(state, fixture, &artifacts, ordinary_direct::EndpointInputs {
             transport: &transport, tls_roots_der_base64: &roots,
             credential_generation: &generation, credential_sha256: &lillux::sha256_hex(credential.as_bytes()),

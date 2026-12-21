@@ -166,12 +166,15 @@ pub fn install_before_start(
     let (adapter_hash, adapter_bytes) = identity(artifacts.adapter)?;
     let (supervisor_hash, supervisor_bytes) = identity(artifacts.supervisor)?;
     let (launcher_hash, launcher_bytes) = identity(artifacts.launcher)?;
-    let (bundle, trust, _) = signed_bundle::install_signed_test_bundle_with_guest_admission(
+    let (bundle, trust, _) = signed_bundle::install_signed_test_bundle_with_provider_id(
         state_path,
         true,
         false,
         &fixture.publisher,
         artifacts,
+        // Not `codex-hosted`: this node also registers the shipped codex
+        // bundle, which owns that declaration.
+        "synthetic-ordinary-direct",
     );
     // The synthetic local backend has no independently qualified provider-style
     // snapshot, but its exact signed executable closure is still an identity
