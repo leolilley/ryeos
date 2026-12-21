@@ -1678,6 +1678,7 @@ fn settle_runner_error(
     error: anyhow::Error,
 ) -> DispatchError {
     let mapped = map_runner_error(item_ref, &error);
+    tracing::error!(thread = ?thread_id, cause = %format!("{error:#}"), "PROBE settle_runner_error");
     if matches!(mapped, DispatchError::SubprocessRunFailed { .. }) {
         let cause: &(dyn std::error::Error + 'static) = error.as_ref();
         match thread_id {
