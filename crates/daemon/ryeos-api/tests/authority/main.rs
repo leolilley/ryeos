@@ -24,5 +24,4 @@ mod retained_operator_owners;
 mod service_recording_authority;
 mod session_owner_identity;
 mod shipped_roles;
-mod sync_jobs_operator_only;
 mod usage_window_scope;

@@ -223,3 +223,46 @@ fn another_identitys_checkout_is_admitted_only_where_the_grant_narrows_to_it() {
         .expect("a grant narrowed to the checkout reaches it");
     assert_eq!(admitted.canonical, root);
 }
+
+/// A capability-free call (the gate judged no capability, so there is no
+/// proof) by BETA whose grant holds live project reads at `scope`.
+fn capability_free_call(
+    scope: ryeos_runtime::grant_check::Scope,
+) -> ryeos_app::handler_context::HandlerContext {
+    let grant = ryeos_runtime::grant_check::CallerGrant {
+        identity: Some(principal_of(BETA)),
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY.to_owned(),
+            scope,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Direct,
+        }],
+    };
+    // A context carries the names of its grant's unnarrowed scope-any
+    // entries as its scopes, as admission writes them.
+    let scopes = grant.unnarrowed_names();
+    ryeos_app::handler_context::HandlerContext::new(BETA.to_owned(), scopes, true)
+        .with_caller_grant(Some(grant))
+}
+
+#[test]
+fn a_capability_free_path_read_reaches_other_directories_only_at_scope_any() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (_folder, own_root) = register_for(&state, BETA, "beta");
+    let unregistered = tempfile::TempDir::new().unwrap();
+
+    let own = capability_free_call(ryeos_runtime::grant_check::Scope::Own);
+    assert!(
+        ryeos_app::live_project_path::admit_handler_live_path(&state, &own, unregistered.path())
+            .is_err(),
+        "live project reads at scope own do not reach an unregistered directory"
+    );
+    let admitted = ryeos_app::live_project_path::admit_handler_live_path(&state, &own, &own_root)
+        .expect("the caller's own registered checkout is reached");
+    assert_eq!(admitted.canonical, own_root);
+
+    let any = capability_free_call(ryeos_runtime::grant_check::Scope::Any);
+    ryeos_app::live_project_path::admit_handler_live_path(&state, &any, unregistered.path())
+        .expect("live project reads at scope any reach an unregistered directory");
+}

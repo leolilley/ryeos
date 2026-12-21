@@ -662,6 +662,7 @@ fn fixture() -> Result<Fixture> {
                 local_verification: None,
             }),
             Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
+            Arc::new(ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord::test_record()),
         ]),
     );
     let operator =

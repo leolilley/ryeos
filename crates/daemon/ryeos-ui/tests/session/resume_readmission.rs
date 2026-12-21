@@ -1,8 +1,10 @@
 // A resumed live-root run re-admits its project root through the admission a
 // launch of that path goes through, for the key that requested the run, at the
-// node's time now. A revoked or retired key, a key that is not an operator key
-// naming an unregistered directory (a device key the record adds included) and an
-// unregistered checkout each end the run with the typed refusal.
+// node's time now. A revoked or retired key, a key whose grant does not hold
+// live project reads at scope any naming an unregistered directory (an
+// operator-role signer or a device key the record adds included) and an
+// unregistered checkout each end the run with the typed refusal. Grant scope
+// shapes are in authority_family_projects.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -157,11 +159,8 @@ fn a_retired_key_is_refused_while_its_successor_keeps_the_checkout() {
 }
 
 #[test]
-fn a_key_the_record_adds_naming_an_unregistered_directory_is_refused_but_an_operator_key_is_not() {
+fn a_key_without_a_scope_any_grant_naming_an_unregistered_directory_is_refused() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
     let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]);
     let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(
@@ -178,15 +177,8 @@ fn a_key_the_record_adds_naming_an_unregistered_directory_is_refused_but_an_oper
     let added_key = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
 
     let unregistered = tempfile::TempDir::new().unwrap();
-    readmit_live_project(
-        &state,
-        &requested_by(&operator.principal_id()),
-        unregistered.path(),
-    )
-    .expect("the configured operator key names any directory the node allows");
-    readmit_live_project(&state, &requested_by(&signer_key), unregistered.path())
-        .expect("an active operator signer names any directory the node allows");
     for (label, key) in [
+        ("an active operator-role signer with no grant", &signer_key),
         ("a key the operator's principal record adds", &added_key),
         ("a retired operator signer", &retired_key),
     ] {

@@ -37,11 +37,10 @@ fn refuse(code: &str, status: u16, message: impl Into<String>) -> anyhow::Error 
     ))
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // A pin decides whose signatures the node accepts from that remote, so
-    // only the configured local operator may make one.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("remote pin requires the configured local operator")?;
+pub async fn handle(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // A pin decides whose signatures the node accepts from that remote; the
+    // item declares no owner, so the gate admitted the caller only at scope
+    // any.
     let text = std::fs::read_to_string(&req.descriptor).with_context(|| {
         format!(
             "failed to read remote descriptor {}",

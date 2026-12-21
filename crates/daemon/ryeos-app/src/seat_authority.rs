@@ -335,7 +335,7 @@ impl ThreadReader {
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {
         // A retired or revoked key reads nothing, whichever path would admit
         // it. A key the registry has never recorded acts for itself.
-        let Ok(reader) = trust.owner_for(&self.key) else {
+        let Ok(reader) = crate::handler_context::acting_identity_of_key(trust, &self.key) else {
             return false;
         };
         if self.every_owner {
@@ -349,7 +349,7 @@ impl ThreadReader {
         }
         // The identity the thread was stamped with at its birth, never the
         // key that launched it.
-        let owns = subject.owner.as_ref() == Some(&reader.principal);
+        let owns = subject.owner.as_ref() == Some(&reader);
         let (sealed, live) = match &subject.project_authority {
             ExecutionProjectAuthority::LiveProject { signer_project, .. } => {
                 (signer_project.identity(), true)
@@ -363,7 +363,7 @@ impl ThreadReader {
         // ownership consequence, never a grant of any act. The key's identity,
         // resolved once above, is compared with the project's owner.
         let owns_project = |project: &ryeos_state::project_identity::ProjectIdentity| {
-            ryeos_runtime::grant_check::is_own(Some(&reader.principal), Some(project.owner()))
+            ryeos_runtime::grant_check::is_own(Some(&reader), Some(project.owner()))
         };
         if self.project_authored_source {
             return live

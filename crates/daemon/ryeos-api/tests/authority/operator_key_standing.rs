@@ -7,8 +7,8 @@
 //!
 //! These tests pin that rule at every point: the key judgement
 //! (`is_operator_key`), the local-client and remote-principal operator checks
-//! (`require_admitted_operator`), the launch plan's project mint, and the
-//! resume's live-root readmission.
+//! (`require_admitted_operator`) and the launch plan's project mint. A
+//! resumed live run's readmission is judged by the key's grant, not here.
 
 use ryeos_api::test_support as test_state;
 use ryeos_app::handler_context::HandlerContext;
@@ -105,8 +105,8 @@ fn local_client(key: &str) -> HandlerContext {
 
 /// Every place the node judges a key as its operator, for `key`: the key
 /// judgement, the local-client operator check, the remote-principal operator
-/// check, the launch plan, and the resume.
-fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 5] {
+/// check, and the launch plan.
+fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 4] {
     let request_key = ryeos_app::operator_authority::is_operator_key(
         &state.config.app_root,
         &state.engine.trust_store,
@@ -120,22 +120,7 @@ fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 5] {
     let plan =
         ProjectMint::for_requesting_key(&state.config.app_root, &state.engine.trust_store, key)
             == ProjectMint::OperatorKey;
-    // An operator is readmitted to any existing live directory; any other key
-    // only to a checkout registered to it, and this one is registered to no
-    // one.
-    let unregistered = tempfile::tempdir().unwrap();
-    let requested_by =
-        ryeos_engine::contracts::EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
-            fingerprint: key.to_owned(),
-            scopes: vec!["*".to_owned()],
-        });
-    let resume = ryeos_executor::execution::runner::readmit_live_project(
-        state,
-        &requested_by,
-        unregistered.path(),
-    )
-    .is_ok();
-    [request_key, request_local, request_remote, plan, resume]
+    [request_key, request_local, request_remote, plan]
 }
 
 #[test]
@@ -147,12 +132,12 @@ fn the_operator_key_and_an_active_operator_signer_are_the_operator_everywhere() 
     let operator = key_id(&operator_signing_key(&state));
     assert_eq!(
         judged_operator_at_every_point(&state, &operator),
-        [true; 5],
+        [true; 4],
         "the configured operator key"
     );
     assert_eq!(
         judged_operator_at_every_point(&state, &signer_key),
-        [true; 5],
+        [true; 4],
         "an active Operator-role signer, locally and forwarded"
     );
 }
@@ -165,7 +150,7 @@ fn a_retired_or_revoked_operator_signer_is_never_the_operator() {
         let key = test_state::add_operator_role_signer(&mut state, &signer, status);
         assert_eq!(
             judged_operator_at_every_point(&state, &key),
-            [false; 5],
+            [false; 4],
             "{status:?}, locally too"
         );
     }
@@ -184,7 +169,7 @@ fn a_registry_retired_key_the_operators_record_adds_is_never_the_operator() {
         let key = test_state::add_key_to_operator_record(&mut state, &added);
         assert_eq!(
             judged_operator_at_every_point(&state, &key),
-            [false; 5],
+            [false; 4],
             "{status:?}"
         );
     }
@@ -200,7 +185,7 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
     rebuild_store(&mut state, Vec::new(), vec![active]);
     assert_eq!(
         judged_operator_at_every_point(&state, &key_id(&key)),
-        [false; 5],
+        [false; 4],
         "a pinned record carries ownership, not authority"
     );
 
@@ -209,7 +194,7 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
         rebuild_store(&mut state, Vec::new(), vec![pin]);
         assert_eq!(
             judged_operator_at_every_point(&state, &key_id(&key)),
-            [false; 5],
+            [false; 4],
             "{later:?}"
         );
     }

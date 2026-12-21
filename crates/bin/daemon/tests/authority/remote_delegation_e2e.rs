@@ -694,10 +694,15 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_operators() -> Result<()>
-{
+async fn authorize_bundle_install_and_pull_go_out_as_the_caller() -> Result<()> {
     let pair = start_pair().await?;
     let u2 = u2_key();
+    let pull = json!({
+        "remote": HOSTED_REMOTE,
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
+        "output_dir": "/nonexistent/out",
+    });
     let calls = [
         (
             "service:remote/authorize",
@@ -712,6 +717,10 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "service:remote/bundle-install",
             json!({"remote": HOSTED_REMOTE, "bundle_name": "knowledge"}),
         ),
+        // A pull writes into a host directory it names; its item declares no
+        // owner, so a caller holding it at scope any is let through and goes
+        // out as itself.
+        ("service:remote/pull", pull),
     ];
     for (service, params) in calls {
         let (status, body) = pair.origin_service(&u2, service, params).await?;
@@ -721,34 +730,14 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "{service}: {body}"
         );
     }
-    // A pull writes into a host directory it names, so it is the operator's
-    // alone: a non-operator caller is refused before its delegation is read.
-    let (status, body) = pair
-        .origin_service(
-            &u2,
-            "service:remote/pull",
-            json!({
-                "remote": HOSTED_REMOTE,
-                "root": {"kind": "thread_result", "thread_id": "T-x"},
-                "object_hashes": ["object:00"],
-                "output_dir": "/nonexistent/out",
-            }),
-        )
-        .await?;
-    assert_eq!(
-        status,
-        reqwest::StatusCode::FORBIDDEN,
-        "remote/pull: {body}"
-    );
-    assert!(
-        body.to_string().contains("operator_key_required"),
-        "remote/pull: {body}"
-    );
     Ok(())
 }
 
+/// A key the operator's principal record adds, holding the pull at scope
+/// any, is judged by its grant alone: it goes out as itself and, with no
+/// delegation of its own, is refused for that, not for being another key.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
+async fn a_key_the_operators_record_adds_pulls_as_itself() -> Result<()> {
     let pair = start_pair().await?;
     let (status, body) = pair
         .origin_service(
@@ -768,8 +757,8 @@ async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
         "remote/pull: {body}"
     );
     assert!(
-        body.to_string().contains("operator_key_required"),
-        "a key the record adds is not the operator: {body}"
+        body.to_string().contains("remote_delegation_missing"),
+        "a key the record adds pulls under its own delegation: {body}"
     );
     Ok(())
 }

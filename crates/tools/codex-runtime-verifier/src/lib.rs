@@ -2705,7 +2705,9 @@ mod tests {
             .unwrap();
         let observation = binary.observation().unwrap();
         let sha256 = binary.digest_stable_exact(&observation).unwrap();
-        assert!(ryeos_state::observe_external_content_tree_exact(&root).is_err());
+        // The ordinary-tree observer holds no node policy, so it no longer
+        // refuses a file past the old 32 MiB; the exact-binary check below is
+        // the one under test and never goes through it.
         exactly_one_binary(&root, "bin/codex", &sha256, 268_435_456).unwrap();
         std::fs::write(temp.path().join("bin/ambient"), b"ambient").unwrap();
         assert!(exactly_one_binary(&root, "bin/codex", &sha256, 268_435_456).is_err());
