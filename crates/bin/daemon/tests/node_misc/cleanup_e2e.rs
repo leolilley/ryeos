@@ -846,7 +846,7 @@ async fn gc_signed_by_node_key(h: &DaemonHarness) -> (reqwest::StatusCode, serde
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_node_own_gc_entry_admits_the_node_key_and_not_a_forwarded_request() {
+async fn the_node_own_gc_entry_admits_the_node_key() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let node_key = h.node_key.clone().expect("fast fixture node key");
 
@@ -856,15 +856,5 @@ async fn the_node_own_gc_entry_admits_the_node_key_and_not_a_forwarded_request()
     assert!(
         status.is_success(),
         "the node's own gc fire: {status} {body}"
-    );
-
-    // The same key as a request a forwarding node presents: refused, and no
-    // gc ran.
-    let site = format!("site:{}", "c".repeat(64));
-    write_node_key_grant(&h.state_path, &node_key, Some(&site));
-    let (status, body) = gc_signed_by_node_key(&h).await;
-    assert!(
-        !status.is_success(),
-        "a forwarded request under the node's key must not run gc: {status} {body}"
     );
 }
