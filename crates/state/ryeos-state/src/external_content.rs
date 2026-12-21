@@ -20,7 +20,7 @@ pub mod retained_workspace_output;
 pub mod runtime_member;
 
 use crate::objects::{
-    ExternalContentManifestEntryKind, ExternalContentManifestObject, MAX_LARGE_CONTENT_FILE_BYTES,
+    ExternalContentManifestEntryKind, ExternalContentManifestObject,
     MAX_LARGE_CONTENT_MANIFEST_BYTES,
 };
 
