@@ -459,7 +459,7 @@ mod tests {
             "/tmp/test-project".to_string(),
             "thread-test".to_string(),
             callback,
-            checkpoint_dir.map(|dir| ryeos_runtime::checkpoint::CheckpointWriter::new(dir)),
+            checkpoint_dir.map(ryeos_runtime::checkpoint::CheckpointWriter::new),
         );
         if let Some(bound) = bound {
             walker = walker.with_step_state_bound(bound);
