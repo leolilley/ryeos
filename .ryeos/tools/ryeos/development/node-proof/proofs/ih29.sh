@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T15:00:01Z:f1cef8332fcd6a5ce9244dd26f731cd1d0bc2375f7d9ec709327dbe6b921b1b3:ed25519.46jJiQWWF9u+DdDvCo38vAMwGh6N6fHUioe/QHFd8TtsaZAIjPudwFdtv5/AF8NQtIKwM27j+8b4NEKj/FDBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T18:08:14Z:8b1860792626e539e98401822fcf13a250e7438195135de2f3beccb55fb3f374:ed25519.1P1vmTVFclgyqDOmHxRGXDv6QdJHHVEcUiHRUGNeMhqwL1tBBkxjN5gMyMcFb1w+0wRF8sB96X9Yoomhh5BnBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -123,7 +123,7 @@ register_alice_project() {
         >"$work/pin.json" 2>"$work/pin.err" </dev/null
 }
 stopped_step() { # LABEL FUNCTION
-    if stopped "$2"; then
+    if stopped "${@:2}"; then
         note "$1: $(tr -d '\n' <"$work/pin.json" | cut -c1-300)"
     else
         note "FAIL $1: $(tail -c 600 "$work/pin.err")"
@@ -152,7 +152,7 @@ own="$(as_key alice project/status "$(path_input "$work/alice-project")")"
 expect_prefix "0. alice on her own checkout answers" "200 " "$own"
 neg="$(as_key bob project/status "$(path_input "$work/alice-project")")"
 absent="$(as_key bob project/status "$(path_input "$missing")")"
-expect_prefix "0. no record: bob on alice's checkout is refused" "403 " "$neg"
+expect_prefix "0. no record: bob on alice's checkout is refused" "404 " "$neg"
 expect_same "0. no record: bob's refusal equals his answer for a nonexistent path" "$neg" "$absent"
 
 # 1. The record pinned: bob is alice's second key.
@@ -166,14 +166,14 @@ expect_prefix "1. alice's owner lookup answers" "200 " "$owner_alice"
 expect_same "1. the owner is the same from either key" "$(body_of "$owner_alice")" "$(body_of "$owner_bob")"
 carol_status="$(as_key carol project/status "$(path_input "$work/alice-project")")"
 carol_absent="$(as_key carol project/status "$(path_input "$missing")")"
-expect_prefix "1. carol (another person) is refused" "403 " "$carol_status"
+expect_prefix "1. carol (another person) is refused" "404 " "$carol_status"
 expect_same "1. carol's refusal equals her answer for a nonexistent path" "$carol_status" "$carol_absent"
 
 # 2. Unpin: the owner change applies at bob's next call.
 stopped_step "record unpinned" unpin_record
 after="$(as_key bob project/status "$(path_input "$work/alice-project")")"
 after_absent="$(as_key bob project/status "$(path_input "$missing")")"
-expect_prefix "2. after the unpin bob is refused alice's checkout" "403 " "$after"
+expect_prefix "2. after the unpin bob is refused alice's checkout" "404 " "$after"
 expect_same "2. bob's refusal equals his answer for a nonexistent path" "$after" "$after_absent"
 back="$(as_key alice project/status "$(path_input "$work/alice-project")")"
 expect_prefix "2. alice still answers on her checkout" "200 " "$back"
