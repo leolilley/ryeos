@@ -1157,14 +1157,43 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     } else {
         None
     };
-    ryeos_node_runtime::node_policy::generation::publish_policy_update(
+    // The new generation is staged beside the live one and verified; the
+    // act applier exchanges it in with its log entry.
+    let staged = ryeos_node_runtime::node_policy::generation::stage_policy_update(
         ctx.app_root,
         &update,
         ctx.node,
         &trust_store,
         ctx.state_lock,
     )
-    .context("atomically publish signed node policy generation")?;
+    .context("stage the signed node policy generation")?;
+    let policies = ryeos_node_runtime::node_policy::generation::policy_directory(ctx.app_root);
+    let relative = |path: &Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(Path::to_path_buf)
+            .context("the node policy generation is under the app root")
+    };
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "policy_change".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: None,
+            act: json!({
+                "change": "offline",
+                "operation": ctx.request.operation,
+                "section": arguments.section,
+                "generation": expected,
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                relative(&policies)?,
+                relative(staged.path())?,
+                ryeos_node_runtime::act_applier::tree_digest(&policies)?,
+            )],
+        },
+    )
+    .context("publish the signed node policy generation")?;
     crate::init::seal_init_completion_after_policy_update(
         ctx.app_root,
         update.generation().digest(),
