@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:562b94913bd51f4faf1fc39e42f6900bcd13348c2af9839fd8f7d125636aa378:ed25519.RQMkoAewPitdlMBAAh50GAixp/O4wY9ZOFm1mL6RyrKlsDIp0G0lgGr5fNz9uChS+qPPGgLZMq6MU2xhaSPkCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T11:24:44Z:a62b071f2df0fb39abd73610a4faaf78b2d2f751d9bbd5adc8ce2c67cd874fd5:ed25519.7o/S8/kj1X6OqUljERbBBGCR/384+2pnv6FLZmZcDXM0Q+ynVE2AkYoPbrfTshb0m0r8BDq9N3nVyY589PNCDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.resume
 owner:
-  none: true
+  record_kind: remote_worker_workflow
+  request_field: source_work_id
+non_owner_refusal: not_found
 issues_authority: false
 availability: daemon_only
 record_thread: true
@@ -11,5 +13,5 @@ required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   source_work_id: string
 description: "Explicitly drive one retained operator-owned remote-worker workflow: recover launch contact or observe its exact target Graph terminal and candidate-result testimony. A pending target remains running; completion returns allowed_next_action=pull_result."
-# Driving a retained remote-worker workflow requires the local configured operator.
+# Drives a retained workflow owned by the identity whose key started it; another identity's is not found.
 disclosure: {}

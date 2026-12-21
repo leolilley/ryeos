@@ -1653,6 +1653,7 @@ mod tests {
             message: None,
             source: "test".into(),
             created_at: "2026-04-21T12:00:00Z".into(),
+            restored_from: None,
         };
         let base_hash = cas.store_object(&base.to_value()).unwrap();
         let result = ProjectSnapshot {
