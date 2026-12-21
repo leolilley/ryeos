@@ -75,6 +75,7 @@ fn retained_inputs_capsule(
         parent_hashes: Vec::new(),
         created_at: "2026-09-23T00:00:00Z".into(),
         source: "external-direct-input-component-test".into(),
+        restored_from: None,
     };
     let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
     let project = ExecutionProjectAuthority::pinned(

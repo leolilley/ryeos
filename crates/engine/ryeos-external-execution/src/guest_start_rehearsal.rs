@@ -494,6 +494,7 @@ fn base_snapshot(
             parent_hashes: Vec::new(),
             created_at: "2026-11-03T00:00:00Z".into(),
             source: "guest-start-rehearsal".into(),
+            restored_from: None,
         }
         .to_value(),
     )?;

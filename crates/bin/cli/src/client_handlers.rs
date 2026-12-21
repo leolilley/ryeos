@@ -1083,19 +1083,7 @@ pub(crate) async fn admission_claim(
         })?;
     // Where the claiming key is held, as the claimant states it: required
     // when the token's role asks for custody, and signed into the claim.
-    let custody = match parameters.get("custody").and_then(Value::as_str) {
-        None => None,
-        Some(word) => Some(
-            serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
-                .ok()
-                .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
-                .ok_or_else(|| {
-                    usage(format!(
-                        "--custody `{word}` is not file, hardware_store or browser_non_extractable"
-                    ))
-                })?,
-        ),
-    };
+    let custody = stated_custody(parameters)?;
     let signer = crate::transport::signing::Signer::resolve(app_root)?;
     let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
@@ -1162,9 +1150,10 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         .await;
     }
 
-    // The claim is signed over sorted, unique scopes.
+    // The claim is signed over sorted, unique scopes and the custody stated.
     scopes.sort();
     scopes.dedup();
+    let custody = stated_custody(parameters)?;
     let template = execute_service(
         app_root,
         &signer,
@@ -1204,7 +1193,7 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         &scopes,
         signed_at,
         &nonce,
-        None,
+        custody,
     );
     let digest = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = signer.sign_bytes_base64(digest.as_bytes());
@@ -1219,6 +1208,9 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
     if let Some(label) = label {
         params["label"] = json!(label);
     }
+    if let Some(custody) = custody {
+        params["custody"] = serde_json::to_value(custody).map_err(bug_error)?;
+    }
     execute_service(
         app_root,
         &signer,
@@ -1230,6 +1222,40 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         }),
     )
     .await
+    .map_err(|error| custody_cure(error, custody.is_some()))
+}
+
+/// `--custody`: where the claiming key is held, as the claimant states it.
+/// Absent: the claim states none.
+fn stated_custody(
+    parameters: &Value,
+) -> Result<Option<ryeos_node_runtime::condition::KeyCustody>, CliError> {
+    let Some(word) = parameters.get("custody").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
+        .ok()
+        .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
+        .map(Some)
+        .ok_or_else(|| {
+            usage(format!(
+                "--custody `{word}` is not file, hardware_store or browser_non_extractable"
+            ))
+        })
+}
+
+/// A remote's refusal of a claim that stated no custody when its token asks
+/// for one, with the cure named.
+fn custody_cure(error: CliError, stated: bool) -> CliError {
+    let text = error.to_string();
+    if stated || !text.contains("grant_custody_missing") {
+        return error;
+    }
+    refused(
+        text,
+        "the remote's token asks where your key is held: rerun with \
+         --custody file|hardware_store",
+    )
 }
 
 /// `--scopes` is a comma-separated list, or a JSON array from a structured

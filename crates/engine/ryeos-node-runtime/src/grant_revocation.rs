@@ -114,6 +114,43 @@ pub fn write_tombstone(
     Ok(tombstone)
 }
 
+/// A tombstone worked out but not written: its path in the ledger and its
+/// node-signed bytes, for the act applier to write.
+#[derive(Debug, Clone)]
+pub struct PlannedTombstone {
+    pub path: PathBuf,
+    pub signed: Vec<u8>,
+    pub tombstone: GrantTombstone,
+}
+
+/// The tombstone [`write_tombstone`] would write for the grant
+/// `grant_digest` of `fingerprint`, without writing it.
+pub fn plan_tombstone(
+    revocations_dir: &Path,
+    fingerprint: &str,
+    grant_digest: &str,
+    revoked_by: &str,
+    reason: &str,
+    node: &NodeIdentity,
+) -> Result<PlannedTombstone> {
+    let name = tombstone_name(grant_digest)?;
+    let tombstone = GrantTombstone {
+        schema_version: GRANT_TOMBSTONE_SCHEMA_VERSION,
+        fingerprint: fingerprint.to_owned(),
+        grant_digest: grant_digest.to_owned(),
+        revoked_at: lillux::time::iso8601_now(),
+        revoked_by: revoked_by.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let body = toml::to_string(&tombstone).context("serialize revocation tombstone")?;
+    let signed = lillux::signature::sign_content(&body, node.signing_key(), "#", None);
+    Ok(PlannedTombstone {
+        path: revocations_dir.join(name),
+        signed: signed.into_bytes(),
+        tombstone,
+    })
+}
+
 /// What reading one ledger entry found.
 #[derive(Debug, Clone)]
 pub enum TombstoneState {
