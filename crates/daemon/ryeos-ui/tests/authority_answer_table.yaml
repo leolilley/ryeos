@@ -4981,7 +4981,7 @@ rows:
   differs: true
   why: ''
   changes_with: ''
-  not_reached: the handler holds no caller check of its own: the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
+  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/retire
   gap: none
@@ -5211,7 +5211,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler holds no caller check of its own: the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
 - kind: service
   id: remote/admit-principal
   gap: none
