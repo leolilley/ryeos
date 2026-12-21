@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
 use ryeos_node_runtime::act_applier::{Act, ActRefusal, Admission, Applier, FileWrite};
-use ryeos_node_runtime::authority_log::AuthorityLog;
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy;
 use ryeos_node_runtime::state_lock::HeldStateLock;
@@ -118,34 +117,30 @@ pub(crate) fn settle_edits(
         .ok()
         .map(|policy| policy.retention());
     let now = lillux::time::unix_secs_now();
-    // The one read of the head: verified under the node key and against the
-    // stored chain. A head that does not verify stops the start here.
-    let log = AuthorityLog::open(
+    let applier = Applier {
         app_root,
         held,
-        node.signing_key(),
-        ryeos_node_runtime::authority_log::FirstWindow(
-            retention
-                .as_ref()
-                .map(|retention| retention.envelope_retention_secs),
-        ),
+        node_key: node.signing_key(),
+        retention: retention.as_ref(),
         now,
-    )?;
-    let logged = log
-        .head()
+    };
+    // The one read of the head: verified under the node key and against the
+    // stored chain. A head that does not verify stops the start here.
+    let verified = applier.head()?;
+    let logged = verified
+        .as_ref()
         .and_then(|head| head.body.node_roles.clone())
         .unwrap_or_default();
     let pending = edited_files(app_root, &logged)?;
     if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let head = log.head().map(line::head_token).ok_or_else(|| {
+    let head = verified.as_ref().map(line::head_token).ok_or_else(|| {
         anyhow!(EditRefusal::Invalid {
             file: pending[0].relative.display().to_string(),
             reason: "the node's authority log has no head, so no edit can name one".to_owned(),
         })
     })?;
-    drop(log);
     let keys_dir = super::envelope::authorized_keys_dir(app_root);
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .map_err(|error| anyhow!("load the node signer registry: {error}"))?;
@@ -178,13 +173,6 @@ pub(crate) fn settle_edits(
             .map_err(|reason| anyhow!(EditRefusal::Invalid { file, reason }))?;
         judged.push((edit, grant));
     }
-    let applier = Applier {
-        app_root,
-        held,
-        node_key: node.signing_key(),
-        retention: retention.as_ref(),
-        now,
-    };
     let mut accepted = Vec::with_capacity(judged.len());
     for (edit, grant) in judged {
         let file = edit.relative.display().to_string();
@@ -316,7 +304,7 @@ pub fn sign_edit_file(
     )?
     .verified_key()?
     .1;
-    let log = AuthorityLog::open_read(app_root, &node_key)?;
+    let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, &node_key)?;
     let head = log.head().map(line::head_token).context(
         "the node's authority log has no head yet, so there is nothing to sign an edit against",
     )?;

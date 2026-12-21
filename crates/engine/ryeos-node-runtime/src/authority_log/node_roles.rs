@@ -3,10 +3,13 @@
 //! A role in the node's own space counts only under the node's key, but a
 //! key signature alone cannot tell the current version of a role from an
 //! older one the node also signed. So each head the node signs records the
-//! node-space role files as they stand once the head's acts are published:
-//! every regular `.yaml`/`.yml` file the node signed, by name and digest. A
-//! start compares the directory with the verified head, and any file that
-//! differs, is missing or was added without an act is refused there.
+//! node-space role files as its acts leave them, by name and digest. The map
+//! is carried from head to head like the envelope window and changed only by
+//! the role files an entry records putting or removing; the disk is read
+//! only for a log's first head and for a head signed before the log recorded
+//! roles. A start compares the directory with the verified head, and any
+//! file that differs, is missing or was added without an act is refused
+//! there.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,9 +42,10 @@ pub fn node_signed(text: &str, node_key: &PublicKey) -> bool {
 }
 
 /// The role files under `app_root` that `node_key` signed, by name and
-/// digest. A file the node did not sign, or that is not a regular role
-/// file, is left out, so a head never records one as the node's.
-pub fn node_roles_on_disk(
+/// digest, for a log's first head or a head signed before the log recorded
+/// roles: the only reads of the disk. A file the node did not sign, or that
+/// is not a regular role file, is left out.
+pub(super) fn node_roles_at_first_head(
     app_root: &Path,
     node_key: &PublicKey,
 ) -> Result<BTreeMap<String, String>> {
@@ -73,4 +77,48 @@ pub fn node_roles_on_disk(
         }
     }
     Ok(roles)
+}
+
+/// `roles` after the role files `entries` record changing: each entry's
+/// `act.files` under the role directory, put at its `after` digest or
+/// removed when `after` is null.
+pub(super) fn carry<'a>(
+    mut roles: BTreeMap<String, String>,
+    entries: impl Iterator<Item = &'a super::Entry>,
+) -> BTreeMap<String, String> {
+    let directory = Path::new(NODE_ROLES_DIR);
+    for entry in entries {
+        let Some(files) = entry
+            .body
+            .as_ref()
+            .and_then(|body| body.act.get("files"))
+            .and_then(|files| files.as_array())
+        else {
+            continue;
+        };
+        for file in files {
+            let Some(path) = file.get("file").and_then(|path| path.as_str()) else {
+                continue;
+            };
+            let path = Path::new(path);
+            if path.parent() != Some(directory) {
+                continue;
+            }
+            let Some(name) = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            match file.get("after").and_then(|after| after.as_str()) {
+                Some(after) => {
+                    roles.insert(name, after.to_owned());
+                }
+                None => {
+                    roles.remove(&name);
+                }
+            }
+        }
+    }
+    roles
 }

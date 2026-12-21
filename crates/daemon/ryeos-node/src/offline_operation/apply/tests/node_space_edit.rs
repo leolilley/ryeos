@@ -411,3 +411,114 @@ fn sign_edit_refuses_a_file_outside_the_node_role_directory() {
         .is_err()
     );
 }
+
+/// The node-signed first version of `editors`, then a second accepted edit
+/// over it, then the first version restored on the stopped node.
+fn restore_an_older_node_signed_version(fx: &Fixture) {
+    plant(fx, "editors", &signed_edit(fx, ROLE, &fx.operator));
+    settle(fx).unwrap();
+    let first = std::fs::read(role_path(fx, "editors")).unwrap();
+    plant(fx, "editors", &signed_edit(fx, WIDER, &fx.operator));
+    settle(fx).unwrap();
+    std::fs::write(role_path(fx, "editors"), &first).unwrap();
+}
+
+#[test]
+fn a_restored_role_is_not_blessed_by_an_offline_act_in_the_same_pass() {
+    let (fx, _) = fixture_with_head();
+    restore_an_older_node_signed_version(&fx);
+    let other = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &other,
+            &["ryeos.execute.service.objects/get"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_restored_role_is_not_blessed_by_a_maintenance_checkpoint() {
+    let (fx, _) = fixture_with_head();
+    restore_an_older_node_signed_version(&fx);
+    let before = log(&fx).head().unwrap().body.seq;
+    {
+        let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
+        let report = ryeos_node_runtime::act_applier::Applier {
+            app_root: fx.path(),
+            held: &lock,
+            node_key: fx.node.signing_key(),
+            retention: Some(&ryeos_node_runtime::authority_log::trim::Retention {
+                body_retention_secs: 1,
+                envelope_retention_secs: 400 * 86_400,
+                max_bytes: u64::MAX,
+            }),
+            now: lillux::time::unix_secs_now() + 3_600,
+        }
+        .checkpoint(&ryeos_node_runtime::grant_body::test_identity())
+        .unwrap();
+        assert!(report.bodies_removed > 0, "the trim signed a new head");
+    }
+    assert!(log(&fx).head().unwrap().body.time > 0);
+    assert_eq!(log(&fx).head().unwrap().body.seq, before);
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_restored_role_is_not_blessed_by_another_edit_taken_in_the_same_start() {
+    let (fx, _) = fixture_with_head();
+    restore_an_older_node_signed_version(&fx);
+    let before = log(&fx).entries().len();
+    plant(&fx, "readers", &signed_edit(&fx, ROLE, &fx.operator));
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+    assert!(error.to_string().contains("editors.yaml"), "{error:#}");
+    assert_eq!(log(&fx).entries().len(), before, "no edit was taken");
+}
+
+#[test]
+fn a_head_from_before_the_role_record_takes_the_disk_once_and_a_later_restore_is_refused() {
+    let (fx, _) = fixture_with_head();
+    // A role the node signed before it recorded roles in its head.
+    let old = lillux::signature::sign_content(ROLE, fx.node.signing_key(), "#", None);
+    plant(&fx, "editors", &old);
+    let head_file =
+        ryeos_node_runtime::authority_log::authority_log_dir(fx.path()).join("head.json");
+    let mut body = log(&fx).head().unwrap().body.clone();
+    body.node_roles = None;
+    let unrecorded =
+        ryeos_node_runtime::authority_log::SignedHead::sign(body, fx.node.signing_key()).unwrap();
+    std::fs::write(&head_file, serde_json::to_vec(&unrecorded).unwrap()).unwrap();
+    // The first open to write records the node-signed files on disk.
+    assert!(settle(&fx).unwrap().edits.is_empty());
+    let recorded = log(&fx).head().unwrap().body.node_roles.clone().unwrap();
+    assert!(recorded.contains_key("editors.yaml"), "{recorded:?}");
+    // A later edit, then the pre-upgrade version restored.
+    plant(&fx, "editors", &signed_edit(&fx, WIDER, &fx.operator));
+    settle(&fx).unwrap();
+    plant(&fx, "editors", &old);
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+}

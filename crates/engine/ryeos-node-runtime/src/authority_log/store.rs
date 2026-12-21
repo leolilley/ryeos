@@ -38,10 +38,6 @@ pub struct AuthorityLog {
     app_root: PathBuf,
     entries: Vec<Entry>,
     head: Option<SignedHead>,
-    /// The node-space roles the next head records in place of the files on
-    /// disk: set by an act that changes a role, whose files are published
-    /// only after its entry and head are written.
-    node_roles_after: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl AuthorityLog {
@@ -142,7 +138,6 @@ impl AuthorityLog {
             app_root: app_root.to_path_buf(),
             entries,
             head,
-            node_roles_after: None,
         })
     }
 
@@ -193,33 +188,6 @@ impl AuthorityLog {
         self.entries.push(entry);
         self.write_head(node_key, window, now)?;
         Ok(envelope)
-    }
-
-    /// Record `roles` as the node-space roles in the head the next append
-    /// signs, for an act that changes a role file: the head is signed
-    /// before the act's files are published.
-    pub fn set_node_roles_after(&mut self, roles: std::collections::BTreeMap<String, String>) {
-        self.node_roles_after = Some(roles);
-    }
-
-    /// Sign the head again over the same entry, recording the node-space
-    /// roles as they stand now: after a crash's staged act was finished, so
-    /// a head signed before its files were published records them.
-    pub fn refresh_head(
-        &mut self,
-        held: &dyn HeldStateLock,
-        node_key: &Ed25519SigningKey,
-        now: u64,
-    ) -> Result<()> {
-        self.ensure_held(held)?;
-        let Some(window) = self
-            .head
-            .as_ref()
-            .map(|head| head.body.envelope_window_secs)
-        else {
-            return Ok(());
-        };
-        self.write_head(node_key, window, now)
     }
 
     /// The window a new head states: the current head's, or `first` when
@@ -283,10 +251,27 @@ impl AuthorityLog {
         let Some(last) = self.entries.last() else {
             return Ok(());
         };
-        let node_roles = match self.node_roles_after.take() {
+        // The roles the log last stated, carried like the window, changed
+        // only by the role acts this head newly covers. The disk is read only
+        // for a log's first head and for a head signed before the log
+        // recorded roles.
+        let stated = match self
+            .head
+            .as_ref()
+            .and_then(|head| head.body.node_roles.clone())
+        {
             Some(roles) => roles,
-            None => super::node_roles::node_roles_on_disk(&self.app_root, &node_key.public_key())?,
+            None => {
+                super::node_roles::node_roles_at_first_head(&self.app_root, &node_key.public_key())?
+            }
         };
+        let covered = self.head.as_ref().map_or(0, |head| head.body.seq);
+        let node_roles = super::node_roles::carry(
+            stated,
+            self.entries
+                .iter()
+                .filter(|entry| entry.envelope.seq > covered),
+        );
         let head = SignedHead::sign(
             HeadBody {
                 seq: last.envelope.seq,

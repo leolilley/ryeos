@@ -192,12 +192,16 @@ impl Applier<'_> {
     /// Open the log to write it, after settling what a crash left staged,
     /// so no entry is ever appended over an unsettled act.
     fn open_settled(&self) -> Result<AuthorityLog> {
-        let mut log = self.open_log()?;
-        let report = recover::recover(self.app_root, &log)?;
-        if !report.finished.is_empty() {
-            log.refresh_head(self.held, self.node_key, self.now)?;
-        }
+        let log = self.open_log()?;
+        recover::recover(self.app_root, &log)?;
         Ok(log)
+    }
+
+    /// The log's head, verified under the node key and against the stored
+    /// chain, read under the held lock after settling what a crash left
+    /// staged.
+    pub fn head(&self) -> Result<Option<crate::authority_log::SignedHead>> {
+        Ok(self.open_settled()?.head().cloned())
     }
 
     /// The log's entries, read under the held lock.
@@ -354,9 +358,7 @@ impl Applier<'_> {
                     .collect(),
             ),
         );
-        if let Some(roles) = self.node_roles_after(&planned)? {
-            log.set_node_roles_after(roles);
-        }
+        refuse_role_directory_trees(&planned)?;
         let seq = log.entries().last().map_or(0, |entry| entry.envelope.seq) + 1;
         let staging = recover::staging_dir(self.app_root, seq);
         let staged = (|| {
@@ -422,49 +424,6 @@ impl Applier<'_> {
         Ok(envelope)
     }
 
-    /// The node-space roles once `planned` is published, when it changes a
-    /// role file; `None` when it changes none. A role file is put or removed
-    /// one file at a time, never as a directory.
-    #[allow(clippy::type_complexity)]
-    fn node_roles_after(
-        &self,
-        planned: &[(PathBuf, Option<String>, Option<String>, Change)],
-    ) -> Result<Option<std::collections::BTreeMap<String, String>>> {
-        let roles_dir = Path::new(crate::authority_log::node_roles::NODE_ROLES_DIR);
-        let mut roles = None;
-        for (relative, _, _, change) in planned {
-            if relative == roles_dir {
-                bail!("the node-space role directory is changed one file at a time");
-            }
-            if relative.parent() != Some(roles_dir) {
-                continue;
-            }
-            let name = relative
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .context("a role file has a name")?;
-            let roles = match &mut roles {
-                Some(roles) => roles,
-                None => roles.insert(crate::authority_log::node_roles::node_roles_on_disk(
-                    self.app_root,
-                    &self.node_key.public_key(),
-                )?),
-            };
-            match change {
-                Change::Put(bytes) => {
-                    roles.insert(name, lillux::cas::sha256_hex(bytes));
-                }
-                Change::Remove => {
-                    roles.remove(&name);
-                }
-                Change::Tree(_) => {
-                    bail!("a role file is put or removed, never built as a directory")
-                }
-            }
-        }
-        Ok(roles)
-    }
-
     /// The node's genesis entries, `bodies` in order. Admitted only before
     /// the node's first run completes, into an empty log or the start of
     /// these same entries that a crashed first run left; it appends what
@@ -520,15 +479,27 @@ impl Applier<'_> {
 
     /// Finish or discard what a crash left between an act's steps.
     pub fn recover(&self) -> Result<RecoverReport> {
-        let mut log = self.open_log()?;
-        let report = recover::recover(self.app_root, &log)?;
-        // A head signed before a finished act's files were published
-        // records the node-space roles as they stand now.
-        if !report.finished.is_empty() {
-            log.refresh_head(self.held, self.node_key, self.now)?;
-        }
-        Ok(report)
+        let log = self.open_log()?;
+        recover::recover(self.app_root, &log)
     }
+}
+
+/// A role file is put or removed one file at a time, so the head can state
+/// the roles from the entry's own `files`; the directory is never built and
+/// exchanged as a tree.
+#[allow(clippy::type_complexity)]
+fn refuse_role_directory_trees(
+    planned: &[(PathBuf, Option<String>, Option<String>, Change)],
+) -> Result<()> {
+    let roles_dir = Path::new(crate::authority_log::node_roles::NODE_ROLES_DIR);
+    for (relative, _, _, change) in planned {
+        if relative == roles_dir
+            || (relative.parent() == Some(roles_dir) && matches!(change, Change::Tree(_)))
+        {
+            bail!("the node-space role directory is changed one file at a time");
+        }
+    }
+    Ok(())
 }
 
 /// Whether a crash left an act staged on this node, for [`Applier::recover`].
