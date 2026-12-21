@@ -42,19 +42,18 @@ fn not_found(code: &str, message: String) -> HandlerError {
     }
 }
 
-/// The recorded event that answers: the latest one for `step`, or, with no
-/// step named, the latest one of the highest step.
-fn answering(events: &[Value], step: Option<u32>) -> Option<&Value> {
+/// Fold one recorded event into the best match so far. With a step named,
+/// only that step's events count and the latest wins; with none, the latest
+/// event of the highest step wins.
+fn fold(best: Option<Value>, event: Value, step: Option<u32>) -> Option<Value> {
     let step_of = |event: &Value| event.get("step").and_then(Value::as_u64);
-    let wanted = match step {
-        Some(step) => u64::from(step),
-        None => events.iter().filter_map(step_of).max()?,
-    };
-    // Events arrive in chain order, so the last match is the latest.
-    events
-        .iter()
-        .rev()
-        .find(|event| step_of(event) == Some(wanted))
+    let this = step_of(&event)?;
+    match (step, &best) {
+        (Some(wanted), _) if u64::from(wanted) != this => best,
+        (Some(_), _) => Some(event),
+        (None, Some(current)) if step_of(current).is_some_and(|held| held > this) => best,
+        (None, _) => Some(event),
+    }
 }
 
 pub async fn handle(
@@ -69,7 +68,11 @@ pub async fn handle(
         .ok_or(HandlerError::NotFound)?;
     crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
 
-    let mut payloads: Vec<Value> = Vec::new();
+    // Only the current best match is kept while paging: with a step named,
+    // the last event of that step; with none, the last event of the highest
+    // step so far. Events arrive in chain order.
+    let mut recorded_any = false;
+    let mut best: Option<Value> = None;
     let mut after = None;
     loop {
         let page = state
@@ -82,20 +85,23 @@ pub async fn handle(
                 event_types: Some(vec![EVENT_TYPE.to_owned()]),
             })
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-        payloads.extend(page.events.into_iter().map(|event| event.payload));
+        for event in page.events {
+            recorded_any = true;
+            best = fold(best, event.payload, req.step);
+        }
         match page.next_cursor {
             Some(cursor) => after = Some(cursor),
             None => break,
         }
     }
 
-    if payloads.is_empty() {
+    if !recorded_any {
         return Err(not_found(
             "graph_state_not_recorded",
             format!("thread {} recorded no graph state", req.thread_id),
         ));
     }
-    let Some(event) = answering(&payloads, req.step) else {
+    let Some(event) = best else {
         return Err(not_found(
             "graph_step_not_found",
             format!(
@@ -141,23 +147,32 @@ mod tests {
                "retry_attempt": attempt, "state": {"marker": marker}})
     }
 
+    fn fold_all(events: Vec<Value>, step: Option<u32>) -> Option<Value> {
+        events
+            .into_iter()
+            .fold(None, |best, event| fold(best, event, step))
+    }
+
     #[test]
     fn the_latest_event_of_a_step_answers() {
         let events = vec![event(1, 0, "a"), event(2, 1, "b"), event(2, 2, "c")];
-        assert_eq!(answering(&events, Some(2)).unwrap()["state"]["marker"], "c");
-        assert_eq!(answering(&events, Some(1)).unwrap()["state"]["marker"], "a");
+        assert_eq!(
+            fold_all(events.clone(), Some(2)).unwrap()["state"]["marker"],
+            "c"
+        );
+        assert_eq!(fold_all(events, Some(1)).unwrap()["state"]["marker"], "a");
     }
 
     #[test]
     fn no_step_answers_with_the_highest_steps_latest_event() {
         let events = vec![event(3, 0, "x"), event(1, 0, "a"), event(3, 1, "y")];
-        assert_eq!(answering(&events, None).unwrap()["state"]["marker"], "y");
+        assert_eq!(fold_all(events, None).unwrap()["state"]["marker"], "y");
     }
 
     #[test]
     fn a_step_never_recorded_has_no_answer() {
         let events = vec![event(1, 0, "a")];
-        assert!(answering(&events, Some(9)).is_none());
-        assert!(answering(&[], None).is_none());
+        assert!(fold_all(events, Some(9)).is_none());
+        assert!(fold_all(Vec::new(), None).is_none());
     }
 }

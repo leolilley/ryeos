@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T10:21:01Z:8cfaace83b4bffb7ea4e76203909bc83deb1f76158932c02f128bcf9d159b9a7:ed25519.tQaf7zRqT75mPq98ATFgdiVpZ/nTawMcfCPi/nzCsGPMkGpC4i7iI5hC+SZk+YpVKymqiFbfGFA+NOYpXmsfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T11:19:00Z:f2e521f3bc76cd004a9bebd6bd66ef5db0a8321569a70e16d08a889771ecd004:ed25519./0bBSisaqLRxMcY+pe2dXFyDbSH6tCk45UAdRhSCDSmdRp+sxxEFoC12O93HW3mOHx3qsIefodNtdd8o0/F1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "graph-state"
 kind: service
@@ -21,6 +21,5 @@ disclosure:
     - "/step"
     - "/next_node"
     - "/retry_attempt"
-    - "/state_omitted/bytes"
-  free_text:
     - "/state"
+    - "/state_omitted/bytes"
