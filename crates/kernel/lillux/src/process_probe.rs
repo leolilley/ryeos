@@ -31,7 +31,9 @@ pub fn own_process_group() -> i64 {
 
 /// Whether `pid` names a live process the caller may signal or see: a signal
 /// of zero is delivered to nothing. A process that exists but belongs to
-/// another user counts as live.
+/// another user counts as live. `pid` may be negative, naming a group: the
+/// probe delivers nothing, so it cannot reach every process the way a real
+/// signal to such a target would.
 pub fn process_is_live(pid: i32) -> io::Result<bool> {
     // SAFETY: signal zero performs only the existence and permission check.
     if unsafe { libc::kill(pid, 0) } == 0 {
@@ -45,8 +47,20 @@ pub fn process_is_live(pid: i32) -> io::Result<bool> {
     }
 }
 
-/// Send `signal` to the process `pid`.
+fn refuse_broad_target(what: &str, value: i32) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("refused to signal {what} {value}: it would reach more than one process"),
+    )
+}
+
+/// Send `signal` to the process `pid`. A `pid` of zero or less names a group
+/// or every process to `kill`, so it is refused (use [`process_is_live`] to
+/// probe a group, [`signal_process_group`] to signal one).
 pub fn signal_process(pid: i32, signal: i32) -> io::Result<()> {
+    if pid <= 0 {
+        return Err(refuse_broad_target("process", pid));
+    }
     // SAFETY: `kill` takes no pointers.
     if unsafe { libc::kill(pid, signal) } == 0 {
         Ok(())
@@ -55,9 +69,19 @@ pub fn signal_process(pid: i32, signal: i32) -> io::Result<()> {
     }
 }
 
-/// Send `signal` to every process of the group `pgid`.
+/// Send `signal` to every process of the group `pgid`. A `pgid` of one or
+/// less is refused: group 1 with `kill` reaches every process the caller may
+/// signal, and group 0 is the caller's own.
 pub fn signal_process_group(pgid: i32, signal: i32) -> io::Result<()> {
-    signal_process(-pgid, signal)
+    if pgid <= 1 {
+        return Err(refuse_broad_target("process group", pgid));
+    }
+    // SAFETY: `kill` takes no pointers.
+    if unsafe { libc::kill(-pgid, signal) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Make the calling process the leader of a new process group. Safe to call
@@ -184,6 +208,18 @@ mod tests {
         assert!(process_is_live(pid).unwrap());
         let group = process_group_of(pid).unwrap().expect("own group");
         assert_eq!(i64::from(group), own_process_group());
+    }
+
+    #[test]
+    fn a_signal_that_would_reach_more_than_one_process_is_refused() {
+        for pid in [0, -1, -4242, i32::MIN] {
+            let error = signal_process(pid, libc::SIGKILL).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "pid {pid}");
+        }
+        for pgid in [1, 0, -1, i32::MIN] {
+            let error = signal_process_group(pgid, libc::SIGKILL).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "pgid {pgid}");
+        }
     }
 
     #[test]
