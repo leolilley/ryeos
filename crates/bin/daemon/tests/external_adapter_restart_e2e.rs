@@ -2679,9 +2679,20 @@ async fn ordinary_recorded_pass_of(
         .await
         .unwrap_or(Value::Null);
         eprintln!("recorded external children of {root}: {children}");
+        let stderr = fixture.harness.stderr_so_far();
+        let noteworthy: Vec<&str> = stderr
+            .lines()
+            .filter(|line| {
+                line.contains(" ERROR ")
+                    || line.contains(" WARN ")
+                    || line.to_ascii_lowercase().contains("refus")
+                    || line.to_ascii_lowercase().contains("failed")
+            })
+            .collect();
         eprintln!(
-            "recorded external daemon stderr (tail):\n{}",
-            fixture.harness.stderr_tail(80)
+            "recorded external daemon stderr, {} noteworthy lines (last 40):\n{}",
+            noteworthy.len(),
+            noteworthy[noteworthy.len().saturating_sub(40)..].join("\n")
         );
         for child in children["children"].as_array().into_iter().flatten() {
             if let Some(id) = child["thread_id"].as_str() {
