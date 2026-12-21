@@ -193,6 +193,8 @@ jobs:
       # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
       # its shards instead of the changed-crates job. Unset (a fault) shards.
       test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
+      test_whole_repository: ${{ steps.classify.outputs.test_whole_repository || 'true' }}
+      test_shard_count: ${{ steps.classify.outputs.test_shard_count || '8' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
@@ -254,7 +256,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
