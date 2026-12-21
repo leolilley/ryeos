@@ -1687,6 +1687,12 @@ Detector: none: no stored record changes shape; the log gains entries
 Operator steps:
 - None.
 
+A node-space role file (`.ryeos/node/roles/<name>.yaml`) edited by hand while the node is stopped is now judged at the next start, before the daemon serves. A file the node did not sign stops the start, naming it (`node_space_edit_unsigned`), unless it carries an edit line written by `ryeos node sign-edit <file>` (operator key, or `--key`). That line signs the file's content against the head of the node's authority log. The edit is taken only when the line verifies and names the head the log stands at, else `node_space_edit_invalid` (any act logged since the edit was signed makes it stale: sign it again). The signer's grant must also hold `ryeos.offline.node.role-change`, judged by the one check as for a local request, else `node_space_edit_not_granted`. A taken edit is one `role_change` authority log entry, and the node signs the file with its own key. A node's first holder now gets `ryeos.offline.node.role-change` at genesis, kept and local only like the policy apply's name. Grants written before this release do not hold it.
+
+Detector: the start refuses with `node_space_edit_unsigned` and names the file
+Operator steps:
+- None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
+
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
 Detector: none: a new role item; no stored record changes

@@ -4330,7 +4330,9 @@ async fn run(
         .context("settle node-config quarantine leftovers before loading node config")?;
     // Under the same lock and before anything reads grants, roles or
     // policy: finish or drop what a crash left between an authority act's
-    // steps, so a logged revocation is in force from the first request.
+    // steps, so a logged revocation is in force from the first request,
+    // then judge any node-space file edited by hand while the node was
+    // stopped; an unsigned or unadmitted edit stops the start here.
     let settled = ryeos_node::offline_operation::settle_authority_acts(
         &selected_app_root,
         composition
@@ -4339,8 +4341,16 @@ async fn run(
             .context("daemon state lock is absent")?,
     )
     .context("settle staged authority acts before the daemon serves")?;
-    for seq in settled.finished {
+    for seq in settled.acts.finished {
         eprintln!("authority act {seq}: finished after an interruption");
+    }
+    for edit in settled.edits {
+        eprintln!(
+            "authority act {}: took the edit of {} signed by {}",
+            edit.seq,
+            edit.file.display(),
+            edit.signer
+        );
     }
 
     // Mark the attempt before complete config decoding. The explicit app root
