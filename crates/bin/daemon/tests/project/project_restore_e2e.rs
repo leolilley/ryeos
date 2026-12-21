@@ -107,7 +107,7 @@ async fn observed_head(h: &DaemonHarness) -> Result<Option<String>> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn restoring_an_earlier_snapshot_adds_a_version_with_its_tree() -> Result<()> {
-    let (h, _fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
+    let (mut h, _fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
     let (_live, live) = live_project()?;
     let [a, _b, c] = push_three(&h, &live).await?;
 
@@ -138,6 +138,19 @@ async fn restoring_an_earlier_snapshot_adds_a_version_with_its_tree() -> Result<
         Some(d.as_str()),
         "the restored snapshot is the head"
     );
+
+    // After a restart the head and the restore link read back from signed
+    // history and the object store alone.
+    h.restart().await?;
+    assert_eq!(
+        observed_head(&h).await?.as_deref(),
+        Some(d.as_str()),
+        "the restored head survives a restart"
+    );
+    let after = snapshot_value(&h, &d).await?;
+    assert_eq!(after["restored_from"], json!(a));
+    assert_eq!(after["parent_hashes"], json!([c]));
+    assert_eq!(after["source"], json!("restore"));
     Ok(())
 }
 
