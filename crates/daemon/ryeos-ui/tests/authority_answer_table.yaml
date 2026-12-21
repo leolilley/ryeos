@@ -414,12 +414,12 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -434,21 +434,21 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/authority-measure
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -462,21 +462,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/bootstrap
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -490,21 +490,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/catalog-remote-publish
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -518,21 +518,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/catalog-request-publication
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -546,20 +546,20 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/core-seed-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -574,20 +574,20 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/core-seed-capture
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -602,21 +602,21 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/core-seed-inspect
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -630,20 +630,20 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/core-seed-qualify
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -658,20 +658,20 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/generation-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -686,20 +686,20 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/generation-capture
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -714,21 +714,21 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/generation-finalize
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -742,20 +742,20 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/generation-qualify
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -770,21 +770,21 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/genesis-set-compose
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -798,21 +798,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/input-inspect
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -826,21 +826,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/request-authorization
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -854,21 +854,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/request-tree-signing
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -882,21 +882,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/set-compose
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -910,21 +910,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/status
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -938,21 +938,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/submit
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -966,20 +966,20 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/substrate-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -994,20 +994,20 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/substrate-qualify
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1022,21 +1022,21 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/substrate-release-authorization
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -1050,21 +1050,21 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle-release/substrate-release-finalize
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -1078,9 +1078,9 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle/export
   gap: none
