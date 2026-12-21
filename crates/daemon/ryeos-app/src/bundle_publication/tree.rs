@@ -58,16 +58,22 @@ pub fn inspect_bundle_tree(root: &Path) -> anyhow::Result<ExternalContentManifes
 /// tree cannot leave payload blobs in CAS. The retaining pass must reproduce
 /// the same manifest, closing mutation between audit and capture.
 #[cfg(unix)]
+///
+/// The caller gives the budget: a node capturing into its own CAS passes the
+/// bounds its policy sets for the tier, an author-side caller with no node
+/// policy passes `LaunchCaptureBudget::at_format_ceilings()`. The audit pass
+/// re-reads the tree and judges only the format's ceilings.
 pub fn capture_bundle_tree(
     root_path: &Path,
     cas: &lillux::CasStore,
+    budget: &LaunchCaptureBudget,
 ) -> anyhow::Result<CapturedBundleTree> {
     let audited = inspect_bundle_tree(root_path)?;
     let root = lillux::PinnedDirectory::open(root_path)?
         .with_context(|| format!("bundle tree is absent: {}", root_path.display()))?;
     let ignore = IgnoreMatcher::from_config(&IgnoreConfig { patterns: vec![] })?;
     let policy = ExternalCapturePolicy::new("bundle".to_owned(), &ignore)?;
-    let mut budget = LaunchCaptureBudget::at_format_ceilings();
+    let mut budget = budget.clone();
     let mut sink = BundleCasBlobSink { cas };
     let manifest = ryeos_state::capture_tree(&root, &[], &policy, &mut budget, &mut sink)?;
     validate_native_bundle_tree(&manifest)?;
@@ -303,7 +309,8 @@ mod tests {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cas = lillux::CasStore::new(temporary.path().join("cas"));
 
-        let captured = capture_bundle_tree(&root, &cas).unwrap();
+        let captured =
+            capture_bundle_tree(&root, &cas, &LaunchCaptureBudget::at_format_ceilings()).unwrap();
 
         assert_eq!(captured.manifest().entry_count, 2);
         assert_eq!(
@@ -343,6 +350,7 @@ mod tests {
 pub fn capture_bundle_tree(
     _root: &Path,
     _cas: &lillux::CasStore,
+    _budget: &LaunchCaptureBudget,
 ) -> anyhow::Result<CapturedBundleTree> {
     bail!("native bundle tree capture requires descriptor-relative Unix filesystem access")
 }
