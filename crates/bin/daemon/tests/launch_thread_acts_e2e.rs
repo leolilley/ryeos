@@ -504,12 +504,12 @@ async fn acts_of(daemon: &DaemonHarness, project: &Path, thread: &str) -> Result
     Ok(read.pointer("/result/thread/acts").cloned())
 }
 
-/// A sealed record survives an item re-sign: the item's `thread_acts` is
+/// A thread's sealed acts survive an item re-sign: the item's `thread_acts` is
 /// changed and re-signed on the node, the node restarts, and the thread that
 /// launched before keeps the acts it sealed while a thread launched after the
 /// re-sign seals the new ones.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_sealed_record_survives_an_item_re_sign_on_a_live_thread() -> Result<()> {
+async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -> Result<()> {
     let (mut daemon, fixture) = DaemonHarness::start_fast_development_hosted_with(
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_claude_code(state_path, fixture)?;
@@ -552,7 +552,7 @@ async fn a_sealed_record_survives_an_item_re_sign_on_a_live_thread() -> Result<(
     assert_eq!(
         acts_of(&daemon, project.path(), &before).await?,
         Some(none),
-        "the live thread keeps the acts its launch sealed"
+        "a thread that finished before the re-sign keeps the acts its launch sealed"
     );
     let Some((_, after)) = launch_and_settle(&mut daemon, project.path(), "after").await? else {
         return Ok(());
