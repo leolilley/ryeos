@@ -187,6 +187,7 @@ mod tests {
                     index_sequence: None,
                 },
                 requested_by: "bb".to_owned(),
+                requested_by_identity: None,
                 policy_generation: "c".repeat(64),
                 declared: DeclaredFacets::default(),
                 file_count: 1,
