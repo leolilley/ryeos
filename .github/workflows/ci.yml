@@ -2238,12 +2238,16 @@ jobs:
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           # Only the selected tests: a family binary also holds tests the branch cannot reach.
           E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
+        # Count partition, not hash: tests are dealt out in listing order (binary, then
+        # name), so the few very long tests of one binary land on different shards. A
+        # hash dealt them by chance and left one shard about 15% longer than the others.
+        # Each test still runs on exactly one shard, in every shard count.
         run: >-
           [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; };
           ./scripts/gate.sh
           --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
           -E "$E2E_FILTER"
-          --partition "hash:${{ matrix.shard }}/$SHARDS"
+          --partition "count:${{ matrix.shard }}/$SHARDS"
           --no-tests=pass
 
       - name: Show daemon stderr of a failed run
