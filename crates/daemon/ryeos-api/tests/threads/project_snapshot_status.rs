@@ -322,6 +322,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
         message: None,
         created_at: lillux::time::iso8601_now(),
         source: "test".to_owned(),
+        restored_from: None,
     };
     let head = cas.store_object(&snapshot.to_value()).unwrap();
     let caller = local_operator(&state);

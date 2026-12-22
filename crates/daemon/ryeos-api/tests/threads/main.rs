@@ -3,6 +3,7 @@
 mod approval_reconnect_route;
 mod chain_replay_event_owner;
 mod chain_tail_thread_owner;
+mod graph_state_disclosure;
 mod hosted_command_terminal_replay;
 mod items_effective;
 mod launch_wrong_method_redaction;

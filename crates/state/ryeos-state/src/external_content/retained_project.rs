@@ -332,6 +332,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-06T00:00:00Z".into(),
             source: "test".into(),
+            restored_from: None,
         };
         let hash = cas.store_object(&snapshot.to_value()).unwrap();
         VerifiedProjectSnapshotClosure::load(cas, &hash).unwrap()

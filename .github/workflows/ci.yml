@@ -291,6 +291,13 @@ jobs:
       # (a packages.microsoft.com source is deleted) cannot be forced on a
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
+      # The dev key a signing helper reads exists, is an Ed25519 key and is the
+      # trusted dev fingerprint; the test shows each way the check fails.
+      - name: Check the dev signing key
+        run: |
+          ./.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh --check
+          ./.ryeos/tools/ryeos/development/maintainer/lib/test-sign-dev-check.sh
+
       - name: Check the apt-update helper's failure and removal paths
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
