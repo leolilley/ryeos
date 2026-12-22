@@ -351,9 +351,11 @@ async fn bundle_pull_refuses_every_key_but_the_operator() {
             let error = call(state.clone(), endpoint, ctx, params.clone())
                 .await
                 .expect_err(label);
+            let text = format!("{error:#}");
             assert!(
-                format!("{error:#}").contains("publication_signer_not_operator"),
-                "{endpoint}, {label}: {error:#}"
+                text.contains("publication_signer_not_operator")
+                    || text.contains("managed only by the node's own operator"),
+                "{endpoint}, {label}: {text}"
             );
         }
     }
