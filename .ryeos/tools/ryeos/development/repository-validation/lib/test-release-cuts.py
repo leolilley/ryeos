@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T19:51:11Z:26a362e25676f353e7f71fe48eabe0307ea542da0f3c0bd5e45db4a010e16961:ed25519.Dfr9uLFTwAaIsj+HPllsZFMQKemr8ddsO8qelLA0+IQlD26jH4l7tIzkaUh9nDpJDzP9hrzdYtXPLg/yPl4mCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T20:22:21Z:60f62bd9ffea7f4c3b145d5ac94af6891bbe0f9e325fc346f8c90085dd5e9985:ed25519.VNPs+GNFXJc8Irmv9q0BUEWDI5JDGg0RrqobPD6l1zNlw3vGosKq1wlADxsvHMIEG8pDKWuPr7adTAqKPcxdBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -345,6 +345,12 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
         self.assertNotIn("stale entry", result.stdout)
 
+    def plant_shipped_notes(self):
+        """Each shipped pending file, as its own file: joined into one text, a file that is only a
+        note would land after the previous file's `## Cuts` section and be read as part of it."""
+        for source in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")):
+            self.repo.write(f"release-notes/pending/{source.name}", source.read_text())
+
     def test_the_shipped_pending_file_parses_and_passes_its_stable_release(self):
         # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
         # they are checked against the stable minor crossing they are written
@@ -352,8 +358,7 @@ class ReleaseCuts(unittest.TestCase):
         # Per-id entries for real cuts are expected beside it: in this small
         # planted repository none of those cuts exist, so they are reported
         # stale here (a report, never a refusal) and must not fail the test.
-        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
-        self.repo.write("release-notes/pending/000-planted.md", shipped)
+        self.plant_shipped_notes()
         self.repo.commit("shipped notes")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
@@ -361,10 +366,9 @@ class ReleaseCuts(unittest.TestCase):
         self.assertNotIn("REFUSE", result.stdout)
 
     def test_a_per_id_entry_beside_the_clean_cut_never_fails_the_shipped_file(self):
-        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
+        self.plant_shipped_notes()
         planted = "version crates/elsewhere/src/lib.rs::REAL_CUT_SCHEMA 3->4"
-        self.repo.write("release-notes/pending/000-planted.md", shipped.rstrip("\n") + "\n\n" +
-                        entry(planted).replace("## Cuts\n\n", ""))
+        self.repo.write("release-notes/pending/zzz-planted.md", entry(planted))
         self.repo.commit("shipped notes + a per-id entry for a cut this fixture lacks")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
