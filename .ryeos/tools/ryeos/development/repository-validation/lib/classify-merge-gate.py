@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-21T09:50:23Z:fc9a2ac7160a7c41f0761900021fa3d076e40d1fa6ac5f89e64e026c4d0b0caa:ed25519.m/bPOYsbfXBnADUeWcbb5eK7gBgHf13hTxet8mxu+5FyDKGR3jNEP2Jj3nDNt+aE+RLV+wtpz6ed+6rz526wAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:42:36Z:aae6680576c6c2a64d01eb86a112ca701cdd3c0f9573071de424dfd96f6ce9c4:ed25519.EbcCVe4UIK+q2O6MHHWX7Qz/hJNTAM8x3s/02S9NKtoE2P+ozBZ/F1z+rgwGXJ/NzLhPfSeMLs1AmD/cB3lWAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1536,6 +1536,11 @@ def selection(
             whole_reason = f"{picked:.0f} s selected over {test_shard_total} shards"
     except BaseException as error:
         test_whole, test_shard_total, whole_reason = "true", FALLBACK_TEST_SHARDS, f"whole-repository decision failed ({error})"
+    if test_whole == "true":
+        # Whatever made the run whole (a shared build input has no owning package, so the selection is empty; or a
+        # fault above): it runs the whole workspace in the sharded jobs, never the changed-crates job over a
+        # selection that cannot be trusted.
+        test_sharded = "true"
     try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
