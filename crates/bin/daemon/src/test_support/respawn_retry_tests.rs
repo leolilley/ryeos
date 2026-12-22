@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use tokio::process::Command;
 
-use super::{Shape, Tweak, both_failed, retry_bind};
+use super::{BundleState, Shape, Tweak, both_failed, retry_bind};
 
 fn addr(text: &str) -> SocketAddr {
     text.parse().unwrap()
@@ -123,4 +123,56 @@ fn a_tweak_that_changes_the_harnesss_own_arguments_or_directory_is_not_replayed(
     let mut moved = base();
     moved.current_dir("/");
     assert!(Tweak::between(&before, &Shape::of(&moved)).is_none());
+}
+
+fn root(dir: &tempfile::TempDir) -> &std::path::Path {
+    dir.path()
+}
+
+#[test]
+fn an_untouched_bundle_state_allows_the_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = BundleState::of(root(&dir));
+    assert!(BundleState::allows_retry(
+        &before,
+        &BundleState::of(root(&dir))
+    ));
+}
+
+#[test]
+fn a_pending_journal_a_changed_selection_or_a_new_transaction_entry_refuses_the_retry() {
+    use ryeos_app::bundle_set_transaction as set;
+    // A journal pending before the first start.
+    let dir = tempfile::tempdir().unwrap();
+    let journal = set::journal_path(root(&dir));
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    std::fs::write(&journal, b"{}").unwrap();
+    let before = BundleState::of(root(&dir));
+    assert!(!BundleState::allows_retry(
+        &before,
+        &BundleState::of(root(&dir))
+    ));
+
+    // A selection written by the failed start.
+    let dir = tempfile::tempdir().unwrap();
+    let before = BundleState::of(root(&dir));
+    let selection = set::active_selection_path(root(&dir));
+    std::fs::create_dir_all(selection.parent().unwrap()).unwrap();
+    std::fs::write(&selection, b"{}").unwrap();
+    assert!(!BundleState::allows_retry(
+        &before,
+        &BundleState::of(root(&dir))
+    ));
+
+    // A transaction entry made, and a journal made and consumed, leave a trace too.
+    let dir = tempfile::tempdir().unwrap();
+    let before = BundleState::of(root(&dir));
+    let entry = root(&dir)
+        .join(ryeos_engine::AI_DIR)
+        .join("transactions/bundle-set-prepared/x");
+    std::fs::create_dir_all(&entry).unwrap();
+    assert!(!BundleState::allows_retry(
+        &before,
+        &BundleState::of(root(&dir))
+    ));
 }

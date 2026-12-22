@@ -8,15 +8,24 @@
 //! fallback `respawn_bind` already takes when the probe sees the port taken, and reports the move
 //! through `note_moved_endpoint`.
 //!
-//! What the second start repeats. The daemon binds early, so the first attempt got only as far as
-//! its offline operations, the state lock, the lifecycle marker, stale-socket removal and the
-//! runtime paths. Offline operations are consumed when applied (a receipt is written once; a
-//! restart that finds nothing queued applies nothing), so the second start never re-applies a
-//! request: a test that reads the receipts after one restart sees the first start's receipt. The
-//! first attempt exits through `startup_failed`, which the second start reads as a previous exit,
-//! like any restart. The one difference is a test that queued two authority-bearing requests for a
-//! single restart: each start applies one and stops, so the second start applies the next. That
-//! run fails today without the retry, so the retry can change only a run that was already red.
+//! What the second start repeats, and when it is not allowed. The daemon binds after part of its
+//! bootstrap: offline operations (consumed when applied: a restart that finds nothing queued
+//! applies nothing, and a refused request leaves only its receipt), the state lock, the lifecycle
+//! marker (the failed start leaves `startup_failed`, read by the next start like any previous
+//! exit), and, before the bind, **bundle-set recovery**, which restores the old set or completes
+//! the new one and then **consumes the journal** (`recover_for_bootstrap`, `consume_journal` in
+//! `main.rs`). A second start after recovery decided something would not see what the first saw,
+//! and what it saw (the receipts and log a test reads) could differ. So the retry runs only when
+//! the bundle state is exactly what it was before the first attempt and no journal was pending:
+//! the journal, the active selection, the init completion and every entry under
+//! `.ai/transactions` are compared before and after (`BundleState`). A refused apply, the case of
+//! `bundle_staging_apply_e2e::a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why`,
+//! changes none of them, so its second start finds the same bundle state and no queued request and
+//! boots as the first would have; its assertions read receipts through the API, which hold. A start
+//! that applied, restored or completed a bundle set is not retried and fails as it does today.
+//! The one other difference is a test that queues two authority-bearing requests for a single
+//! restart: each start applies one and stops, so the second start applies the next; that run is
+//! red today without the retry.
 //!
 //! A tweak closure may add arguments and set or remove environment variables; it must not call
 //! `env_clear` (not visible on a `Command`), and it must not change the program or the arguments
@@ -27,7 +36,7 @@
 
 use std::ffi::OsString;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
 
@@ -87,6 +96,53 @@ impl Tweak {
                 Some(value) => command.env(key, value),
                 None => command.env_remove(key),
             };
+        }
+    }
+}
+
+/// The bundle-set state a start can change before it binds: the journal, the active selection, the
+/// init completion, and every entry under the transactions root.
+#[derive(PartialEq, Eq)]
+pub(super) struct BundleState {
+    journal: Option<Vec<u8>>,
+    selection: Option<Vec<u8>>,
+    init_completion: Option<Vec<u8>>,
+    transactions: Vec<PathBuf>,
+}
+
+impl BundleState {
+    pub(super) fn of(app_root: &Path) -> Self {
+        use ryeos_app::bundle_set_transaction as set;
+        let read = |path: PathBuf| std::fs::read(path).ok();
+        let mut transactions = Vec::new();
+        collect(
+            &app_root.join(ryeos_engine::AI_DIR).join("transactions"),
+            &mut transactions,
+        );
+        transactions.sort();
+        Self {
+            journal: read(set::journal_path(app_root)),
+            selection: read(set::active_selection_path(app_root)),
+            init_completion: read(set::init_completion_path(app_root)),
+            transactions,
+        }
+    }
+
+    /// A second start sees what the first saw only if no journal was pending and nothing changed.
+    pub(super) fn allows_retry(before: &Self, after: &Self) -> bool {
+        before.journal.is_none() && before == after
+    }
+}
+
+fn collect(directory: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        out.push(path.clone());
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            collect(&path, out);
         }
     }
 }

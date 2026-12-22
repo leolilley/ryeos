@@ -2001,7 +2001,9 @@ impl DaemonHarness {
     /// recovery, initialization checks), so a port another process takes in
     /// that window still fails the replacement's bind. The probe closes the
     /// long gap a test leaves between stopping a daemon and respawning it, not
-    /// the daemon's start-up time.
+    /// the daemon's start-up time. `respawn_with` repeats such a start once on
+    /// `:0` when the daemon says it lost the port and the bundle-set state is
+    /// untouched (see `respawn_retry`).
     fn respawn_bind(&self) -> SocketAddr {
         match std::net::TcpListener::bind(self.bind) {
             Ok(_probe) => self.bind,
@@ -2083,6 +2085,7 @@ impl DaemonHarness {
         let daemon_json = self.state_path.join("daemon.json");
         let _ = std::fs::remove_file(&daemon_json);
 
+        let bundle_state_before = respawn_retry::BundleState::of(&self.state_path);
         let mut cmd = self.respawn_command(bind)?;
         let as_built = respawn_retry::Shape::of(&cmd);
         cmd.stdout(Stdio::null())
@@ -2112,6 +2115,15 @@ impl DaemonHarness {
             else {
                 return Err(first);
             };
+            // A start that touched the bundle set (recovery, a journal, an apply) is not repeated.
+            if !respawn_retry::BundleState::allows_retry(
+                &bundle_state_before,
+                &respawn_retry::BundleState::of(&self.state_path),
+            ) {
+                return Err(first.context(
+                    "not retried: the failed start changed or found bundle-set state, so a second start would not see what it saw",
+                ));
+            }
             let harness_id = next_harness_id();
             stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
             let _ = std::fs::remove_file(&daemon_json);
