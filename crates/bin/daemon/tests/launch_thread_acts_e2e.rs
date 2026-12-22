@@ -83,9 +83,9 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 fn write_sealed_vault_names(
     state_path: &Path,
     node: &Ed25519SigningKey,
-    operator: &str,
+    principals: &[String],
 ) -> Result<()> {
-    let list = json!({"principals": [operator], "capabilities": []});
+    let list = json!({"principals": principals, "capabilities": []});
     let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
     let body = serde_yaml::to_string(&json!({
         "schema": 1,
@@ -117,6 +117,17 @@ fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, Strin
 /// vault holding its two delivered names, and an operator-owned credential
 /// profile that activates from them.
 fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    plant_claude_code_for(state_path, fixture, &[])
+}
+
+/// [`plant_claude_code`], and for each of `holders` (a short name and its key)
+/// a credential profile of its own, owned by that key, on a home of its own;
+/// the sealed names are delivered to the operator and to each holder.
+fn plant_claude_code_for(
+    state_path: &Path,
+    fixture: &FastFixture,
+    holders: &[(&str, &Ed25519SigningKey)],
+) -> Result<()> {
     common::require_bundles_prepared(&["core", BUNDLE_NAME])
         .context("the claude-code bundle must be prepared (populated and published) first")?;
     plant_sealed_vault_secrets(
@@ -127,18 +138,21 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
         ]),
     )?;
     let operator = principal_of_fingerprint(&fixture.user_fp());
-    write_sealed_vault_names(state_path, &fixture.node, &operator)?;
+    let mut recipients = vec![operator.clone()];
+    recipients.extend(
+        holders
+            .iter()
+            .map(|(_, key)| principal_of_fingerprint(&fingerprint_hex(key))),
+    );
+    write_sealed_vault_names(state_path, &fixture.node, &recipients)?;
 
-    ryeos_app::private_artifact_home::create(
-        &state_path.join(ryeos_engine::AI_DIR).join("state"),
-        BUNDLE_NAME,
-        &BTreeMap::new(),
-    )?;
+    let runtime_state = state_path.join(ryeos_engine::AI_DIR).join("state");
+    ryeos_app::private_artifact_home::create(&runtime_state, BUNDLE_NAME, &BTreeMap::new())?;
     let store = open_daemon_state(state_path)?;
+    let activation =
+        || ryeos_app::runtime_db::CredentialActivation::delivered_secret([KEY_NAME, URL_NAME]);
     store.create_credential_profile(NewCredentialProfile {
-        activation: ryeos_app::runtime_db::CredentialActivation::delivered_secret([
-            KEY_NAME, URL_NAME,
-        ])?,
+        activation: activation()?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &operator,
         owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
@@ -147,7 +161,36 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
             .principal,
         home_id: BUNDLE_NAME,
     })?;
+    for (name, key) in holders {
+        let owner = principal_of_fingerprint(&fingerprint_hex(key));
+        let home_id = holder_home_id(name);
+        ryeos_app::private_artifact_home::create(&runtime_state, &home_id, &BTreeMap::new())?;
+        store.create_credential_profile(NewCredentialProfile {
+            activation: activation()?,
+            profile_id: &holder_profile_id(name),
+            owner_principal: &owner,
+            owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(owner.strip_prefix("fp:").unwrap_or(&owner))
+                .unwrap()
+                .principal,
+            home_id: &home_id,
+        })?;
+    }
     Ok(())
+}
+
+fn fingerprint_hex(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
+        .trim_start_matches("fp:")
+        .to_owned()
+}
+
+fn holder_profile_id(name: &str) -> String {
+    format!("{CREDENTIAL_PROFILE_ID}-{name}")
+}
+
+fn holder_home_id(name: &str) -> String {
+    format!("{BUNDLE_NAME}-{name}")
 }
 
 /// The graph's declared authority: the turn item, its environment, and the
@@ -165,6 +208,31 @@ fn plant_turn_graph(
     signer: &Ed25519SigningKey,
     name: &str,
     item: &str,
+    session_start: Option<&Value>,
+    continue_from: Option<&str>,
+    stub: &Value,
+) -> Result<()> {
+    plant_turn_graph_on(
+        project,
+        signer,
+        name,
+        item,
+        CREDENTIAL_PROFILE_ID,
+        session_start,
+        continue_from,
+        stub,
+    )
+}
+
+/// [`plant_turn_graph`] naming the credential profile `profile_id`: the same
+/// declared capabilities, item, environment and turn whoever's profile it is.
+#[allow(clippy::too_many_arguments)]
+fn plant_turn_graph_on(
+    project: &Path,
+    signer: &Ed25519SigningKey,
+    name: &str,
+    item: &str,
+    profile_id: &str,
     session_start: Option<&Value>,
     continue_from: Option<&str>,
     stub: &Value,
@@ -200,7 +268,7 @@ config:
         ref_bindings:
           environment: "{ENVIRONMENT_REF}"
         params:
-          credential_profile_id: "{CREDENTIAL_PROFILE_ID}"
+          credential_profile_id: "{profile_id}"
 {continue_line}          goal:
 {session_start_line}            turn_start_payload:
               prompt: "{PROMPT}"
@@ -275,16 +343,42 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
     )
 }
 async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
+    start_node_with(Vec::new()).await
+}
+
+/// One holder of the rerun case: a short name, its key and its exact grant.
+struct Holder {
+    name: &'static str,
+    key: Ed25519SigningKey,
+    capabilities: Vec<String>,
+}
+
+/// [`start_node`] with each holder's key, grant, credential profile and home.
+async fn start_node_with(holders: Vec<Holder>) -> Result<(DaemonHarness, FastFixture)> {
     DaemonHarness::start_fast_development_hosted_with(
-        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
-            plant_claude_code(state_path, fixture)?;
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            let profiles: Vec<(&str, &Ed25519SigningKey)> = holders
+                .iter()
+                .map(|holder| (holder.name, &holder.key))
+                .collect();
+            plant_claude_code_for(state_path, fixture, &profiles)?;
             plant_stub_environment(state_path, fixture)?;
             common::fast_fixture::write_authorized_key_with_scopes(
                 state_path,
                 &bystander(),
                 &fixture.node,
                 &["ryeos.execute.service.threads/get"],
-            )
+            )?;
+            for holder in &holders {
+                let scopes: Vec<&str> = holder.capabilities.iter().map(String::as_str).collect();
+                common::fast_fixture::write_authorized_key_with_scopes(
+                    state_path,
+                    &holder.key,
+                    &fixture.node,
+                    &scopes,
+                )?;
+            }
+            Ok(())
         },
         |_| {},
     )
@@ -320,6 +414,41 @@ async fn call_as_bystander(
         .body(bytes.clone());
     for (name, value) in
         common::build_signed_headers_for_bytes(&bystander(), node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    let value = response.json().await.unwrap_or_else(|_| json!({}));
+    Ok((status, value))
+}
+
+/// Launch `graph` signed by `key` and return the status and body. The
+/// launch is the operator's [`launch_and_settle`] launch, as another identity.
+async fn launch_graph_as(
+    daemon: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    project: &Path,
+    graph: &str,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let body = json!({
+        "item_ref": &format!("graph:{graph}"),
+        "ref_bindings": {},
+        "project_path": project,
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        )
+        .retain_child_results()?,
+    });
+    let bytes = serde_json::to_vec(&body)?;
+    let node_key = daemon.node_key.as_ref().context("fast fixture node key")?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", daemon.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
     {
         request = request.header(name, value);
     }
@@ -378,12 +507,22 @@ async fn launch_and_settle(
         .context("graph launch returned no parent thread id")?
         .to_owned();
 
+    let Some(child) = settle_child(daemon, &parent).await? else {
+        return Ok(None);
+    };
+    Ok(Some((parent, child)))
+}
+
+/// Wait for the worker thread the graph thread `parent` follows to settle and
+/// return its id. `None` means the host cannot qualify process scopes and the
+/// case is skipped.
+async fn settle_child(daemon: &mut DaemonHarness, parent: &str) -> Result<Option<String>> {
     // The worker thread is the child the parent settles.
     let deadline = Instant::now() + Duration::from_secs(120);
     let child = loop {
         let events = daemon.principal_events().await;
         let settled = events.iter().find_map(|(thread, event, payload)| {
-            (event == "child_thread_settled" && *thread == parent)
+            (event == "child_thread_settled" && thread == parent)
                 .then(|| payload.get("child_thread_id").and_then(Value::as_str))
                 .flatten()
                 .map(str::to_owned)
@@ -406,7 +545,7 @@ async fn launch_and_settle(
     daemon
         .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
         .await;
-    Ok(Some((parent, child)))
+    Ok(Some(child))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -654,6 +793,149 @@ async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -
         acts_of(&daemon, project.path(), &after).await?,
         Some(json!({"interrupt": "mid_turn", "followup": "between_turns", "decline": "in_reply"})),
         "a thread launched after the re-sign seals the new acts"
+    );
+    Ok(())
+}
+
+/// The capabilities one holder's graph declares, bar the worker's own: the
+/// environment config it binds and the dedicated-session acts it follows
+/// through.
+fn declared_without_the_worker() -> Vec<String> {
+    vec![
+        "ryeos.execute.config.claude-code-stub-environment-fixture/environments/trusted-lane"
+            .to_owned(),
+        "ryeos.runtime.dedicated_session.start".to_owned(),
+        "ryeos.runtime.dedicated_session.command".to_owned(),
+        "ryeos.runtime.dedicated_session.terminate".to_owned(),
+    ]
+}
+
+/// Another identity reruns the worker item by holding its execute capability
+/// and nothing wider: its worker thread carries the acts of its own launch,
+/// equal to the item's signed block, and an identity holding every other
+/// capability its graph declares but not the worker's own is refused at
+/// admission naming that capability alone, leaving no worker thread behind.
+///
+/// The worker is reached through a graph that binds a credential profile, so
+/// each holder has its own graph, profile and home; the graphs differ only in
+/// the profile id. Nothing here has a provider ledger to count (the stub turn
+/// reserves nothing), so what is counted is the node's threads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_identity_reruns_the_worker_item_by_its_execute_capability_alone() -> Result<()> {
+    let worker_capability = format!(
+        "ryeos.execute.worker_execution.{}",
+        TURN_ITEM
+            .strip_prefix("worker_execution:")
+            .context("turn item is not a worker execution")?
+    );
+    let holder = |name: &'static str, seed: u8, with_worker: bool| {
+        let mut capabilities = declared_without_the_worker();
+        capabilities.push(format!("ryeos.execute.graph.acts-{name}"));
+        if with_worker {
+            capabilities.push(worker_capability.clone());
+        }
+        Holder {
+            name,
+            key: Ed25519SigningKey::from_seed(&[seed; 32]),
+            capabilities,
+        }
+    };
+    let holders = vec![
+        holder("first", 0x61, true),
+        holder("second", 0x62, true),
+        holder("third", 0x63, false),
+    ];
+    let keys: Vec<Ed25519SigningKey> = holders.iter().map(|holder| holder.key.clone()).collect();
+    let (mut daemon, fixture) = start_node_with(holders).await?;
+    let project = common::process_scopes::tempdir()?;
+    for name in ["first", "second", "third"] {
+        plant_turn_graph_on(
+            project.path(),
+            &fixture.publisher,
+            &format!("acts-{name}"),
+            TURN_ITEM,
+            &holder_profile_id(name),
+            Some(&json!({"stub": {}})),
+            None,
+            &json!({"outcome": "completed", "text": ANSWER_TEXT}),
+        )?;
+    }
+
+    // Each of the two holders launches its own graph and settles its own
+    // worker thread.
+    let mut worker_threads = Vec::new();
+    for (name, key) in [("first", &keys[0]), ("second", &keys[1])] {
+        let (status, body) =
+            launch_graph_as(&daemon, key, project.path(), &format!("acts-{name}")).await?;
+        anyhow::ensure!(
+            status == reqwest::StatusCode::OK,
+            "{name}'s graph launch returned {status}: {body:#}"
+        );
+        let parent = body
+            .pointer("/thread/thread_id")
+            .and_then(Value::as_str)
+            .context("graph launch returned no parent thread id")?
+            .to_owned();
+        let Some(child) = settle_child(&mut daemon, &parent).await? else {
+            return Ok(());
+        };
+        worker_threads.push(child);
+    }
+
+    // Each worker thread carries the acts the item signed, and is its own
+    // launch: it names the same worker item, under its own launch capsule.
+    let none = json!({"interrupt": "none", "followup": "none", "decline": "none"});
+    let listed = daemon.list_threads(500).await?;
+    let mut capsules = Vec::new();
+    for thread_id in &worker_threads {
+        assert_eq!(
+            acts_of(&daemon, project.path(), thread_id).await?,
+            Some(none.clone()),
+            "{thread_id} carries the acts its item signed"
+        );
+        let row = listed
+            .iter()
+            .find(|row| &row.thread_id == thread_id)
+            .with_context(|| format!("{thread_id} is not listed"))?;
+        assert_eq!(row.item_ref, TURN_ITEM, "{row:#?}");
+        capsules.push(
+            row.admitted_launch_capsule_hash
+                .clone()
+                .with_context(|| format!("{thread_id} has no admitted launch capsule"))?,
+        );
+    }
+    assert_ne!(
+        capsules[0], capsules[1],
+        "the second identity's launch is its own, not the first's carried over"
+    );
+    let workers_before = listed
+        .iter()
+        .filter(|row| row.item_ref == TURN_ITEM)
+        .count();
+    assert_eq!(workers_before, 2, "{listed:#?}");
+
+    // The third identity holds every declared capability but the worker's:
+    // refused at admission, naming the worker's capability and no other.
+    let (status, refused) =
+        launch_graph_as(&daemon, &keys[2], project.path(), "acts-third").await?;
+    assert_eq!(status.as_u16(), 403, "{refused:#}");
+    assert_eq!(
+        refused["code"], "caller_capability_not_covered",
+        "{refused:#}"
+    );
+    let text = refused["error"].as_str().unwrap_or_default();
+    assert!(text.contains(&worker_capability), "{refused:#}");
+    for other in declared_without_the_worker() {
+        assert!(
+            !text.contains(&other),
+            "the refusal names only the worker's capability, not {other}: {refused:#}"
+        );
+    }
+    let after = daemon.list_threads(500).await?;
+    assert_eq!(
+        after.iter().filter(|row| row.item_ref == TURN_ITEM).count(),
+        workers_before,
+        "the refused launch left no worker thread: {after:#?}"
     );
     Ok(())
 }
