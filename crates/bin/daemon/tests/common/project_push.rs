@@ -219,6 +219,28 @@ pub async fn push_snapshot_as(
     live_project: &str,
     captured: &CapturedSnapshot,
 ) -> Result<PushedHead> {
+    let (status, response) =
+        push_snapshot_as_expecting(h, key, live_project, captured, None).await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "/push-head refused with {status}: {response}"
+    );
+    Ok(PushedHead {
+        snapshot_hash: captured.snapshot_hash.clone(),
+    })
+}
+
+/// Like [`push_snapshot_as`], but the final push-head names `observed` as the
+/// head it saw, in place of the node's own answer, so a stale push can be
+/// sent. The snapshot's own parent is not checked against it. The answer of
+/// the final push-head is returned whatever its status.
+pub async fn push_snapshot_as_expecting(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    live_project: &str,
+    captured: &CapturedSnapshot,
+    observed: Option<Option<String>>,
+) -> Result<(reqwest::StatusCode, Value)> {
     let project = pushed_project(live_project)?;
     let session = post_ok_as(
         h,
@@ -243,11 +265,14 @@ pub async fn push_snapshot_as(
         other => anyhow::bail!("objects/put returned no nullable previous HEAD: {other:?}"),
     };
     anyhow::ensure!(
-        captured.snapshot.parent_hashes == expected_previous.iter().cloned().collect::<Vec<_>>(),
+        observed.is_some()
+            || captured.snapshot.parent_hashes
+                == expected_previous.iter().cloned().collect::<Vec<_>>(),
         "captured parent {:?} differs from the node's previous HEAD {:?}",
         captured.snapshot.parent_hashes,
         expected_previous
     );
+    let expected_previous = observed.unwrap_or(expected_previous);
     let blobs: Vec<Value> = captured
         .blobs
         .iter()
@@ -271,7 +296,7 @@ pub async fn push_snapshot_as(
         }),
     )
     .await?;
-    post_ok_as(
+    post_json_as(
         h,
         key,
         "/push-head",
@@ -282,10 +307,7 @@ pub async fn push_snapshot_as(
             "expected_previous_hash": expected_previous,
         }),
     )
-    .await?;
-    Ok(PushedHead {
-        snapshot_hash: captured.snapshot_hash.clone(),
-    })
+    .await
 }
 
 /// The push target for the checkout at `live_project`: the project its

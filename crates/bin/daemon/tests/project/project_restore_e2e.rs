@@ -276,3 +276,63 @@ async fn a_key_that_is_no_operator_restores_its_own_project_and_no_other() -> Re
     assert_eq!(value["parent_hashes"], json!([c]));
     Ok(())
 }
+
+/// A stale head is answered to a key that is no operator with the refusal's
+/// own code, its class status and its fixed text: no hash, no path.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixed_text()
+-> Result<()> {
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant_keys, |_| {}).await?;
+    let (_live, live) = live_project()?;
+    let key = owner_key();
+
+    let mut parent: Option<String> = None;
+    let mut hashes = Vec::new();
+    for notes in ["first", "second", "third"] {
+        let source = checkout(notes)?;
+        let captured = project_push::capture_ai_only_snapshot(source.path(), parent.as_deref())?;
+        let pushed = project_push::push_snapshot_as(&h, Some(&key), &live, &captured).await?;
+        parent = Some(pushed.snapshot_hash.clone());
+        hashes.push(pushed.snapshot_hash);
+    }
+    let (a, b, c) = (hashes[0].clone(), hashes[1].clone(), hashes[2].clone());
+
+    // project/restore: the observed head is not the head.
+    let (status, body) = restore_as(&h, &key, &a, &b).await?;
+    assert_eq!(status, 409, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("project_head_conflict"), "{text}");
+    assert!(
+        text.contains(ryeos_state::caller_refusal::PROJECT_HEAD_CONFLICT.message),
+        "{text}"
+    );
+    for hash in [&a, &b, &c] {
+        assert!(
+            !text.contains(hash.as_str()),
+            "a hash reached the caller: {text}"
+        );
+    }
+
+    // project/push-head: the upload expected a head that has moved on.
+    let source = checkout("fourth")?;
+    let captured = project_push::capture_ai_only_snapshot(source.path(), Some(&c))?;
+    let (status, body) = project_push::push_snapshot_as_expecting(
+        &h,
+        Some(&key),
+        &live,
+        &captured,
+        Some(Some(a.clone())),
+    )
+    .await?;
+    assert_eq!(status.as_u16(), 409, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("push_head_conflict"), "{text}");
+    for hash in [&a, &b, &c] {
+        assert!(
+            !text.contains(hash.as_str()),
+            "a hash reached the caller: {text}"
+        );
+    }
+    assert_eq!(observed_head(&h).await?.as_deref(), Some(c.as_str()));
+    Ok(())
+}
