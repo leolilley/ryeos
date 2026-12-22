@@ -223,6 +223,12 @@ mod tests {
             ),
             (
                 "core",
+                "thread-graph-state.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
                 "thread-chain.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
