@@ -25,7 +25,7 @@ use std::io::Read;
 #[cfg(test)]
 use std::io::Write;
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -42,22 +42,9 @@ static REF_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(unix)]
 fn open_directory_path_no_follow(path: &Path, create: bool) -> anyhow::Result<Option<File>> {
-    let start = if path.is_absolute() { "/" } else { "." };
-    let start = std::ffi::CString::new(start).expect("static path contains no NUL");
-    let descriptor = unsafe {
-        libc::open(
-            start.as_ptr(),
-            libc::O_RDONLY
-                | libc::O_DIRECTORY
-                | libc::O_NOFOLLOW
-                | libc::O_CLOEXEC
-                | libc::O_NONBLOCK,
-        )
-    };
-    if descriptor < 0 {
-        return Err(std::io::Error::last_os_error()).context("open ref path traversal root");
-    }
-    let mut directory = unsafe { File::from_raw_fd(descriptor) };
+    use lillux::nofollow;
+    let mut directory = nofollow::open_start_directory(path.is_absolute())
+        .context("open ref path traversal root")?;
     for component in path.components() {
         let component = match component {
             Component::RootDir | Component::CurDir => continue,
@@ -68,33 +55,24 @@ fn open_directory_path_no_follow(path: &Path, create: bool) -> anyhow::Result<Op
         };
         let component = std::ffi::CString::new(component.as_bytes())
             .context("ref path component contains NUL")?;
-        let mut descriptor = unsafe {
-            libc::openat(
-                directory.as_raw_fd(),
-                component.as_ptr(),
-                libc::O_RDONLY
-                    | libc::O_DIRECTORY
-                    | libc::O_NOFOLLOW
-                    | libc::O_CLOEXEC
-                    | libc::O_NONBLOCK,
-            )
-        };
-        if descriptor < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::NotFound && !create {
-                return Ok(None);
-            }
-            if error.kind() != std::io::ErrorKind::NotFound || !create {
-                return Err(error).with_context(|| {
-                    format!(
-                        "open ref directory without following links {}",
-                        path.display()
-                    )
-                });
-            }
-            if unsafe { libc::mkdirat(directory.as_raw_fd(), component.as_ptr(), 0o777) } != 0 {
-                let mkdir_error = std::io::Error::last_os_error();
-                if mkdir_error.kind() != std::io::ErrorKind::AlreadyExists {
+        let next = match nofollow::open_child_directory(&directory, &component) {
+            Ok(next) => next,
+            Err(error) => {
+                if error.kind() == std::io::ErrorKind::NotFound && !create {
+                    return Ok(None);
+                }
+                if error.kind() != std::io::ErrorKind::NotFound || !create {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "open ref directory without following links {}",
+                            path.display()
+                        )
+                    });
+                }
+                if let Err(mkdir_error) =
+                    nofollow::create_child_directory(&directory, &component, 0o777)
+                    && mkdir_error.kind() != std::io::ErrorKind::AlreadyExists
+                {
                     return Err(mkdir_error).with_context(|| {
                         format!(
                             "create ref directory without following links {}",
@@ -102,31 +80,20 @@ fn open_directory_path_no_follow(path: &Path, create: bool) -> anyhow::Result<Op
                         )
                     });
                 }
+                let created =
+                    nofollow::open_child_directory(&directory, &component).with_context(|| {
+                        format!(
+                            "open newly-created ref directory without following links {}",
+                            path.display()
+                        )
+                    })?;
+                directory
+                    .sync_all()
+                    .context("sync parent after creating ref directory")?;
+                created
             }
-            descriptor = unsafe {
-                libc::openat(
-                    directory.as_raw_fd(),
-                    component.as_ptr(),
-                    libc::O_RDONLY
-                        | libc::O_DIRECTORY
-                        | libc::O_NOFOLLOW
-                        | libc::O_CLOEXEC
-                        | libc::O_NONBLOCK,
-                )
-            };
-            if descriptor < 0 {
-                return Err(std::io::Error::last_os_error()).with_context(|| {
-                    format!(
-                        "open newly-created ref directory without following links {}",
-                        path.display()
-                    )
-                });
-            }
-            directory
-                .sync_all()
-                .context("sync parent after creating ref directory")?;
-        }
-        directory = unsafe { File::from_raw_fd(descriptor) };
+        };
+        directory = next;
     }
     Ok(Some(directory))
 }
@@ -153,32 +120,22 @@ fn open_regular_ref_at(
     writable: bool,
     create: bool,
 ) -> anyhow::Result<Option<File>> {
-    let flags = if writable {
-        libc::O_RDWR
-    } else {
-        libc::O_RDONLY
-    } | libc::O_NOFOLLOW
-        | libc::O_CLOEXEC
-        | libc::O_NONBLOCK
-        | if create { libc::O_CREAT } else { 0 };
-    let descriptor = if create {
-        unsafe { libc::openat(parent.as_raw_fd(), file_name.as_ptr(), flags, 0o666) }
-    } else {
-        unsafe { libc::openat(parent.as_raw_fd(), file_name.as_ptr(), flags) }
-    };
-    if descriptor < 0 {
-        let error = std::io::Error::last_os_error();
-        if !create && error.kind() == std::io::ErrorKind::NotFound {
-            return Ok(None);
+    let opened =
+        lillux::nofollow::open_child_file(parent, file_name, writable, create.then_some(0o666));
+    let file = match opened {
+        Ok(file) => file,
+        Err(error) => {
+            if !create && error.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(error).with_context(|| {
+                format!(
+                    "open regular ref without following links {}",
+                    path.display()
+                )
+            });
         }
-        return Err(error).with_context(|| {
-            format!(
-                "open regular ref without following links {}",
-                path.display()
-            )
-        });
-    }
-    let file = unsafe { File::from_raw_fd(descriptor) };
+    };
     if !file.metadata()?.file_type().is_file() {
         anyhow::bail!("ref path is not a regular file: {}", path.display());
     }
@@ -212,33 +169,23 @@ fn open_child_ref_directory_no_follow(
     name: &std::ffi::CStr,
     display_path: &Path,
 ) -> anyhow::Result<Option<File>> {
-    let descriptor = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY
-                | libc::O_DIRECTORY
-                | libc::O_NOFOLLOW
-                | libc::O_CLOEXEC
-                | libc::O_NONBLOCK,
-        )
-    };
-    if descriptor < 0 {
-        let error = std::io::Error::last_os_error();
-        if matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        ) {
-            return Ok(None);
+    match lillux::nofollow::open_child_directory(parent, name) {
+        Ok(directory) => Ok(Some(directory)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
         }
-        return Err(error).with_context(|| {
+        Err(error) => Err(error).with_context(|| {
             format!(
                 "open ref child directory without following links {}",
                 display_path.display()
             )
-        });
+        }),
     }
-    Ok(Some(unsafe { File::from_raw_fd(descriptor) }))
 }
 
 #[cfg(target_os = "linux")]
@@ -286,22 +233,17 @@ fn atomic_write_ref_no_follow(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
             sequence
         ))
         .expect("generated ref temp name contains no NUL");
-        let descriptor = unsafe {
-            libc::openat(
-                parent.as_raw_fd(),
-                candidate.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                0o666,
-            )
-        };
-        if descriptor >= 0 {
-            temp_name = Some(candidate);
-            temp_file = Some(unsafe { File::from_raw_fd(descriptor) });
-            break;
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error).with_context(|| format!("create ref temp for {}", path.display()));
+        match lillux::nofollow::create_new_child_file(&parent, &candidate, 0o666) {
+            Ok(file) => {
+                temp_name = Some(candidate);
+                temp_file = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("create ref temp for {}", path.display()));
+            }
         }
     }
     let temp_name = temp_name.ok_or_else(|| anyhow!("exhausted ref temp names"))?;
@@ -309,26 +251,14 @@ fn atomic_write_ref_no_follow(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         temp_file.write_all(bytes)?;
         temp_file.sync_all()?;
-        if unsafe {
-            libc::renameat(
-                parent.as_raw_fd(),
-                temp_name.as_ptr(),
-                parent.as_raw_fd(),
-                file_name.as_ptr(),
-            )
-        } != 0
-        {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("publish signed ref {}", path.display()));
-        }
+        lillux::nofollow::rename_child(&parent, &temp_name, &file_name)
+            .with_context(|| format!("publish signed ref {}", path.display()))?;
         parent
             .sync_all()
             .with_context(|| format!("sync signed ref parent for {}", path.display()))
     })();
     if result.is_err() {
-        unsafe {
-            libc::unlinkat(parent.as_raw_fd(), temp_name.as_ptr(), 0);
-        }
+        let _ = lillux::nofollow::remove_child_file(&parent, &temp_name);
     }
     result
 }
@@ -3102,7 +3032,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn pinned_generic_reads_do_not_rebind_and_reject_untyped_entries() {
-        use std::os::unix::ffi::OsStrExt as _;
         use std::os::unix::fs::symlink;
 
         let tempdir = tempfile::tempdir().unwrap();
@@ -3173,8 +3102,13 @@ mod tests {
             list_verified_generic_head_refs_in_directory(&pinned, "admissions", &trust).is_err()
         );
         fs::remove_file(&bad_entry).unwrap();
-        let fifo = std::ffi::CString::new(bad_entry.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&bad_entry)
+                .status()
+                .unwrap()
+                .success()
+        );
         assert!(
             list_verified_generic_head_refs_in_directory(&pinned, "admissions", &trust).is_err()
         );
