@@ -29,6 +29,57 @@ pub struct RemoteSigner {
     pub origin_site_id: String,
 }
 
+/// Facts that name no signer: read before signers were reported, or taken
+/// from a startup log.
+pub const FACTS_WITHOUT_SIGNER: &str = "offline_operation_facts_without_signer";
+/// Facts read for another key than the one signing.
+pub const FACTS_FOR_ANOTHER_SIGNER: &str = "offline_operation_facts_for_another_signer";
+/// The node holds no usable grant for the signing key.
+pub const SIGNER_UNGRANTED: &str = "offline_operation_signer_ungranted";
+
+/// The authority the signing key `fingerprint` holds on the node, from the
+/// facts `report` read for it, decided by the grant alone: a grant bound to
+/// an origin site is a remote signer's, and the request names it; a key the
+/// node reports as its own (its local operator, or a grant bound to no
+/// origin site) names no grant. Anything else is refused with its code and
+/// cure; nothing is assumed, and the node's one check still judges the
+/// request either way.
+pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<RemoteSigner>> {
+    let read_again = "read them again for this key: `ryeos node offline-operation facts --json \
+                      [--signing-key <key>]` on the node's machine, or `ryeos node \
+                      offline-operation facts --remote <name> --json` through your own node";
+    let Some(signer) = report.get("signer").filter(|value| value.is_object()) else {
+        bail!(
+            "{FACTS_WITHOUT_SIGNER}: the facts do not say what authority the signing key holds on the node; {read_again}"
+        );
+    };
+    let text = |field: &str| signer.get(field).and_then(Value::as_str);
+    if text("fingerprint") != Some(fingerprint) {
+        bail!(
+            "{FACTS_FOR_ANOTHER_SIGNER}: the facts were read for {}, but the signing key is {fingerprint}; {read_again}",
+            text("fingerprint").unwrap_or("no key")
+        );
+    }
+    if signer.get("local_operator") == Some(&Value::Bool(true)) {
+        return Ok(None);
+    }
+    let Some(grant_digest) = text("grant_digest") else {
+        // The free-text reason reaches only the operator; any other reader
+        // gets the closed code.
+        let reason = text("grant_error")
+            .or_else(|| text("grant_error_code"))
+            .map(|error| format!(" ({error})"))
+            .unwrap_or_default();
+        bail!(
+            "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
+        );
+    };
+    Ok(text("origin_site_id").map(|origin_site_id| RemoteSigner {
+        grant_digest: grant_digest.to_owned(),
+        origin_site_id: origin_site_id.to_owned(),
+    }))
+}
+
 pub struct SignDraft {
     pub node_fingerprint: String,
     pub operation: String,
