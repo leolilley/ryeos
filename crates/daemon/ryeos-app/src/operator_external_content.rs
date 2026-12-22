@@ -392,6 +392,42 @@ pub struct ScrubResponse {
     pub abandoned_staging_removed: usize,
 }
 
+/// Import a file or tree from a node-admitted root on the node's own disk.
+pub async fn import_from_root(
+    state: Arc<AppState>,
+    context: HandlerContext,
+    request: FilesystemImportRequest,
+) -> anyhow::Result<ImportResponse> {
+    import(state, context, ImportRequest::Filesystem(request)).await
+}
+
+/// Stage the exact output of a retained result.
+pub async fn import_result(
+    state: Arc<AppState>,
+    context: HandlerContext,
+    request: RetainedResultImportRequest,
+) -> anyhow::Result<ImportResponse> {
+    import(state, context, ImportRequest::RetainedResult(request)).await
+}
+
+/// Stage the manifest of an exact active binding.
+pub async fn import_binding(
+    state: Arc<AppState>,
+    context: HandlerContext,
+    request: RetainedBindingImportRequest,
+) -> anyhow::Result<ImportResponse> {
+    import(state, context, ImportRequest::RetainedBinding(request)).await
+}
+
+/// Stage the bytes of an exact published product witness.
+pub async fn import_product(
+    state: Arc<AppState>,
+    context: HandlerContext,
+    request: RetainedProductImportRequest,
+) -> anyhow::Result<ImportResponse> {
+    import(state, context, ImportRequest::RetainedProduct(request)).await
+}
+
 pub async fn import(
     state: Arc<AppState>,
     context: HandlerContext,
@@ -418,8 +454,14 @@ async fn import_filesystem(
     context: HandlerContext,
     request: FilesystemImportRequest,
 ) -> anyhow::Result<ImportResponse> {
+    // A host path the node's owner admitted in policy is node data: the
+    // service gate judged the capability at scope any, and the stage is owned
+    // by the key the call signed with.
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     let operator_fingerprint =
-        crate::operator_authority::require_local_configured_operator(&state, &context)?;
+        crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)?;
     validate_relative_path(&request.path)?;
     if request.maximum_bytes == 0 {
         bail!("external-content import maximum_bytes must be positive");

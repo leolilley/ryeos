@@ -322,25 +322,25 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_local_configured_operator(",
     ),
     (
-        "external-content/import",
+        "external-content/import-retained-binding",
         "binding_owner_principal",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-app/src/operator_external_content.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
-        "external-content/import",
+        "external-content/import-filesystem",
         "path",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-app/src/operator_external_content.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
-        "external-content/import",
+        "external-content/import-filesystem",
         "root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-app/src/operator_external_content.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "external-content/rebind",
@@ -684,6 +684,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "external-content/import-retained-result",
+        "path",
+        "a relative path inside a retained result's own project snapshot, checked as relative before use; it never names a file on the node's disk",
+    ),
     (
         "external-content/product",
         "producing_key",

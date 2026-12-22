@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-22T07:19:35Z:141bf92e46c5af39318d5a4aa14f8526b872a7db47e14a137bdf11a73422f63f:ed25519.wd2U61s8noMnHpqRVvY/qMIahXa6kwTDK+ePDr9ovZsqf52JiHkDX3Ei38jFVvM1+b8dp7Wd9vQfRg5dNJ6zBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.import-retained-product
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/import-retained-product"]
+schema:
+  witness_hash: string
+  witness_source: object
+  maximum_bytes: integer
+description: "Stage the bytes of an exact published product witness for a separate ordinary consumer binding"
+disclosure: {}

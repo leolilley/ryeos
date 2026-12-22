@@ -1,8 +1,6 @@
-# ryeos:signed:2026-12-18T16:24:34Z:443d884fdf2315d6b5a76d4ea48e394d7ab07a8633df8c96c1e31b02d3d23e56:ed25519.AZ29zfEPR52HHIyrPJVri5MhCKkosb8wvYclStaY/voTvldObU1guTOvu8EGTAwyL7t7X7PsVLMU8zrzqtXTDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T07:19:35Z:4d1eda81f04823279faf64dc99669cbb67ff0efdc4ee3e16e2ec125dc1f6afe0:ed25519.jfMte94wkOtoaY9Up9RQvqbOqjEm/C2MplDLIhfJwgWzruDzL/0wHv2nPSpeBMVTL7YAcTHMLTMYq+yzKuyiAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, import-product]
 description: Stage a published product for a separate ordinary consumer binding
-defaults:
-  source: retained_product
 forms:
   - slots:
       - field: witness_hash
@@ -12,4 +10,4 @@ help:
   usage: ryeos external-content import-product <witness-hash> <witness-source-json> <maximum-bytes>
 dispatch:
   kind: execute_ref
-  execute: service:external-content/import
+  execute: service:external-content/import-retained-product

@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-22T07:19:35Z:068efa6aab3bf2948f3586ba3a0100e7a8053a2c69385d8e789152cbe55ea283:ed25519.5u6rTR4KktNORN+yUD8Yk/C2FkPRP4yBKcXbI9lOCs+Adbanc619USBZx78/trDyKmNKchIJ3Uj691vI2gq0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.import-retained-result
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/import-retained-result"]
+schema:
+  chain_root_id: string
+  thread_id: string
+  result_project_snapshot_hash: string
+  path: string
+  shape: string
+  storage: string
+  maximum_bytes: integer
+  expected_file_sha256: string?
+description: "Stage the exact output of a retained execution result, judged at the identity that owns the thread"
+disclosure: {}

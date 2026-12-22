@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-22T07:19:35Z:6fad79e9aa303d57de24ffef207daa7852de0358f84bf3f5c96d4d2c55ba4f10:ed25519.MlfoFd8fi0z4dX2H6Vef5bgC6Fmfri7kUzD3Ep27A61zNBEj/ctwrfBbEe1MSiSJqXKSb6GPztzLVsOjl38NBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.import-retained-binding
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/import-retained-binding"]
+schema:
+  binding_hash: string
+  maximum_bytes: integer
+  binding_owner_principal: string?
+description: "Stage the exact manifest of an active binding for an independently authorized consumer"
+disclosure: {}
