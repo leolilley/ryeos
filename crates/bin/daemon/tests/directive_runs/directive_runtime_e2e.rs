@@ -2338,7 +2338,8 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
                 Ok(())
             },
         )?;
-        // The member may run directives and continue its own threads. It
+        // The member may run directives and continue its own threads (the
+        // follow-up act). It
         // holds the operator-vault capability the execution environment
         // requires of any launch (as the vault-ceiling e2e's members do) but
         // no operator authority: it is not a pinned operator signer.
@@ -2348,6 +2349,7 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
             &fixture.node,
             &[
                 "ryeos.execute.*",
+                "ryeos.act.thread.followup",
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
             ],
             &["ryeos.use.vault.operator"],

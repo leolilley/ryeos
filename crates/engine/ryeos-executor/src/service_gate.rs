@@ -306,7 +306,7 @@ pub(crate) fn declared_for(
     state: &AppState,
     service_ref: &str,
     needed: &[String],
-) -> Result<Option<Vec<String>>, DispatchError> {
+) -> Result<Option<(Vec<String>, Option<String>)>, DispatchError> {
     use ryeos_app::service_capability_clause::Applies;
     let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
         service_ref: service_ref.to_owned(),
@@ -330,16 +330,20 @@ pub(crate) fn declared_for(
         .get::<ryeos_app::value_resolvers::ValueResolvers>()
         .and_then(|resolvers| resolvers.get(&source.resolver))
         .ok_or_else(|| unavailable(format!("no value resolver named `{}`", source.resolver)))?;
-    let word = match (
+    let resolved = match (
         field_at(params, &source.record_field).and_then(Value::as_str),
         field_at(params, &clause.request_field).and_then(Value::as_str),
     ) {
         (Some(record), Some(value)) => resolve(state, record, value).map_err(unavailable)?,
-        _ => None,
+        _ => Default::default(),
     };
     let mut more = needed.to_vec();
-    add_required(&clause, word.map(Value::String).as_ref(), &mut more)?;
-    Ok(Some(more))
+    add_required(
+        &clause,
+        resolved.word.map(Value::String).as_ref(),
+        &mut more,
+    )?;
+    Ok(Some((more, resolved.at)))
 }
 
 /// Judge the context's caller for a service requiring `needed`.

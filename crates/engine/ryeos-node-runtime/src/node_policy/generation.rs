@@ -294,7 +294,89 @@ pub struct NodeInitProfile {
     /// completion; nothing reads them from the profile afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
+    /// The host class a first initialization takes when the deployment
+    /// names none: one class the isolation policy declares, or one for each
+    /// answer to whether the machine has a host service (see
+    /// [`HostClassRule`]). Read through [`NodeInitProfile::host_class_rule`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_class: Option<Value>,
+    /// The rules `node host setup` derives its four numbers from (see
+    /// [`super::host_setup_rules`]). Read only by host setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_setup: Option<Value>,
     pub policies: BTreeMap<String, Value>,
+}
+
+/// The host class a profile gives a first initialization: one class, or one
+/// for a machine with a host service (runit or systemd, which the sandboxed
+/// classes are supervised under) and one for a machine without.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostClassRule {
+    Always(String),
+    ByHostService {
+        with_host_service: String,
+        without_host_service: String,
+    },
+}
+
+impl HostClassRule {
+    /// Read a profile's `host_class` value.
+    pub fn read(value: &Value) -> Result<Self> {
+        if let Some(class) = value.as_str() {
+            return Ok(Self::Always(class.to_owned()));
+        }
+        let Some(map) = value.as_object() else {
+            bail!(
+                "profile_host_class_rule_unknown: host_class is neither a class name nor a \
+                 mapping by host service"
+            );
+        };
+        if let Some(key) = map
+            .keys()
+            .find(|key| !matches!(key.as_str(), "with_host_service" | "without_host_service"))
+        {
+            bail!("profile_host_class_rule_unknown: host_class names `{key}`, which is no key");
+        }
+        let class = |key: &str| -> Result<String> {
+            match map.get(key) {
+                Some(Value::String(class)) => Ok(class.clone()),
+                Some(_) => {
+                    bail!("profile_host_class_rule_unknown: host_class `{key}` is not a class name")
+                }
+                None => bail!("profile_host_class_rule_missing: host_class has no `{key}` class"),
+            }
+        };
+        Ok(Self::ByHostService {
+            with_host_service: class("with_host_service")?,
+            without_host_service: class("without_host_service")?,
+        })
+    }
+
+    /// Every class the rule can give.
+    pub fn classes(&self) -> Vec<&str> {
+        match self {
+            Self::Always(class) => vec![class],
+            Self::ByHostService {
+                with_host_service,
+                without_host_service,
+            } => vec![with_host_service, without_host_service],
+        }
+    }
+
+    /// The class for a machine that has a host service or not, and the
+    /// profile field it came from.
+    pub fn select(&self, has_host_service: bool) -> (&str, &'static str) {
+        match self {
+            Self::Always(class) => (class, "host_class"),
+            Self::ByHostService {
+                with_host_service, ..
+            } if has_host_service => (with_host_service, "host_class.with_host_service"),
+            Self::ByHostService {
+                without_host_service,
+                ..
+            } => (without_host_service, "host_class.without_host_service"),
+        }
+    }
 }
 
 /// Which installed role item each first grant names: the role the identity
@@ -319,12 +401,35 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        for host_class in self.host_classes()? {
+        if let Some(rules) = &self.host_setup {
+            super::host_setup_rules::read_rules(rules)?;
+        }
+        let declared = self.host_classes()?;
+        if let Some(rule) = self.host_class_rule()? {
+            for named in rule.classes() {
+                if !declared.iter().any(|class| class == named) {
+                    bail!(
+                        "node profile names host class `{named}`, which its isolation policy \
+                         does not declare; it declares {}",
+                        declared.join(", ")
+                    );
+                }
+            }
+        }
+        for host_class in declared {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
                 .with_context(|| format!("validate node profile host class `{host_class}`"))?;
         }
         Ok(())
+    }
+
+    /// The profile's host-class rule, read; `None` when it names none.
+    pub fn host_class_rule(&self) -> Result<Option<HostClassRule>> {
+        self.host_class
+            .as_ref()
+            .map(HostClassRule::read)
+            .transpose()
     }
 
     /// Host classes this profile declares in its isolation policy.
@@ -354,6 +459,8 @@ impl NodeInitProfile {
             .get_mut(super::sections::isolation::SECTION_NAME)
             .context("node profile has no isolation policy")?;
         *body = super::sections::isolation::select_host_class(body, host_class)?;
+        // The narrowed profile names the one class it now declares.
+        selected.host_class = Some(Value::String(host_class.to_owned()));
         Ok(selected)
     }
 
@@ -527,6 +634,8 @@ pub struct NodePolicyUpdate {
 enum ExpectedPolicyGeneration {
     Absent,
     ExactDigest(String),
+    /// The live directory's exact files, by [`crate::act_applier::tree_digest`].
+    ExactTree(String),
     PresentSchemaCut,
 }
 
@@ -765,6 +874,83 @@ pub fn prepare_policy_member_replacement(
     // A generation published before the record existed stays unrecorded: its
     // earlier operator changes are unknown, and recording only this one would
     // let the next replacement silently drop them. That replacement asks.
+    let operator_sections = operator_sections.map(|mut sections| {
+        sections.insert(section.to_owned());
+        sections
+    });
+    let generation =
+        validate_policy_generation(policy_table, policies, operator_sections, source_file)?;
+    generation.require_host_class(host_class)?;
+    Ok(NodePolicyUpdate {
+        generation,
+        expected,
+    })
+}
+
+/// The member files of a generation that differ from the files `logged`
+/// records, other than `member`'s, in name order: changed, added or missing.
+pub fn policy_files_not_logged(
+    live: &BTreeMap<String, String>,
+    logged: &BTreeMap<String, String>,
+    member: Option<&str>,
+) -> Vec<String> {
+    let names: BTreeSet<&String> = live.keys().chain(logged.keys()).collect();
+    names
+        .into_iter()
+        .filter(|name| Some(name.as_str()) != member && live.get(*name) != logged.get(*name))
+        .cloned()
+        .collect()
+}
+
+/// [`prepare_policy_member_replacement`] for a node whose authority log
+/// records the generation's files as `logged`, by name and digest. Every
+/// member but `section`'s must be the file the log records, and node-signed;
+/// `section`'s own file is replaced whole, so its bytes are not read and may
+/// be a hand edit this replacement takes. The update expects the directory's
+/// exact files, so any change before publication refuses it.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_logged_policy_member_replacement(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    policy_table: &NodePolicyTable,
+    host_class: &str,
+    section: &str,
+    body: Value,
+    source_file: &Path,
+    logged: &BTreeMap<String, String>,
+) -> Result<NodePolicyUpdate> {
+    policy_table
+        .get(section)
+        .context("unknown replacement policy section")?;
+    let member = format!("{section}.yaml");
+    let path = policy_directory(app_root);
+    let live = crate::act_applier::tree_members(&path)?
+        .context("node has no explicit signed policy generation")?;
+    if !live.contains_key(&member) || !logged.contains_key(&member) {
+        bail!("node policy generation has no `{section}` member to replace");
+    }
+    let stray = policy_files_not_logged(&live, logged, Some(&member));
+    if !stray.is_empty() {
+        bail!(
+            "node_space_policy_not_logged: {} differ from the policy files the node's authority log records; restore them, then apply `{section}` again",
+            stray
+                .iter()
+                .map(|name| path.join(name).display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let expected = ExpectedPolicyGeneration::ExactTree(
+        crate::act_applier::tree_digest(&path)?
+            .context("node has no explicit signed policy generation")?,
+    );
+    let directory = lillux::PinnedDirectory::open(&path)?
+        .context("node has no explicit signed policy generation")?;
+    let SignedPolicyBodies {
+        mut policies,
+        operator_sections,
+    } = read_signed_policy_bodies_but(&directory, trust_store, Some(&member))?;
+    policies.insert(section.to_owned(), body);
     let operator_sections = operator_sections.map(|mut sections| {
         sections.insert(section.to_owned());
         sections
@@ -1059,9 +1245,32 @@ pub fn read_installed_policy_bodies(
 
 /// Signature/shape verification shared by strict loading and explicit cuts.
 /// Raw bodies never grant launch authority without full section compilation.
+/// Whether every member of the node's live policy directory reads with a
+/// valid signature under `trust_store`: false for a hand-edited member,
+/// which carries none.
+pub fn policy_members_all_signed(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+) -> bool {
+    lillux::PinnedDirectory::open(&policy_directory(app_root))
+        .ok()
+        .flatten()
+        .is_some_and(|directory| read_signed_policy_bodies(&directory, trust_store).is_ok())
+}
+
 fn read_signed_policy_bodies(
     directory: &lillux::PinnedDirectory,
     trust_store: &ryeos_engine::trust::TrustStore,
+) -> Result<SignedPolicyBodies> {
+    read_signed_policy_bodies_but(directory, trust_store, None)
+}
+
+/// [`read_signed_policy_bodies`], leaving out the member file `skip`: its
+/// bytes are neither verified nor read.
+fn read_signed_policy_bodies_but(
+    directory: &lillux::PinnedDirectory,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    skip: Option<&str>,
 ) -> Result<SignedPolicyBodies> {
     let node_key = trust_store
         .node_verifying_key()
@@ -1091,6 +1300,9 @@ fn read_signed_policy_bodies(
         let is_operator_record = entry.name == OPERATOR_SECTIONS_FILE;
         if !is_operator_record {
             validate_policy_name("node policy section", &section_name)?;
+        }
+        if skip.is_some_and(|skip| entry.name == std::ffi::OsStr::new(skip)) {
+            continue;
         }
         let file = directory
             .open_pinned_regular(&entry.name, false)?
@@ -1242,6 +1454,15 @@ pub fn stage_policy_update(
             if &found != expected {
                 bail!(
                     "node policy generation changed before publication: expected {expected}, found {found}"
+                );
+            }
+        }
+        ExpectedPolicyGeneration::ExactTree(expected) => {
+            let found = crate::act_applier::tree_digest(&policy_directory(app_root))?
+                .context("node policy generation disappeared before replacement")?;
+            if &found != expected {
+                bail!(
+                    "node policy generation changed before publication: expected files {expected}, found {found}"
                 );
             }
         }

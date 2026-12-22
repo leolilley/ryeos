@@ -259,7 +259,7 @@ async fn publish_bundle(
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",

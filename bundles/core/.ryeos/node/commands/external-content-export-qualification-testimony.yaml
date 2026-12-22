@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:33Z:3fc5a569a86ad37f3723ea80518a6e7a0e37ca9e81c73202c3061f841779a800:ed25519.awggv4GkQg6utNcpxrH+gCF8/LiDobQZWX0OlMOCJ6ToTxYtqI0z+ND+UrLU1FWiUmG6eD2s4vJZp4FN6rpLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:7492023a28aaef7fb8473d95c6f3eab733e02e2c29f70794d6c848d1a2269a54:ed25519.xwrABNqM93QsZwxWrxfCZMOHdHsDCKnmDrD74zfsPrBNPFh6wUEFpJCJZVYnA8JwKzftmmgh7h/6a3NCggh4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, export-qualification-testimony]
 description: Export a local qualification as a testimony signed with your operator key (made in this CLI, never on the node) and submit it to a configured pinned remote
 arguments:
@@ -21,4 +21,4 @@ help:
 dispatch:
   kind: local_handler
   handler: external_content_export_qualification_testimony
-  bootstrap: false
+  resolve: node

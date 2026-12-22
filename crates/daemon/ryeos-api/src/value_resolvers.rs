@@ -5,7 +5,7 @@
 //! for the record.
 
 use ryeos_app::state::AppState;
-use ryeos_app::value_resolvers::{ResolveValue, ValueResolvers};
+use ryeos_app::value_resolvers::{ResolveValue, Resolved, ValueResolvers};
 
 fn internal(error: impl std::fmt::Display) -> String {
     format!("{error:#}")
@@ -13,22 +13,31 @@ fn internal(error: impl std::fmt::Display) -> String {
 
 /// A hosted session route, named by the chain's root thread id: the word the
 /// chain's current placement signed for the route in its worker execution's
-/// `route_acts`. A chain with no placement, or a route its execution does not
-/// admit, declares none.
+/// `route_acts`, read at that placement, which the handler then acts at. A
+/// chain with no placement, a placement with no hosted session, or a route
+/// its execution does not admit, declares none.
 fn session_route(
     state: &AppState,
     chain_root_id: &str,
     route_id: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Resolved, String> {
     let Some(placement_thread_id) = state
         .state_store
         .current_chain_placement_thread_id(chain_root_id)
         .map_err(internal)?
     else {
-        return Ok(None);
+        return Ok(Resolved::default());
     };
-    ryeos_app::dedicated_session_service::admitted_route_act(state, &placement_thread_id, route_id)
-        .map_err(internal)
+    let word = ryeos_app::dedicated_session_service::admitted_route_act(
+        state,
+        &placement_thread_id,
+        route_id,
+    )
+    .map_err(internal)?;
+    Ok(Resolved {
+        word,
+        at: Some(placement_thread_id),
+    })
 }
 
 /// The resolvers this node registers.

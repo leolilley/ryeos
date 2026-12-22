@@ -4272,11 +4272,17 @@ pub fn admitted_route_act(
     placement_thread_id: &str,
     route_id: &str,
 ) -> Result<Option<String>> {
-    let session = current_session(state, placement_thread_id)?;
-    let launch = state
+    // A placement with no dedicated session, or none admitted, hosts no
+    // route: it declares no word, which the clause answers as absent.
+    let Some(session) = state.state_store.dedicated_session(placement_thread_id)? else {
+        return Ok(None);
+    };
+    let Some(launch) = state
         .state_store
         .admitted_launch_capsule(placement_thread_id)?
-        .ok_or_else(|| anyhow!("hosted root lost its admitted launch capsule"))?;
+    else {
+        return Ok(None);
+    };
     let worker_execution = admitted_worker_execution_config(&launch)?;
     let route_set = worker_execution
         .get("route_set")
