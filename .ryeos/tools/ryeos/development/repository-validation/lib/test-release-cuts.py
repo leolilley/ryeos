@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:40:05Z:1671c96cc165bf458f95abbf58af266f2c95697119c423569b3a1d6f8fb60db4:ed25519.ibyVlGa2F9NdJZDIUsfIO/2ihyFN94M9H4+5PE/1zk3bnvxu4FNJzYCUACW+diNlv+/KpNPEzbpJK8PFU/fsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:51:11Z:26a362e25676f353e7f71fe48eabe0307ea542da0f3c0bd5e45db4a010e16961:ed25519.Dfr9uLFTwAaIsj+HPllsZFMQKemr8ddsO8qelLA0+IQlD26jH4l7tIzkaUh9nDpJDzP9hrzdYtXPLg/yPl4mCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -295,6 +295,31 @@ class ReleaseCuts(unittest.TestCase):
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA: NO ENTRY (added 3)", "1 cut(s)")
         self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
+
+    def test_next_rc_names_the_rc_after_the_newest_reachable_one(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.commit("rc2", tag="v0.6.0-rc.2")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0").stdout.strip(), "0.6.0-rc.3")
+
+    def test_next_rc_is_empty_with_no_rc_tag_or_for_an_rc_version(self):
+        self.repo.commit("work")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0").stdout.strip(), "")
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0-rc.2").stdout.strip(), "")
+        self.assertEqual(self.repo.run("next-rc", "0.7.0").stdout.strip(), "")
+
+    def test_the_stable_check_passes_on_a_clean_cut_while_the_next_rc_check_finds_the_missing_entry(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN)
+        self.repo.commit("epoch, clean cut only")
+        self.assertEqual(self.repo.run("check", "0.6.0").returncode, 0)
+        rc = self.repo.run("next-rc", "0.6.0").stdout.strip()
+        self.assertEqual(rc, "0.6.0-rc.2")
+        self.assert_refused(self.repo.run("check", rc), f"{EPOCH_ID}: NO ENTRY")
+        report = self.repo.run("report", rc)
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        self.assertIn(f"would refuse: 1 cut(s)", report.stdout)
 
     def test_clean_cut_is_not_applicable_to_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
