@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T17:09:57Z:a697d3a3495fde69b35140fe3fb05a1c9ed782b245640cf25e698941005505c0:ed25519.98WpGaPbh+2iyrelUpZFCtLJbnBXTPFj2bhYG5BQdcm7dQPS1MKNtk0e8OA0QlAeyZyVOQflfRakY8IfiHOVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:18:47Z:2eb81a214baa79de6f390d033098947f9772865f933a4b3fd83116f9ab10a5f5:ed25519.X1nEqk1fBlvQIvdn+uGthzxRmdob+AFLLKn8veHadrQXNJDfl7534aOvKCvy/QlvRh4FcbtMqhVeXh6MJUNKAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -207,7 +207,7 @@ left_blob="$(sha256sum "$project/$root_dir/note.md" | awk '{print $1}')"
 # ---------------------------------------------------------------------------
 # Claim 2 first: a strict push is refused before anything is uploaded.
 # ---------------------------------------------------------------------------
-on "$root1" --project "$project" remote push "$remote" true
+on "$root1" --project "$project" remote push "$remote" --strict true
 if ((rc != 0)) && grep -q remote_sync_root_missing "$work/out" "$work/err" && grep -q "$root_dir" "$work/out" "$work/err"; then
     pass "claim 2: a strict push is refused remote_sync_root_missing, naming $root_dir"
 else
@@ -265,7 +265,7 @@ fi
 # A second strict push is refused by node 1 from the table, before any call
 # that could move node 2's head; node 2 is then asked again, and still serves
 # the snapshot the non-strict push made.
-on "$root1" --project "$project" remote push "$remote" true
+on "$root1" --project "$project" remote push "$remote" --strict true
 if ((rc != 0)) && grep -q remote_sync_root_missing "$work/out" "$work/err"; then
     pass "claim 2: a second strict push is refused remote_sync_root_missing"
 else
