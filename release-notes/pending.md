@@ -524,6 +524,14 @@ Detector: none: an answer field and an item limit; no stored record changes
 Operator steps:
 - None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
 
+## Replay byte budgets come from the signed items
+
+The most serialized event bytes one replay page returns is no longer a number in the daemon. `events/replay` and `events/chain_replay` each read `limits.max_replay_bytes` from their own signed item (core declares 6291456 for both), and every replay the node makes for itself (trace, `items/effective`, run chains, the timeline, the event stream routes and the attachment scan) reads `events/replay`'s value once, when the node starts; a change takes effect at the next start. A service item that lacks the limit is refused at start (`service_limit_missing`). While the node holds no value, as on a stopped node without the `events/replay` item, an internal replay answers 503 `event_replay_budget_unset`.
+
+Detector: none: an item limit; no stored record changes
+Operator steps:
+- None: core's items declare the bound. A replaced `events/replay` or `events/chain_replay` item must declare `limits.max_replay_bytes`.
+
 ## A key at scope own registers its own schedules
 
 `scheduler/register` now names the schedule it acts on (`owner: {record_kind: schedule, request_field: schedule_id, when_record_absent: creates}`), so a capability at scope own admits registering a schedule id that does not exist yet, owned by the caller's identity, and updating the caller's own schedules; a schedule of another identity answers `not_found`, and a schedule that exists with no owner is still reached only at scope any. A service item may declare `when_record_absent: creates` only beside one required request field; any other form is refused when the node starts (`service_when_record_absent_not_allowed`). The register answer no longer carries `spec_path`, and the `schedule_id_reuse_refused` message no longer names the fire-history path.
@@ -551,6 +559,15 @@ The bundle-release services (bootstrap, status, submit, the build, capture, qual
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
+
+
+## Staged bundles are owned by the identity that staged them
+
+`bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
+
+Detector: none: who may clear changes; a new field is added to new staging records and old records stay readable
+Operator steps:
+- None: stages made before this build keep working. A key you retired owns no stage made before this build, so only a scope-any holder clears those.
 
 ## Having the node's key sign needs the node-signature capability
 
@@ -599,6 +616,18 @@ Operator steps:
 Detector: none: a new read, a new optional argument and new `left_out` reasons; no stored record changes
 Operator steps:
 - Nothing to do. Use `strict` when a push must not drop a root silently.
+
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
+
+## A graph run's state is readable at each step
+
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
 ## Cuts
 
@@ -1751,14 +1780,20 @@ Detector: none: no stored record changes shape; the log gains entries
 Operator steps:
 - None.
 
+A node-space role file (`.ryeos/node/roles/<name>.yaml`) edited by hand while the node is stopped is now judged at the next start, before the daemon serves. The authority log's signed head now records the node-space role files as the node last wrote them (name and digest; `node_roles` in the head body), and every role file must be the one the head records. A file that differs from it (a hand edit, an older version the node once signed, a file added or deleted) stops the start, naming each file (`node_space_role_not_logged`), unless it carries an edit line written by `ryeos node sign-edit <file>` (operator key, or `--key`). That line signs the file's content against the head of the node's authority log. The edit is taken only when the line verifies and names the head the log stands at, else `node_space_edit_invalid` (any act logged since the edit was signed makes it stale: sign it again). The signer's grant must also hold `ryeos.offline.node.role-change`, judged by the one check as for a local request, else `node_space_edit_not_granted`. A taken edit is one `role_change` authority log entry, and the node signs the file with its own key. A node's first holder now gets `ryeos.offline.node.role-change` at genesis, kept and local only like the policy apply's name. Grants written before this release do not hold it. A head signed before this release has no `node_roles`. The first time the node opens its log to write, it signs a head that records the role files it signed then, so a role file you hand-edited before upgrading is refused at the next start until it is signed as an edit. `ryeos node authority-log check` verifies the new field with the rest of the signed head.
+
+Detector: the start refuses with `node_space_role_not_logged` and names the files
+Operator steps:
+- None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
+
+A node policy member (`.ryeos/node/policies/<section>.yaml`) edited by hand while the node is stopped is now judged the same way. The head also records the policy generation's files (`node_policies`), carried from each `policy_change` entry, whose recorded tree change now names the files it publishes (`members`). At start every policy file must be the one the head records, else the start stops naming each file (`node_space_policy_not_logged`): a hand edit with no request, an older generation put back, a file added or removed. `ryeos node sign-edit <member>` on a policy member writes no edit line: it queues a `node.policy-apply` request for the edited body, signed with the key it is given (operator key, or `--key`, which may be any key on this machine whose grant holds `ryeos.offline.node.policy-apply`), and leaves the edited file in place. The start applies queued requests first, so an admitted request republishes the generation as one logged act and the settle that follows finds the files the head records. A policy-apply request now refuses when any member other than its own section differs from the files the head records, and it pins the directory's exact files, so a member changed again after signing refuses it. A head signed before this release has no `node_policies`; the first write signs one that records the files then on disk.
+
+Detector: the start refuses with `node_space_policy_not_logged` and names the files
+Operator steps:
+- None for a node whose policy files are as the node published them. For a member you edited by hand, run `ryeos node sign-edit <member>` before starting the node.
+
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
-
-A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
-
-Detector: none: a new event type and a new read; no stored record changes
-Operator steps:
-- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.

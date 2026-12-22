@@ -212,7 +212,7 @@ fn the_daemons_start_settles_a_revocation_a_crash_left_staged() {
     // What the daemon runs under its state lock before it serves.
     let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
     let settled = crate::offline_operation::settle_authority_acts(fx.path(), &lock).unwrap();
-    assert_eq!(settled.finished, vec![seq]);
+    assert_eq!(settled.acts.finished, vec![seq]);
     assert!(
         !grant.exists(),
         "the revoked grant is gone before the first request"
