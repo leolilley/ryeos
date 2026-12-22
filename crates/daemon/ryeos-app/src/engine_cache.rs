@@ -1017,8 +1017,10 @@ mod tests {
         cache.insert_for_test(key.clone(), engine.clone(), None);
 
         let provenance = crate::execution_provenance::ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&PathBuf::from("/borrowed"))
-                .unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                "/borrowed",
+            ))
+            .unwrap(),
             engine.clone(),
             crate::execution_policy::synthetic_test_live_project_authority(Path::new("/borrowed")),
         )
@@ -1042,8 +1044,10 @@ mod tests {
         let engine = minimal_engine();
         cache.insert_for_test(key.clone(), engine.clone(), None);
         let provenance = crate::execution_provenance::ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&PathBuf::from("/borrowed"))
-                .unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                "/borrowed",
+            ))
+            .unwrap(),
             engine.clone(),
             crate::execution_policy::synthetic_test_live_project_authority(Path::new("/borrowed")),
         )
@@ -1066,8 +1070,10 @@ mod tests {
         let old_engine = minimal_engine();
         cache.insert_for_test(old_key.clone(), old_engine.clone(), None);
         let provenance = crate::execution_provenance::ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&PathBuf::from("/borrowed"))
-                .unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                "/borrowed",
+            ))
+            .unwrap(),
             old_engine.clone(),
             crate::execution_policy::synthetic_test_live_project_authority(Path::new("/borrowed")),
         )

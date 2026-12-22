@@ -521,7 +521,7 @@ mod tests {
             expires_at: MonotonicDeadline::after(Duration::from_secs(60)),
             effective_caps,
             provenance: ExecutionProvenance::root_live_fs(
-                crate::live_project_path::AdmittedLiveProject::for_test(&PathBuf::from(
+                crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
                     "/tmp/test",
                 ))
                 .unwrap(),

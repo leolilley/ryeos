@@ -1887,7 +1887,7 @@ mod tests {
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
         ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&path).unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
             request_engine,
             authority,
         )
@@ -1899,7 +1899,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let admitted =
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&root).unwrap();
         let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
         // The directory is replaced between admission and the launch's build.
         std::fs::rename(&root, dir.path().join("moved")).unwrap();
