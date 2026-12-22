@@ -1321,9 +1321,9 @@ fn apply_image_seed_reset(
         arguments,
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
-        &mut || {
+        &mut |state_lock| {
             let entries = not_reapplied.take().unwrap_or_default();
-            crate::node_upgrade::write_not_reapplied(app_root, entries)
+            crate::node_upgrade::write_not_reapplied_locked(app_root, state_lock, entries)
                 .context("record the operator sections this reset takes from the profile")
         },
     )
@@ -10116,6 +10116,42 @@ mod tests {
             .replace("    max_art_grants: 256", "    max_art_grants: 257");
         assert_ne!(changed, node.profile);
         node.ship(&changed);
+        let row = node.row();
+        assert_eq!(row.status, WARN, "{}", row.detail);
+        assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+    }
+
+    #[test]
+    fn a_permitted_image_seed_reset_applies_and_records_its_section() {
+        use ryeos_core_tools::actions::doctor::{NA, WARN};
+        let node = OperatorAppliedNode::new();
+        assert_eq!(node.row().status, NA);
+        let workspace = ryeos_engine::test_support::workspace_root();
+        // The real command: the node's own operator key signs it, the node
+        // judges it ready, the record is written under the lock the
+        // application holds, and the reset applies.
+        run_node_policy_generation_reset_command(
+            &[
+                "--source".to_owned(),
+                workspace.join("bundles").display().to_string(),
+                "--node-profile".to_owned(),
+                "standard".to_owned(),
+                "--host-class".to_owned(),
+                "local".to_owned(),
+                "--trust-file".to_owned(),
+                workspace
+                    .join(".dev-keys/PUBLISHER_DEV_TRUST.toml")
+                    .display()
+                    .to_string(),
+                "--app-root".to_owned(),
+                node.app_root.display().to_string(),
+                "--reset-section".to_owned(),
+                "ui_browser_sessions".to_owned(),
+                "--confirm".to_owned(),
+            ],
+            &node.console,
+        )
+        .expect("a reset the node permits applies");
         let row = node.row();
         assert_eq!(row.status, WARN, "{}", row.detail);
         assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");

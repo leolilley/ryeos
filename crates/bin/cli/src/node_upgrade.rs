@@ -1960,12 +1960,25 @@ pub(crate) fn write_not_reapplied(
     if entries.is_empty() {
         return Ok(());
     }
-    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),
     )
     .context(
         "recording the operator sections the replacement resets requires the daemon to be stopped",
     )?;
+    write_not_reapplied_locked(app_root, &state_lock, entries)
+}
+
+/// Write recorded sections by a caller that already holds the node's state
+/// lock; the guard is the proof, and the lock is not taken again.
+pub(crate) fn write_not_reapplied_locked(
+    app_root: &Path,
+    _state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
     let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(app_root)?;
     ryeos_node::unreapplied_sections::record_not_reapplied(app_root, &node_key, entries)
 }

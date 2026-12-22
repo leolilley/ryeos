@@ -119,7 +119,7 @@ impl CliHost {
             arguments,
             inputs,
             expected_result,
-            &mut || Ok(()),
+            &mut |_| Ok(()),
         )
     }
 
@@ -134,7 +134,7 @@ impl CliHost {
         arguments: Value,
         inputs: BTreeMap<String, Vec<u8>>,
         expected_result: BTreeMap<String, String>,
-        after_judged: &mut dyn FnMut() -> Result<()>,
+        after_judged: &mut dyn FnMut(&ryeos_node_runtime::state_lock::StateLock) -> Result<()>,
     ) -> Result<LocalApplied> {
         apply_local_judged(
             app_root,
