@@ -2034,9 +2034,15 @@ fn read_projects(store: &PrincipalStore) -> Result<ProjectsFile> {
     let projects: ProjectsFile = match version {
         None => ProjectsFile::default(),
         Some(found) if found < PROJECTS_VERSION => {
+            let dropped = raw
+                .get("projects")
+                .and_then(serde_yaml::Value::as_sequence)
+                .map_or(0, Vec::len);
             tracing::warn!(
+                file = "projects.yaml",
                 found,
-                "the project registry holds rows keyed by an earlier id; they are dropped"
+                dropped,
+                "the project list holds rows keyed by an earlier id; they are dropped"
             );
             ProjectsFile::default()
         }
