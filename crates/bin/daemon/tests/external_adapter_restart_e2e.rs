@@ -62,6 +62,10 @@ mod admitted_worker_evidence;
 #[path = "../../../../tests/e2e/external-execution/support/ordinary_direct.rs"]
 mod ordinary_direct;
 
+#[path = "../../../../tests/e2e/external-execution/support/public_qualification.rs"]
+mod public_qualification;
+use public_qualification::production_service;
+
 #[path = "../../../../tests/e2e/external-execution/support/ordinary_evidence.rs"]
 mod ordinary_evidence;
 
@@ -966,38 +970,21 @@ async fn import_independent_verifier_tree(
     storage: &str,
     maximum_bytes: u64,
 ) -> anyhow::Result<Value> {
-    use anyhow::{Context as _, ensure};
-
-    ensure!(
+    anyhow::ensure!(
         matches!(
             member,
             "subject" | "controller" | "tools" | "configurations"
-        ) && matches!(storage, "content" | "large_content")
-            && maximum_bytes > 0,
+        ),
         "unknown verifier import request"
     );
-    let imported = production_service(
+    public_qualification::import_tree(
         harness,
-        "service:external-content/import",
-        json!({
-            "source":"filesystem", "root":"independent-verifier-inputs",
-            "path":member, "shape":"tree", "storage":storage,
-            "maximum_bytes":maximum_bytes,
-        }),
+        "independent-verifier-inputs",
+        member,
+        storage,
+        maximum_bytes,
     )
-    .await?;
-    let manifest = imported["manifest_hash"]
-        .as_str()
-        .context("verifier import has no manifest hash")?;
-    ensure!(
-        lillux::valid_hash(manifest)
-            && imported["entry_count"].as_u64().is_some_and(|n| n > 0)
-            && imported["total_bytes"]
-                .as_u64()
-                .is_some_and(|n| n <= maximum_bytes),
-        "verifier import returned an invalid exact tree"
-    );
-    Ok(imported)
+    .await
 }
 
 /// The public service, not fixture-side hashing, produces the four identities
@@ -1048,27 +1035,13 @@ async fn bind_independent_verifier_tree(
     imported: &Value,
     expected_publisher: &str,
 ) -> anyhow::Result<Value> {
-    use anyhow::ensure;
-
-    let bound = production_service(
+    public_qualification::bind_tree(
         harness,
-        "service:external-content/bind",
-        json!({
-            "staging_id":imported["staging_id"],
-            "request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"],
-            "consumer_ref":independent_verifier_scenario::TOOL_REF,
-            "consumer_kind":"installed_bundle",
-        }),
+        imported,
+        independent_verifier_scenario::TOOL_REF,
+        expected_publisher,
     )
-    .await?;
-    ensure!(
-        bound["manifest_hash"] == imported["manifest_hash"]
-            && bound["consumer_ref"] == independent_verifier_scenario::TOOL_REF
-            && bound["publisher_fingerprint"] == expected_publisher,
-        "verifier tree binding changed its signed consumer or manifest"
-    );
-    Ok(bound)
+    .await
 }
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
@@ -2101,64 +2074,15 @@ async fn observe_direct_codex_diagnostic(
     scenario: &independent_verifier_scenario::IndependentVerifierScenario,
     captured_subject: &Value,
 ) -> anyhow::Result<DirectDiagnosticLive> {
-    use anyhow::{Context as _, ensure};
+    use anyhow::ensure;
 
-    let launch_id = format!("L-{:032x}", rand::random::<u128>());
-    eprintln!("direct Codex diagnostic launch_id={launch_id}; do not relaunch on uncertainty");
-    let accepted = production_service(
+    let verifier = public_qualification::launch_verifier(
         harness,
-        "service:external-content/launch-product-qualification",
-        json!({
-            "launch_id":launch_id,
-            "witness_hash":captured_subject["witness_hash"],
-            "witness_source":{"kind":"local_capture"},
-            "relationship_name":"runtime_to_external_authoring_worker",
-            "project_context":null,
-        }),
+        &captured_subject["witness_hash"],
+        "runtime_to_external_authoring_worker",
     )
     .await?;
-    ensure!(
-        accepted["status"] == "accepted" && accepted["launch_id"] == launch_id,
-        "qualification launch did not return an exact accepted coordinate: {accepted}"
-    );
-    let root = accepted["thread_id"]
-        .as_str()
-        .context("accepted direct verifier root absent")?
-        .to_owned();
-    let terminal = tokio::time::timeout(std::time::Duration::from_secs(330), async {
-        loop {
-            let detail =
-                production_service(harness, "service:threads/get", json!({"thread_id":root}))
-                    .await?;
-            ensure!(
-                detail.pointer("/thread/thread_id") == Some(&json!(root)),
-                "qualification point read changed root identity"
-            );
-            let status = detail
-                .pointer("/thread/status")
-                .and_then(Value::as_str)
-                .context("qualification root status absent")?;
-            if ryeos_state::objects::ThreadStatus::from_str_lossy(status)
-                .is_some_and(|status| status.is_terminal())
-            {
-                return Ok::<_, anyhow::Error>(detail);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .context("accepted qualification observation timed out; do not relaunch")??;
-    ensure!(
-        terminal.pointer("/thread/status") == Some(&json!("completed"))
-            && terminal.pointer("/result/outcome_code") == Some(&json!("exit:0"))
-            && terminal.pointer("/result/error") == Some(&Value::Null),
-        "direct verifier did not complete successfully: {terminal}"
-    );
-    let result = ryeos_state::external_content::products::qualification::ProductQualificationResult::from_value(
-        terminal
-            .pointer("/result/result")
-            .with_context(|| format!("direct verifier has no qualification result: {terminal}"))?,
-    )?;
+    let result = public_qualification::proposed_result(&verifier)?;
     ensure!(
         result.claims
             == independent_verifier_scenario::CLAIMS
@@ -2168,34 +2092,19 @@ async fn observe_direct_codex_diagnostic(
             && result.subject_manifest_hash == scenario.subject_manifest_hash,
         "direct verifier did not propose the exact signed diagnostic claims"
     );
-    let published = production_service(
+    let (qualification_hash, evidence) = public_qualification::publish_qualification(
         harness,
-        "service:external-content/qualify-product",
-        json!({
-            "witness_hash":captured_subject["witness_hash"],
-            "witness_source":{"kind":"local_capture"},
-            "relationship_name":"runtime_to_external_authoring_worker",
-            "verifier_chain_root_id":root,
-            "verifier_thread_id":root,
-        }),
+        &captured_subject["witness_hash"],
+        "runtime_to_external_authoring_worker",
+        &verifier,
     )
     .await?;
-    let qualification_hash = published["qualification_hash"]
-        .as_str()
-        .filter(|hash| lillux::valid_hash(hash))
-        .context("direct diagnostic qualification was not published")?;
-    let cas = lillux::CasStore::new(harness.state_path().join(".ryeos/state/objects"));
-    let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
-        cas.get_object(qualification_hash)?
-            .context("published direct diagnostic attestation is missing from CAS")?,
-    )?;
-    let evidence = ryeos_state::external_content::products::qualification::ProductQualificationEvidence::from_attestation(&attestation)?;
     Ok(DirectDiagnosticLive {
-        launch_id,
-        root,
-        terminal,
+        launch_id: verifier.launch_id,
+        root: verifier.root,
+        terminal: verifier.terminal,
         result,
-        qualification_hash: qualification_hash.to_owned(),
+        qualification_hash,
         evidence,
     })
 }
@@ -3372,29 +3281,6 @@ fn doctor_graph_replay_row(harness: &DaemonHarness) -> Value {
         .find(|row| row["name"] == "graph_replay")
         .unwrap_or_else(|| panic!("doctor has no graph_replay row: {report:#}"))
         .clone()
-}
-
-async fn production_service(
-    harness: &impl QualificationEndpoint,
-    item_ref: &str,
-    parameters: Value,
-) -> anyhow::Result<Value> {
-    let (status, response) = tokio::time::timeout(
-        std::time::Duration::from_secs(120),
-        harness.post_execute(item_ref, parameters),
-    )
-    .await
-    .with_context(|| {
-        format!("{item_ref} observation timed out; retain state, do not relaunch")
-    })??;
-    anyhow::ensure!(
-        status.is_success(),
-        "{item_ref} failed: {status}: {response}"
-    );
-    response
-        .get("result")
-        .cloned()
-        .context("public service result")
 }
 
 /// Exercise realization admission before managed effect lookup on an actual
