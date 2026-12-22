@@ -35,59 +35,6 @@ use serde_json::{Value, json};
 pub(super) use crate::remote_pair::*;
 
 impl Pair {
-    /// Sign a delegation with `key` for `hosted`, the way `ryeos remote
-    /// delegate` does, and store it on ORIGIN.
-    pub(super) async fn delegate(
-        &self,
-        key: &Ed25519SigningKey,
-        scopes: &[&str],
-    ) -> Result<SignedDelegation> {
-        let (status, template) = self
-            .origin_service(
-                key,
-                "service:remote/delegate",
-                json!({"remote": HOSTED_REMOTE}),
-            )
-            .await?;
-        ensure!(
-            status.is_success(),
-            "delegation template: {status} {template}"
-        );
-        let facts = &template["result"]["template"];
-        let field = |name: &str| -> Result<String> {
-            facts[name]
-                .as_str()
-                .map(str::to_owned)
-                .with_context(|| format!("template omits {name}"))
-        };
-        let body = DelegationBody::new(
-            &field("delegator")?,
-            DelegationParties {
-                delegate_site: &field("delegate_site")?,
-                delegate_node: &field("delegate_node")?,
-                audience_site: &field("audience_site")?,
-                audience_node: &field("audience_node")?,
-            },
-            &strings(scopes),
-            now() + 600,
-        );
-        let signed = SignedDelegation::sign(body, key)?;
-        self.store(key, &signed).await?;
-        Ok(signed)
-    }
-
-    async fn store(&self, key: &Ed25519SigningKey, signed: &SignedDelegation) -> Result<()> {
-        let (status, stored) = self
-            .origin_service(
-                key,
-                "service:remote/delegate",
-                json!({"remote": HOSTED_REMOTE, "delegation": signed}),
-            )
-            .await?;
-        ensure!(status.is_success(), "store delegation: {status} {stored}");
-        Ok(())
-    }
-
     /// A delegation signed by `key` for HOSTED with explicit parties, for the
     /// forged-request scenarios.
     fn forged_delegation(

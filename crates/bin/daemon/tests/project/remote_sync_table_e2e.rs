@@ -106,6 +106,15 @@ async fn a_push_drops_the_roots_the_receiver_lacks_and_reports_them() -> Result<
     let operator = user_signing_key();
     let project = checkout()?;
     register(&mut pair, &operator, project.path()).await?;
+    pair.delegate(
+        &operator,
+        &[
+            "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.system/push-head",
+            "ryeos.execute.service.system/sync-table",
+        ],
+    )
+    .await?;
 
     // Strict first: refused, naming the root, with nothing uploaded.
     let (status, body) = push(&pair, &operator, project.path(), true).await?;
