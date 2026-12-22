@@ -1,11 +1,15 @@
-# ryeos:signed:2026-12-18T16:24:47Z:58552c22185fb65d6b429d5c283ba0de875856471d99b37ea720ed245b4cae52:ed25519.kxJp7VSGicUMjiNl3n58ItbvQdbiEQ9g2k7/hhhIdisIe+WDnyHqNC3YNc0WiAayxgsGdYqVB31xZNGwTl5bDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:13Z:240fa9741e333f1352bd6472e15485dc33d8362d1e81d5783fa9281a7c90fdc6:ed25519.rHwE1wD0vBAwRJFQ6+dEPwr/FYdBHj1j73g86qUIrzH+MAX8TsLfp7U8E2G3j56K8oTfiZvbhvjlaBffmTpoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.freeze
 owner:
-  none: true
+  record_kind: publication_root
+  request_field: [manifest_hash]
+  when_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.publication/freeze"]
 schema:
   bundle_name: string
-description: "Freeze an installed bundle into a content-addressed export manifest, ready for the operator to sign a publication record naming it. Operator only. Returns the manifest hash and the facts the record needs."
+  manifest_hash: string?
+description: "Freeze an installed bundle into a content-addressed export manifest, ready for its owner to sign a publication record naming it. The identity that freezes it owns it. Returns the manifest hash and the facts the record needs."
 disclosure: {}

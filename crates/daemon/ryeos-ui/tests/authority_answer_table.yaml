@@ -1281,7 +1281,7 @@ rows:
   id: bundle/pull
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
+    g01_full: stopped:publication_request_form_invalid
     g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
     g04_other: refuse:service_refused/the_service_refused_the_request
@@ -4681,6 +4681,41 @@ rows:
   why: ''
   changes_with: ''
 - kind: service
+  id: project/restore
+  gap: none
+  params:
+    expected_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project:
+      kind: named
+      name: answer-table
+    snapshot_hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  today:
+    g01_full: stopped:project_head_conflict
+    g02_exact: stopped:service_failed
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_conflict
+    g02_exact: stopped:service_failed
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's placeholder request observes a head the node does not hold, so every shape that passes the gate stops on the head check (`project_head_conflict`, shown to the operator key only; every other key is answered the fixed `service_failed`); who may restore, the history walk and its limit are proved by project_restore_e2e and the unit tests in project_restore.rs
+- kind: service
   id: project/snapshot-status
   gap: none
   today:
@@ -4942,14 +4977,14 @@ rows:
   id: publication/freeze
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4966,18 +5001,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/list
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4998,14 +5034,14 @@ rows:
   id: publication/publish
   gap: none
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5019,22 +5055,22 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-  not_reached: 'the input is a signed publication record this table does not build; the handler''s own check (publication.rs operator_caller: no forwarded request, the node''s own operator) runs after the parse and is carried by its gate probe'
+  differs: true
+  why: 'the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before'
+  changes_with: AR-42a1
+  not_reached: the handler's own checks come after the gate, which needs the manifest hash of the record to name its owner; the table sends no record, so every call stops `request_field_missing`, a typed answer an owner could act on; the verifier's owner and key checks are tested in the engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/retire
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:publication_malformed
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5051,6 +5087,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id, an answer an owner could act on; the owner's retire is tested in `authority_family_publication`
 - kind: service
   id: records/get
   gap: none
@@ -5252,7 +5289,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
 - kind: service
   id: remote/admit-principal
   gap: none

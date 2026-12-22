@@ -613,6 +613,46 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## Project snapshots restore to an earlier version
+
+`project/restore` makes an earlier snapshot of a project the head again as a new version. The new snapshot carries the earlier snapshot's tree and policy, the observed head as its parent, `source` `restore` and `restored_from` naming the earlier snapshot, so history only grows. The project snapshot schema goes from 6 to 7: a snapshot written before this release is refused wherever a snapshot is read, with `project_snapshot_layout_superseded`, until the project is captured again. The `object_closure` node policy goes from schema 1 to 2 and requires `restore_history_walk_limit` (shipped as 10000 snapshots; zero refuses every restore): the shipped profiles carry it, and a node policy you published yourself must add it, or the node refuses to load it.
+
+Detector: a project head or a node policy written before this release is refused with `project_snapshot_layout_superseded` or a policy schema error
+Operator steps:
+- Capture each project again (`ryeos snapshot create`) after the upgrade.
+- Add `restore_history_walk_limit` and set `schema: 2` in an `object_closure` policy you published yourself, then publish it with the node stopped.
+
+## A publication is signed by the identity that owns what it covers
+
+A publication of a frozen bundle export is now signed by a key of the identity that froze the export, and the node checks that, not a signer role. `publication/freeze` records the freezing identity beside the export (the first identity to freeze a manifest owns it; another identity freezing the same bytes is refused), `publication/publish` takes the signing key's fingerprint in a new required `signer` field (`fp:` and 64 lowercase hex digits) because the submitter need not be the signer, and `publication/retire` records who retired a publication. The four services are judged by the one gate: a holder at scope own publishes for its own exports and retires its own publications, a holder at scope any does so for anyone's, and another identity's export or publication is answered as one that does not exist. A key the owning identity has retired no longer signs a publication, and a stored publication whose signing key was retired stops being served until its owner signs again. The refusal codes are `publication_signer_not_owner`, `publication_signer_key_not_active`, `publication_root_unknown`, `publication_root_unowned` and `publication_frozen_by_another`; `publication_signer_not_operator` is gone. A retirement reason reads `retired`, `expired` or `version_cut` (was `operator`). The fixed statement now says the owner published it, so records signed before this release no longer match it and are refused; sign them again. `publication/list` now reports `signer_not_owner` where it said `signer_not_operator`.
+
+Detector: D7
+Operator steps:
+- Freeze each export again and publish it again; the cut entry below gives the steps.
+
+## Publication limits an owner could want different are node policy fields
+
+The publication policy section is now schema 3 and requires `max_stored` (most publications the store holds, live and retired), `retired_report_days` (how long the capability report lists a retired publication) and `clock_skew_secs` (how far a record's creation time may differ from the node's clock); a policy that omits one refuses to load. The fixed 180-day ceiling on `max_lifetime_days` is gone: the policy's own value is the only bound. The 256-publication cap, the 30-day report window and the 300-second clock allowance are the values every shipped profile now carries, and changing one changes the next publish with no rebuild. The per-request read bounds and the frozen-manifest bounds stay in code: a puller with no node policy applies them before it trusts anything, and a reason sits beside each.
+
+Detector: D4
+Operator steps:
+- Reset the policy generation; the cut entry for the section gives the command.
+
+
+## The lifecycle verbs are command items, and first run reads its defaults from them
+
+`ryeos init`, `ryeos start`, `ryeos stop` and `ryeos node host setup` are now command items of the core bundle that resolve from the installed package, before any node config loads, with or without a node. `ryeos stop` still reaches a node whose config no longer verifies. A bare `ryeos` with no node runs the init item. The init item names the profile a first run takes (`standard`) and the rule for the bundle tree (beside the binary); each shipped profile names its host class, by whether the machine has a host service: `local` where runit or systemd can supervise the sandbox, `hosted` in a plain container. `--node-profile`, `--host-class` and `--source` still override them.
+
+`ryeos node host setup` no longer requires its four numbers. Each one not given is derived from the node profile's `host_setup` rules over the machine (a share of the measured memory or process limit, a share of the node's memory ceiling, or a stated value; every shipped profile keeps one eighth of the node's memory ceiling for the daemon), and the command shows where each number came from. The four flags remain as overrides.
+
+The help for these four comes from their items: `ryeos --help`, `ryeos help` and `ryeos <command> --help` show each item's description, usage, options and examples, and nothing else keeps a copy. An item that does not verify, or shares its name with another, is listed by its name and refusal code only. With no install, help lists the built-in commands and says that these four come from the installed package.
+
+A first initialization (`ryeos init`, or a bare `ryeos` with no node) now shows its plan before it writes anything: the profile, the host class, the measured host service and how start and stop supervise the node, the bundle source, whether the node can be sealed, each with where it came from, the init item's and the profile's signed content hash and signer, and, when the chosen class runs jobs without the node's process sandbox, a sentence saying so with the profile field. On a terminal it asks, default no. **A first initialization without a terminal (`--non-interactive`, `--json`, or none) is refused `init_plan_unconfirmed` unless it names the new flag `--confirm-plan`**: add it to scripts, installers and container entrypoints that create a node. `--json` reports carry the plan as `plan`. An existing node is never asked, so an entrypoint that runs `ryeos init` on every boot needs the flag only for its first.
+
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
+
 ## A graph run's state is readable at each step
 
 A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
@@ -1230,12 +1270,13 @@ Operator steps:
 
 ### node-policy section publication.rs
 
-Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
+The `publication` section is at schema 3 and requires three new fields (`max_stored`, `retired_report_days`, `clock_skew_secs`); a stored schema 2 section is refused by number. Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
 
 Detector: D4
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
+- A node that changed its publication values copies its own into the three new fields afterwards; resetting the policy generation otherwise returns to the profile's values.
 
 ### node-policy section publication_lane.rs
 
@@ -1363,7 +1404,7 @@ Operator steps:
 
 ### bundle-resign core
 
-The core bundle is re-signed by eight changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by nine changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
@@ -1373,6 +1414,7 @@ The core bundle is re-signed by eight changes in this release. Installing the re
 - Roles: core gains the `role` kind (`kind-schema core/role`), and the `node` kind no longer treats `node/roles/` as node config (`kind-schema core/node`). See those entries.
 - The full role: core ships `node/roles/full.yaml`, a role item holding every capability (`*`) at scope any for a key not held in a browser's non-extractable store (custody `file`, `hardware_store` or `node_volume_file`). It is data: an owner may replace the wildcard with a list. No grant names it yet, so no node's answers change.
 - The node's own role: core ships `node/roles/node-own.yaml`, a role item for the node's own key holding the acts the node makes on itself that the capability check judges: today only `ryeos.execute.service.maintenance/gc` at scope any, the capability the shipped node policies give the node's own maintenance schedule, for a key held on the node's own volume (custody `node_volume_file`). The node's calls to peers (judged by each peer's grant to this node) and its signatures over receipts and records (not capability acts) are not in it. It is data: an owner may replace the list. No grant names it yet, so no node's answers change.
+- Command help options: a command item's `help` gains `options`, a list of `{flag, summary}` entries (each flag `--` then a name, listed once, no other field), and the `init`, `start`, `stop` and `node host setup` items are re-signed with theirs, corrected usage lines and examples. A `ryeos` of an earlier build refuses these items as unknown fields, so the CLI and the bundle tree move together, as the re-init in "Upgrading an installed node from rc.1" already does.
 - Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Detector: D3b
@@ -1778,8 +1820,32 @@ Detector: the start refuses with `node_space_role_not_logged` and names the file
 Operator steps:
 - None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
 
+A node policy member (`.ryeos/node/policies/<section>.yaml`) edited by hand while the node is stopped is now judged the same way. The head also records the policy generation's files (`node_policies`), carried from each `policy_change` entry, whose recorded tree change now names the files it publishes (`members`). At start every policy file must be the one the head records, else the start stops naming each file (`node_space_policy_not_logged`): a hand edit with no request, an older generation put back, a file added or removed. `ryeos node sign-edit <member>` on a policy member writes no edit line: it queues a `node.policy-apply` request for the edited body, signed with the key it is given (operator key, or `--key`, which may be any key on this machine whose grant holds `ryeos.offline.node.policy-apply`), and leaves the edited file in place. The start applies queued requests first, so an admitted request republishes the generation as one logged act and the settle that follows finds the files the head records. A policy-apply request now refuses when any member other than its own section differs from the files the head records, and it pins the directory's exact files, so a member changed again after signing refuses it. A head signed before this release has no `node_policies`; the first write signs one that records the files then on disk.
+
+Detector: the start refuses with `node_space_policy_not_logged` and names the files
+Operator steps:
+- None for a node whose policy files are as the node published them. For a member you edited by hand, run `ryeos node sign-edit <member>` before starting the node.
+
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::STORE_SCHEMA_VERSION
+
+The publication store version that holds a stored publication with its sealed `owner` and `signer` and a tombstone with `retired_by`. A version 1 stored publication or tombstone is refused when the store is read, never converted.
+
+Detector: D7
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the old store aside: `<app>/.ryeos/state/publications/`.
+3. Start the node, freeze each export again with `ryeos publication freeze` and publish it again; a link printed before the change stops verifying, so re-share the new one.
+
+### node-policy section trace.rs
+
+The size past which the daemon's trace file (`.ryeos/state/trace-events.ndjson`) rotates is now the required `rotate_bytes` field of a new signed node-policy section `trace`, not a 32 MiB constant; the shipped profiles carry 33554432. The size is read once when the node starts, so a later policy generation changes it at the next start. The file opens after the policy loads; the first lines of start-up wait in a bounded buffer (1 MiB, 4096 lines) and are written when it opens, with one line saying how many were dropped if the buffer overflowed.
+
+Detector: D4
+Operator steps:
+- A node whose policy generation has no `trace` section refuses to load it. Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); a node initialised or reset on this release's profiles already carries the section. A node that wants a different size sets `rotate_bytes` (at least 1048576) in its policy and restarts.

@@ -40,10 +40,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live self-enrolment; moves with the live grant handlers",
     ),
     (
-        "crates/daemon/ryeos-app/src/execution_history_reset.rs",
-        "history reset republishes the generation it found; moves with the policy acts",
-    ),
-    (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
         "a schedule's own grant; moves with the live grant handlers",
     ),
