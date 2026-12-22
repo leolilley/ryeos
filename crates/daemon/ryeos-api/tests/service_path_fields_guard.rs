@@ -692,6 +692,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
+        "external-content/product",
+        "producing_key",
+        "the fingerprint of the key that produced a published product, a canonical `fp:` value checked before use; the gate judges it at the identity the key acts for and the handler only builds the product's coordinate from it, never a path or a read of that key's data",
+    ),
+    (
         "threads/list",
         "facet_key",
         "the name of a facet stamped on a thread, filtering rows the caller's reader already reads; it names no key, path or principal",

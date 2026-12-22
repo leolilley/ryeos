@@ -60,10 +60,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "offline key rotation re-signs grants under the new key; not yet routed",
     ),
     (
-        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
-        "offline policy apply; moves with the policy acts",
-    ),
-    (
         "crates/daemon/ryeos-node/src/signer_grants.rs",
         "signer grants a trust change ends; moves with the live grant handlers",
     ),
