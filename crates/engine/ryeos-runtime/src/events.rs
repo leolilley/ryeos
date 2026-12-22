@@ -80,6 +80,22 @@ impl RuntimeChildObservationRecord {
 /// constants, so producers can form an atomic batch that the event store will
 /// admit without duplicating wire limits.
 pub const MAX_RUNTIME_EVENT_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Room a recorded-state event keeps for its own fields beside the state.
+pub const GRAPH_STATE_EVENT_ENVELOPE_BYTES: usize = 4 * 1024;
+
+/// A graph runtime item's `walker_limits.step_state_max_bytes`, checked at
+/// load: positive, and small enough that a state at the bound still fits one
+/// event with its own fields.
+pub fn validate_step_state_max_bytes(bound: u64) -> Result<u64, String> {
+    let ceiling = (MAX_RUNTIME_EVENT_PAYLOAD_BYTES - GRAPH_STATE_EVENT_ENVELOPE_BYTES) as u64;
+    if bound == 0 || bound > ceiling {
+        return Err(format!(
+            "step_state_max_bytes must be between 1 and {ceiling}, got {bound}"
+        ));
+    }
+    Ok(bound)
+}
+
 pub const MAX_RUNTIME_EVENT_BATCH_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RUNTIME_EVENT_BATCH_ITEMS: usize = 64;
 
@@ -672,6 +688,9 @@ pub enum RuntimeEventType {
     GraphForeachIteration,
     GraphFollowSuspended,
     GraphNodeRetry,
+    /// The state variables a graph's checkpoint holds, recorded after the
+    /// checkpoint is durable, or a note that the state was over the bound.
+    GraphStateRecorded,
 
     // ── Directive resilience / accounting ───────────────────────
     ProviderRetry,
@@ -748,6 +767,7 @@ impl RuntimeEventType {
             Self::GraphForeachIteration => wire::GRAPH_FOREACH_ITERATION,
             Self::GraphFollowSuspended => wire::GRAPH_FOLLOW_SUSPENDED,
             Self::GraphNodeRetry => wire::GRAPH_NODE_RETRY,
+            Self::GraphStateRecorded => wire::GRAPH_STATE_RECORDED,
             Self::ProviderRetry => wire::PROVIDER_RETRY,
             Self::ProviderAttemptBudgetTransitionV1 => wire::PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1,
             Self::CostUntracked => wire::COST_UNTRACKED,
@@ -813,6 +833,7 @@ impl RuntimeEventType {
             wire::GRAPH_FOREACH_ITERATION => Ok(Self::GraphForeachIteration),
             wire::GRAPH_FOLLOW_SUSPENDED => Ok(Self::GraphFollowSuspended),
             wire::GRAPH_NODE_RETRY => Ok(Self::GraphNodeRetry),
+            wire::GRAPH_STATE_RECORDED => Ok(Self::GraphStateRecorded),
             wire::PROVIDER_RETRY => Ok(Self::ProviderRetry),
             wire::PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1 => {
                 Ok(Self::ProviderAttemptBudgetTransitionV1)
@@ -925,6 +946,7 @@ impl RuntimeEventType {
             | Self::GraphForeachStarted
             | Self::GraphFollowSuspended
             | Self::GraphNodeRetry
+            | Self::GraphStateRecorded
             | Self::ProviderRetry
             | Self::ProviderAttemptBudgetTransitionV1
             | Self::CostUntracked
@@ -1005,6 +1027,7 @@ impl RuntimeEventType {
             | Self::GraphForeachStarted
             | Self::GraphFollowSuspended
             | Self::GraphNodeRetry
+            | Self::GraphStateRecorded
             | Self::ProviderRetry
             | Self::ProviderAttemptBudgetTransitionV1
             | Self::CostUntracked
@@ -1227,6 +1250,7 @@ mod tests {
             RuntimeEventType::GraphForeachIteration,
             RuntimeEventType::GraphFollowSuspended,
             RuntimeEventType::GraphNodeRetry,
+            RuntimeEventType::GraphStateRecorded,
             RuntimeEventType::ProviderRetry,
             RuntimeEventType::ProviderAttemptBudgetTransitionV1,
             RuntimeEventType::CostUntracked,

@@ -407,6 +407,7 @@ mod tests {
                 created_at: "2026-09-21T00:00:00Z".into(),
                 message: None,
                 source: "external-import-composed-test".into(),
+                restored_from: None,
             };
             let base_snapshot_hash = cas.store_object(&base.to_value()).unwrap();
             drop(guard);
@@ -770,6 +771,7 @@ mod tests {
             created_at: "2026-09-21T00:00:01Z".into(),
             message: None,
             source: "external-import-composed-test".into(),
+            restored_from: None,
         };
         let snapshot_bytes = lillux::canonical_json(&snapshot.to_value())
             .unwrap()
