@@ -6629,20 +6629,6 @@ impl ThreadLifecycleService {
             .is_some_and(|p| p.supports_continuation)
     }
 
-    /// Whether an operator follow-up (`threads.input`) can continue this kind.
-    /// Operator follow-up IMPLIES continuation — a kind that cannot continue at
-    /// all cannot accept operator input — so the effective fact is
-    /// `supports_continuation && supports_operator_followup`. That prevents a
-    /// non-continuable kind (which defaults `supports_operator_followup: true`)
-    /// from projecting the contradictory `{continuation: false, followup: true}`.
-    /// A graph is `{continuation: true, followup: false}` (machine only). Unknown
-    /// kinds fail closed.
-    pub fn supports_operator_followup_for_kind(&self, kind: &str) -> bool {
-        self.kind_profiles()
-            .get(kind)
-            .is_some_and(|p| p.supports_continuation && p.supports_operator_followup)
-    }
-
     /// Whether this thread takes an operator follow-up: continuation, and then
     /// either the kind's own fact or, for a kind that reads its acts from the
     /// item, the follow-up mode its launch sealed. A thread that sealed none
@@ -6717,11 +6703,21 @@ impl ThreadLifecycleService {
             .with_context(|| format!("read the acts sealed for thread {thread_id}"))
     }
 
-    fn execution_facts(&self, kind: &str) -> ExecutionFacts {
-        ExecutionFacts {
+    /// The execution facts of one thread: continuation from its kind, and the
+    /// operator follow-up from the thread itself (the kind's own fact, or the
+    /// acts its launch sealed for a kind that reads them from the item). No
+    /// kind-level answer exists for follow-up, so a worker thread cannot get
+    /// one that its sealed acts contradict.
+    pub fn execution_facts_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<ExecutionFacts> {
+        Ok(ExecutionFacts {
             supports_continuation: self.supports_continuation_for_kind(kind),
-            supports_operator_followup: self.supports_operator_followup_for_kind(kind),
-        }
+            supports_operator_followup: self
+                .supports_operator_followup_for_thread(kind, thread_id)?,
+        })
     }
 
     /// The count of operator inputs staged (not yet folded) for a thread, read
@@ -6775,18 +6771,7 @@ impl ThreadLifecycleService {
     /// `decorate_list_items`, which batches the follow-waiter read.
     fn decorate_thread(&self, thread: ThreadDetail) -> Result<ThreadView> {
         let acts = self.sealed_acts_of(&thread.kind, &thread.thread_id)?;
-        let mut execution = self.execution_facts(&thread.kind);
-        if let Some(acts) = &acts {
-            execution.supports_operator_followup =
-                execution.supports_continuation && acts.takes_followup();
-        } else if self
-            .kind_profiles()
-            .get(&thread.kind)
-            .is_some_and(|profile| profile.acts_from_item)
-        {
-            // Nothing sealed: the thread takes no follow-up, whatever the kind says.
-            execution.supports_operator_followup = false;
-        }
+        let execution = self.execution_facts_for_thread(&thread.kind, &thread.thread_id)?;
         let follow = self.follow_fact_for(
             &thread.thread_id,
             &thread.status,
@@ -6821,7 +6806,7 @@ impl ThreadLifecycleService {
             .map(|item| item.thread_id.clone())
             .collect::<Vec<_>>();
         let enrichment = self.state_store.thread_list_enrichment(&thread_ids)?;
-        Ok(self.decorate_list_items_with_enrichment(items, enrichment))
+        self.decorate_list_items_with_enrichment(items, enrichment)
     }
 
     /// Minimal display decoration for a caller that has already verified each
@@ -6831,19 +6816,21 @@ impl ThreadLifecycleService {
     pub fn display_verified_thread_list_items(
         &self,
         items: Vec<ThreadListItem>,
-    ) -> Vec<ThreadListView> {
+    ) -> Result<Vec<ThreadListView>> {
         items
             .into_iter()
-            .map(|item| ThreadListView {
-                execution: self.execution_facts(&item.kind),
-                item,
-                follow: None,
-                project: None,
-                pending: 0,
-                facets: Default::default(),
-                title: None,
-                current_node: None,
-                error: None,
+            .map(|item| {
+                Ok(ThreadListView {
+                    execution: self.execution_facts_for_thread(&item.kind, &item.thread_id)?,
+                    item,
+                    follow: None,
+                    project: None,
+                    pending: 0,
+                    facets: Default::default(),
+                    title: None,
+                    current_node: None,
+                    error: None,
+                })
             })
             .collect()
     }
@@ -6852,7 +6839,7 @@ impl ThreadLifecycleService {
         &self,
         items: Vec<ThreadListItem>,
         enrichment: crate::state_store::ThreadListEnrichment,
-    ) -> Vec<ThreadListView> {
+    ) -> Result<Vec<ThreadListView>> {
         let crate::state_store::ThreadListEnrichment {
             follow_waiters: waiters,
             mut facets,
@@ -6876,7 +6863,7 @@ impl ThreadLifecycleService {
         items
             .into_iter()
             .map(|item| {
-                let execution = self.execution_facts(&item.kind);
+                let execution = self.execution_facts_for_thread(&item.kind, &item.thread_id)?;
                 let follow = if item.status == ThreadStatus::Continued.as_str() {
                     by_parent
                         .get(item.thread_id.as_str())
@@ -6907,7 +6894,7 @@ impl ThreadLifecycleService {
                 let error = terminal_error_previews
                     .remove(&item.thread_id)
                     .and_then(|raw| terminal_error_summary(&raw));
-                ThreadListView {
+                Ok(ThreadListView {
                     item,
                     execution,
                     follow,
@@ -6917,7 +6904,7 @@ impl ThreadLifecycleService {
                     title,
                     current_node,
                     error,
-                }
+                })
             })
             .collect()
     }
@@ -7485,7 +7472,7 @@ impl ThreadLifecycleService {
                 sort_thread_list_items(&mut items, sort);
             }
             items.truncate(limit);
-            return Ok(self.decorate_list_items_with_enrichment(items, enrichment));
+            return self.decorate_list_items_with_enrichment(items, enrichment);
         }
         self.decorate_list_items(items)
     }
@@ -10597,10 +10584,13 @@ mod tests {
             created_at: "t".to_string(),
             updated_at: "t".to_string(),
         };
-        let views = state.threads.display_verified_thread_list_items(vec![
-            item("T-b", "continued"),
-            item("T-a", "running"),
-        ]);
+        let views = state
+            .threads
+            .display_verified_thread_list_items(vec![
+                item("T-b", "continued"),
+                item("T-a", "running"),
+            ])
+            .expect("the display of verified rows");
         assert_eq!(
             views
                 .iter()
@@ -10623,6 +10613,7 @@ mod tests {
             state
                 .threads
                 .display_verified_thread_list_items(Vec::new())
+                .expect("no rows")
                 .is_empty()
         );
     }
