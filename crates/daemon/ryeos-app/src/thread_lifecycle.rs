@@ -10722,7 +10722,9 @@ mod tests {
     fn a_worker_thread_follow_up_is_its_sealed_follow_up_mode() {
         // The kind's own boolean is never read for a kind that takes its acts
         // from the item: the sealed follow-up mode alone decides.
-        let profile = worker_profile();
+        let mut profile = worker_profile();
+        // Even a stray `true` on the profile is never read.
+        profile.supports_operator_followup = true;
         for (acts, expected) in [
             (Some(sealed("mid_turn", "mid_turn", "in_reply")), true),
             (Some(sealed("none", "between_turns", "next_prompt")), true),
