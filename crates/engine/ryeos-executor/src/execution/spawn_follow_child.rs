@@ -1327,7 +1327,7 @@ async fn prepare_follow_children(
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
             let live_root_identity =
-                ResumeContext::live_root_identity_by_reopening(&project_authority)?;
+                ResumeContext::live_root_identity_for_child(&project_authority, &cap.provenance)?;
             let mut meta = RuntimeLaunchMetadata::admitted(format!(
                 "sha256:{}",
                 state.node_policy.generation_digest()

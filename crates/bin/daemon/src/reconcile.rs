@@ -6732,7 +6732,7 @@ mod tests {
         context.local_overlay_root = None;
         context.original_snapshot_hash = None;
         context.live_root_identity =
-            ResumeContext::live_root_identity_by_reopening(&context.project_authority).unwrap();
+            ResumeContext::live_root_identity_for_test(&context.project_authority).unwrap();
         context
     }
 

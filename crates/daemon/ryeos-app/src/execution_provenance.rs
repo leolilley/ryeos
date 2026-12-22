@@ -140,6 +140,10 @@ pub enum ExecutionProvenance {
     /// It owns no snapshot lineage.
     ChildLiveProject {
         request_engine: Arc<Engine>,
+        /// The parent's admitted directory, shared: the child borrows the
+        /// parent's workspace and holds the very directory its admission
+        /// opened.
+        admitted_directory: Arc<lillux::PinnedDirectory>,
         project_path: PathBuf,
         original_project_path: PathBuf,
         workspace_lifeline: Option<Arc<TempDirGuard>>,
@@ -342,11 +346,14 @@ impl ExecutionProvenance {
 
     /// The identity of the directory a live-root launch was admitted on, read
     /// from the held open directory with the boot it was read in. Nothing for
-    /// any provenance that is not a live root; a callback child holds no
-    /// directory of its own.
+    /// any provenance that is not a live root. A callback child reports its
+    /// parent's directory, which it shares.
     pub fn admitted_live_root_identity(&self) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
         match self {
             Self::RootLiveProject {
+                admitted_directory, ..
+            }
+            | Self::ChildLiveProject {
                 admitted_directory, ..
             } => Ok(Some(lillux::DirectoryIdentity::of(admitted_directory)?)),
             _ => Ok(None),
@@ -908,6 +915,7 @@ impl ExecutionProvenance {
             },
             Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -917,6 +925,7 @@ impl ExecutionProvenance {
                 __seal,
             } => Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1299,6 +1308,7 @@ impl ExecutionProvenance {
             },
             Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1309,6 +1319,7 @@ impl ExecutionProvenance {
             }
             | Self::ChildLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1318,6 +1329,7 @@ impl ExecutionProvenance {
                 ..
             } => Self::ChildLiveProject {
                 request_engine: request_engine.clone(),
+                admitted_directory: admitted_directory.clone(),
                 project_path: project_path.clone(),
                 original_project_path: original_project_path.clone(),
                 workspace_lifeline: workspace_lifeline.clone(),
@@ -1887,7 +1899,7 @@ mod tests {
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
         ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&path).unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
             request_engine,
             authority,
         )
@@ -1915,6 +1927,36 @@ mod tests {
         assert_eq!(
             provenance.admitted_live_root_identity().unwrap(),
             Some(admitted_identity)
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_spawned_child_shares_the_admitted_directory_and_is_refused_when_it_was_replaced() {
+        use crate::launch_metadata::ResumeContext;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let parent =
+            ExecutionProvenance::root_live_fs(admitted, engine(), authority.clone()).unwrap();
+        let child = parent.clone_for_borrowed_child();
+        // Untouched: the child records the parent's admitted directory.
+        assert_eq!(
+            ResumeContext::live_root_identity_for_child(&authority, &child).unwrap(),
+            Some(admitted_identity)
+        );
+        // Replaced between the parent's launch and the child's: refused, and
+        // nothing is written in the replacement.
+        std::fs::rename(&root, dir.path().join("moved")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let error = ResumeContext::live_root_identity_for_child(&authority, &child).unwrap_err();
+        assert!(
+            error.to_string().contains("live_root_replaced"),
+            "{error:#}"
         );
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
@@ -2349,6 +2391,11 @@ mod tests {
         let lifeline = Arc::new(TempDirGuard::new(materialized.path().to_path_buf()));
         let provenance = ExecutionProvenance::ChildLiveProject {
             request_engine: engine(),
+            admitted_directory: Arc::new(
+                lillux::PinnedDirectory::open(durable.path())
+                    .unwrap()
+                    .unwrap(),
+            ),
             project_path: materialized.path().to_path_buf(),
             original_project_path: durable.path().to_path_buf(),
             workspace_lifeline: Some(lifeline),

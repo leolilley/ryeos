@@ -546,7 +546,8 @@ pub(crate) async fn spawn_detached_child(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| cap.provenance.original_project_path().to_path_buf());
-    let live_root_identity = ResumeContext::live_root_identity_by_reopening(&project_authority)?;
+    let live_root_identity =
+        ResumeContext::live_root_identity_for_child(&project_authority, &cap.provenance)?;
     let launch_parent_context =
         detached_child_parent_context(cap, workload.map(|admission| admission.sealed_ceiling));
     let mut meta = RuntimeLaunchMetadata::admitted(format!(
