@@ -123,6 +123,8 @@ fn child(mode: &str, report: &std::path::Path) -> ! {
         let _held = (worker_store, worker_name);
         let _ = parked.recv();
     });
+    // The run closes attachment admission before it settles the Store.
+    store.close_process_attachment_admission().unwrap();
     drop(store);
     if mode == "return" {
         std::thread::spawn(move || {
