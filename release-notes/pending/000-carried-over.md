@@ -608,6 +608,30 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
+## Stopped-node grant changes are authority acts
+
+Stopped-node grant changes are authority acts. `node.authorize-client`, `node.authorization.revoke` and `node.reset.authorization` write their files together with one authority log entry per act: `grant_issue`, one `grant_withdraw` for each grant a revocation withdraws (its tombstone, then the grant file's removal), and `authorization_reset` for the whole new grant directory. Each act's new files are staged under the authority log's `pending/` directory before its entry is appended, so a crash leaves one answer: the next offline pass, before it applies any request, finishes an act whose entry was logged and drops one whose entry was not, and applies nothing (`AuthorityActTorn`) when the files hold neither the act's before nor its after. A revocation rerun that finds a grant already withdrawn writes nothing. The daemon settles a staged act the same way at start, before it serves. An act's entry carries the envelope window the log's signed head already states, so offline revoke and reset work on a node whose policy generation does not load; trimming the authority log waits for a policy that loads. A grant directory that holds anything but regular files is refused by the reset (`authority_act_tree_not_flat`).
+
+Detector: none: no stored record changes shape; the log gains entries
+Operator steps:
+- None.
+
+## Node-space role files edited by hand
+
+A node-space role file (`.ryeos/node/roles/<name>.yaml`) edited by hand while the node is stopped is now judged at the next start, before the daemon serves. The authority log's signed head now records the node-space role files as the node last wrote them (name and digest; `node_roles` in the head body), and every role file must be the one the head records. A file that differs from it (a hand edit, an older version the node once signed, a file added or deleted) stops the start, naming each file (`node_space_role_not_logged`), unless it carries an edit line written by `ryeos node sign-edit <file>` (operator key, or `--key`). That line signs the file's content against the head of the node's authority log. The edit is taken only when the line verifies and names the head the log stands at, else `node_space_edit_invalid` (any act logged since the edit was signed makes it stale: sign it again). The signer's grant must also hold `ryeos.offline.node.role-change`, judged by the one check as for a local request, else `node_space_edit_not_granted`. A taken edit is one `role_change` authority log entry, and the node signs the file with its own key. A node's first holder now gets `ryeos.offline.node.role-change` at genesis, kept and local only like the policy apply's name. Grants written before this release do not hold it. A head signed before this release has no `node_roles`. The first time the node opens its log to write, it signs a head that records the role files it signed then, so a role file you hand-edited before upgrading is refused at the next start until it is signed as an edit. `ryeos node authority-log check` verifies the new field with the rest of the signed head.
+
+Detector: the start refuses with `node_space_role_not_logged` and names the files
+Operator steps:
+- None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
+
+## Node role mcp-server
+
+Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
+
+Detector: none: a new role item; no stored record changes
+Operator steps:
+- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
 ## Cuts
 
 ### clean-cut
@@ -1745,27 +1769,3 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
-
-### stopped-node grant changes are authority acts
-
-Stopped-node grant changes are authority acts. `node.authorize-client`, `node.authorization.revoke` and `node.reset.authorization` write their files together with one authority log entry per act: `grant_issue`, one `grant_withdraw` for each grant a revocation withdraws (its tombstone, then the grant file's removal), and `authorization_reset` for the whole new grant directory. Each act's new files are staged under the authority log's `pending/` directory before its entry is appended, so a crash leaves one answer: the next offline pass, before it applies any request, finishes an act whose entry was logged and drops one whose entry was not, and applies nothing (`AuthorityActTorn`) when the files hold neither the act's before nor its after. A revocation rerun that finds a grant already withdrawn writes nothing. The daemon settles a staged act the same way at start, before it serves. An act's entry carries the envelope window the log's signed head already states, so offline revoke and reset work on a node whose policy generation does not load; trimming the authority log waits for a policy that loads. A grant directory that holds anything but regular files is refused by the reset (`authority_act_tree_not_flat`).
-
-Detector: none: no stored record changes shape; the log gains entries
-Operator steps:
-- None.
-
-### node-space role files edited by hand
-
-A node-space role file (`.ryeos/node/roles/<name>.yaml`) edited by hand while the node is stopped is now judged at the next start, before the daemon serves. The authority log's signed head now records the node-space role files as the node last wrote them (name and digest; `node_roles` in the head body), and every role file must be the one the head records. A file that differs from it (a hand edit, an older version the node once signed, a file added or deleted) stops the start, naming each file (`node_space_role_not_logged`), unless it carries an edit line written by `ryeos node sign-edit <file>` (operator key, or `--key`). That line signs the file's content against the head of the node's authority log. The edit is taken only when the line verifies and names the head the log stands at, else `node_space_edit_invalid` (any act logged since the edit was signed makes it stale: sign it again). The signer's grant must also hold `ryeos.offline.node.role-change`, judged by the one check as for a local request, else `node_space_edit_not_granted`. A taken edit is one `role_change` authority log entry, and the node signs the file with its own key. A node's first holder now gets `ryeos.offline.node.role-change` at genesis, kept and local only like the policy apply's name. Grants written before this release do not hold it. A head signed before this release has no `node_roles`. The first time the node opens its log to write, it signs a head that records the role files it signed then, so a role file you hand-edited before upgrading is refused at the next start until it is signed as an edit. `ryeos node authority-log check` verifies the new field with the rest of the signed head.
-
-Detector: the start refuses with `node_space_role_not_logged` and names the files
-Operator steps:
-- None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
-
-### node role mcp-server
-
-Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
-
-Detector: none: a new role item; no stored record changes
-Operator steps:
-- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.

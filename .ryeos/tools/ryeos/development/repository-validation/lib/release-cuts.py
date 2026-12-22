@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T11:18:47Z:b5a34b5bf00f7adc5c846dba3c57f264e39d024e3d9179dade86f6df97d81c14:ed25519.bI5QgupDVeCaeeRaqytMXqAFZjlNr5zB4c0mGl6ytfmojnHhU/MrGl+kbkf9do5bZtW2ce7ZAOeUe7DswruMBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:21:14Z:5a31aeeb74bce98c07bfe30cba5882b12ab471e23a2f78b722edda1256fd0122:ed25519.W6sV8sRDWZJ12qd68KBdQY7qwrvVjLcP6fIUqB1Wni4xJ+jE84RP0WVs9ZbWIL7lmHkzXU0RcvEOeJ2btZzCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -694,7 +694,7 @@ def main() -> int:
         refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
                         f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
     for cut, problem in sorted(detector_problems.items()):
-        if problem and MANY_DETECTORS in problem and (cut not in found) and cut != CLEAN_CUT:
+        if problem and MANY_DETECTORS in problem and cut not in found:
             refusals.append(f"the entry for `{cut}`: {problem}")
     for duplicate in duplicates:
         refusals.append(f"a note is written twice in {PENDING}: {duplicate}")

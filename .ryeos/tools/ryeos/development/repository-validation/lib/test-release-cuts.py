@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T11:18:47Z:7f62ea2057cb447ce75d8c04276a51c64ce708e05d3e69f8d4f42818eda94a1f:ed25519./5opPC6aOnvYapYYOGI+++akjhL6CAqSA4qt3eqE5sE7ftu6LGAbfE185URE0M91J2cwDw9eBrnsCfkhpYhJBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:21:14Z:fab035599802504c5bcdcde2220dc9440f2a841fddab6a86e70bea65c1d59d61:ed25519.s65+iYoIDwlqYWW5I9fRHgUCq1ZGMb336CIJsFMdULvmfn0dWmetNyGgk4JdZnNQVrlGT7noroQwJGorg77sCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -528,6 +528,13 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.write("release-notes/pending/X-1.md", "## Cuts\n\n### a\nDetector: D6\nOperator steps:\n- x\n\n### b\nDetector: D3\nOperator steps:\n- y\n")
         self.repo.commit("two entries")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.2"))
+
+    def test_a_clean_cut_entry_with_two_detector_lines_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        two = "## Cuts\n\n### clean-cut\nDetector: fresh-install-only\nOperator steps:\n- reinstall\n\nDetector: D3\nOperator steps:\n- y\n"
+        self.repo.write("release-notes/pending/X-1.md", two)
+        self.repo.commit("two detectors in the clean-cut entry")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "the entry for `clean-cut`: the entry has 2 `Detector:` lines")
 
     def merge_tree(self, first: str, second: str) -> int:
         """`git merge-tree --write-tree`, as merge-one.sh runs it; 1 on a conflict."""
