@@ -237,7 +237,10 @@ fn fixture_bundle_engine(
             "dev publisher",
         ),
         trusted_signer(publisher.verifying_key().clone(), "f05 fixture publisher"),
-    ]);
+    ])
+    // A node registry with no recorded succession: every key owns its own
+    // solo principal.
+    .with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let ui = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
