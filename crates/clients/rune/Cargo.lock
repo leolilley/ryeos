@@ -1599,6 +1599,7 @@ dependencies = [
  "raw-window-handle",
  "rune-core",
  "rune-devtools",
+ "rune-edit",
  "rune-el",
  "rune-gpu",
  "rune-host",
@@ -1677,12 +1678,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-edit"
+version = "0.0.1"
+source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-text-types",
+]
+
+[[package]]
 name = "rune-el"
 version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-image",
  "rune-json",
  "rune-layout",
@@ -1846,6 +1858,7 @@ dependencies = [
  "bytemuck",
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-json",
@@ -1881,6 +1894,7 @@ dependencies = [
  "bytemuck",
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-layout",
