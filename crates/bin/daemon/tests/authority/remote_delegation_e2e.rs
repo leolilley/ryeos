@@ -94,6 +94,36 @@ fn public_b64(key: &Ed25519SigningKey) -> String {
 }
 
 /// Grant `key` a `local_client` grant on the daemon at `state_path`.
+const DELEGATE_ONLY_ROLE: &str = "delegate-only";
+
+/// Register a synthetic bundle holding [`DELEGATE_ONLY_ROLE`]: the delegate
+/// capability at scope any and the delegation limit, nothing else.
+fn plant_delegate_only_role(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    let body = format!(
+        "capabilities:\n  - name: {}\n    scope: any\nlimits:\n  delegation_lifetime_secs: 2592000\nexpiry_required: false\n",
+        ryeos_node_runtime::remote_delegation::DELEGATE_CAP
+    );
+    let bundle_root = state_path.join(".ryeos/bundles").join(DELEGATE_ONLY_ROLE);
+    let path = bundle_root.join(format!(".ryeos/node/roles/{DELEGATE_ONLY_ROLE}.yaml"));
+    std::fs::create_dir_all(path.parent().context("role path has no parent")?)?;
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content_at(
+            &body,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    common::fast_fixture::register_fixture_bundle(
+        state_path,
+        DELEGATE_ONLY_ROLE,
+        &bundle_root,
+        fixture,
+    )
+}
+
 fn authorize_local_client(
     state_path: &Path,
     fixture: &FastFixture,
@@ -104,10 +134,11 @@ fn authorize_local_client(
         "delegation-e2e-local",
         &strings(scopes),
     );
-    // A key that signs a delegation holds the capability through the shipped
-    // full role, which carries the delegation limit.
+    // A key that signs a delegation holds the capability through a role that
+    // gives exactly it and the delegation limit, so the scopes it names stay
+    // the only thing it holds.
     if scopes.contains(&ryeos_node_runtime::remote_delegation::DELEGATE_CAP) {
-        content.roles = vec!["full".to_owned()];
+        content.roles = vec![DELEGATE_ONLY_ROLE.to_owned()];
     }
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &authorized_keys_dir(state_path),
@@ -225,6 +256,7 @@ pub(super) async fn start_pair_admitting(
     let origin_site = format!("site:{}", fingerprint(&origin_node));
     let (origin, origin_fixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
+            plant_delegate_only_role(state_path, fixture)?;
             authorize_local_client(
                 state_path,
                 fixture,
@@ -391,6 +423,21 @@ impl Pair {
         ensure!(
             status.is_success(),
             "delegation template: {status} {template}"
+        );
+        // The limit and the role it comes from reach the caller over the
+        // service path.
+        ensure!(
+            template["result"]["max_lifetime_secs"] == json!(2_592_000),
+            "template answer carries the limit: {template}"
+        );
+        let expected_role = if fingerprint(key) == fingerprint(&u2_key()) {
+            DELEGATE_ONLY_ROLE
+        } else {
+            "full"
+        };
+        ensure!(
+            template["result"]["limit_role"] == json!(expected_role),
+            "template answer names the limit's role {expected_role}: {template}"
         );
         let facts = &template["result"]["template"];
         let field = |name: &str| -> Result<String> {

@@ -94,7 +94,15 @@ pub async fn delegate(
             )
         })
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| HandlerError::Internal(format!("{error}")))?;
+        .map_err(|refusal| HandlerError::Structured {
+            code: refusal.code().to_owned(),
+            status: 403,
+            body: json!({
+                "error": refusal.to_string(),
+                "error_code": refusal.code(),
+                "role": refusal.role(),
+            }),
+        })?;
     let limit = delegation_lib::delegation_limit(&roles)
         .map_err(|error| HandlerError::Forbidden(error.to_string()))?;
     let Some(signed) = req.delegation else {
