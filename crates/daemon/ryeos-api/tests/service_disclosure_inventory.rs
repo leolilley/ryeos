@@ -918,10 +918,12 @@ fn the_gate_scan_skips_test_modules_and_flags_ungated_production_writes() {
     assert_eq!(ungated_measurement_writes(file_module), vec![5]);
 }
 
-/// The publication services and the stage clear are operator acts and operator bookkeeping. An
-/// empty `disclosure: {}` is not a grant: a principal or an unauthenticated
-/// caller is shaped to an empty answer and never sees the result. Their
-/// capability requirement is separate and unchanged.
+/// The stage clear and the pull are operator bookkeeping: an empty
+/// `disclosure: {}` is not a grant, so a principal or an unauthenticated caller
+/// is shaped to an empty answer and never sees the result. The publication
+/// services are callable at scope own, so each names the fields a principal
+/// reads and nothing else reaches one. Every capability requirement is
+/// separate and unchanged.
 #[test]
 fn the_publication_services_disclose_nothing_to_a_non_operator() {
     use ryeos_node_runtime::disclosure::{DisclosureClass, shape_result};
@@ -947,15 +949,23 @@ fn the_publication_services_disclose_nothing_to_a_non_operator() {
         let result = serde_json::json!({
             "record_hash": "a".repeat(64),
             "publications": [{ "id": "b".repeat(32), "bundle_name": "demo" }],
+            "internal_note": "never disclosed",
         });
         for class in [DisclosureClass::Principal, DisclosureClass::Public] {
             let shaped = shape_result(class, Some(&declared), result.clone(), declared.bounds())
                 .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
-            assert_eq!(
-                shaped,
-                Value::Null,
-                "{name} disclosed something to {class:?}"
-            );
+            if name.starts_with("publication/") && class == DisclosureClass::Principal {
+                assert!(
+                    !shaped.to_string().contains("never disclosed"),
+                    "{name} disclosed a field it does not name to {class:?}"
+                );
+            } else {
+                assert_eq!(
+                    shaped,
+                    Value::Null,
+                    "{name} disclosed something to {class:?}"
+                );
+            }
         }
         let operator = shape_result(
             DisclosureClass::Operator,
