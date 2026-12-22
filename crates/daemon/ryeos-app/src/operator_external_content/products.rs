@@ -27,6 +27,44 @@ pub struct ProductRequest {
     pub product_name: String,
 }
 
+/// A read of a captured product. It names the key that produced the thread:
+/// the read never consults the thread, which may have been collected, and the
+/// service gate judges the caller against the identity that key acts for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductReadRequest {
+    /// `fp:<64 lowercase hex>`: the producing key the capture response and the
+    /// published witness name as the coordinate's owner.
+    pub producing_key: String,
+    pub chain_root_id: String,
+    pub thread_id: String,
+    pub recipe_binding: String,
+    pub product_name: String,
+}
+
+impl ProductReadRequest {
+    fn coordinate(&self) -> anyhow::Result<ProductCaptureCoordinate> {
+        let named = self.producing_key.strip_prefix("fp:").is_some_and(|hex| {
+            lillux::valid_hash(hex) && !hex.bytes().any(|b| b.is_ascii_uppercase())
+        });
+        if !named {
+            return Err(crate::handler_error::typed_refusal(
+                "product_producing_key_invalid",
+                400,
+                "producing_key must be `fp:` followed by 64 lowercase hex digits",
+            )
+            .into());
+        }
+        ProductRequest {
+            chain_root_id: self.chain_root_id.clone(),
+            thread_id: self.thread_id.clone(),
+            recipe_binding: self.recipe_binding.clone(),
+            product_name: self.product_name.clone(),
+        }
+        .coordinate(&self.producing_key)
+    }
+}
+
 impl ProductRequest {
     fn coordinate(&self, owner_principal: &str) -> anyhow::Result<ProductCaptureCoordinate> {
         ryeos_runtime::validate_runtime_thread_id(&self.chain_root_id)
@@ -76,13 +114,46 @@ fn found_response(
     }
 }
 
+/// The key that produced the thread a product request names: the thread
+/// record's own stored creating key, never the caller's. The coordinate names
+/// that key as provenance; who may read or capture is judged by the identity
+/// the key acts for, at the service gate. A thread with no stored key, or a
+/// root that is not the named chain's, is refused typed.
+fn producing_key(state: &AppState, request: &ProductRequest) -> anyhow::Result<String> {
+    let refuse = |code: &str, status: u16, text: &str| -> anyhow::Error {
+        crate::handler_error::typed_refusal(code, status, text).into()
+    };
+    let root = state
+        .state_store
+        .get_authoritative_root_thread_snapshot(&request.chain_root_id)?
+        .ok_or_else(|| {
+            refuse(
+                "product_producer_root_missing",
+                404,
+                "product producer root does not exist",
+            )
+        })?;
+    if root.thread_id != request.chain_root_id || root.chain_root_id != request.chain_root_id {
+        return Err(refuse(
+            "product_producer_root_mismatch",
+            409,
+            "product producer root is not the named chain's root",
+        ));
+    }
+    root.requested_by.ok_or_else(|| {
+        refuse(
+            "product_producer_key_missing",
+            409,
+            "product producer has no stored creating key",
+        )
+    })
+}
+
 pub async fn get(
     state: Arc<AppState>,
-    context: HandlerContext,
-    request: ProductRequest,
+    request: ProductReadRequest,
 ) -> anyhow::Result<ProductResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
-    let coordinate = request.coordinate(&context.fingerprint)?;
+    let coordinate = request.coordinate()?;
     tokio::task::spawn_blocking(move || {
         let authority = state.state_store.pinned_state_authority()?;
         let guard = authority.acquire_shared_guard()?;
@@ -110,12 +181,9 @@ pub async fn get(
 
 pub async fn capture(
     state: Arc<AppState>,
-    context: HandlerContext,
     request: ProductRequest,
 ) -> anyhow::Result<ProductResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
-    request.coordinate(&context.fingerprint)?;
-    tokio::task::spawn_blocking(move || capture_blocking(state, context, request))
+    tokio::task::spawn_blocking(move || capture_blocking(state, request))
         .await
         .context("product capture task stopped")?
 }
@@ -125,7 +193,6 @@ pub async fn capture(
 // the batch's CAS guard and is not a caller-authored admission token.
 #[derive(Clone)]
 struct ProductCaptureSource {
-    owner: String,
     chain_root_id: String,
     thread_id: String,
     recipe_binding: String,
@@ -139,7 +206,6 @@ struct ProductCaptureSource {
 
 pub(super) fn capture_blocking(
     state: Arc<AppState>,
-    context: HandlerContext,
     request: ProductRequest,
 ) -> anyhow::Result<ProductResponse> {
     let authority = state.state_store.pinned_state_authority()?;
@@ -148,9 +214,7 @@ pub(super) fn capture_blocking(
         .node_policy
         .require::<NodeObjectClosurePolicy>()?
         .closure_limits()?;
-    capture_guarded(
-        state, context, request, &authority, &guard, limits, &mut None,
-    )
+    capture_guarded(state, request, &authority, &guard, limits, &mut None)
 }
 
 /// Capture a finite batch from one exact terminal under the caller's existing
@@ -176,7 +240,6 @@ pub(super) fn capture_batch_blocking(
         .map(|request| {
             capture_guarded(
                 state.clone(),
-                context.clone(),
                 request,
                 &authority,
                 guard,
@@ -211,7 +274,6 @@ fn validate_capture_batch_requests(requests: &[ProductRequest], owner: &str) -> 
 
 fn capture_guarded(
     state: Arc<AppState>,
-    context: HandlerContext,
     request: ProductRequest,
     authority: &ryeos_state::PinnedStateAuthority,
     guard: &ryeos_state::CasMutationGuard,
@@ -219,8 +281,9 @@ fn capture_guarded(
     source: &mut Option<ProductCaptureSource>,
 ) -> anyhow::Result<ProductResponse> {
     authority.ensure_guard(guard)?;
-    let operator = crate::operator_authority::require_admitted_operator(&state, &context)?;
-    let coordinate = request.coordinate(&context.fingerprint)?;
+    let producing = producing_key(&state, &request)?;
+    let operator = crate::operator_authority::canonical_key_fingerprint(&producing)?;
+    let coordinate = request.coordinate(&producing)?;
     let coordinate_id = coordinate.coordinate_id()?;
     // Keep lookup before source verification: immutable published decisions
     // remain available after their historical producer objects are collected.
@@ -234,15 +297,12 @@ fn capture_guarded(
         return Ok(found_response(coordinate_id, witness, true));
     }
     if source.is_none() {
-        *source = Some(load_capture_source(
-            &state, &context, &request, authority, guard,
-        )?);
+        *source = Some(load_capture_source(&state, &request, authority, guard)?);
     }
     let source = source
         .as_ref()
         .context("verified product source was not prepared")?;
-    if source.owner != context.fingerprint
-        || source.chain_root_id != request.chain_root_id
+    if source.chain_root_id != request.chain_root_id
         || source.thread_id != request.thread_id
         || source.recipe_binding != request.recipe_binding
     {
@@ -291,7 +351,7 @@ fn capture_guarded(
             (
                 super::retained_result::import_product(
                     state.clone(),
-                    context,
+                    &producing,
                     import_request,
                     &product,
                 )?,
@@ -394,7 +454,6 @@ fn capture_guarded(
 
 fn load_capture_source(
     state: &AppState,
-    context: &HandlerContext,
     request: &ProductRequest,
     authority: &ryeos_state::PinnedStateAuthority,
     guard: &ryeos_state::CasMutationGuard,
@@ -419,14 +478,18 @@ fn load_capture_source(
         .admitted_launch_capsule_hash
         .clone()
         .context("producer has no admitted capsule")?;
-    // Establish ownership and terminal success before loading producer payloads.
-    super::retained_result::authorize_terminal_result(
+    // Establish terminal success before loading producer payloads. The
+    // service gate has judged the caller against the thread's identity; the
+    // thread and its root must name one producing key.
+    if root.requested_by != thread.requested_by {
+        bail!("product producer thread and root name different producing keys");
+    }
+    super::retained_result::check_terminal_result(
         &root,
         &thread,
         &request.chain_root_id,
         &request.thread_id,
         &snapshot_hash,
-        &context.fingerprint,
     )?;
     let cas = authority.cas_store()?;
     let result_generation = state
@@ -468,7 +531,6 @@ fn load_capture_source(
     )?;
 
     Ok(ProductCaptureSource {
-        owner: context.fingerprint.clone(),
         chain_root_id: request.chain_root_id.clone(),
         thread_id: request.thread_id.clone(),
         recipe_binding: request.recipe_binding.clone(),
@@ -556,7 +618,7 @@ fn import_workspace_output_product(
             "coordinate": coordinate,
             "workspace_output_capture_hash": capture_hash,
             "product_declaration": product,
-            "operator": operator,
+            "producing_key": operator,
             "node": state.identity.fingerprint(),
             "limits": policy.limits,
             "closure_limits": {
