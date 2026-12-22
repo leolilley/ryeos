@@ -25,5 +25,3 @@ pub mod view_set;
 /// compatibility parser: a session advertising any other revision is refused
 /// before embedded view bindings are decoded or source effects are emitted.
 pub const UI_BINDING_CONTRACT_REVISION: &str = "ryeos.ui.binding.v19";
-
-// X-90 throwaway: whole-repository timing proof, not for merge.

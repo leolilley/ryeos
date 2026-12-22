@@ -47,5 +47,3 @@ extern crate self as ryeos_client_runtime;
 #[cfg(test)]
 #[path = "../tests/common/sim.rs"]
 mod sim;
-
-// X-90 throwaway: whole-repository timing proof, not for merge.
