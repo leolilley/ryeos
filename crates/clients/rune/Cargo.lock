@@ -1597,7 +1597,9 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-a11y",
  "rune-core",
+ "rune-cpu-boot",
  "rune-devtools",
  "rune-edit",
  "rune-el",
@@ -1611,6 +1613,7 @@ dependencies = [
  "rune-paint",
  "rune-present",
  "rune-render-core",
+ "rune-render-fx",
  "rune-runtime",
  "rune-runtime-a11y",
  "rune-runtime-paint",
@@ -1625,6 +1628,15 @@ dependencies = [
  "rune-window",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-a11y"
+version = "0.0.1"
+source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
+dependencies = [
+ "rune-core",
+ "rune-text-types",
 ]
 
 [[package]]
@@ -1645,6 +1657,19 @@ dependencies = [
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-cpu-boot"
+version = "0.0.1"
+source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-core",
+ "rune-image",
+ "rune-paint",
+ "rune-text",
 ]
 
 [[package]]
@@ -1693,6 +1718,7 @@ version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-edit",
  "rune-image",
@@ -1747,7 +1773,9 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-a11y",
  "rune-core",
+ "rune-cpu-boot",
  "rune-el",
  "rune-gpu",
  "rune-image",
@@ -1773,12 +1801,14 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
+ "js-sys",
  "procwatch",
  "rune-core",
  "rune-deflate",
  "rune-objc",
  "rune-vector",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1851,12 +1881,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-render-fx"
+version = "0.0.1"
+source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-alloc",
+ "rune-core",
+ "rune-gpu",
+ "rune-image",
+ "rune-motion",
+ "rune-objc",
+ "rune-paint",
+ "rune-present",
+ "rune-render-core",
+ "rune-staging",
+ "rune-win32",
+]
+
+[[package]]
 name = "rune-runtime"
 version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
  "bytemuck",
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-edit",
  "rune-el",
@@ -1877,6 +1928,7 @@ version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-el",
  "rune-json",
@@ -1977,6 +2029,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1993,6 +2046,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2001,6 +2055,7 @@ version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "libc",
  "procwatch",
  "rune-core",
@@ -2014,6 +2069,8 @@ dependencies = [
  "rune-text-fonts",
  "rune-text-types",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -2021,10 +2078,12 @@ name = "rune-text-types"
 version = "0.0.1"
 source = "git+https://github.com/leolilley/rune?rev=ac409253ec939a7b2f225a0d017f4651a2801f1b#ac409253ec939a7b2f225a0d017f4651a2801f1b"
 dependencies = [
+ "js-sys",
  "rune-core",
  "rune-motion",
  "rune-objc",
  "rune-unicode",
+ "wasm-bindgen",
 ]
 
 [[package]]
