@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T09:19:15Z:f8cb2c7dd2f565c6525863bdcd73f3e3cbbc66525749f09e7ee141f39e23debc:ed25519.1YOPa3F4bM7yeco3Scovnb8jY+k8rSmIe+Ty3aKoN4/qZERWhfOY2YZEC7GKXpofMG+OvNWBynPmzjG5wFhkBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T10:16:39Z:b040c98af71f1566c8bd78373c09403d49dd0762a2c10969b4230486694f4b1c:ed25519.MKdcl/60f8KQ+XpSRXKjbzsTCC+a8TK9E6a2vEyq+H5P6poHEnMSL54PZj3pHkA168ROI9chMm7qPQQe32/KAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -112,7 +112,7 @@ PY
 # The node's own log, trimmed to the lines that name a failure, for a refusal
 # whose answer says only that the log has the cause.
 node_log_tail() {
-    run logs --app-root "$app_root" 2>&1 | grep -i -E 'error|warn|refus|external|bind|panic' | tail -n 25 | cut -c1-600 \
+    { run logs --app-root "$app_root" 2>&1 || printf 'ryeos logs refused\n'; } | tail -n 40 | cut -c1-500 \
         | sed 's/^/    node log: /' | tee -a "$transcript" >&2 || true
 }
 
