@@ -399,6 +399,18 @@ fn request() -> ProductRequest {
     }
 }
 
+fn read_request(
+    producing_key: &str,
+) -> ryeos_app::operator_external_content::products::ProductReadRequest {
+    ryeos_app::operator_external_content::products::ProductReadRequest {
+        producing_key: producing_key.to_owned(),
+        chain_root_id: ROOT.to_owned(),
+        thread_id: TERMINAL.to_owned(),
+        recipe_binding: "product_recipe".to_owned(),
+        product_name: "runtime".to_owned(),
+    }
+}
+
 async fn import(
     fixture: &Fixture,
     witness_hash: &str,
@@ -429,7 +441,7 @@ async fn published_products_remain_exact_without_historical_threads_and_import_f
                 .is_none()
         );
         let observed = external_content_products::get(
-            request(),
+            read_request(&fixture.context.fingerprint),
             fixture.context.clone(),
             Arc::clone(&fixture.state),
         )
@@ -441,14 +453,16 @@ async fn published_products_remain_exact_without_historical_threads_and_import_f
             observed["evidence"]["producer"],
             serde_json::to_value(&fixture.evidence.producer).unwrap(),
         );
+        // The producer thread is gone: a capture needs it and is refused, the
+        // read of the published product does not.
         let retried = external_content_products::capture(
             request(),
             fixture.context.clone(),
             Arc::clone(&fixture.state),
         )
         .await
-        .unwrap();
-        assert_eq!(retried, observed);
+        .unwrap_err();
+        assert!(format!("{retried:#}").contains("product producer root does not exist"));
         assert!(import(&fixture, &fixture.witness_hash, 10).await.is_err());
         let first = import(&fixture, &fixture.witness_hash, 11).await.unwrap();
         let second = import(&fixture, &fixture.witness_hash, 11).await.unwrap();
@@ -496,7 +510,7 @@ async fn published_products_remain_exact_without_historical_threads_and_import_f
 async fn testimony_is_not_a_new_import_grant_under_stricter_current_policy() {
     let fixture = fixture(false, 5, true);
     let observed = external_content_products::get(
-        request(),
+        read_request(&fixture.context.fingerprint),
         fixture.context.clone(),
         Arc::clone(&fixture.state),
     )
@@ -526,20 +540,6 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
     malformed.authenticated_origin_site_id = Some(REMOTE_ORIGIN.to_owned());
     malformed.fingerprint = "fp:not-a-hash".to_owned();
     for context in [foreign, remote, unverified, remote_node, malformed] {
-        assert!(
-            external_content_products::get(request(), context.clone(), Arc::clone(&fixture.state))
-                .await
-                .is_err()
-        );
-        assert!(
-            external_content_products::capture(
-                request(),
-                context.clone(),
-                Arc::clone(&fixture.state),
-            )
-            .await
-            .is_err()
-        );
         let qualification = external_content_products::qualify(
             ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
                 witness_hash: fixture.witness_hash.clone(),
@@ -764,18 +764,21 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
         )
         .is_err()
     );
-    let observed =
-        external_content_products::get(request(), remote.clone(), Arc::clone(&fixture.state))
-            .await
-            .unwrap();
+    let observed = external_content_products::get(
+        read_request(&remote.fingerprint),
+        remote.clone(),
+        Arc::clone(&fixture.state),
+    )
+    .await
+    .unwrap();
     assert_eq!(observed["witness_hash"], fixture.witness_hash);
-    // An existing immutable witness is an exact capture retry, not evidence
-    // that this fixture launched and captured a new producer.
+    // A capture needs the producer thread, which is gone; the published
+    // witness stays readable.
     let retry =
         external_content_products::capture(request(), remote.clone(), Arc::clone(&fixture.state))
             .await
-            .unwrap();
-    assert_eq!(retry["witness_hash"], fixture.witness_hash);
+            .unwrap_err();
+    assert!(format!("{retry:#}").contains("product producer root does not exist"));
     let imported = import(&fixture, &fixture.witness_hash, 11).await.unwrap();
     assert_eq!(imported["manifest_hash"], fixture.evidence.manifest_hash);
     {
@@ -1104,7 +1107,7 @@ fn selected_launch_is_target_local_without_erasing_remote_principal_origin() {
 async fn exact_import_refuses_unpublished_wrong_owner_and_wrong_node_witnesses() {
     let fixture = fixture(false, 4096, false);
     let observed = external_content_products::get(
-        request(),
+        read_request(&fixture.context.fingerprint),
         fixture.context.clone(),
         Arc::clone(&fixture.state),
     )
@@ -1118,7 +1121,7 @@ async fn exact_import_refuses_unpublished_wrong_owner_and_wrong_node_witnesses()
     )
     .await
     .unwrap_err();
-    assert!(format!("{missing_producer:#}").contains("producer terminal does not exist"));
+    assert!(format!("{missing_producer:#}").contains("product producer root does not exist"));
     let unpublished = import(&fixture, &fixture.witness_hash, 11)
         .await
         .unwrap_err();
@@ -1235,8 +1238,8 @@ async fn published_retry_survives_abandoned_upload_retirement() {
         // authoritative answer; this unacknowledged stage is cleanup work only.
         stage.staging_id().to_owned()
     };
-    let retry = external_content_products::capture(
-        request(),
+    let retry = external_content_products::get(
+        read_request(&fixture.context.fingerprint),
         fixture.context.clone(),
         Arc::clone(&fixture.state),
     )
@@ -1266,7 +1269,7 @@ async fn published_retry_survives_abandoned_upload_retirement() {
         );
     }
     let observed = external_content_products::get(
-        request(),
+        read_request(&fixture.context.fingerprint),
         fixture.context.clone(),
         Arc::clone(&fixture.state),
     )

@@ -173,6 +173,7 @@ pub mod threads_chain;
 pub mod threads_children;
 pub mod threads_diagnostics;
 pub mod threads_get;
+pub mod threads_graph_state;
 pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
@@ -263,6 +264,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     items_list::DESCRIPTOR,
     threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_graph_state::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,

@@ -4336,6 +4336,20 @@ async fn run(
     // name now, before the first read of node configuration composes policy.
     ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
         .context("settle node-config quarantine leftovers before loading node config")?;
+    // Under the same lock and before anything reads grants, roles or
+    // policy: finish or drop what a crash left between an authority act's
+    // steps, so a logged revocation is in force from the first request.
+    let settled = ryeos_node::offline_operation::settle_authority_acts(
+        &selected_app_root,
+        composition
+            .process_state_lock
+            .as_ref()
+            .context("daemon state lock is absent")?,
+    )
+    .context("settle staged authority acts before the daemon serves")?;
+    for seq in settled.finished {
+        eprintln!("authority act {seq}: finished after an interruption");
+    }
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now

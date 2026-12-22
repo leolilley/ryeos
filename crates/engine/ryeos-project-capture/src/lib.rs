@@ -1141,6 +1141,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-04T00:00:00Z".to_owned(),
             source: "signed-standard-policy-test".to_owned(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
         let closure = ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(

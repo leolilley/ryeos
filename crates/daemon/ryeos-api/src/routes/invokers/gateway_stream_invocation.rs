@@ -552,7 +552,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             },
             resolved_contract.provenance.subject_resolution_authority(),
         )
-        .map_err(RouteDispatchError::BadRequest)?;
+        .map_err(RouteDispatchError::from_parameter_normalization)?;
 
         // Resolve the actual persisted root (including wrapper targets), verify
         // it, and capture its policy before exposing an id to the stream.

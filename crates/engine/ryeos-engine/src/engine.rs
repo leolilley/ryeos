@@ -356,12 +356,18 @@ fn resolution_error_to_engine(
             subject: requested_root.to_string(),
             detail: reason,
         },
-        ResolutionError::IntegrityFailure { item_ref, reason } => {
-            EngineError::EffectiveItemUntrusted {
-                canonical_ref: item_ref,
-                fingerprint: reason,
-            }
-        }
+        // A key its principal's record revoked keeps its typed refusal, so
+        // the answer carries `principal_key_revoked` and not only wording.
+        ResolutionError::IntegrityFailure {
+            refusal: Some(refusal),
+            ..
+        } => EngineError::Shared(refusal),
+        ResolutionError::IntegrityFailure {
+            item_ref, reason, ..
+        } => EngineError::EffectiveItemUntrusted {
+            canonical_ref: item_ref,
+            fingerprint: reason,
+        },
         ResolutionError::MissingItem { item_ref, .. } => EngineError::EffectiveItemNotFound {
             canonical_ref: item_ref,
         },
@@ -7026,6 +7032,7 @@ formats:
     /// nothing, and removing the bundle removes the line.
     #[test]
     fn installed_recording_depths_list_only_verified_installed_declarations() {
+        crate::skip_without_live_bundles!();
         let workspace = crate::test_support::workspace_root();
         let strip = |text: &str| -> String {
             text.lines()
