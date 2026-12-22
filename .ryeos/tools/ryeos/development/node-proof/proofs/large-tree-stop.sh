@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T07:42:33Z:8710a3b01165c6a6d5a4823583c225b77b4c2d9513f17acd7863fae9bc8a9902:ed25519.i+dNiwQ5OTa9e5KpKIc5LNEf94MR9XrisO5OSLlHSq+LF3vleEZFOyhI5TGMI/3xCqDjVDcQOrjzlH+7FFWMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T08:43:00Z:bb5764df78e7785006f66233acd4a60bfc763b8188095675f9d94bee09dc8122:ed25519.gRm1UhufkcWIcqDnzbUeAIERhR4HggGbMJJCoDr7j6YdypmiFVJ2cVNnhw065NnclYu/gGIhcd/e0Qlu7h5dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -43,6 +43,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work" "${root_dir:-/nonexistent}/${tree_name:-none}"' EXIT
 project="$work/project"
 install -d "$project/.ryeos/tools/largetree"
+printf 'name: large-tree-proof\n' >"$project/.ryeos/manifest.yaml"
 root_dir="$app_root/imports/build-support"
 tree_name="large-tree-proof-$$"
 
