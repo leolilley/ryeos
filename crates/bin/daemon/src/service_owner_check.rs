@@ -25,9 +25,20 @@ pub fn check_service_owner(
         }
         Ok(owner) => owner,
     };
-    ryeos_app::service_capability_clause::admitted_capability_by_value(metadata_extra, &owner)
-        .map(|_| ())
-        .map_err(|refusal| format!("{}: {service_ref}: {refusal}", refusal.code()))
+    let refused = |refusal: ryeos_app::service_capability_clause::ClauseRefusal| {
+        format!("{}: {service_ref}: {refusal}", refusal.code())
+    };
+    if let Some(clause) =
+        ryeos_app::service_capability_clause::admitted_capability_by_value(metadata_extra, &owner)
+            .map_err(refused)?
+    {
+        ryeos_app::service_capability_clause::check_declared_by(
+            &clause,
+            &ryeos_api::value_resolvers::registry(),
+        )
+        .map_err(refused)?;
+    }
+    Ok(())
 }
 
 /// Refuses a service item that carries a top-level field its kind's contract
@@ -279,6 +290,30 @@ mod tests {
             message.starts_with("service_capability_clause_applies_invalid: service:x/act"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_clause_naming_an_unregistered_resolver_refuses_the_start_naming_the_item() {
+        let mut item = extra(json!({"record_kind": "chain", "request_field": "chain_root_id"}));
+        item.insert(
+            "capability_by_value".to_owned(),
+            json!({
+                "request_field": "route_id",
+                "declared_by": {"resolver": "no_such_resolver", "record_field": "chain_root_id"},
+                "applies": "always",
+                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+                "other_value": "refused",
+                "absent": "refused",
+            }),
+        );
+        let message = check_service_owner("service:x/route", &item).unwrap_err();
+        assert!(
+            message.starts_with("service_capability_clause_source_unknown: service:x/route"),
+            "{message}"
+        );
+        item.get_mut("capability_by_value").unwrap()["declared_by"]["resolver"] =
+            json!("session_route");
+        check_service_owner("service:x/route", &item).unwrap();
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:33:38Z:1f5cb3fb2aedbe535eb8aab80813e0746a9579c39d27268bba5ae08db6e01108:ed25519.KxAsXl86Kw51Qh9Gxbhp5OOqejtfesaRyO3epYMs1WDZyuXufI0qrN5Z1wFBYDpvlcWMPCUjtpu4SDQLoiRLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:06:16Z:9a65bebf51fc20de4eab3c833acc8268676cfe20283f84f1af44dba83510cebb:ed25519.kTduuk5gxng4gRXtAypO/UdKTpTsNa3W+Fco6lQPLmJpwocHoqGYlAyQiwLA62ZrWkGd8TD0GsVi49wv7ViKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -7,6 +7,20 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/command"]
+# A routed command is the thread act its route is: the execution's worker
+# item signs the word for each route of its set (`route_acts`), read for the
+# named route once the caller is judged for the chain. A route the execution
+# does not admit has no word and is refused.
+capability_by_value:
+  request_field: route_id
+  declared_by: {resolver: session_route, record_field: chain_root_id}
+  applies: always
+  cases:
+    - {value: interrupt, adds: ryeos.act.thread.interrupt}
+    - {value: followup, adds: ryeos.act.thread.followup}
+    - {value: none, adds: nothing}
+  other_value: refused
+  absent: refused
 result_retention: digest_only
 schema: {chain_root_id: string, idempotency_key: string, route_id: string, payload: object}
 description: Send one idempotent opaque command through a session worker ledger.

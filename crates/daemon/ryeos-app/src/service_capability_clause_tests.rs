@@ -218,3 +218,47 @@ fn record_named_is_declared_only_beside_a_record_created_when_absent() {
     clause.applies = Applies::Always;
     check_applies(&clause, &ServiceOwner::None).unwrap();
 }
+
+#[test]
+fn a_declared_word_names_its_resolver_and_record_field() {
+    let mut item = HashMap::new();
+    item.insert(
+        "capability_by_value".to_owned(),
+        json!({
+            "request_field": "route_id",
+            "declared_by": {"resolver": "session_route", "record_field": "chain_root_id"},
+            "applies": "always",
+            "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+            "other_value": "refused",
+            "absent": "refused",
+        }),
+    );
+    let clause = extract_capability_by_value(&item).unwrap().unwrap();
+    assert_eq!(
+        clause.declared_by,
+        Some(DeclaredBy {
+            resolver: "session_route".to_owned(),
+            record_field: "chain_root_id".to_owned(),
+        })
+    );
+    let registered = crate::value_resolvers::ValueResolvers::new(&[(
+        "session_route",
+        (|_, _, _| Ok(None)) as crate::value_resolvers::ResolveValue,
+    )]);
+    check_declared_by(&clause, &registered).unwrap();
+    let refused =
+        check_declared_by(&clause, &crate::value_resolvers::ValueResolvers::new(&[])).unwrap_err();
+    assert_eq!(refused.code(), "service_capability_clause_source_unknown");
+    assert!(refused.to_string().contains("session_route"), "{refused}");
+    for declared_by in [
+        json!("session_route"),
+        json!({"resolver": "session_route"}),
+        json!({"resolver": "Session Route", "record_field": "chain_root_id"}),
+        json!({"resolver": "session_route", "record_field": "chain_root_id", "extra": 1}),
+        json!({"resolver": "session_route", "record_field": "chain..root"}),
+    ] {
+        let mut bad = item.clone();
+        bad.get_mut("capability_by_value").unwrap()["declared_by"] = declared_by.clone();
+        assert!(extract_capability_by_value(&bad).is_err(), "{declared_by}");
+    }
+}

@@ -248,7 +248,7 @@ fn needed_under(
     record_named: bool,
     required_caps: &[String],
 ) -> Result<Vec<String>, DispatchError> {
-    use ryeos_app::service_capability_clause::{Applies, Requires};
+    use ryeos_app::service_capability_clause::Applies;
     let mut needed = required_caps.to_vec();
     let Some(clause) = clause else {
         return Ok(needed);
@@ -256,7 +256,24 @@ fn needed_under(
     if clause.applies == Applies::RecordNamed && !record_named {
         return Ok(needed);
     }
-    match clause.requires(field_at(params, &clause.request_field)) {
+    // A word a record declares is read only once the caller is judged for
+    // that record: see `declared_for`.
+    if clause.declared_by.is_some() {
+        return Ok(needed);
+    }
+    add_required(clause, field_at(params, &clause.request_field), &mut needed)?;
+    Ok(needed)
+}
+
+/// Add what `clause` requires for `value` to `needed`; a value the clause
+/// refuses is answered 400 naming the field, never the value.
+fn add_required(
+    clause: &ryeos_app::service_capability_clause::CapabilityByValue,
+    value: Option<&Value>,
+    needed: &mut Vec<String>,
+) -> Result<(), DispatchError> {
+    use ryeos_app::service_capability_clause::Requires;
+    match clause.requires(value) {
         Requires::Nothing => {}
         Requires::Capability(capability) => {
             if !needed.contains(capability) {
@@ -273,7 +290,56 @@ fn needed_under(
             ));
         }
     }
-    Ok(needed)
+    Ok(())
+}
+
+/// What a clause whose word a record declares adds to `needed`, read once
+/// the caller has passed the gate for that record with `needed`: the
+/// resolver reads another identity's admitted data, so a caller the owner
+/// check turns away never learns what it holds. `None` when the item has no
+/// such clause, or it does not apply. A resolver the node does not register,
+/// or one that cannot read the record, is the node's refusal (503).
+pub(crate) fn declared_for(
+    verified: &ryeos_engine::contracts::VerifiedItem,
+    params: &Value,
+    acts: &Acts,
+    state: &AppState,
+    service_ref: &str,
+    needed: &[String],
+) -> Result<Option<Vec<String>>, DispatchError> {
+    use ryeos_app::service_capability_clause::Applies;
+    let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause,
+    };
+    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    let Some(clause) = clause else {
+        return Ok(None);
+    };
+    let Some(source) = &clause.declared_by else {
+        return Ok(None);
+    };
+    if clause.applies == Applies::RecordNamed && !acts.record_named {
+        return Ok(None);
+    }
+    let resolve = state
+        .extensions
+        .get::<ryeos_app::value_resolvers::ValueResolvers>()
+        .and_then(|resolvers| resolvers.get(&source.resolver))
+        .ok_or_else(|| unavailable(format!("no value resolver named `{}`", source.resolver)))?;
+    let word = match (
+        field_at(params, &source.record_field).and_then(Value::as_str),
+        field_at(params, &clause.request_field).and_then(Value::as_str),
+    ) {
+        (Some(record), Some(value)) => resolve(state, record, value).map_err(unavailable)?,
+        _ => None,
+    };
+    let mut more = needed.to_vec();
+    add_required(&clause, word.map(Value::String).as_ref(), &mut more)?;
+    Ok(Some(more))
 }
 
 /// Judge the context's caller for a service requiring `needed`.

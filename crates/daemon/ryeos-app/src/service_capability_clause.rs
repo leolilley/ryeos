@@ -72,11 +72,25 @@ impl CaseValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityByValue {
     pub request_field: String,
+    /// Where the word matched against `cases` comes from, when it is not the
+    /// request's own value.
+    pub declared_by: Option<DeclaredBy>,
     pub applies: Applies,
     /// Each value with what it requires; never `Refused`.
     pub cases: Vec<(CaseValue, Requires)>,
     pub other_value: Requires,
     pub absent: Requires,
+}
+
+/// The word a registered resolver reads for the request's value from a
+/// record the request names: `resolver` by its registered name, with the
+/// record id at `record_field`. The gate calls it only once the caller is
+/// judged for the record with the base capabilities, since the record may be
+/// another identity's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredBy {
+    pub resolver: String,
+    pub record_field: String,
 }
 
 impl CapabilityByValue {
@@ -107,6 +121,8 @@ pub enum ClauseRefusal {
     /// `applies` is not a known word, or `record_named` is declared beside
     /// an owner that does not name one record created when absent.
     AppliesInvalid,
+    /// `declared_by` names a resolver no node registers.
+    SourceUnknown(String),
 }
 
 impl ClauseRefusal {
@@ -120,6 +136,7 @@ impl ClauseRefusal {
             Self::CapabilityInvalid(_) => "service_capability_clause_capability_invalid",
             Self::WordMissing(_) => "service_capability_clause_word_missing",
             Self::AppliesInvalid => "service_capability_clause_applies_invalid",
+            Self::SourceUnknown(_) => "service_capability_clause_source_unknown",
         }
     }
 }
@@ -159,13 +176,64 @@ impl std::fmt::Display for ClauseRefusal {
                 "`capability_by_value.applies` must be `always`, or `record_named` beside an owner \
                  that names one record and creates it when the request names none"
             ),
+            Self::SourceUnknown(resolver) => write!(
+                f,
+                "`capability_by_value.declared_by` names resolver `{resolver}`, which no value resolver is registered for"
+            ),
         }
     }
 }
 
 impl std::error::Error for ClauseRefusal {}
 
-const CLAUSE_KEYS: &[&str] = &["request_field", "applies", "cases", "other_value", "absent"];
+const CLAUSE_KEYS: &[&str] = &[
+    "request_field",
+    "declared_by",
+    "applies",
+    "cases",
+    "other_value",
+    "absent",
+];
+const DECLARED_BY_KEYS: &[&str] = &["resolver", "record_field"];
+
+/// `declared_by`: a resolver name (an identifier) and the record's field.
+fn declared_by(value: Option<&Value>) -> Result<Option<DeclaredBy>, ClauseRefusal> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let invalid = || {
+        ClauseRefusal::Invalid(
+            "`declared_by` must be a mapping of `resolver` and `record_field`".to_owned(),
+        )
+    };
+    let map = value.as_object().ok_or_else(invalid)?;
+    if map.len() != DECLARED_BY_KEYS.len()
+        || map
+            .keys()
+            .any(|key| !DECLARED_BY_KEYS.contains(&key.as_str()))
+    {
+        return Err(invalid());
+    }
+    let resolver = match map.get("resolver") {
+        Some(Value::String(name))
+            if !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_') =>
+        {
+            name.clone()
+        }
+        _ => return Err(invalid()),
+    };
+    let record_field = match map.get("record_field") {
+        Some(Value::String(path)) if crate::service_owner::is_field_path(path) => path.clone(),
+        _ => return Err(ClauseRefusal::FieldInvalid),
+    };
+    Ok(Some(DeclaredBy {
+        resolver,
+        record_field,
+    }))
+}
 const CASE_KEYS: &[&str] = &["value", "adds"];
 
 fn capability(text: &str) -> Result<String, ClauseRefusal> {
@@ -239,6 +307,7 @@ pub fn extract_capability_by_value(
         Some(Value::String(path)) if crate::service_owner::is_field_path(path) => path.clone(),
         _ => return Err(ClauseRefusal::FieldInvalid),
     };
+    let declared_by = declared_by(map.get("declared_by"))?;
     let applies = applies(map)?;
     let items = match map.get("cases") {
         Some(Value::Array(items)) if !items.is_empty() => items,
@@ -255,6 +324,7 @@ pub fn extract_capability_by_value(
     }
     Ok(Some(CapabilityByValue {
         request_field,
+        declared_by,
         applies,
         cases,
         other_value: word(map, "other_value")?,
@@ -283,7 +353,9 @@ pub fn check_applies(
 }
 
 /// The item's clause, checked against its owner: what service admission and
-/// the start-up catalog check both run.
+/// the start-up catalog check both run. The start-up check also refuses a
+/// `declared_by` resolver the node does not register, with
+/// [`check_declared_by`].
 pub fn admitted_capability_by_value(
     metadata_extra: &HashMap<String, Value>,
     owner: &ServiceOwner,
@@ -293,6 +365,20 @@ pub fn admitted_capability_by_value(
         check_applies(clause, owner)?;
     }
     Ok(clause)
+}
+
+/// Refuses a clause whose `declared_by` names a resolver `resolvers` does not
+/// register.
+pub fn check_declared_by(
+    clause: &CapabilityByValue,
+    resolvers: &crate::value_resolvers::ValueResolvers,
+) -> Result<(), ClauseRefusal> {
+    match &clause.declared_by {
+        Some(source) if resolvers.get(&source.resolver).is_none() => {
+            Err(ClauseRefusal::SourceUnknown(source.resolver.clone()))
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

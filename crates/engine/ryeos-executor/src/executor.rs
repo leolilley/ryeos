@@ -1120,7 +1120,22 @@ pub async fn execute_service_verified(
     let needed =
         crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
     let proof = crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, &acts)?;
-    let effective_caps = needed;
+    // A word a record declares is read only now, once the caller has passed
+    // for that record, and what it adds is judged by the same check.
+    let (proof, effective_caps) = match crate::service_gate::declared_for(
+        &verified,
+        &params,
+        &acts,
+        state,
+        service_ref,
+        &needed,
+    )? {
+        Some(more) => (
+            crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, &acts)?,
+            more,
+        ),
+        None => (proof, needed),
+    };
 
     // 5b. Disclosure: a caller other than the operator receives only the
     // tiers the service item declares. Parsed here so a malformed block

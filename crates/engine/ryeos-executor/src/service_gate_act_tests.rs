@@ -286,3 +286,116 @@ fn an_unowned_chain_is_not_reached_at_scope_own() {
     .unwrap_err();
     assert!(matches!(refused, DispatchError::NotFound), "{refused:?}");
 }
+
+/// Judge `grant` for the routed command at a chain `owner` holds, the way
+/// the gate does: first with the service's own capability, then, only once
+/// that passes, with what the route's signed word adds.
+fn judged_route(
+    grant: &CallerGrant,
+    owner: &PrincipalId,
+    word: Option<&str>,
+) -> Result<Vec<String>, DispatchError> {
+    let route = path("worker-executions/command");
+    let params = json!({"chain_root_id": "T-1", "route_id": "turn.start"});
+    let base = needed_under(Some(&route.clause), &params, true, &[route.base.clone()])?;
+    let judge = |needed: &[String]| {
+        judge_grant(
+            &Authorizer::new(),
+            Some(grant),
+            &grant.unnarrowed_names(),
+            &route.service_ref,
+            needed,
+            &owned_by(owner),
+            Some(NonOwnerRefusal::NotFound),
+        )
+    };
+    judge(&base)?;
+    let mut more = base;
+    add_required(
+        &route.clause,
+        word.map(|word| Value::String(word.to_owned())).as_ref(),
+        &mut more,
+    )?;
+    judge(&more)?;
+    Ok(more)
+}
+
+#[test]
+fn the_routed_command_reads_its_word_from_the_executions_signed_item() {
+    let route = path("worker-executions/command");
+    let source = route.clause.declared_by.as_ref().expect("a declared word");
+    assert_eq!(source.resolver, "session_route");
+    assert_eq!(source.record_field, "chain_root_id");
+    assert_eq!(route.clause.request_field, "route_id");
+    // Before the caller is judged for the chain, no route adds anything.
+    for route_id in ["turn.start", "turn.interrupt", "not.admitted"] {
+        let params = json!({"chain_root_id": "T-1", "route_id": route_id});
+        assert_eq!(
+            needed_under(Some(&route.clause), &params, true, &[route.base.clone()]).unwrap(),
+            [route.base.clone()]
+        );
+    }
+}
+
+#[test]
+fn each_route_word_is_judged_with_its_act_capability_at_the_chains_owner() {
+    let me = pid('a');
+    let base = path("worker-executions/command").base;
+    for (word, act) in [
+        ("followup", Some(FOLLOWUP)),
+        ("interrupt", Some(INTERRUPT)),
+        ("none", None),
+    ] {
+        let mut entries = vec![entry(&base, Scope::Own)];
+        entries.extend(act.map(|act| entry(act, Scope::Own)));
+        let needed = judged_route(&grant(&me, entries), &me, Some(word)).unwrap();
+        assert_eq!(needed.len(), 1 + usize::from(act.is_some()), "{word}");
+        if let Some(act) = act {
+            let refused =
+                judged_route(&grant(&me, vec![entry(&base, Scope::Own)]), &me, Some(word))
+                    .unwrap_err();
+            let DispatchError::ServiceCapDenied { required, .. } = &refused else {
+                panic!("{word}: {refused:?}");
+            };
+            assert!(required.contains(act), "{word}: {required}");
+        }
+    }
+}
+
+#[test]
+fn a_route_with_no_word_is_refused_naming_the_field_only() {
+    let me = pid('a');
+    let base = path("worker-executions/command").base;
+    for word in [None, Some("detach")] {
+        let refused =
+            judged_route(&grant(&me, vec![entry(&base, Scope::Own)]), &me, word).unwrap_err();
+        assert_eq!(refused.code(), "request_value_not_admitted");
+        let text = format!("{refused:?}");
+        assert!(
+            text.contains("route_id") && !text.contains("turn.start"),
+            "{text}"
+        );
+    }
+}
+
+/// A caller whose scope does not reach the chain is told it does not exist
+/// before any route word is read, whatever route it names: the word is
+/// another identity's admitted data.
+#[test]
+fn a_non_owner_gets_not_found_whatever_route_it_names() {
+    let me = pid('a');
+    let other = pid('b');
+    let base = path("worker-executions/command").base;
+    let entries = vec![
+        entry(&base, Scope::Own),
+        entry(FOLLOWUP, Scope::Own),
+        entry(INTERRUPT, Scope::Own),
+    ];
+    for word in [Some("followup"), None, Some("detach")] {
+        let refused = judged_route(&grant(&me, entries.clone()), &other, word).unwrap_err();
+        assert!(
+            matches!(refused, DispatchError::NotFound),
+            "{word:?}: {refused:?}"
+        );
+    }
+}

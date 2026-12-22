@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:5feb022ae24ca4a74196dfec87a3935140176a2e529805e4a4a73c2d57bf5a86:ed25519.F4ewzDlVAeCBw/p2JjzsGbR70NuRqkHVQDTiYQiaoj8oWbU8A8YED/DjcLsgZeRNg5HYcdEF0XuNYLAKTefHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:5d32543aead6ae85acbdb2b8371b9c0d913fa3083db906b7997c5943a9fb7a49:ed25519.8HWcJ365afgVBrdnvDbS5uUhozlN/EURJuQSoLqmNm0KBI5yMujVH+5gWBKz09jb7TZQviDf4tCGw6xzf/hgCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one RyeOS-owned Codex session against an immutable project generation.
@@ -7,6 +7,19 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.account.read: none
+    credential.rate_limits.read: none
+    model.list: none
+    session.persist: none
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
+    turn.steer: followup
   allowed_effect_classes:
     - credential_read
     - external_effect
