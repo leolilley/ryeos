@@ -130,8 +130,15 @@ fn child(mode: &str, report: &std::path::Path) -> ! {
             let _ = return_now.send(());
         });
     } else {
-        // Nothing ever sends: the worker holds the Store for good.
-        std::mem::forget(return_now);
+        // Nothing ever sends: the worker holds the Store for good. The sender
+        // stays open in a thread that never ends, so the worker does not
+        // return when the channel closes.
+        std::thread::spawn(move || {
+            let _open = return_now;
+            loop {
+                std::thread::park();
+            }
+        });
     }
 
     // The stop the service window caused, then the same steps the run and
