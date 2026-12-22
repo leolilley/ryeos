@@ -29,6 +29,7 @@ use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_
 
 const PUBLISH: &str = "publication/publish";
 const RETIRE: &str = "publication/retire";
+const LIST: &str = "publication/list";
 const SERVICES: [&str; 2] = [PUBLISH, RETIRE];
 
 const NOW: u64 = 1_800_000_000;
@@ -45,7 +46,7 @@ const STACK_BYTES: usize = 64 << 20;
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
 
 fn caps() -> Vec<String> {
-    SERVICES
+    [PUBLISH, RETIRE, LIST]
         .into_iter()
         .map(|service| format!("ryeos.execute.service.{service}"))
         .collect()
@@ -174,7 +175,7 @@ fn publish_params(
     signed_by: &Ed25519SigningKey,
 ) -> Value {
     let record = record(family, id_digit, export);
-    let signature = record.sign_operator(signed_by).unwrap();
+    let signature = record.sign_as_owner(signed_by).unwrap();
     json!({
         "record": record,
         "signature": signature,
@@ -204,7 +205,7 @@ fn store_publication(
     owner_key: &Ed25519SigningKey,
 ) -> String {
     let record = record(family, id_digit, export);
-    let signature = record.sign_operator(owner_key).unwrap();
+    let signature = record.sign_as_owner(owner_key).unwrap();
     let owners = ryeos_engine::trust::FrozenExportOwners {
         app_root: &family.app_root,
         node_key: family.node_key.public_key(),
@@ -299,6 +300,22 @@ async fn check_the_family() {
             .0,
         "stopped:not_found",
     );
+    // A list reaches the owners the gate's scope reaches.
+    let (answer, detail) = cell(&family, &family.a, LIST, json!({})).await;
+    assert_eq!(answer, "admit", "{detail}");
+    assert!(
+        detail.contains(&of_a) && !detail.contains(&of_b),
+        "{detail}"
+    );
+    let (answer, detail) = cell(&family, &family.any, LIST, json!({})).await;
+    assert_eq!(answer, "admit", "{detail}");
+    assert!(detail.contains(&of_a) && detail.contains(&of_b), "{detail}");
+    // A forwarded request is judged by the gate like any other: no handler
+    // check refuses it for being forwarded.
+    let body = request_body(LIST, json!({}), None);
+    let (_, detail) = call(&family.api, Some(&family.a), Some(&family.b), &body).await;
+    println!("{LIST} forwarded: {detail}");
+    assert!(!detail.contains("forwarded request"), "{detail}");
     let (answer, detail) = cell(&family, &family.a_second, RETIRE, json!({ "id": of_a })).await;
     assert_eq!(answer, "admit", "{detail}");
     let (answer, detail) = cell(&family, &family.any, RETIRE, json!({ "id": of_b })).await;
