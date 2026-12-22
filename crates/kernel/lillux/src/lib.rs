@@ -30,6 +30,8 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+#[cfg(unix)]
+pub mod nofollow;
 pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
