@@ -4355,12 +4355,12 @@ jobs:
   # any other job stops nothing, so a builder still sees every failing test of a run.
   stop-after-static-policy:
     name: Stop the run after a red static policy
-    needs: [static-policy]
+    needs: [reuse, static-policy]
     runs-on: ubuntu-latest
     permissions:
       actions: write
     timeout-minutes: 5
-    if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.static-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
     steps:
       - name: Cancel this run
         env:
@@ -4369,12 +4369,12 @@ jobs:
 
   stop-after-rust-policy:
     name: Stop the run after a red lint
-    needs: [rust-policy]
+    needs: [reuse, rust-policy]
     runs-on: ubuntu-latest
     permissions:
       actions: write
     timeout-minutes: 5
-    if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.rust-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
     steps:
       - name: Cancel this run
         env:
