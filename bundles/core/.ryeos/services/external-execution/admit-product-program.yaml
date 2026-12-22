@@ -1,13 +1,16 @@
-# ryeos:signed:2026-12-18T16:24:45Z:c6f15a3fe0158d609f1a5031cfe98d8eaf966a63ee85503f7c6b6613cf7ce772:ed25519.IAzBQAeroLu6K9W+Ky14cnrcLXNlu7G/amlmCsoKv/qJaVF5X1AtWeSGVMyWTHqLkgZHSf/rE/107ITS/4CrBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:09:07Z:a1fde4fedf9827712d1d24e4a6e49a7de80b60ea1871322585ad1a174c569c74:ed25519.KuvwrLSMlBjmyNwf4KtR9TkTyo+GL51HrknHXHFX6kXYX5TxlGykUb443j1Os5EjPvu6m/FxAVKWEcZAOPVxAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-product-program
 owner:
-  none: true
+  records:
+    - record_kind: product_witness
+      request_field: product_selections.*.witness_hash
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/admit-product-program"]
 schema:
   consumer_ref: string
   product_selections: array
-description: Derive the admitted external candidate program of a captured-product worker from the product selections its signed slots require, exactly as launch derives it; read-only, requires an admitted operator, and writes no state
-# Operator-only: the handler requires the admitted operator.
+description: Derive the admitted external candidate program of a captured-product worker from the product selections its signed slots require, exactly as launch derives it; read-only, judged at the owner of each selected witness, and writes no state
+# Judged at the owner of every selected product witness; the selections are admitted as composition admits them and nothing is written.
 disclosure: {}
