@@ -103,7 +103,7 @@ captured source), and `local` (enforced sandbox) or `local_unconfined` on a
 host the operator runs:
 
 ```sh
-ryeos init --non-interactive --node-profile bundle-source --host-class hosted \
+ryeos init --non-interactive --confirm-plan --node-profile bundle-source --host-class hosted \
   --substrate-image-digest sha256:<64-lowercase-hex> \
   --substrate-protocol 1
 ```

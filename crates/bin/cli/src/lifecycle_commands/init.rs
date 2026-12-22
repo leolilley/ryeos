@@ -139,6 +139,12 @@ pub(super) struct InitArgs {
     #[arg(long)]
     pub(super) json: bool,
 
+    /// Confirm a first initialization's plan without being asked: the init
+    /// item shows the plan and, with no terminal, refuses a first
+    /// initialization that does not name this.
+    #[arg(long)]
+    pub(super) confirm_plan: bool,
+
     /// Run the typed initialization transaction without interactive prompts.
     /// Package installers and automation should always pass this flag or
     /// `--json` instead of relying on terminal detection.
@@ -146,7 +152,14 @@ pub(super) struct InitArgs {
     pub(super) non_interactive: bool,
 }
 
-pub(super) async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+/// `ryeos init` for `argv`, with the first-run plan the init item showed
+/// (none for an existing node), which a `--json` report carries as its
+/// `plan`.
+pub(super) async fn run_init_command_planned(
+    argv: &[String],
+    console: &crate::tty::Console,
+    plan: Option<serde_json::Value>,
+) -> Result<()> {
     let Some(args) = parse_or_render_help::<InitArgs>(argv, console)? else {
         return Ok(());
     };
@@ -296,7 +309,14 @@ pub(super) async fn run_init_command(argv: &[String], console: &crate::tty::Cons
         progress.finish()?;
     }
     if args.json {
-        crate::tty::write_json(&report)?;
+        match plan {
+            Some(plan) => {
+                let mut value = serde_json::to_value(&report)?;
+                value["plan"] = plan;
+                crate::tty::write_json(&value)?;
+            }
+            None => crate::tty::write_json(&report)?,
+        }
     } else {
         let mut status =
             crate::tty::StatusBanner::new(crate::tty::Tone::Good, "INITIALIZATION COMPLETE");

@@ -6,6 +6,9 @@
 //! verifies. Each handler reads its item's signed settings, typed, and runs
 //! the verb on the CLI's own runtime.
 
+use super::first_run_plan::{
+    FirstRunPlan, Origin, PlanInputs, PlanStep, SignedSource, answered_yes, plan_step,
+};
 use super::*;
 use crate::package_dispatch::{BootstrapHandler, on_current_runtime};
 use ryeos_runtime::{CommandDef, CommandDispatch};
@@ -152,19 +155,155 @@ fn run_init_item(
             item: command.name.clone(),
             reason,
         })?;
-    let has_host_service = lillux::host_floor::init_system().has_host_service_adapter();
-    let argv = init_argv(tail, &settings, &source, has_host_service, &|app_root| {
+    let init_system = lillux::host_floor::init_system();
+    let node_present = |app_root: &Path| {
         crate::package_dispatch::node_presence(app_root, &crate::package_dispatch::FsReads)
             .map(|presence| presence == crate::package_dispatch::NodePresence::Present)
             .unwrap_or(true)
-    })
-    .map_err(map_local_err_with(
-        "fix the cause it names, then run `ryeos init` again",
-    ))?;
-    on_current_runtime(run_init_command(&argv, console)).map_err(map_local_err_with(
-        "fix the cause it names, then run `ryeos init` again",
-    ))?;
+    };
+    let fix = "fix the cause it names, then run `ryeos init` again";
+    let argv = init_argv(
+        tail,
+        &settings,
+        &source,
+        init_system.has_host_service_adapter(),
+        &node_present,
+    )
+    .map_err(map_local_err_with(fix))?;
+    // Arguments that do not parse are init's to refuse; no plan for them.
+    let plan = match InitArgs::try_parse_from(&argv) {
+        Ok(args) => {
+            let app_root = args.app_root.clone().unwrap_or_else(default_app_root);
+            let step = plan_step(
+                &args,
+                !node_present(&app_root),
+                console.capabilities().interactive(),
+                || build_plan(command, tail, &args, &source, init_system),
+            )
+            .map_err(map_local_err_with(fix))?;
+            match settle_plan(step, args.json, console)? {
+                Settled::Go(plan) => plan,
+                Settled::Declined => return Ok(serde_json::Value::Null),
+            }
+        }
+        Err(_) => None,
+    };
+    on_current_runtime(run_init_command_planned(&argv, console, plan))
+        .map_err(map_local_err_with(fix))?;
     Ok(serde_json::Value::Null)
+}
+
+/// The plan for a first initialization run with `args` (the command's own
+/// arguments being `tail`), each value with where it came from.
+fn build_plan(
+    command: &CommandDef,
+    tail: &[String],
+    args: &InitArgs,
+    item_source: &Path,
+    init_system: lillux::host_floor::InitSystem,
+) -> anyhow::Result<FirstRunPlan> {
+    let profile = args
+        .node_profile
+        .clone()
+        .context("a first initialization names a node profile")?;
+    let source = args
+        .source
+        .clone()
+        .unwrap_or_else(|| item_source.to_path_buf());
+    let facts = ryeos_node::init::profile_plan_facts(
+        &source,
+        &profile,
+        &args.trust_files,
+        init_system.has_host_service_adapter(),
+    )
+    .with_context(|| format!("read node profile {profile} for the plan"))?;
+    let host_class = match (&args.host_class, names_flag(tail, "--host-class")) {
+        (Some(class), true) => (class.clone(), Origin::Flag("--host-class".to_owned())),
+        (Some(class), false) => (
+            class.clone(),
+            Origin::Profile(
+                facts
+                    .class
+                    .as_ref()
+                    .map(|(_, field)| (*field).to_owned())
+                    .unwrap_or_else(|| "host_class".to_owned()),
+            ),
+        ),
+        (None, _) => anyhow::bail!("a first initialization names a host class"),
+    };
+    Ok(FirstRunPlan::build(PlanInputs {
+        item: SignedSource::read(&command.source_file)?,
+        profile: (
+            profile,
+            if names_flag(tail, "--node-profile") {
+                Origin::Flag("--node-profile".to_owned())
+            } else {
+                Origin::Item("profile".to_owned())
+            },
+        ),
+        facts,
+        host_class,
+        init_system,
+        source: (
+            source,
+            if names_flag(tail, "--source") {
+                Origin::Flag("--source".to_owned())
+            } else {
+                Origin::Item("bundle_source".to_owned())
+            },
+        ),
+    }))
+}
+
+/// What the plan step leaves init to do.
+enum Settled {
+    /// Go on, carrying the plan for the `--json` report.
+    Go(Option<serde_json::Value>),
+    /// The person said no at the prompt; nothing was written.
+    Declined,
+}
+
+fn settle_plan(
+    step: PlanStep,
+    json: bool,
+    console: &crate::tty::Console,
+) -> Result<Settled, CliError> {
+    match step {
+        PlanStep::None => Ok(Settled::Go(None)),
+        PlanStep::Confirmed(plan) => {
+            if !json {
+                console.document(&plan.document())?;
+            }
+            Ok(Settled::Go(Some(plan.json())))
+        }
+        PlanStep::Ask(plan) => {
+            console.document(&plan.document())?;
+            console.text("Initialize this node as planned? [y/N]")?;
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            if answered_yes(&answer) {
+                Ok(Settled::Go(Some(plan.json())))
+            } else {
+                console.text("Nothing was written. Run `ryeos init` again to see the plan.")?;
+                Ok(Settled::Declined)
+            }
+        }
+        PlanStep::Refuse(plan) => {
+            if !json {
+                console.document(&plan.document())?;
+            }
+            Err(CliError::Refused(
+                crate::error::CodedRefusal::new(
+                    "init_plan_unconfirmed",
+                    "a first initialization shows its plan and waits for a confirmation, and \
+                     there is no terminal to ask on",
+                    "read the plan, then run the same command with --confirm-plan",
+                    Some(serde_json::json!({ "plan": plan.json() })),
+                )
+                .expect("a fixed snake_case code"),
+            ))
+        }
+    }
 }
 
 /// `init`'s arguments with what the item supplies added where the command
@@ -198,16 +337,22 @@ pub(super) fn init_argv(
         }
     };
     let app_root = args.app_root.clone().unwrap_or_else(default_app_root);
-    if args.node_profile.is_none() && !node_present(&app_root) {
-        added.extend(["--node-profile".to_owned(), settings.profile.clone()]);
+    if !node_present(&app_root) {
+        let profile = match &args.node_profile {
+            Some(named) => named.clone(),
+            None => {
+                added.extend(["--node-profile".to_owned(), settings.profile.clone()]);
+                settings.profile.clone()
+            }
+        };
         if args.host_class.is_none() {
             let (class, _field) = ryeos_node::init::profile_host_class(
                 &source,
-                &settings.profile,
+                &profile,
                 &args.trust_files,
                 has_host_service,
             )
-            .with_context(|| format!("read the host class of node profile {}", settings.profile))?;
+            .with_context(|| format!("read the host class of node profile {profile}"))?;
             added.extend(["--host-class".to_owned(), class]);
         }
     }

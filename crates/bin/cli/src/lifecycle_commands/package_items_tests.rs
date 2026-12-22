@@ -249,3 +249,137 @@ fn no_package_handler_parser_renders_help_of_its_own() {
         );
     }
 }
+
+/// The shipped init item, as the package loader gives it.
+fn shipped_init_item() -> CommandDef {
+    let path = workspace().join("bundles/core/.ryeos/node/commands/init.yaml");
+    let mut item: CommandDef =
+        serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    item.name = "init".to_owned();
+    item.source_file = path;
+    item
+}
+
+/// The plan a first run with `tail` builds on a machine whose init system
+/// is `init_system`, from the repository's tree.
+fn first_run_plan(
+    tail: &[&str],
+    init_system: lillux::host_floor::InitSystem,
+) -> super::super::first_run_plan::FirstRunPlan {
+    let source = workspace().join("bundles");
+    let trust = workspace().join("bundles/.ryeos/PUBLISHER_TRUST.toml");
+    let mut tail = words(tail);
+    tail.extend(["--trust-file".to_owned(), trust.display().to_string()]);
+    let argv = init_argv(
+        &tail,
+        &settings("standard"),
+        &source,
+        init_system.has_host_service_adapter(),
+        &|_| false,
+    )
+    .unwrap();
+    let args = InitArgs::try_parse_from(&argv).unwrap();
+    build_plan(&shipped_init_item(), &tail, &args, &source, init_system).unwrap()
+}
+
+fn line<'a>(plan: &'a super::super::first_run_plan::FirstRunPlan, label: &str) -> &'a str {
+    &plan
+        .lines
+        .iter()
+        .find(|line| line.label == label)
+        .unwrap_or_else(|| panic!("no {label} line"))
+        .value
+}
+
+#[test]
+fn the_shipped_first_run_plan_names_the_item_the_profile_and_their_signers() {
+    use lillux::host_floor::InitSystem;
+    let with = first_run_plan(&[], InitSystem::Runit);
+    let without = first_run_plan(&[], InitSystem::None);
+    for plan in [&with, &without] {
+        assert_eq!(line(plan, "profile"), "standard");
+        assert_eq!(line(plan, "whether the node can be sealed"), "no");
+        assert!(
+            plan.item
+                .path
+                .ends_with("core/.ryeos/node/commands/init.yaml")
+        );
+        assert!(
+            plan.profile_file
+                .path
+                .ends_with("init/profiles/standard.yaml")
+        );
+        assert_eq!(plan.item.content_hash.len(), 64);
+        assert!(plan.item.signer.starts_with("fp:") || plan.item.signer.len() == 64);
+        assert_eq!(
+            plan.item.signer, plan.profile_file.signer,
+            "one publisher signs both"
+        );
+    }
+    assert_eq!(line(&with, "host class"), "local");
+    assert!(with.sandbox.is_none());
+    assert_eq!(line(&without, "host class"), "hosted");
+    assert!(
+        without
+            .sandbox
+            .as_deref()
+            .unwrap()
+            .contains("policies.isolation.policy.host_classes.hosted.mode"),
+        "{:?}",
+        without.sandbox
+    );
+    // A flag names itself as the source of its value.
+    let flagged = first_run_plan(
+        &[
+            "--node-profile",
+            "standard",
+            "--host-class",
+            "local_unconfined",
+        ],
+        InitSystem::Runit,
+    );
+    assert_eq!(line(&flagged, "host class"), "local_unconfined");
+    assert_eq!(
+        flagged
+            .lines
+            .iter()
+            .find(|line| line.label == "host class")
+            .unwrap()
+            .from,
+        super::super::first_run_plan::Origin::Flag("--host-class".to_owned())
+    );
+    assert_eq!(
+        flagged.lines[0].from,
+        super::super::first_run_plan::Origin::Flag("--node-profile".to_owned())
+    );
+    assert!(flagged.sandbox.is_some(), "the opt-out runs unsandboxed");
+}
+
+#[test]
+fn with_no_terminal_a_first_run_is_refused_until_the_plan_is_confirmed() {
+    use super::super::first_run_plan::PlanStep;
+    let plan = || first_run_plan(&[], lillux::host_floor::InitSystem::None);
+    let console = crate::tty::Console::detect(true);
+    let refused = settle_plan(PlanStep::Refuse(plan()), true, &console)
+        .err()
+        .expect("refused");
+    let CliError::Refused(refusal) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(refusal.code(), "init_plan_unconfirmed");
+    assert!(refused.to_string().contains("no terminal"), "{refused}");
+    let json = refused.json_error();
+    assert!(json.to_string().contains("--confirm-plan"), "{json}");
+    assert_eq!(
+        json["error"]["details"]["plan"]["lines"][0]["value"],
+        "standard"
+    );
+    match settle_plan(PlanStep::Confirmed(plan()), true, &console).unwrap() {
+        Settled::Go(Some(json)) => assert_eq!(json["lines"][0]["value"], "standard"),
+        _ => panic!("a confirmed plan goes on, carrying the plan"),
+    }
+    assert!(matches!(
+        settle_plan(PlanStep::None, true, &console).unwrap(),
+        Settled::Go(None)
+    ));
+}

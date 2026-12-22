@@ -1,15 +1,17 @@
-# ryeos:signed:2026-12-22T05:24:31Z:9951e67cdc720736054b18d2ce02e73fbde1c7fe49c8673c71caab8949288c63:ed25519.MQ029Mcw6wCHBEl733hw/Jt30ZnR1+AHXPQtenBG6MtNUNmSForiQ/c0ZInMRKK6mqZPafeTohiKpYIbYFtGDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:26:55Z:36cd6f07a7de8731401a131e7cfe5b3ca9410a3a8119ca1b33e9b9b07acc68ef:ed25519.5e5YQcesS133P9u9EALP6OKE9rIwry84E+Z1VZtSkQYyWlX1s8wn1uHgbXlaMAtRRJVglH3B2fbjj1hRXfihAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [init]
 description: Initialize ryeos with an interactive first-contact ceremony
 help:
-  usage: "ryeos init [--non-interactive | --json] [--node-profile <NAME>] [--host-class <NAME>] [--source <DIR>] [--trust-file <FILE>]... [--app-root <DIR>] [OPTIONS]"
+  usage: "ryeos init [--non-interactive | --json] [--confirm-plan] [--node-profile <NAME>] [--host-class <NAME>] [--source <DIR>] [--trust-file <FILE>]... [--app-root <DIR>] [OPTIONS]"
   examples:
     - "ryeos init"
-    - "ryeos init --non-interactive"
-    - "ryeos init --node-profile standard --host-class local --non-interactive"
+    - "ryeos init --non-interactive --confirm-plan"
+    - "ryeos init --node-profile standard --host-class local --non-interactive --confirm-plan"
   options:
     - flag: --non-interactive
       summary: "Run without onboarding prompts; installers and automation pass this or --json"
+    - flag: --confirm-plan
+      summary: "Confirm a first initialization's plan without being asked; with no terminal, a first initialization is refused init_plan_unconfirmed without it"
     - flag: --json
       summary: "Emit the structured initialization report, with no prompts"
     - flag: --app-root
