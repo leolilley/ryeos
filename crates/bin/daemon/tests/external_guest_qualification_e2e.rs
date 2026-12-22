@@ -291,28 +291,23 @@ async fn public_service_execute_producer(
         .to_owned())
 }
 
-/// The daemon's own stderr names why a verifier run failed; the launch answer
-/// only points at the thread's diagnostics.
-fn print_daemon_stderr(harness: &DaemonHarness) {
-    let pid = std::process::id().to_string();
-    let mut directories = vec![std::env::temp_dir(), harness.state_path.clone()];
-    if let Some(directory) = std::env::var_os("RYEOSD_TEST_STDERR_DIR") {
-        directories.push(PathBuf::from(directory));
-    }
-    for directory in directories {
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&format!("daemon-{pid}-")) && name.ends_with(".stderr.log") {
-                if let Ok(log) = std::fs::read_to_string(entry.path()) {
-                    eprintln!(
-                        "daemon stderr {name}:\n{}",
-                        common::stderr_digest(&log, 120)
-                    );
-                }
-            }
-        }
+/// The launch answer only points at the failed thread's diagnostics, so read
+/// them through the public services, with the daemon's own stderr.
+async fn print_failure(harness: &DaemonHarness) {
+    eprintln!(
+        "daemon stderr:\n{}",
+        common::stderr_digest(&harness.stderr_so_far(), 150)
+    );
+    let Ok(threads) = harness.list_threads(20).await else {
+        return;
+    };
+    for thread in threads {
+        let diagnostics = public_qualification::production_service(
+            harness,
+            "service:threads/diagnostics",
+            json!({"thread_id": thread.thread_id}),
+        )
+        .await;
+        eprintln!("thread {} diagnostics: {diagnostics:?}", thread.thread_id);
     }
 }
