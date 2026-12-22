@@ -147,6 +147,12 @@ mod native_startup_probe {
         // other thread exists.
         let provider_environment =
             unsafe { ryeos_node::provider_env::take_at_startup(root) }.unwrap();
+        // The daemon binds its callback socket before it loads the node
+        // configuration, and the isolation load refuses if it is gone; the
+        // child binds the path the same way and keeps the listener.
+        let socket_path = config.runtime_uds_path();
+        std::fs::create_dir_all(socket_path.parent().unwrap()).unwrap();
+        let _callback_socket = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
         let (_engine, _node_config, policy, _isolation) =
             bootstrap::load_node_config_two_phase(&config, &provider_environment).unwrap();
         let (mut composition, _attachment) = fixture(root);
