@@ -206,9 +206,6 @@ fn run_handler(
         console.document(&crate::help::item_help(command))?;
         return Ok(Value::Null);
     }
-    // Every package handler acts on a node's files: the one operator-key
-    // check for them, made here before any of them runs.
-    crate::client_key::require_operator_key(&crate::lifecycle_commands::default_app_root())?;
     (known.run)(command, tail, console)
 }
 
