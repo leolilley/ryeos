@@ -1207,6 +1207,7 @@ Detector: D4
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1" for a node whose signed policy sections are all at the schema this release reads, which is every node initialised or reset on this release's profiles. The re-init in that section replaces the node's policy generation with this release's.
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
+- A node that changed its publication values copies its own into the three new fields afterwards; resetting the policy generation otherwise returns to the profile's values.
 
 ### node-policy section publication_lane.rs
 
