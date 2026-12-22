@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T08:43:37Z:fc7d559f01a4c6c7826307d2aacb20221e3dd8b17383ce29b35ecf99e60ac250:ed25519.yWXPK7KdKr1/SuV+l6dAy6IG5Vf4sOUpsKYQmKCO2fgffyxhoPv/BY1trE+pm5AHuUmFJRdRhNdbAQYFwsxfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:26:08Z:88cf63cb7271e852350a1145d7c0ab63f29efd0661fb9e13dceb0a8b7e6552ee:ed25519.PlqlgrTE7joOxoyoRtB8Z7TeKa4tDBZR9EnMzYufW4aqsjRKYMmoU7ObOvn4RHJS+blyYJpCKVDZcewYlz0NDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -430,15 +430,12 @@
         "ceilings": {
           "crates/bin/cli/src/tty/capabilities.rs": 2,
           "crates/daemon/ryeos-app/src/accounting_anchor.rs": 2,
-          "crates/daemon/ryeos-app/src/standalone_audit.rs": 1,
-          "crates/daemon/ryeos-app/src/vault.rs": 1,
           "crates/engine/ryeos-engine/src/registry/binary_resolver.rs": 8,
           "crates/engine/ryeos-executor/src/augmentations/compose_context_positions.rs": 2,
           "crates/engine/ryeos-executor/src/execution/cache.rs": 1,
           "crates/engine/ryeos-executor/src/execution/launch.rs": 5,
           "crates/engine/ryeos-external-execution/src/launcher_protocol.rs": 1,
           "crates/engine/ryeos-external-execution/src/qualification_fixture.rs": 1,
-          "crates/engine/ryeos-runtime/src/daemon_rpc.rs": 1,
           "crates/host-adapters/lillux-oci-hook/src/main.rs": 1,
           "crates/state/ryeos-state/src/state_db.rs": 1,
           "crates/tools/browser-tools/src/browser.rs": 5,
