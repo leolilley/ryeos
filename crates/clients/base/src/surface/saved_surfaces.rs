@@ -172,7 +172,7 @@ mod tests {
         let value = json!({"id":"collection","title":"Collection",
             "origin":{"surface_ref":"surface:test/origin"},
             "view_sets":[{"id":"one","name":"One","composition":{"schema":2,"id":"one","title":"One","root":null},"relationships":[]}],
-            "tab_origins":{"one":{"surface_ref":"surface:test/tab","project":{"project_key":"registered-one"}}},
+            "tab_origins":{"one":{"surface_ref":"surface:test/tab","project":{"project_key":"pid:v1:alice/one/0123456789abcdef0123456789abcdef"}}},
             "active_view_set_id":"one"});
         let record: ReusableSurfaceRecord = serde_json::from_value(value.clone()).unwrap();
         validate_saved_surface_libraries(std::slice::from_ref(&record), &[], &[]).unwrap();
@@ -199,7 +199,7 @@ mod tests {
             "id":id,"name":id,"composition":{"schema":2,"id":id,"title":id,
                 "root":{"type":"group","views":["view:test/detail"],"active":0}},
             "relationships":[{"mount":{"kind":"tile","index":0},"source":{"mode":"follow_set","saved_view_set_id":followed}}],
-            "context":{"surface_ref":"surface:test/tab","project":{"project_key":"project-one"}}
+            "context":{"surface_ref":"surface:test/tab","project":{"project_key":"pid:v1:alice/two/0123456789abcdef0123456789abcdef"}}
         })).unwrap()
         };
         let record = ParticularSurfaceRecord {

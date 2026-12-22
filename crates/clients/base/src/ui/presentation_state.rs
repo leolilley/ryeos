@@ -280,8 +280,14 @@ mod tests {
                 .unwrap();
             descriptor
         };
-        let first = tab_descriptor("first", "registered-first");
-        let second = tab_descriptor("second", "registered-second");
+        let first = tab_descriptor(
+            "first",
+            "pid:v1:alice/first/0123456789abcdef0123456789abcdef",
+        );
+        let second = tab_descriptor(
+            "second",
+            "pid:v1:alice/second/0123456789abcdef0123456789abcdef",
+        );
         let tab = |descriptor: &UiBindingAttachment, id: &str, relationships, views| {
             UiReusableSurfaceTab {
                 saved_set_id: id.into(),

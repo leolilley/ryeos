@@ -752,7 +752,7 @@ mod tests {
         }));
         session.binding_attachments[0].subject =
             crate::ui::binding::UiBindingSubject::RegisteredProject {
-                local_id: "collection-project".into(),
+                local_id: "pid:v1:alice/collection/0123456789abcdef0123456789abcdef".into(),
             };
         let core = test_support_core(session);
         let surface = core.active_surface().unwrap();
@@ -836,7 +836,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            local_id: "collection-project".into(),
+            local_id: "pid:v1:alice/collection/0123456789abcdef0123456789abcdef".into(),
         };
         let instance = core
             .active_view_set()
@@ -940,7 +940,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            local_id: "destination-project".into(),
+            local_id: "pid:v1:alice/destination/0123456789abcdef0123456789abcdef".into(),
         };
         let effects = core.save_particular_view_set_record(
             &instance,
@@ -956,7 +956,7 @@ mod tests {
         };
         assert_eq!(
             record["particular_view_sets"][0]["context"]["project"]["project_key"],
-            "destination-project"
+            "pid:v1:alice/destination/0123456789abcdef0123456789abcdef"
         );
         assert_eq!(
             record["particular_view_sets"][0]["context"]["surface_ref"],
@@ -964,7 +964,7 @@ mod tests {
         );
         assert!(
             serde_json::from_value::<ParticularSaveContext>(json!({
-                "expected_revision":7,"particular_view_sets":[],"project_local_id":"source-project"
+                "expected_revision":7,"particular_view_sets":[],"project_local_id":"pid:v1:alice/source/0123456789abcdef0123456789abcdef"
             }))
             .is_err()
         );
