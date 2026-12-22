@@ -79,23 +79,26 @@ pub fn plant_thread_in_chain(state: &AppState, thread_id: &str, chain_root_id: &
             launch_mode: "wait".to_owned(),
             current_site_id: "site:answer-table".to_owned(),
             origin_site_id: "site:answer-table".to_owned(),
-            upstream_thread_id: None,
+            upstream_thread_id: (thread_id != chain_root_id).then(|| chain_root_id.to_owned()),
             requested_by: Some(owner.to_owned()),
             project_root: None,
             project_authority,
             base_project_snapshot_hash: Some(base),
             usage_subject: None,
             usage_subject_asserted_by: None,
-            captured_history_policy: Some(CapturedThreadHistoryPolicy {
-                retention: ThreadHistoryRetention::Durable,
-                canonical_item_ref: "directive:answer-table/item".to_owned(),
-                item_content_hash: hash.clone(),
-                item_signer_fingerprint: Some(hash.clone()),
-                item_trust_class: CapturedItemTrustClass::Trusted,
-                kind_schema_content_hash: hash,
-                resolved_from: CapturedPolicyProvenance::NodeDefault {
-                    node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
-                },
+            // Only a chain root carries the captured history policy.
+            captured_history_policy: (thread_id == chain_root_id).then(|| {
+                CapturedThreadHistoryPolicy {
+                    retention: ThreadHistoryRetention::Durable,
+                    canonical_item_ref: "directive:answer-table/item".to_owned(),
+                    item_content_hash: hash.clone(),
+                    item_signer_fingerprint: Some(hash.clone()),
+                    item_trust_class: CapturedItemTrustClass::Trusted,
+                    kind_schema_content_hash: hash,
+                    resolved_from: CapturedPolicyProvenance::NodeDefault {
+                        node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
+                    },
+                }
             }),
             owner: state
                 .engine
