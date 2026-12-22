@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T09:27:10Z:0ebe6a356ead5c99c7466d2fb5389714a19d67407451253001ebeba8a31194a3:ed25519.iqIgoNWKs1RvNBdu/HMPXqYMgDYnaLBS0DmOWiMNW3dfzrpLCadKzSprDCTxh71IbVq6iBy6QvB4yvBKKLT4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T21:12:30Z:8b611d9cf2a700234a55d88e4b2e025d106a591bf58bb92e095ccda8e78715ac:ed25519.4J3hOnMAMYQo/N9T9x84pGR7ASUru3JtXk2BkkQIh8amRXFYdq2SNr55fLkKDzIMy1rpVhLEeJSk1o6SesX+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, threads, lifecycle]
@@ -33,3 +33,11 @@ child thread with no `upstream_thread_id` and records the relation as
 `edge_recorded { relation: "trace_branch" }`. Use `trace.inspect` or replay
 the branch provenance event when the question is "what trace point did this
 branch come from?", not `threads/children`.
+
+`threads/get` with `include: ["inspect"]` also returns an `inspect` object: the
+thread row checked against its signed subject, the result and outcome
+coverage, artifacts, signed facets, recent events (`event_limit`, clamped to
+the node policy), usage, execution posture, launch facts and a coverage row for
+each part that is not signed testimony. Without `include` the answer is the
+plain read. The caller is judged once, by the thread's owner; a call forwarded
+from another site reads no inspection.

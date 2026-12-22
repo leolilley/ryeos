@@ -746,24 +746,7 @@ fn restore_signed_tree_facets(
     Ok(incomplete)
 }
 
-pub(super) fn fold_signed_facet(
-    facets: &mut BTreeMap<String, String>,
-    payload: &Value,
-) -> Result<()> {
-    let key = payload
-        .get("key")
-        .and_then(Value::as_str)
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("signed thread facet event has invalid key"))?;
-    let value = payload
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("signed thread facet event has invalid value"))?;
-    facets
-        .entry(key.to_string())
-        .or_insert_with(|| value.to_string());
-    Ok(())
-}
+pub(super) use ryeos_api::thread_inspection::fold_signed_facet;
 
 /// Projection rows locate one bounded page per signed-authorized thread; only
 /// fixed-anchor CAS-authenticated records can reach the Field assembler. The

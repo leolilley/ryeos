@@ -40,7 +40,9 @@ mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 use route::{api_state, call, plant_thread, request_body, send};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use shapes::{
+    ORIGIN_SITE, Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until,
+};
 
 const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000c1";
 const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000c2";
@@ -134,6 +136,7 @@ struct Family {
     any: Ed25519SigningKey,
     named_a: Ed25519SigningKey,
     none: Ed25519SigningKey,
+    forwarder: Ed25519SigningKey,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
@@ -144,6 +147,7 @@ fn plant() -> Family {
         _tmp,
         _owner,
         state,
+        keys,
         ..
     } = planted_node();
     let (own_a, own_b, any, named_a, none) =
@@ -174,6 +178,7 @@ fn plant() -> Family {
         any,
         named_a,
         none,
+        forwarder: keys.forwarder,
         _owner,
         _tmp,
     }
@@ -551,6 +556,161 @@ fn objects_has_under_a_thread_result_is_judged_at_its_owner() {
                 .build()
                 .unwrap()
                 .block_on(check_objects_has())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// `threads/get` answers the thread's inspection only when asked for it with
+/// `include: ["inspect"]`, to the callers the gate and the thread's owner
+/// filter admit, and as a thread that does not exist to the rest.
+async fn check_threads_get_inspect() {
+    let family = plant();
+    let get = |include: Value| {
+        let mut params = naming("thread_id", THREAD_OF_A);
+        if !include.is_null() {
+            params["include"] = include;
+        }
+        params
+    };
+
+    // The plain answer is what it was: no `inspect`, and `include: []` is the
+    // same answer byte for byte.
+    let body = request_body("threads/get", get(Value::Null), None);
+    let (status, plain) = send(&family.api, Some(&family.own_a), None, &body)
+        .await
+        .expect("answers");
+    assert!(status.is_success(), "{status} {plain}");
+    let mut keys: Vec<&str> = plain["result"]
+        .as_object()
+        .expect("the answer is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "artifacts",
+            "edit_counts",
+            "edit_counts_unavailable",
+            "facets",
+            "result",
+            "result_digest",
+            "thread"
+        ],
+        "the plain answer's fields"
+    );
+    let body = request_body("threads/get", get(json!([])), None);
+    let (_, empty) = send(&family.api, Some(&family.own_a), None, &body)
+        .await
+        .expect("answers");
+    assert_eq!(plain, empty, "include [] is the plain answer");
+
+    // The owner asks for the inspection and gets it: the thread checked
+    // against its signed subject, the coverage rows, the launch facts row,
+    // the execution rows and the thread's own `started_at`.
+    let body = request_body("threads/get", get(json!(["inspect"])), None);
+    let (status, inspected) = send(&family.api, Some(&family.own_a), None, &body)
+        .await
+        .expect("answers");
+    assert!(status.is_success(), "{status} {inspected}");
+    let inspect = &inspected["result"]["inspect"];
+    assert_eq!(inspect["thread"]["thread_id"], THREAD_OF_A, "{inspected}");
+    assert_eq!(
+        inspect["thread"]["started_at"], plain["result"]["thread"]["started_at"],
+        "started_at is the thread's own"
+    );
+    assert_eq!(inspect["launch_facts"].as_array().map(Vec::len), Some(1));
+    assert!(
+        inspect["outcome_coverage"]["state"].is_string(),
+        "{inspect}"
+    );
+    assert!(inspect["evidence_coverage"].is_array(), "{inspect}");
+    assert!(
+        inspect["execution_meta"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["label"] == "runtime")),
+        "{inspect}"
+    );
+    // The rest of the answer is the plain answer, unchanged.
+    let mut without = inspected["result"].clone();
+    without.as_object_mut().unwrap().remove("inspect");
+    assert_eq!(without, plain["result"]);
+
+    // A value `include` does not name, and an `event_limit` with no
+    // inspection to bound, are refused.
+    for params in [get(json!(["everything"])), {
+        let mut params = get(Value::Null);
+        params["event_limit"] = json!(5);
+        params
+    }] {
+        let body = request_body("threads/get", params.clone(), None);
+        let (status, refused) = send(&family.api, Some(&family.own_a), None, &body)
+            .await
+            .expect("answers");
+        assert_eq!(status.as_u16(), 400, "{params}: {refused}");
+    }
+
+    // The other identity's scope-own key, asking for A's thread with the
+    // inspection, gets the answer a thread that does not exist gets.
+    let mut absent = get(json!(["inspect"]));
+    absent["thread_id"] = json!(NO_THREAD);
+    let owners = answer(
+        &family,
+        &family.own_b,
+        "threads/get",
+        get(json!(["inspect"])),
+    )
+    .await;
+    let nobodys = answer(&family, &family.own_b, "threads/get", absent).await;
+    assert_eq!(
+        owners.replace(THREAD_OF_A, NO_THREAD),
+        nobodys,
+        "a thread another identity owns reads as one that does not exist"
+    );
+    assert!(!owners.contains("\"inspect\""), "{owners}");
+
+    // A call that arrived from another site reads no inspection.
+    let mut forwarded_body = serde_json::from_slice::<Value>(&request_body(
+        "threads/get",
+        get(json!(["inspect"])),
+        Some(ORIGIN_SITE),
+    ))
+    .unwrap();
+    forwarded_body["required_origin_site_id"] = json!(ORIGIN_SITE);
+    let forwarded = serde_json::to_vec(&forwarded_body).unwrap();
+    let sent = send(
+        &family.api,
+        Some(&family.any),
+        Some(&family.forwarder),
+        &forwarded,
+    )
+    .await
+    .expect("answers");
+    assert!(
+        !(sent.0.is_success() && sent.1.to_string().contains("\"inspect\"")),
+        "a forwarded call read an inspection: {} {}",
+        sent.0,
+        sent.1
+    );
+}
+
+#[test]
+fn threads_get_answers_the_inspection_only_when_asked_and_only_to_its_readers() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_threads_get_inspect())
         })
         .unwrap()
         .join();
