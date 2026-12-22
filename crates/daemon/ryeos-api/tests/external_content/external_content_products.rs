@@ -589,8 +589,9 @@ async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
         resolve(&fixture.state, &fixture.witness_hash),
         Ok(RecordOwner::Owned(witness_owner.clone())),
     );
-    // A scope-own caller whose key acts for another identity is judged
-    // against this owner and is turned away.
+    // The gate's answer for another identity's caller on a real witness is
+    // proved through the route in the ryeos-ui real-witness test; this test
+    // covers the resolver and that an import leaves the owner alone.
     let stranger = trust
         .owner_for(&format!("fp:{}", "d".repeat(64)))
         .unwrap()

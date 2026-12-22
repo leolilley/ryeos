@@ -12,6 +12,7 @@
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
 pub mod dedicated_session_fixtures;
+pub mod product_witness_fixtures;
 
 use std::sync::Arc;
 
