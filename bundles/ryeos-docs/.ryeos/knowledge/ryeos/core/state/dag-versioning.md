@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T23:23:40Z:f1259e4da194a71cc5a77c055921c1fc276acbef5b772c119b32ae2fcde35f54:ed25519.tBLpUtNzRGUfG6L3wqhlWuxlQf5ckT9UlsqRnTasKEcRgqbz9Inl1fpYudNunyHUqtBpTyUQL53CVWmD/PEXAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T03:32:25Z:67825bb3639d3c6b9b8cd17f108cec9789b1d07915060e323ff3c1a0afc8b369:ed25519.ae5hngy+VyoGfdDgV5VhD/1A+sgVURk82+P6MwaX+0oV6nIOMPXdHbJddJSv+NXPizg02PzXiaAulSv1ZkY6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/state
@@ -52,7 +52,7 @@ walk stops at the node's `restore_history_walk_limit` (a required field of the
 object-closure policy; zero refuses every restore). A restore does not revive
 authority: the target's tree and policy are checked against the node's current
 policy as a push is, and nothing the old version granted is granted again.
-Only the project's owner may restore. A snapshot of a layout the node no longer
+The walk runs while the node holds that project's lock, so a restore through a very long history holds pushes to the same project for its duration. Only the project's owner may restore. A snapshot of a layout the node no longer
 reads (schema 6 or earlier) is refused with `project_snapshot_layout_superseded`.
 
 ## Retention Policy

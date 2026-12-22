@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T19:43:06Z:a659710457d293de6b0e96279c0129c096f73abaa7580194458bb2226ce9f939:ed25519.nA+O+2vpxrI0pbjVW9CcOWEjlXpHtdggENMQV4eI9MIothNgNLqJ/sHHprXtD98cZP/KG5fdBZD1eaOxvc/PAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T03:23:50Z:b8ff66de1419cc88d209534c1e31606a8d9491c29c67d505c001c8708d3d87e8:ed25519.WpS9uFLYc6ZTVR6QvBvdUgXfu0u7d4e0aeAnFjCk7VnYxY2ewhbeyQaDqNDr7x+lBBeLB7ppha/ZNUFDoibxDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.restore
 owner:
@@ -17,5 +17,3 @@ disclosure:
     - "/restored_from"
     - "/previous_head"
     - "/tree_entries"
-  free_text:
-    - "/project"

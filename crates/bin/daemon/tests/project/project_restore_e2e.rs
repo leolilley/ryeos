@@ -12,6 +12,8 @@ use ryeosd::test_support as common;
 
 use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
+use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const PROJECT: &str = "restore-project";
@@ -178,5 +180,98 @@ async fn a_refused_restore_leaves_the_head_where_it_was() -> Result<()> {
     );
 
     assert_eq!(observed_head(&h).await?.as_deref(), Some(c.as_str()));
+    Ok(())
+}
+
+/// Scopes of a key that is no operator but may push and restore its own
+/// projects.
+const OWNER_SCOPES: &[&str] = &[
+    "ryeos.execute.service.objects/put",
+    "ryeos.execute.service.system/push-head",
+    "ryeos.execute.service.project/restore",
+];
+
+fn owner_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[71_u8; 32])
+}
+
+fn other_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[72_u8; 32])
+}
+
+fn plant_keys(
+    state_path: &std::path::Path,
+    _user: &std::path::Path,
+    fixture: &FastFixture,
+) -> Result<()> {
+    write_authorized_key_with_scopes(state_path, &owner_key(), &fixture.node, OWNER_SCOPES)?;
+    write_authorized_key_with_scopes(state_path, &other_key(), &fixture.node, OWNER_SCOPES)
+}
+
+async fn restore_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    snapshot: &str,
+    expected_head: &str,
+) -> Result<(u16, Value)> {
+    let (status, body) = project_push::post_json_as(
+        h,
+        Some(key),
+        "/execute",
+        json!({
+            "item_ref": "service:project/restore",
+            "ref_bindings": {},
+            "project_path": null,
+            "parameters": {
+                "project": {"kind": "named", "name": PROJECT},
+                "snapshot_hash": snapshot,
+                "expected_head": expected_head,
+            },
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await?;
+    Ok((status.as_u16(), body))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_is_no_operator_restores_its_own_project_and_no_other() -> Result<()> {
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant_keys, |_| {}).await?;
+    let (_live, live) = live_project()?;
+    let key = owner_key();
+
+    let mut parent: Option<String> = None;
+    let mut hashes = Vec::new();
+    for notes in ["first", "second", "third"] {
+        let source = checkout(notes)?;
+        let captured = project_push::capture_ai_only_snapshot(source.path(), parent.as_deref())?;
+        let pushed = project_push::push_snapshot_as(&h, Some(&key), &live, &captured).await?;
+        parent = Some(pushed.snapshot_hash.clone());
+        hashes.push(pushed.snapshot_hash);
+    }
+    let (a, c) = (hashes[0].clone(), hashes[2].clone());
+
+    // Another identity's key has no head under this project's name, so the
+    // owner's history is not reachable for it.
+    let (status, body) = restore_as(&h, &other_key(), &a, &c).await?;
+    ensure!(status >= 400, "a second identity restored: {status} {body}");
+    ensure!(
+        body.to_string().contains("project_head_conflict"),
+        "expected project_head_conflict for a second identity: {body}"
+    );
+
+    let (status, body) = restore_as(&h, &key, &a, &c).await?;
+    ensure!(
+        (200..300).contains(&status),
+        "the owner's restore: {status} {body}"
+    );
+    let restored = body["result"]["snapshot_hash"]
+        .as_str()
+        .context("the owner's restore returned no snapshot_hash")?;
+    let value = snapshot_value(&h, restored).await?;
+    assert_eq!(value["restored_from"], json!(a));
+    assert_eq!(value["parent_hashes"], json!([c]));
     Ok(())
 }
