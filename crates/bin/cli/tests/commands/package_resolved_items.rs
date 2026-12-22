@@ -288,6 +288,42 @@ fn the_stop_handler_refuses_an_item_without_its_wait_or_with_one_out_of_range() 
         )
         .unwrap_err();
         assert_eq!(error.code(), code, "{settings:?}: {error}");
+        if code == "command_item_setting_missing" {
+            assert!(error.to_string().contains("timeout_secs"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn the_init_handler_refuses_an_item_without_its_bundle_source_rule_or_with_an_unknown_one() {
+    for (settings, code) in [
+        ("", "command_item_setting_missing"),
+        (
+            "  settings:\n    bundle_source: somewhere_else\n",
+            "command_item_setting_invalid",
+        ),
+    ] {
+        let share = tempfile::tempdir().unwrap();
+        install(
+            share.path(),
+            &[(
+                "init.yaml",
+                item("init", "lifecycle_init", "package", settings),
+            )],
+        );
+        let package = load_package_commands(share.path());
+        let error = run_package_resolved(
+            &args(&["init"]),
+            &package,
+            NodePresence::Present,
+            BOOTSTRAP_HANDLERS,
+            &console(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), code, "{settings:?}: {error}");
+        if code == "command_item_setting_missing" {
+            assert!(error.to_string().contains("bundle_source"), "{error}");
+        }
     }
 }
 

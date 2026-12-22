@@ -69,6 +69,23 @@ pub(super) fn item_settings<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// `init`'s settings: where the bundles a new node installs come from when
+/// the command names no `--source`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct InitSettings {
+    pub(super) bundle_source: BundleSourceRule,
+}
+
+/// The rule that finds the bundle tree when no `--source` is given.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BundleSourceRule {
+    /// The install's own tree beside the running binary
+    /// (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
+    BesideBinary,
+}
+
 /// No settings at all: a handler that reads none refuses an item that gives
 /// some, rather than ignore them.
 #[derive(Debug, serde::Deserialize)]
@@ -80,7 +97,9 @@ fn run_init_item(
     tail: &[String],
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
-    let NoSettings {} = item_settings(command, &[])?;
+    let InitSettings { bundle_source } = item_settings(command, &["bundle_source"])?;
+    // The one rule is the one `init` applies when no `--source` is named.
+    let BundleSourceRule::BesideBinary = bundle_source;
     crate::client_key::require_operator_key(&default_app_root())?;
     on_current_runtime(run_init_command(tail, console)).map_err(map_local_err_with(
         "fix the cause it names, then run `ryeos init` again",
