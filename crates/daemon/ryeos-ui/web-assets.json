@@ -1,7 +1,7 @@
 {
   "schema_version": "ryeos.ui.asset-manifest.v1",
   "ui_binding_revision": "ryeos.ui.binding.v19",
-  "source_digest": "c82ef4fe2c539c1450358c671663f7ef02b4afcb57e97bf7645a52c12786b43d",
+  "source_digest": "6e004d172aed249faa4d03548fb52a0ba3a603a8fbd946c64e64e83c4535c982",
   "assets": [
     {
       "route": "/ui",
@@ -30,7 +30,7 @@
       "filename": "ryeos_rune.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "91e785cc032a1e6e53b0ebae3f6ab29253a72f9177a2db7d994ff4a4cd33b868",
+      "sha256": "2a13cd252b93dac2ec2e7d7f866502d2332960fff5d1c62b41bd2c8a9ffb0c50",
       "imports": [
         "/ui/assets/rune_bridge.js",
         "/ui/assets/rune_cpu_canvas.js",
@@ -53,7 +53,7 @@
       "filename": "rune_bridge.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "ca2501cf5108094fc4aeb85a0d9a0b751e1959b1771a54a8751615faca2ba074",
+      "sha256": "ee5a01919f3905ad299304b08e8c80a74a7cfd5a8e4dce09685a81778c198622",
       "imports": []
     },
     {
@@ -61,7 +61,7 @@
       "filename": "rune_platform.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "acf5dbc11a5f4cd1e7ec6c20de84ae7d460174db250ddc3abc453cf9b66ee41f",
+      "sha256": "29c832b290a03f3680509b850838ddc5a6f3c938f05374bb2264994db1c092b4",
       "imports": []
     },
     {
@@ -69,7 +69,7 @@
       "filename": "rune_health.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0e06cedda4200a137a5d8d7bb1923d98ef8533897fdd189dfd04adca0e03c40e",
+      "sha256": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
       "imports": []
     },
     {
@@ -77,7 +77,7 @@
       "filename": "rune_pipelines.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0f80a483a9917b23e1e0cb0943fbc37b5be9ed1d2c7eb11dfc6e9343d20bec96",
+      "sha256": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
       "imports": []
     },
     {
@@ -85,7 +85,7 @@
       "filename": "rune_cpu_canvas.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
       "imports": []
     },
     {
@@ -93,7 +93,7 @@
       "filename": "rune_cpu_canvas_gl.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
       "imports": []
     },
     {
@@ -101,7 +101,7 @@
       "filename": "rune_js_bridge.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
       "imports": []
     },
     {
@@ -109,7 +109,7 @@
       "filename": "rune_service_worker.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
       "imports": []
     },
     {
@@ -117,7 +117,7 @@
       "filename": "rune_gpu_hot.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
       "imports": []
     },
     {
@@ -125,7 +125,7 @@
       "filename": "rune_window_inline0.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
       "imports": []
     },
     {
@@ -133,7 +133,7 @@
       "filename": "ryeos_rune_bg.wasm.gz",
       "mime": "application/wasm",
       "cache": "no-cache",
-      "sha256": "08bd23b6b33db2c12f6fb86d2c41247682274d16d723e1e1b7cefbf193e96e67",
+      "sha256": "6152bf4273c4e56e61504d00908ef069ad6eac68c4a7e63d5ee6d2e2741eb037",
       "imports": [],
       "encoding": "gzip"
     },
