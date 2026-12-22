@@ -15,7 +15,7 @@ use ryeos_app::state_store::NewThreadRecord;
 use ryeos_app::thread_lifecycle::new_thread_id;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::caller_refusal as refusal;
-use ryeos_state::project_identity::{LogicalProject, LogicalProjectAbsence, ProjectIdentity};
+use ryeos_state::project_identity::{LogicalProject, ProjectIdentity};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -372,6 +372,43 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod tests {
     use super::*;
     use ryeos_app::state_store::PersistedEventRecord;
+    use ryeos_state::project_identity::LogicalProjectAbsence;
+
+    fn project(owner_digit: char, name: &str) -> LogicalProject {
+        let owner = ryeos_state::principal_id::PrincipalId::from_storage_component(&format!(
+            "pid-v1-{}",
+            owner_digit.to_string().repeat(64)
+        ))
+        .expect("a principal");
+        LogicalProject::Stated(ProjectIdentity::new(owner, name.parse().expect("a name")))
+    }
+
+    #[test]
+    fn plan_base_walks_one_stated_project_for_both_threads() {
+        let a = project('a', "demo");
+        assert!(matches!(plan_base(&a, &a.clone()), BasePlan::Walk(_)));
+    }
+
+    #[test]
+    fn plan_base_refuses_another_owner_or_name() {
+        let a = project('a', "demo");
+        assert_eq!(plan_base(&a, &project('b', "demo")), BasePlan::Unavailable);
+        assert_eq!(plan_base(&a, &project('a', "other")), BasePlan::Unavailable);
+    }
+
+    #[test]
+    fn plan_base_keeps_today_for_two_projectless_threads() {
+        let none = LogicalProject::Absent(LogicalProjectAbsence::Projectless);
+        assert_eq!(plan_base(&none, &none.clone()), BasePlan::Today);
+    }
+
+    #[test]
+    fn plan_base_refuses_a_mix_of_stated_and_projectless() {
+        let none = LogicalProject::Absent(LogicalProjectAbsence::Projectless);
+        let a = project('a', "demo");
+        assert_eq!(plan_base(&a, &none), BasePlan::Unavailable);
+        assert_eq!(plan_base(&none, &a), BasePlan::Unavailable);
+    }
 
     fn persisted_event(event_type: &str, payload: Value) -> PersistedEventRecord {
         PersistedEventRecord {
