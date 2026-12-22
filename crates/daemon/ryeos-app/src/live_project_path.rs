@@ -198,7 +198,9 @@ pub fn admit_live_project_path_reaching(
 /// one folder at a time from that pin with no-follow opens, so a link at any
 /// step is refused and nothing is opened a second time by path. The answer's
 /// directory is the last pinned folder; its path is the workspace's path
-/// joined with the parts, for messages and records only. This is the only
+/// joined with the parts, for messages and records only. That path names the
+/// folder the pin already holds only because the workspace itself was opened
+/// without following a link; do not loosen that open. This is the only
 /// admission for a root no caller named.
 pub fn admit_confined_live_workspace(
     workspace: &Path,
@@ -240,16 +242,37 @@ pub fn admit_confined_live_workspace(
     let mut directory = pinned;
     let mut canonical = workspace.to_path_buf();
     for name in &parts {
-        directory = directory
-            .open_child_directory(name)
-            .map_err(|_| OutsideConfinedWorkspace)?
-            .ok_or(OutsideConfinedWorkspace)?;
         canonical.push(name);
+        directory = match directory.open_child_directory(name) {
+            Ok(Some(child)) => child,
+            // The no-follow open said no. Say why, by looking at the entry
+            // for the message only: nothing is opened from this look.
+            Ok(None) | Err(_) => return Err(classify_unopened_part(&canonical)),
+        };
     }
     Ok(AdmittedLiveProject {
         canonical,
         directory,
     })
+}
+
+/// Why a part of a confined path could not be opened as a folder: a link is
+/// outside the workspace, a missing part or one that is not a folder is a bad
+/// path naming the part, and anything else is a fault of the node.
+fn classify_unopened_part(part: &Path) -> LiveProjectPathRefusal {
+    use LiveProjectPathRefusal::{BadPath, NodeInternal, OutsideConfinedWorkspace};
+    match std::fs::symlink_metadata(part) {
+        Ok(meta) if meta.file_type().is_symlink() => OutsideConfinedWorkspace,
+        Ok(meta) if !meta.is_dir() => BadPath(format!("'{}' is not a folder", part.display())),
+        Ok(_) => NodeInternal(format!(
+            "'{}' could not be opened as a folder",
+            part.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            BadPath(format!("'{}' does not exist", part.display()))
+        }
+        Err(error) => NodeInternal(format!("'{}' could not be read: {error}", part.display())),
+    }
 }
 
 /// Whether a registration of exactly `canonical` is one `reaches` admits.

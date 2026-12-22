@@ -87,3 +87,17 @@ fn a_folder_swapped_for_a_link_after_admission_is_still_the_admitted_folder() {
     let target = std::fs::read_dir(dir.path().join("elsewhere/inside")).unwrap();
     assert_eq!(target.count(), 0, "nothing is written through the link");
 }
+
+#[test]
+fn a_missing_part_and_a_file_part_are_named_not_called_outside() {
+    let (_tmp, root) = workspace();
+    std::fs::write(root.join("file.txt"), b"x").unwrap();
+    match admit_confined_live_workspace(&root, Path::new("absent/deeper")) {
+        Err(LiveProjectPathRefusal::BadPath(text)) => assert!(text.contains("absent")),
+        other => panic!("expected a bad path naming the part, got {other:?}"),
+    }
+    match admit_confined_live_workspace(&root, Path::new("file.txt")) {
+        Err(LiveProjectPathRefusal::BadPath(text)) => assert!(text.contains("not a folder")),
+        other => panic!("expected a bad path, got {other:?}"),
+    }
+}
