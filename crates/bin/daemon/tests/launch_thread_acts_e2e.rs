@@ -916,6 +916,7 @@ async fn another_identity_reruns_the_worker_item_by_its_execute_capability_alone
 
     // The third identity holds every declared capability but the worker's:
     // refused at admission, naming the worker's capability and no other.
+    let before_refusal = daemon.list_threads(500).await?;
     let (status, refused) =
         launch_graph_as(&daemon, &keys[2], project.path(), "acts-third").await?;
     assert_eq!(status.as_u16(), 403, "{refused:#}");
@@ -932,10 +933,20 @@ async fn another_identity_reruns_the_worker_item_by_its_execute_capability_alone
         );
     }
     let after = daemon.list_threads(500).await?;
+    // The node's service reads may themselves be recorded as `service_run`
+    // threads; what must not change is every other thread: the graph's own
+    // thread included, not only the worker's.
+    let launched =
+        |rows: &[common::ListedThread]| rows.iter().filter(|row| row.kind != "service_run").count();
+    assert_eq!(
+        launched(&after),
+        launched(&before_refusal),
+        "the refused launch left no thread of any kind (a graph's own thread included): {after:#?}"
+    );
     assert_eq!(
         after.iter().filter(|row| row.item_ref == TURN_ITEM).count(),
         workers_before,
-        "the refused launch left no worker thread: {after:#?}"
+        "and no worker thread, so no dedicated session (a session needs a worker thread): {after:#?}"
     );
     Ok(())
 }
