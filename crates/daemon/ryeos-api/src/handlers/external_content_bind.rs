@@ -143,6 +143,7 @@ pub async fn handle_selected(
     let response = ryeos_app::operator_external_content::bind_selected_literal_resolution(
         state,
         ctx,
+        ryeos_app::operator_external_content::binding_capability::SELECTED,
         bind,
         prepared.resolution(),
     )

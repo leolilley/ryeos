@@ -627,7 +627,14 @@ pub async fn rebind(
         product_selections: request.product_selections,
         product_owner_principal: request.product_owner_principal,
     };
-    let bound = bind_selected_literal_resolution(state, context, bind_request, resolution).await?;
+    let bound = bind_selected_literal_resolution(
+        state,
+        context,
+        super::binding_capability::REBIND,
+        bind_request,
+        resolution,
+    )
+    .await?;
     Ok(RebindResponse {
         prior_binding_hash: prior.binding_hash,
         project_snapshot_hash: request.project_snapshot_hash,

@@ -23,6 +23,17 @@ use serde_json::json;
 /// A node-signed local-client grant for `key`, so only the operator judgement
 /// can refuse its retained items. Returns the key's `fp:` principal.
 fn grant_for(state: &AppState, key: &lillux::crypto::Ed25519SigningKey) -> String {
+    grant_holding(state, key, BIND)
+}
+
+const BIND: &str = "ryeos.execute.service.external-content/bind-installed";
+
+/// The same grant for `key` holding only `capability`.
+fn grant_holding(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    capability: &str,
+) -> String {
     let verifying = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
     ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -31,7 +42,7 @@ fn grant_for(state: &AppState, key: &lillux::crypto::Ed25519SigningKey) -> Strin
         &base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "retained owner test key",
-            &["ryeos.execute.service.external-content/import".to_owned()],
+            &[capability.to_owned()],
         ),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
@@ -97,17 +108,10 @@ fn plant_session(state: &AppState, thread: &str, owner: &str) {
         .unwrap();
 }
 
-/// Publish an active binding authorized by `owner` (an `fp:` principal) for a
-/// consumer named by `consumer_ref`. Returns the binding.
+/// Publish an active binding authorized by `owner` (an `fp:` principal) under
+/// `BIND` for a consumer named by `consumer_ref`. Returns the binding.
 fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalContentBinding {
     let bare = owner.strip_prefix("fp:").unwrap();
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        bare,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )
-    .unwrap()
-    .unwrap();
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();
     let cas = authority.cas_store().unwrap();
@@ -127,7 +131,7 @@ fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalC
             .unwrap(),
         state.identity.fingerprint().to_owned(),
         bare.to_owned(),
-        grant.source_file_hash,
+        BIND.to_owned(),
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -207,33 +211,34 @@ fn a_session_pinned_by_a_key_the_record_adds_is_listed_with_both_cures_then_refu
         .expect("an Active Operator signer is the operator");
 }
 
+/// A binding stays in force only while its authorizing key is active, still
+/// acts for an identity, and that identity still holds the capability the
+/// binding was written under. Withdrawing the capability refuses the next use,
+/// and the refusal names the capability.
 #[test]
-fn a_binding_owner_pinned_by_a_key_the_record_adds_is_listed_and_refused() {
-    let (_tmp, _owner, state, signer, added) = node_with_signer_and_added_key();
-    let by_added = plant_binding(&state, &added, "tool:test/added");
-    plant_binding(&state, &signer, "tool:test/signer");
+fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
+    let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
+    let binding = plant_binding(&state, &signer, "tool:test/signer");
+    ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+        .expect("the key holds the capability the binding was written under");
 
-    let owners = retained_operator_owners(&state).unwrap();
-    assert_eq!(owners.len(), 1, "{owners:?}");
-    assert_eq!(owners[0].kind, RetainedOperatorOwnerKind::BindingOwner);
-    assert_eq!(owners[0].item_id, by_added.binding_subject_id);
-    assert_eq!(owners[0].pinning_key, added);
-    assert_eq!(owners[0].cure, cure_for(&added));
-
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+    grant_holding(
+        &state,
+        &key,
+        "ryeos.execute.service.external-content/bindings",
+    );
     let refused =
-        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &by_added)
-            .expect_err("a key the record adds no longer authorizes the binding");
-    // The refusal names the binding, and the typed code is unchanged.
+        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+            .expect_err("the capability was withdrawn");
     let message = format!("{refused:#}");
-    assert!(message.contains(&by_added.binding_id), "{message}");
-    assert!(message.contains(&by_added.binding_subject_id), "{message}");
-    assert_refused_operator_key_required(refused);
+    assert!(message.contains(&binding.binding_id), "{message}");
+    assert!(message.contains(BIND), "{message}");
 }
 
 #[test]
 fn an_item_pinned_by_an_active_operator_signer_is_not_listed() {
     let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
     plant_session(&state, "T-signer", &signer);
-    plant_binding(&state, &signer, "tool:test/signer");
     assert_eq!(retained_operator_owners(&state).unwrap(), Vec::new());
 }

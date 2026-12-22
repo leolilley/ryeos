@@ -13,9 +13,9 @@ use super::EffectiveSourceClosureProjection;
 use crate::project_identity::ProjectIdentity;
 
 pub const EXTERNAL_CONTENT_BINDING_KIND: &str = "external_content_binding";
-pub const EXTERNAL_CONTENT_BINDING_SCHEMA: &str = "ryeos.external_content_binding.v4";
+pub const EXTERNAL_CONTENT_BINDING_SCHEMA: &str = "ryeos.external_content_binding.v5";
 pub const EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE: &str = "external-content-bindings";
-pub const EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH: u32 = 5;
+pub const EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -195,8 +195,12 @@ pub struct ExternalContentBinding {
     pub consumer: ExternalContentConsumerAuthority,
     pub target_node_fingerprint: String,
     pub state: ExternalContentBindingState,
+    /// The key that acted when the binding was written.
     pub authorized_by: String,
-    pub authorizer_grant_digest: String,
+    /// The service capability the call held. At every later use the key must
+    /// still be active, still act for its identity, and that identity must
+    /// still hold this capability at the scope the call needed.
+    pub authorized_capability: String,
     pub recorded_at: String,
 }
 
@@ -207,7 +211,7 @@ impl ExternalContentBinding {
         consumer: ExternalContentConsumerAuthority,
         target_node_fingerprint: String,
         authorized_by: String,
-        authorizer_grant_digest: String,
+        authorized_capability: String,
     ) -> anyhow::Result<Self> {
         let recorded_at = lillux::time::iso8601_now();
         let binding_subject_id = Self::derive_binding_subject_id(
@@ -220,7 +224,7 @@ impl ExternalContentBinding {
             &binding_subject_id,
             ExternalContentBindingState::Active,
             &authorized_by,
-            &authorizer_grant_digest,
+            &authorized_capability,
             &recorded_at,
         )?;
         let value = Self {
@@ -234,7 +238,7 @@ impl ExternalContentBinding {
             target_node_fingerprint,
             state: ExternalContentBindingState::Active,
             authorized_by,
-            authorizer_grant_digest,
+            authorized_capability,
             recorded_at,
         };
         value.validate()?;
@@ -244,7 +248,7 @@ impl ExternalContentBinding {
     pub fn released_from(
         active: &Self,
         released_by: String,
-        authorizer_grant_digest: String,
+        authorized_capability: String,
     ) -> anyhow::Result<Self> {
         active.validate()?;
         if active.state != ExternalContentBindingState::Active {
@@ -253,7 +257,7 @@ impl ExternalContentBinding {
         let mut value = Self {
             state: ExternalContentBindingState::Released,
             authorized_by: released_by,
-            authorizer_grant_digest,
+            authorized_capability,
             recorded_at: lillux::time::iso8601_now(),
             ..active.clone()
         };
@@ -261,7 +265,7 @@ impl ExternalContentBinding {
             &value.binding_subject_id,
             value.state,
             &value.authorized_by,
-            &value.authorizer_grant_digest,
+            &value.authorized_capability,
             &value.recorded_at,
         )?;
         value.validate()?;
@@ -309,22 +313,19 @@ impl ExternalContentBinding {
         binding_subject_id: &str,
         state: ExternalContentBindingState,
         authorized_by: &str,
-        authorizer_grant_digest: &str,
+        authorized_capability: &str,
         recorded_at: &str,
     ) -> anyhow::Result<String> {
         validate_hash("external-content binding subject", binding_subject_id)?;
         validate_hash("external-content binding authorizer", authorized_by)?;
-        validate_hash(
-            "external-content binding authorizer grant",
-            authorizer_grant_digest,
-        )?;
+        validate_capability(authorized_capability)?;
         super::parse_canonical_timestamp(recorded_at)?;
         let canonical = lillux::canonical_json(&serde_json::json!({
             "schema": EXTERNAL_CONTENT_BINDING_SCHEMA,
             "binding_subject_id": binding_subject_id,
             "state": state,
             "authorized_by": authorized_by,
-            "authorizer_grant_digest": authorizer_grant_digest,
+            "authorized_capability": authorized_capability,
             "recorded_at": recorded_at,
         }))?;
         Ok(lillux::sha256_hex(canonical.as_bytes()))
@@ -347,10 +348,7 @@ impl ExternalContentBinding {
             &self.target_node_fingerprint,
         )?;
         validate_hash("external-content binding authorizer", &self.authorized_by)?;
-        validate_hash(
-            "external-content binding authorizer grant",
-            &self.authorizer_grant_digest,
-        )?;
+        validate_capability(&self.authorized_capability)?;
         super::parse_canonical_timestamp(&self.recorded_at)?;
         let expected_subject = Self::derive_binding_subject_id(
             &self.manifest_hash,
@@ -365,7 +363,7 @@ impl ExternalContentBinding {
             &self.binding_subject_id,
             self.state,
             &self.authorized_by,
-            &self.authorizer_grant_digest,
+            &self.authorized_capability,
             &self.recorded_at,
         )?;
         if self.binding_id != expected_binding {
@@ -373,6 +371,16 @@ impl ExternalContentBinding {
         }
         Ok(())
     }
+}
+
+/// The capability the binding was written under: the service capability of the
+/// call that bound it, which the binding's authorizer must still hold at every
+/// later use.
+fn validate_capability(value: &str) -> anyhow::Result<()> {
+    if value.is_empty() || value.len() > 256 || value.chars().any(char::is_whitespace) {
+        anyhow::bail!("external-content binding authorized_capability is not a capability name");
+    }
+    Ok(())
 }
 
 fn validate_manifest_kind(value: &str) -> anyhow::Result<()> {

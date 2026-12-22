@@ -48,6 +48,18 @@ pub fn acting_key(context: &HandlerContext) -> anyhow::Result<String> {
     crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)
 }
 
+/// The service capability a binding is written under, recorded in the binding
+/// so its authorizer can be judged against it at every later use.
+pub mod binding_capability {
+    pub const INSTALLED: &str = "ryeos.execute.service.external-content/bind-installed";
+    pub const PROJECT_PRODUCT: &str = "ryeos.execute.service.external-content/bind-project-product";
+    pub const SELECTED: &str = "ryeos.execute.service.external-content/bind-selected";
+    pub const COMPOSE: &str = "ryeos.execute.service.external-content/compose-product";
+    pub const RELEASE: &str = "ryeos.execute.service.external-content/release";
+    pub const REBIND: &str = "ryeos.execute.service.external-content/rebind";
+    pub const ACTIVATE: &str = "ryeos.execute.service.external-content/activate";
+}
+
 pub mod candidate_program;
 pub mod consumer_qualification_context;
 pub mod content_qualification;
@@ -935,7 +947,14 @@ pub async fn bind(
             .expect("validated installed-bundle request"),
         &request.manifest_hash,
     )?;
-    bind_authorized(state, operator_fingerprint, request.into(), consumer).await
+    bind_authorized(
+        state,
+        operator_fingerprint,
+        binding_capability::INSTALLED,
+        request.into(),
+        consumer,
+    )
+    .await
 }
 
 /// Bind a retained manifest to one project identity on this node: every
@@ -960,7 +979,14 @@ pub async fn bind_project_product(
         authority: ryeos_state::objects::ExternalContentConsumerAuthority::project_product(project),
         contract: None,
     };
-    bind_authorized(state, operator_fingerprint, request.into(), consumer).await
+    bind_authorized(
+        state,
+        operator_fingerprint,
+        binding_capability::PROJECT_PRODUCT,
+        request.into(),
+        consumer,
+    )
+    .await
 }
 
 fn ensure_unselected_bind_request(
@@ -983,6 +1009,7 @@ fn ensure_unselected_bind_request(
 pub async fn bind_selected_literal_resolution(
     state: Arc<AppState>,
     context: HandlerContext,
+    capability: &'static str,
     request: BindRequest,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<BindResponse> {
@@ -1011,6 +1038,7 @@ pub async fn bind_selected_literal_resolution(
     bind_prepared_resolution(
         state,
         context,
+        capability,
         resolution,
         &subject,
         publication,
@@ -1047,6 +1075,7 @@ fn selected_bind_subject(
 async fn bind_prepared_resolution(
     state: Arc<AppState>,
     context: HandlerContext,
+    capability: &'static str,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject: &ryeos_engine::contracts::SubjectResolutionAuthority,
     request: BindPublicationRequest,
@@ -1056,6 +1085,7 @@ async fn bind_prepared_resolution(
     bind_prepared_resolution_authorized(
         state,
         operator,
+        capability,
         resolution,
         subject,
         request,
@@ -1070,6 +1100,7 @@ async fn bind_prepared_resolution(
 async fn bind_prepared_resolution_authorized(
     state: Arc<AppState>,
     operator: String,
+    capability: &'static str,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject: &ryeos_engine::contracts::SubjectResolutionAuthority,
     request: BindPublicationRequest,
@@ -1088,7 +1119,7 @@ async fn bind_prepared_resolution_authorized(
         consumer_authority,
         &request.manifest_hash,
     )?;
-    bind_authorized(state, operator, request, consumer).await
+    bind_authorized(state, operator, capability, request, consumer).await
 }
 
 fn ensure_bind_consumer_kind(
@@ -1133,7 +1164,16 @@ pub(super) async fn bind_selected_product_resolution(
         manifest_hash: imported.manifest_hash,
         consumer_ref: Some(resolution.root.resolved_ref.clone()),
     };
-    bind_prepared_resolution_authorized(state, operator, resolution, subject, request, None).await
+    bind_prepared_resolution_authorized(
+        state,
+        operator,
+        binding_capability::COMPOSE,
+        resolution,
+        subject,
+        request,
+        None,
+    )
+    .await
 }
 
 /// Bind one component after a managed-activation caller has authenticated the
@@ -1158,7 +1198,14 @@ pub async fn bind_managed_activation_component(
         &activation.document.consumer_ref,
         &request.manifest_hash,
     )?;
-    bind_authorized(state, operator_fingerprint, request.into(), consumer).await
+    bind_authorized(
+        state,
+        operator_fingerprint,
+        binding_capability::ACTIVATE,
+        request.into(),
+        consumer,
+    )
+    .await
 }
 
 /// Publication consumes an already checked consumer, not public source-location
@@ -1184,6 +1231,7 @@ impl From<BindRequest> for BindPublicationRequest {
 async fn bind_authorized(
     state: Arc<AppState>,
     operator_fingerprint: String,
+    capability: &'static str,
     request: BindPublicationRequest,
     consumer: ResolvedConsumer,
 ) -> anyhow::Result<BindResponse> {
@@ -1225,10 +1273,6 @@ async fn bind_authorized(
         bail!("resolved external-content consumer contradicts the bind request");
     }
     let target_node_fingerprint = state.identity.fingerprint().to_owned();
-    let authorizer_grant_digest = crate::operator_authority::admitted_operator_authority_digest(
-        &state,
-        &operator_fingerprint,
-    )?;
     let binding_subject_id =
         ryeos_state::objects::ExternalContentBinding::derive_binding_subject_id(
             &request.manifest_hash,
@@ -1276,7 +1320,7 @@ async fn bind_authorized(
             && current_binding.consumer == consumer.authority
             && current_binding.target_node_fingerprint == target_node_fingerprint
             && current_binding.authorized_by == operator_fingerprint
-            && current_binding.authorizer_grant_digest == authorizer_grant_digest
+            && current_binding.authorized_capability == capability
         {
             settle_current_binding_receipt(&mut stage, &guard, &current.target_hash)?;
             return Ok(BindResponse {
@@ -1314,7 +1358,7 @@ async fn bind_authorized(
             &target_node_fingerprint,
             manifest_kind,
         )? || admitted_binding.authorized_by != operator_fingerprint
-            || admitted_binding.authorizer_grant_digest != authorizer_grant_digest
+            || admitted_binding.authorized_capability != capability
         {
             bail!("admitted import receipt belongs to a predecessor binding authorization");
         }
@@ -1409,7 +1453,7 @@ async fn bind_authorized(
         consumer.authority.clone(),
         target_node_fingerprint,
         operator_fingerprint,
-        authorizer_grant_digest,
+        capability.to_owned(),
     )?;
     // The shared CAS guard protects synchronous writes until a complete root
     // is published. Never root a not-yet-written object, nor duplicate its
@@ -1763,12 +1807,10 @@ fn release_under_guard(
             idempotent: true,
         });
     }
-    let authorizer_grant_digest =
-        crate::operator_authority::admitted_operator_authority_digest(state, operator_fingerprint)?;
     let released = ryeos_state::objects::ExternalContentBinding::released_from(
         &active,
         operator_fingerprint.to_owned(),
-        authorizer_grant_digest,
+        binding_capability::RELEASE.to_owned(),
     )?;
     let mut stage = authority
         .require_recovery()?
@@ -1832,25 +1874,44 @@ pub fn require_active_binding(
     Ok(binding)
 }
 
+/// The live check on a binding's authorizer, made at every use of the
+/// binding: its key is still active, still acts for an identity, and that
+/// identity still holds the capability the binding was written under, judged
+/// by the one check against its grant as it stands now. A refusal names which
+/// of the three failed.
 pub fn require_current_binding_authorizer(
     state: &AppState,
     binding: &ryeos_state::objects::ExternalContentBinding,
 ) -> anyhow::Result<()> {
-    // General binding writers remain local-only; exact owned product writers
-    // can retain a configured remote grant. The existing grant digest pins
-    // its class, source origin and scope generation without a second authority.
-    let current_digest =
-        crate::operator_authority::admitted_operator_authority_digest(state, &binding.authorized_by)
-            .with_context(|| {
-                format!(
-                    "external-content binding `{}` (subject `{}`): its authorizer no longer has admitted operator authority",
-                    binding.binding_id, binding.binding_subject_id
-                )
-            })?;
-    if current_digest != binding.authorizer_grant_digest {
-        bail!("external-content binding authorizer grant changed");
-    }
-    Ok(())
+    use ryeos_runtime::grant_check::Owner;
+    let key = format!("fp:{}", binding.authorized_by);
+    let owner = match state.engine.trust_store.owner_for(&key) {
+        Ok(owner) => Owner::Known(owner.principal),
+        Err(refusal) => {
+            bail!(
+                "external-content binding `{}` (subject `{}`): its authorizing key {key} acts for no identity: {refusal}",
+                binding.binding_id,
+                binding.binding_subject_id
+            );
+        }
+    };
+    crate::launch_authority::admit_launch(
+        state,
+        &crate::launch_authority::LaunchInputs {
+            acting_principal: key.clone(),
+            capabilities: vec![binding.authorized_capability.clone()],
+            owner: Ok(owner),
+            request_facts: None,
+        },
+    )
+    .map_err(|refusal| {
+        anyhow::anyhow!(
+            "external-content binding `{}` (subject `{}`): its authorizing key {key} no longer holds `{}`: {refusal}",
+            binding.binding_id,
+            binding.binding_subject_id,
+            binding.authorized_capability
+        )
+    })
 }
 
 /// Verify the exact active binding using only the state authority that owns

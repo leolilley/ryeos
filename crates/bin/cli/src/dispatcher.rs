@@ -3066,8 +3066,14 @@ mod tests {
             Some(tmp.path()),
         )
         .unwrap();
-        assert_eq!(installed.item_ref, "service:external-content/bind-installed");
-        assert_eq!(installed.parameters["consumer_ref"], "worker:fixture/hosted");
+        assert_eq!(
+            installed.item_ref,
+            "service:external-content/bind-installed"
+        );
+        assert_eq!(
+            installed.parameters["consumer_ref"],
+            "worker:fixture/hosted"
+        );
         assert!(installed.parameters.get("project_path").is_none());
         assert!(installed.parameters.get("consumer_kind").is_none());
 

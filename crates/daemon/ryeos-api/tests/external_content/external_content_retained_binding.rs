@@ -201,7 +201,7 @@ fn publish_binding_for_consumer(
         consumer,
         source.target_node_fingerprint,
         source.authorized_by,
-        source.authorizer_grant_digest,
+        source.authorized_capability,
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -898,7 +898,7 @@ async fn binding_reuse_rejects_lying_payloads_in_both_manifest_tiers() {
             previous.consumer,
             previous.target_node_fingerprint,
             previous.authorized_by,
-            previous.authorizer_grant_digest,
+            previous.authorized_capability,
         )
         .unwrap();
         let hash = cas.store_object(&binding.to_value().unwrap()).unwrap();

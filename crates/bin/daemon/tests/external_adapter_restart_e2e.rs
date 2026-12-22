@@ -3555,11 +3555,16 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
     );
     assert_eq!(imported["entry_count"], 1);
     assert_eq!(imported["total_bytes"], inputs.total_bytes);
-    let bound = production_service(&harness, "service:external-content/bind-installed", json!({
-        "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-        "manifest_hash": imported["manifest_hash"],
-        "consumer_ref": codex_runtime_producer::CONSUMER_REF,
-    })).await?;
+    let bound = production_service(
+        &harness,
+        "service:external-content/bind-installed",
+        json!({
+            "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
+            "manifest_hash": imported["manifest_hash"],
+            "consumer_ref": codex_runtime_producer::CONSUMER_REF,
+        }),
+    )
+    .await?;
     assert_eq!(bound["manifest_hash"], inputs.input_manifest_hash);
     assert_eq!(bound["consumer_ref"], codex_runtime_producer::CONSUMER_REF);
     assert_eq!(bound["publisher_fingerprint"], fixture.publisher_fp());
