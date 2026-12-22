@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-22T01:27:42Z:6eab67dd8b7340faf51d2f35b451c0285263a267328d39150ca57fa4c92bcbf4:ed25519.hnzq29WxMwhEyc/4FkSVKrLITISgkv9XHokYGQLrfr+l7evNtI9kP3z+M5oHF8s1TAqE/8nhJ46YNHN22jGjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [init]
+description: Initialize ryeos with an interactive first-contact ceremony
+help:
+  usage: "ryeos init [--node-profile <profile> --host-class <class>] [--source <bundle-dir>] [--json]"
+  examples:
+    - "ryeos init"
+    - "ryeos init --node-profile standard --host-class local --non-interactive"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_init
+  resolve: package
+  no_node_tokens:
+    - []

@@ -1,17 +1,26 @@
-//! Command items run from the installed package on a machine with no node.
+//! Command items run from the installed package, before any node config
+//! loads.
 //!
 //! Whether a node exists is decided by one probe and nothing else: a
 //! `symlink_metadata` stat of `<app_root>/.ryeos/node`, the directory every
-//! node config, policy and registry file lives under. When it is present the
-//! node's own verified registry is the only path, exactly as before, and a
-//! node config that does not verify is refused there. When it is absent the
-//! CLI resolves the command against the installed package's command items:
+//! node config, policy and registry file lives under.
+//!
+//! A local-handler item that declares `resolve: package` is resolved here,
+//! from the installed package's verified items, with or without a node, and
+//! its handler runs with no node snapshot. For its tokens the node's registry
+//! is never consulted. Its `no_node_tokens` (a bare `ryeos` among them) name
+//! it only when no node exists.
+//!
+//! When no node exists every command is resolved here first:
 //!
 //! - an item that did not verify is refused with its reason, never skipped;
-//! - a local-handler item that declares `resolve: package` runs its handler
-//!   with no node snapshot;
-//! - any other item needs a node and is refused naming the item;
+//! - an item that resolves from the node needs one and is refused naming it;
 //! - no match leaves the command to the CLI's built-in paths.
+//!
+//! When a node exists, only package-resolved items answer here. An item
+//! whose unverified body declares package resolution is refused with its
+//! reason, never passed to the node's registry; everything else goes to the
+//! node's own verified registry, which refuses a config that does not verify.
 //!
 //! The authority on this path is the item itself: it verifies against the
 //! install's own publisher trust and declares that it runs before any node
@@ -19,7 +28,9 @@
 
 use std::path::{Path, PathBuf};
 
-use ryeos_runtime::{CommandDef, CommandDispatch, CommandRegistrationPolicy, CommandRegistry};
+use ryeos_runtime::{
+    CommandDef, CommandDispatch, CommandRegistrationPolicy, CommandRegistry, CommandResolve,
+};
 use serde_json::Value;
 
 use crate::error::CliError;
@@ -69,17 +80,117 @@ pub fn node_presence(app_root: &Path, reads: &dyn PackageReads) -> Result<NodePr
     }
 }
 
-/// A local handler that runs with no node: the handler name a command item
-/// names, and the function that runs it with the item and the command's
-/// remaining arguments.
+/// A local handler that runs from the installed package: the handler name a
+/// command item names, and the function that runs it with the item, the
+/// command's remaining arguments and the console. A handler that awaits runs
+/// its future on the CLI's own runtime (see [`on_current_runtime`]).
 pub struct BootstrapHandler {
     pub name: &'static str,
-    pub run: fn(&CommandDef, &[String]) -> Result<Value, CliError>,
+    pub run: fn(&CommandDef, &[String], &crate::tty::Console) -> Result<Value, CliError>,
+    /// The core bundle's own item file the handler runs for, when it runs
+    /// for no other: an item elsewhere in the install that names the handler
+    /// is refused.
+    pub core_item: Option<&'static str>,
 }
 
-/// The handlers that run with no node. None yet: an item naming any other
-/// handler needs a node.
-pub const BOOTSTRAP_HANDLERS: &[BootstrapHandler] = &[];
+/// The handlers that run from the installed package.
+pub const BOOTSTRAP_HANDLERS: &[BootstrapHandler] = crate::lifecycle_commands::PACKAGE_HANDLERS;
+
+/// Run `future` to completion on the runtime the CLI is already inside,
+/// without starting a second one: the worker thread is handed to blocking
+/// work while the future runs on the current handle.
+pub fn on_current_runtime<F: std::future::Future>(future: F) -> F::Output {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
+}
+
+/// The refused item `rest` names, when one answers to at least `matched_len`
+/// tokens and `counts` holds for it.
+fn refused_named<'a>(
+    rest: &[String],
+    package: &'a PackageCommands,
+    matched_len: usize,
+    counts: impl Fn(&crate::help_source::RefusedCommand) -> bool,
+) -> Option<&'a crate::help_source::RefusedCommand> {
+    package
+        .refused
+        .iter()
+        .filter(|item| counts(item))
+        .filter_map(|item| {
+            let longest = item
+                .tokens
+                .iter()
+                // The empty sequence names an item only for a bare command.
+                .filter(|tokens| {
+                    (!tokens.is_empty() || rest.is_empty()) && rest.starts_with(tokens.as_slice())
+                })
+                .map(Vec::len)
+                .max()?;
+            Some((longest, item))
+        })
+        .max_by_key(|(longest, _)| *longest)
+        .filter(|(longest, _)| *longest >= matched_len)
+        .map(|(_, item)| item)
+}
+
+fn package_registry(
+    package: &PackageCommands,
+    presence: NodePresence,
+) -> Result<CommandRegistry, CliError> {
+    let policy = CommandRegistrationPolicy::default();
+    match presence {
+        NodePresence::Absent => {
+            CommandRegistry::from_records_without_node(&package.verified, &policy)
+        }
+        NodePresence::Present => CommandRegistry::from_records(&package.verified, &policy),
+    }
+    .map_err(|error| CliError::Local {
+        detail: format!("load the installed package's commands: {error:#}"),
+        fix: crate::error::fix::BUNDLE.into(),
+    })
+}
+
+fn run_handler(
+    command: &CommandDef,
+    tail: &[String],
+    handlers: &[BootstrapHandler],
+    console: &crate::tty::Console,
+) -> Result<Value, CliError> {
+    let CommandDispatch::LocalHandler { handler, .. } = &command.dispatch else {
+        unreachable!("only local-handler items resolve from the package");
+    };
+    let Some(known) = handlers.iter().find(|known| known.name == handler.as_str()) else {
+        return Err(CliError::CommandNeedsNode {
+            item: command.name.clone(),
+        });
+    };
+    if let Some(file) = known.core_item {
+        let expected = Path::new("core")
+            .join(ryeos_engine::AI_DIR)
+            .join("node/commands")
+            .join(file);
+        if !command.source_file.ends_with(&expected) {
+            return Err(CliError::CommandItemUnverified {
+                item: command.name.clone(),
+                reason: format!(
+                    "the handler {} runs only for the core bundle's own item {}",
+                    known.name,
+                    expected.display()
+                ),
+            });
+        }
+    }
+    (known.run)(command, tail, console)
+}
+
+fn resolves_from_package(command: &CommandDef) -> bool {
+    matches!(
+        command.dispatch,
+        CommandDispatch::LocalHandler {
+            resolve: CommandResolve::Package,
+            ..
+        }
+    )
+}
 
 /// Resolve and run `rest` against the installed package with no node.
 /// `Ok(None)`: nothing in the package answers to it.
@@ -87,80 +198,100 @@ pub fn run_without_node(
     rest: &[String],
     package: &PackageCommands,
     handlers: &[BootstrapHandler],
+    console: &crate::tty::Console,
 ) -> Result<Option<Value>, CliError> {
-    let registry = CommandRegistry::from_records_without_node(
-        &package.verified,
-        &CommandRegistrationPolicy::default(),
-    )
-    .map_err(|error| CliError::Local {
-        detail: format!("load the installed package's commands: {error:#}"),
-        fix: crate::error::fix::BUNDLE.into(),
-    })?;
+    let registry = package_registry(package, NodePresence::Absent)?;
     let matched = registry.resolve(rest).ok();
     let matched_len = matched.as_ref().map_or(0, |matched| matched.consumed);
-
-    // A refused item that answers to as many tokens as the verified match, or
-    // more, is the one named: it is refused, never passed over.
-    let refused = package
-        .refused
-        .iter()
-        .filter_map(|item| {
-            let longest = item
-                .tokens
-                .iter()
-                .filter(|tokens| rest.starts_with(tokens.as_slice()))
-                .map(Vec::len)
-                .max()?;
-            Some((longest, item))
-        })
-        .max_by_key(|(longest, _)| *longest);
-    if let Some((longest, item)) = refused
-        && longest >= matched_len
-    {
+    if let Some(item) = refused_named(rest, package, matched_len, |_| true) {
         return Err(CliError::CommandItemUnverified {
             item: item.name.clone(),
             reason: item.reason.clone(),
         });
     }
-
     let Some(matched) = matched else {
         return Ok(None);
     };
-    let command = &matched.command;
-    let handler = match &command.dispatch {
-        CommandDispatch::LocalHandler {
-            handler,
-            resolve: ryeos_runtime::CommandResolve::Package,
-            ..
-        } => handler,
-        _ => {
-            return Err(CliError::CommandNeedsNode {
-                item: command.name.clone(),
-            });
-        }
-    };
-    let Some(bootstrap) = handlers.iter().find(|known| known.name == handler.as_str()) else {
+    if !resolves_from_package(&matched.command) {
         return Err(CliError::CommandNeedsNode {
-            item: command.name.clone(),
+            item: matched.command.name.clone(),
         });
-    };
-    (bootstrap.run)(command, &rest[matched.consumed..]).map(Some)
+    }
+    run_handler(
+        &matched.command,
+        &rest[matched.consumed..],
+        handlers,
+        console,
+    )
+    .map(Some)
 }
 
-/// The step the CLI takes before it loads any node: probe for a node, and
-/// with none run `rest` from the installed package. `Ok(None)`: a node exists
-/// (its own path follows, and refuses a config that does not verify), or
-/// nothing in the package answers to `rest`. The package is read only when
-/// no node exists.
+/// Resolve `rest` against the installed package's package-resolved items
+/// only (with no node, their `no_node_tokens` too). `Ok(None)`: no such item
+/// answers to it, and the CLI's built-ins or the node's registry follow. An
+/// item whose unverified body declares package resolution and answers to
+/// `rest` is refused, never passed on.
+pub fn run_package_resolved(
+    rest: &[String],
+    package: &PackageCommands,
+    presence: NodePresence,
+    handlers: &[BootstrapHandler],
+    console: &crate::tty::Console,
+) -> Result<Option<Value>, CliError> {
+    let registry = package_registry(package, presence)?;
+    let matched = registry
+        .resolve(rest)
+        .ok()
+        .filter(|matched| resolves_from_package(&matched.command));
+    let matched_len = matched.as_ref().map_or(0, |matched| matched.consumed);
+    if let Some(item) = refused_named(rest, package, matched_len, |item| {
+        item.resolves_from_package
+    }) {
+        return Err(CliError::CommandItemUnverified {
+            item: item.name.clone(),
+            reason: item.reason.clone(),
+        });
+    }
+    let Some(matched) = matched else {
+        return Ok(None);
+    };
+    run_handler(
+        &matched.command,
+        &rest[matched.consumed..],
+        handlers,
+        console,
+    )
+    .map(Some)
+}
+
+/// The first step of dispatch, before the CLI's built-in commands and before
+/// any node config loads: run a package-resolved item that answers to
+/// `rest`, with or without a node.
+pub fn dispatch_package_items(
+    app_root: &Path,
+    rest: &[String],
+    load_package: &dyn Fn() -> PackageCommands,
+    reads: &dyn PackageReads,
+    handlers: &[BootstrapHandler],
+    console: &crate::tty::Console,
+) -> Result<Option<Value>, CliError> {
+    let presence = node_presence(app_root, reads)?;
+    run_package_resolved(rest, &load_package(), presence, handlers, console)
+}
+
+/// The step after the CLI's built-ins, before any node config loads: with no
+/// node, resolve `rest` against every installed item as the module says.
+/// `Ok(None)`: a node exists, or nothing in the package answers.
 pub fn dispatch_before_node(
     app_root: &Path,
     rest: &[String],
     load_package: &dyn Fn() -> PackageCommands,
     reads: &dyn PackageReads,
     handlers: &[BootstrapHandler],
+    console: &crate::tty::Console,
 ) -> Result<Option<Value>, CliError> {
     match node_presence(app_root, reads)? {
         NodePresence::Present => Ok(None),
-        NodePresence::Absent => run_without_node(rest, &load_package(), handlers),
+        NodePresence::Absent => run_without_node(rest, &load_package(), handlers, console),
     }
 }

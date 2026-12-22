@@ -30,6 +30,8 @@ impl CliError {
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
             CliError::CommandItemUnverified { .. } => EX_CONFIG,
             CliError::CommandNeedsNode { .. } => EX_CONFIG,
+            CliError::CommandItemSettingMissing { .. }
+            | CliError::CommandItemSettingInvalid { .. } => EX_CONFIG,
         }
     }
 }

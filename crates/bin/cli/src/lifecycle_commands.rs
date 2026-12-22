@@ -67,12 +67,14 @@ use crate::error::CliError;
 
 mod host_setup;
 mod init;
+mod package_items;
 mod start;
 mod stop;
 
 use host_setup::*;
 pub(crate) use host_setup::{parse_byte_size, resolve_bundle_source};
 use init::*;
+pub(crate) use package_items::PACKAGE_HANDLERS;
 use start::*;
 pub(crate) use start::{refuse_start_if_blocked, run_start_command};
 pub(crate) use stop::run_stop_command;
@@ -481,14 +483,6 @@ pub async fn try_dispatch(
             run_identity_command(&argv[1..], console).map_err(map_local_err)?;
             Ok(true)
         }
-        ("init", _) => {
-            run_init_command(&argv[1..], console)
-                .await
-                .map_err(map_local_err_with(
-                    "fix the cause it names, then run `ryeos init` again",
-                ))?;
-            Ok(true)
-        }
         #[cfg(feature = "model-provider-setup")]
         ("setup", _) => {
             run_setup_command(&argv[1..], console)
@@ -785,30 +779,8 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("setup") => {
-            run_node_host_setup_command(&argv[3..], console).map_err(map_local_err_with(
-                "fix the cause it names, then run `ryeos node host setup --confirm` again",
-            ))?;
-            Ok(true)
-        }
         ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("retire") => {
             run_node_host_retire_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("start", _) => {
-            run_start_command(&argv[1..], console)
-                .await
-                .map_err(map_local_err_with(
-                    "run `ryeos node doctor` for the cause, then `ryeos start`",
-                ))?;
-            Ok(true)
-        }
-        ("stop", _) => {
-            run_stop_command(&argv[1..], console)
-                .await
-                .map_err(map_local_err_with(
-                    "run `ryeos node status`; if the node is still running, retry `ryeos stop`",
-                ))?;
             Ok(true)
         }
         _ => Ok(false),
