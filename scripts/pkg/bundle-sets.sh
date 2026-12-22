@@ -288,8 +288,9 @@ ryeos_node_init_generation_matches() {
 #                 on; `fail` fails it.
 #
 # A pair a host refuses only because it cannot provide the enforced sandbox
-# (`enforced_lane_admission_refused`) is reported by name and never counted
-# as initialised; any other refusal fails. Returns 1 when any pair failed or
+# (`enforced_lane_admission_refused` at admission, or `init_host_check_refused`
+# when the host's user-namespace probe fails first) is reported by name and
+# never counted as initialised; any other refusal fails. Returns 1 when any pair failed or
 # none initialised.
 ryeos_init_every_profile() {
   local ryeos_bin="$1" source_dir="$2" work="$3" substrate_digest="$4"
@@ -355,7 +356,7 @@ PY
       printf 'FAIL %s: refused at the durable-root gate\n' "$label" >&2
       sed 's/^/    /' "$log" >&2
       failed=$((failed + 1))
-    elif grep -q 'enforced_lane_admission_refused' "$log"; then
+    elif grep -Eq '(enforced_lane_admission_refused|init_host_check_refused):' "$log"; then
       printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"
       host_refused=$((host_refused + 1))
     else
