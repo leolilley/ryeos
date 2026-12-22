@@ -57,6 +57,8 @@ pub mod test_hooks;
 pub mod time;
 pub mod traversal_limit;
 pub mod tree_entry;
+#[cfg(unix)]
+pub mod tty;
 pub mod userns_probe;
 pub mod vault;
 

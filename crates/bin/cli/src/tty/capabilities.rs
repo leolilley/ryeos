@@ -99,7 +99,7 @@ pub(super) fn live_terminal_width(fallback: usize) -> usize {
 
 #[cfg(unix)]
 fn tty_width() -> Option<usize> {
-    lillux::pty::stderr_columns()
+    lillux::tty::stderr_columns()
 }
 
 #[cfg(not(unix))]

@@ -23,7 +23,10 @@ pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
 /// True when `mode` carries the setuid or setgid bit.
 #[cfg(unix)]
 pub fn has_set_id_bits(mode: u32) -> bool {
-    mode & (libc::S_ISUID as u32 | libc::S_ISGID as u32) != 0
+    // `mode_t` is narrower than u32 on some targets, so the casts are needed there.
+    #[allow(clippy::unnecessary_cast)]
+    let set_id = libc::S_ISUID as u32 | libc::S_ISGID as u32;
+    mode & set_id != 0
 }
 
 /// True when `file` carries the Linux `security.capability` extended attribute. `false` when the

@@ -465,7 +465,7 @@ fn validate_captured_executable(handle: &std::fs::File, path: &Path) -> Result<(
 
     // An exact byte digest does not cover Linux file capabilities. Refuse the
     // xattr before copying the verified bytes into the unprivileged memfd.
-    match lillux::executable_checks::has_file_capabilities(&handle) {
+    match lillux::executable_checks::has_file_capabilities(handle) {
         Ok(true) => {
             return Err(EngineError::Internal(format!(
                 "refuse executable {}: Linux file capabilities are forbidden",
