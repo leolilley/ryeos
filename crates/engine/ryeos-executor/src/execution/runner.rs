@@ -10491,8 +10491,11 @@ fn readmit_resumed_live_admission(
 /// Admit a resumed live root the way its launch was admitted. A launch a
 /// fixed route confined to a workspace is admitted again by the same confined
 /// walk against that workspace, and never by a registration: no registration
-/// of the caller ever admitted it. Any other launch goes through the
-/// registration admission for the key that requested it.
+/// of the caller ever admitted it. The walk goes below the workspace recorded
+/// at launch, not below whatever the route declares now, so re-signing a
+/// route with a narrower workspace does not narrow runs already launched.
+/// Any other launch goes through the registration admission for the key that
+/// requested it.
 pub fn readmit_live_admission(
     state: &AppState,
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
