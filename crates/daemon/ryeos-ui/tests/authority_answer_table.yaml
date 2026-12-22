@@ -4675,30 +4675,30 @@ rows:
     snapshot_hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   today:
     g01_full: stopped:project_head_conflict
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:project_head_conflict
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the table's placeholder request observes a head the node does not hold, so every shape that passes the gate stops on the head check (`project_head_conflict`, shown to the operator key only); who may restore, the history walk and its limit are proved by project_restore_e2e and the unit tests in project_restore.rs
+  not_reached: the table's placeholder request observes a head the node does not hold, so every shape that passes the gate stops on the head check (`project_head_conflict`, shown to the operator key only; every other key is answered the fixed `service_failed`); who may restore, the history walk and its limit are proved by project_restore_e2e and the unit tests in project_restore.rs
 - kind: service
   id: project/snapshot-status
   gap: none
