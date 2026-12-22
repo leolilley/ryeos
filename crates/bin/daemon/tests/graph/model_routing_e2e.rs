@@ -164,7 +164,12 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
     assert_ne!(second["content_hash"], first["content_hash"], "{second:#}");
 
     // The next options read shows the changed tier.
-    let (status, options) = operator(&h, "models/options", json!({})).await;
+    let (status, options) = operator(
+        &h,
+        "models/options",
+        json!({"item_ref": "directive:ryeos/models/general"}),
+    )
+    .await;
     assert!(status.is_success(), "options: {status} {options:#}");
     assert!(
         options.to_string().contains("changed-model"),
