@@ -592,7 +592,6 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
-
 ## A push leaves out the roots the remote does not have
 
 `ryeos remote push` now reads the remote's sync table (the new read `GET /sync-table`) before it captures, and sends only the roots below `.ryeos` that the remote also takes. Each root it leaves out is listed in the result's `left_out` as `receiver_lacks_root` or `receiver_root_shape_differs`. Pass the optional `strict` argument (`true`) to refuse the push instead: it stops with `remote_sync_root_missing`, naming the roots, before anything is uploaded. A remote also refuses a pushed or applied root outside its table with `project_root_not_in_sync_table`; a project's own `sync_include` block never adds a root.
