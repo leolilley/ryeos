@@ -109,7 +109,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
                 &ctx,
                 std::path::Path::new(requested),
             )?
-            .canonical,
+            .into_parts().0,
         ),
         None => None,
     };

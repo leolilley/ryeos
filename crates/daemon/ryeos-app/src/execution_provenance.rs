@@ -76,6 +76,10 @@ pub enum ExecutionProvenance {
     /// Top-level run with live-filesystem authority.
     RootLiveProject {
         request_engine: Arc<Engine>,
+        /// The directory the live-root admission opened and checked. The run's
+        /// recorded root identity is read from it, never from a second open of
+        /// the path.
+        admitted_directory: Arc<lillux::PinnedDirectory>,
         /// Directory used for resolution and execution.
         project_path: PathBuf,
         /// Canonical live project that supplied the execution.
@@ -301,12 +305,15 @@ impl ExecutionProvenance {
         }
     }
 
-    /// Construct Root provenance for a live filesystem execution.
+    /// Construct Root provenance for a live filesystem execution from the
+    /// admission of its project path. The admission's directory travels with
+    /// the provenance, so a launch cannot be built on a path nothing admitted.
     pub fn root_live_fs(
-        project_path: PathBuf,
+        admitted: crate::live_project_path::AdmittedLiveProject,
         request_engine: Arc<Engine>,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> anyhow::Result<Self> {
+        let (project_path, directory) = admitted.into_parts();
         project_authority.validate()?;
         if !matches!(
             project_authority,
@@ -321,6 +328,7 @@ impl ExecutionProvenance {
         }
         let provenance = Self::RootLiveProject {
             request_engine,
+            admitted_directory: Arc::new(directory),
             original_project_path: project_path.clone(),
             project_path,
             workspace_lifeline: None,
@@ -330,6 +338,19 @@ impl ExecutionProvenance {
             __seal: ProvenanceSeal(()),
         };
         Ok(provenance)
+    }
+
+    /// The identity of the directory a live-root launch was admitted on, read
+    /// from the held open directory with the boot it was read in. Nothing for
+    /// any provenance that is not a live root; a callback child holds no
+    /// directory of its own.
+    pub fn admitted_live_root_identity(&self) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        match self {
+            Self::RootLiveProject {
+                admitted_directory, ..
+            } => Ok(Some(lillux::DirectoryIdentity::of(admitted_directory)?)),
+            _ => Ok(None),
+        }
     }
 
     pub fn root_projectless(
@@ -866,6 +887,7 @@ impl ExecutionProvenance {
             },
             Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -875,6 +897,7 @@ impl ExecutionProvenance {
                 __seal,
             } => Self::RootLiveProject {
                 request_engine,
+                admitted_directory,
                 project_path,
                 original_project_path,
                 workspace_lifeline,

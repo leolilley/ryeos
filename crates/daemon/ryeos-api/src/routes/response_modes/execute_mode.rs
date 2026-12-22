@@ -2076,7 +2076,7 @@ async fn admit_execution_with_publication(
                         every_owner,
                         &path,
                     ) {
-                        Ok(admitted) => admitted.canonical,
+                        Ok(admitted) => admitted.into_parts().0,
                         Err(refusal) => return Ok(live_project_path_response(&refusal).into()),
                     }
                 } else {
