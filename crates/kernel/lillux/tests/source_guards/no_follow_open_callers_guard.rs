@@ -1,17 +1,17 @@
 //! Guard: `lillux::executable_checks::open_read_no_follow` has one caller.
 //!
 //! That helper refuses a symbolic link only as the LAST part of the path; a link in a directory on
-//! the way is still followed. It is right where the caller has already pinned or verified the
-//! directories above the file (the bundle executable resolver), and wrong as a general-purpose
-//! open. A new caller must go through the pinned-directory open instead, or name itself here with
+//! the way is still followed. It is right where the caller checks the bytes it reads from the same
+//! handle against a digest it already holds (the bundle executable resolver), and wrong as a
+//! general-purpose open. A new caller must go through the pinned-directory open instead, or name itself here with
 //! its reason.
 
 use std::path::{Path, PathBuf};
 
 /// Files outside Lillux that may call the helper, with the reason each may.
 const CALLERS: [&str; 1] = [
-    // The resolver verified the whole bundle path before it opens the file, so only the final link
-    // is left to refuse.
+    // The resolver checks the bytes it reads from the handle against the verified digest, so a
+    // swapped path cannot change what it runs; only the final link is left to refuse.
     "crates/engine/ryeos-engine/src/registry/binary_resolver.rs",
 ];
 

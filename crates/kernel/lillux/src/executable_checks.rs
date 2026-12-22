@@ -9,7 +9,8 @@ use std::path::Path;
 
 /// Open `path` for reading, refusing a symbolic link as the LAST component only; a link in a directory
 /// on the way is still followed. The descriptor is close-on-exec. Not a general-purpose open: use it
-/// only where the directories above the file are already verified or pinned (a guard names the callers).
+/// only where the caller checks the bytes it then reads from this same handle against a digest it
+/// already holds (a guard names the callers).
 #[cfg(unix)]
 pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
