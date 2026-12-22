@@ -561,13 +561,12 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
         .map(|part| (*part).to_owned())
         .collect();
     argv.push(app.to_owned());
-    let mut missing = Vec::new();
+    // A value not given is derived by host setup from the node's profile.
     let mut value = |flag: &str, given: Option<String>| {
-        if given.is_none() {
-            missing.push(flag.to_owned());
+        if let Some(given) = given {
+            argv.push(flag.to_owned());
+            argv.push(given);
         }
-        argv.push(flag.to_owned());
-        argv.push(given.unwrap_or_else(|| MISSING.to_owned()));
     };
     value(
         "--node-memory-bytes",
@@ -587,7 +586,6 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
     );
     let mut setup = step("host_setup", "set up the host association again", argv);
     setup.administrator = true;
-    setup.missing = missing;
     setup
 }
 
@@ -4169,7 +4167,7 @@ mod tests {
     }
 
     #[test]
-    fn host_setup_prints_missing_for_each_unsupplied_value() {
+    fn host_setup_leaves_each_unsupplied_value_to_the_profile() {
         let mut facts = settled();
         facts.host_binding = HostBinding::Stale;
         facts.host_flags = HostValues {
@@ -4182,12 +4180,9 @@ mod tests {
         assert_eq!(
             setup.argv.join(" "),
             "ryeos node host setup --confirm --app-root /srv/node --node-memory-bytes 1024 \
-             --node-processes 8 --controller-reserve-bytes MISSING --controller-oom-score-adj MISSING"
+             --node-processes 8"
         );
-        assert_eq!(
-            setup.missing,
-            ["--controller-reserve-bytes", "--controller-oom-score-adj"]
-        );
+        assert!(setup.missing.is_empty(), "{:?}", setup.missing);
     }
 
     #[test]

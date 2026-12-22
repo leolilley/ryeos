@@ -27,25 +27,28 @@ pub(super) struct NodeHostSetupArgs {
     /// association for the current account and node.
     #[arg(long)]
     pub(super) confirm: bool,
-    /// Finite enclosing memory ceiling for the node and its worker scopes,
-    /// in bytes or with a unit (`8GiB`, `512 MiB`, `2GB`).
+    /// Override: the enclosing memory ceiling for the node and its worker
+    /// scopes, in bytes or with a unit (`8GiB`, `512 MiB`, `2GB`). Derived
+    /// from the node profile's rule when not given.
     #[arg(long, value_parser = parse_byte_size)]
-    pub(super) node_memory_bytes: u64,
+    pub(super) node_memory_bytes: Option<u64>,
 
-    /// Finite enclosing task ceiling for the node and its worker scopes.
+    /// Override: the enclosing task ceiling for the node and its worker
+    /// scopes. Derived from the node profile's rule when not given.
     #[arg(long)]
-    pub(super) node_processes: u32,
+    pub(super) node_processes: Option<u32>,
 
-    /// Memory kept for the daemon inside the node's memory ceiling, in bytes
-    /// or with a unit. No job is given more than the ceiling less this.
+    /// Override: memory kept for the daemon inside the node's memory
+    /// ceiling, in bytes or with a unit. Derived from the node profile's rule
+    /// when not given.
     #[arg(long, value_parser = parse_byte_size)]
-    pub(super) controller_reserve_bytes: u64,
+    pub(super) controller_reserve_bytes: Option<u64>,
 
-    /// The daemon's oom_score_adj, -999 to -1, set while its start is still
-    /// privileged. Jobs start above it and can lower themselves no further
-    /// than it. The install recipes use -500.
+    /// Override: the daemon's oom_score_adj, -999 to -1, set while its start
+    /// is still privileged. Derived from the node profile's rule when not
+    /// given.
     #[arg(long, allow_hyphen_values = true)]
-    pub(super) controller_oom_score_adj: i16,
+    pub(super) controller_oom_score_adj: Option<i16>,
 
     /// The publisher's signing key: owned by the node's account, mode 0600.
     /// The five publisher flags come together or not at all; with them, the
@@ -239,20 +242,32 @@ pub(super) fn run_node_host_setup_command(
     if !init.has_host_service_adapter() {
         return Err(host_service_init_unsupported(init));
     }
-    let node_resources = lillux::NodeHostResources {
-        maximum_memory_bytes: args.node_memory_bytes,
-        maximum_processes: args.node_processes,
+    let bundle_publisher = declared_bundle_publisher(&args)?;
+    let next = next_after_host_setup(args.app_root.as_deref());
+    let overrides = ryeos_node_runtime::node_policy::host_setup_rules::Overrides {
+        node_memory_bytes: args.node_memory_bytes,
+        node_processes: args.node_processes,
         controller_reserve_bytes: args.controller_reserve_bytes,
         controller_oom_score_adj: args.controller_oom_score_adj,
+    };
+    let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&existing.app_root)?;
+    ryeos_node::require_initialized(&existing.app_root)?;
+    let derived = super::host_setup_derive::derive_for_node(
+        &existing.app_root,
+        overrides,
+        &ryeos_node_runtime::node_policy::host_setup_rules::ThisMachine,
+    )?;
+    console.text(&super::host_setup_derive::render(&derived))?;
+    let node_resources = lillux::NodeHostResources {
+        maximum_memory_bytes: derived.node_memory_bytes.0,
+        maximum_processes: derived.node_processes.0,
+        controller_reserve_bytes: derived.controller_reserve_bytes.0,
+        controller_oom_score_adj: derived.controller_oom_score_adj.0,
     };
     node_resources
         .validate()
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
-    let bundle_publisher = declared_bundle_publisher(&args)?;
-    let next = next_after_host_setup(args.app_root.as_deref());
-    let existing = ryeos_node::NodeConfig::load_local(args.app_root)?;
-    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&existing.app_root)?;
-    ryeos_node::require_initialized(&existing.app_root)?;
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
     }
