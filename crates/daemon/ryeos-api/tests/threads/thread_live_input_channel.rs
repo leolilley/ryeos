@@ -94,6 +94,7 @@ fn cognition_in_contents(state: &AppState, thread_id: &str) -> Vec<String> {
             after_chain_seq: None,
             limit: 200,
             event_types: None,
+            byte_budget: state.events.shared_replay_budget().unwrap(),
         })
         .expect("replay");
     res.events
