@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:27:29Z:ef769d101a6bff89be15fb061f3c9d14e3aeac5487c1bd4cabc203b03bb18d41:ed25519.+ukAIKP9XSIEPiEkkKA/ADNiW+xOgfuZV7yyZWPdZq1c1nfKOR/hmqAqc69JkprJv5TZcgFq965+wmt0hTsdBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:40:05Z:e576e60e3eee71df8ab2f700f920a6e92c9c0436d3f472d021c56b9b4cea1c31:ed25519.ghGWBuYU3sP6sBA2QJSwSEYFlz5oaug2MdF/Ih1KSXS1I1XN/pM3Arogw9cJr6FsbKBiLP+eUFaWjA1Fg44qBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -44,7 +44,7 @@ own start. Cut ids:
 Each cut id needs an entry in the notes at REF: the files `release-notes/pending/*.md`
 (one file per row, `000-carried-over.md` first; a new note goes in a new file so two
 branches never edit the same lines; `check` refuses a `## ` note heading or a `### <id>`
-cut entry written twice across them), `release-notes/v<version>.md` (pending's content moves there at release), and
+cut entry written twice, in one file or two), `release-notes/v<version>.md` (pending's content moves there at release), and
 for a stable version also every `release-notes/v<version>-rc.<n>.md`. Entries
 live under the `## Cuts` heading of those files (other sections, such as known
 issues, are free text and never read as entries). An entry is a heading `### <id>` with a
@@ -69,7 +69,7 @@ needs its own entry.
 file `release-notes/v<version>.md` when REF has it, otherwise
 the pending files read by file name then by order inside each file, each with its header
 (the title and explanatory paragraphs before its first `## ` heading) dropped, every note
-section first and the `## Cuts` entries of all files gathered into one `## Cuts` section last. The body is the title line
+section in that order and the `## Cuts` entries of all files gathered into one `## Cuts` section last. The body is the title line
 `# ryeos <version>` followed by everything from the first `## ` heading on. It
 exits 1 naming the file when there is no such file or the body has no `## `
 section, so a release never falls back to generated notes. A stable version whose rc
@@ -468,33 +468,28 @@ def _sections(text: str) -> list[tuple[str, list[str]]]:
 
 
 def pending_text(to: str) -> str | None:
-    """The pending notes as one notes text: every file's `## ` sections in file order, each file's own order
-    kept, with every file's cut entries gathered into the one `## Cuts` section, placed where the first file
-    that has one puts it. None when there is no pending file."""
+    """The pending notes as one notes text: every file's note sections (each `## ` section but `## Cuts`) in
+    file order, each file's own order kept, then one `## Cuts` section last holding every file's cut entries
+    in file order. None when there is no pending file."""
     files = pending_files(to)
     if not files:
         return None
-    parts: list[list[str] | None] = []  # a section's lines; None marks where the gathered cuts go
+    notes: list[str] = []
     cut_lines: list[str] = []
     for _, text in files:
         for title, lines in _sections(text):
-            if title == CUTS_SECTION:
-                if None not in parts:
-                    parts.append(None)
-                body = "\n".join(lines[1:]).strip("\n")
-                if body:
-                    cut_lines += ([""] if cut_lines else []) + body.split("\n")
-            else:
-                parts.append(lines)
-    cuts = [f"## {CUTS_SECTION}", ""] + cut_lines
-    chunks = ["\n".join(cuts if part is None else part).rstrip("\n") for part in parts]
+            body = "\n".join(lines[1:] if title == CUTS_SECTION else lines).strip("\n")
+            if title != CUTS_SECTION:
+                notes.append(body)
+            elif body:
+                cut_lines += ([""] if cut_lines else []) + body.split("\n")
+    chunks = notes + ([f"## {CUTS_SECTION}\n\n" + "\n".join(cut_lines)] if cut_lines else [])
     return "\n\n".join(chunks) + "\n" if chunks else ""
 
 
 def pending_duplicates(to: str) -> list[str]:
     """Headings written twice across the pending files: a `## ` note heading, or a `### ` cut entry under `## Cuts`.
-    Only a heading found in two different files counts: the carried-over file holds some repeats from before
-    notes had a file each, and a repeat inside one file is not a merge result."""
+    A repeat inside one file counts too."""
     seen_notes: dict[str, str] = {}
     seen_cuts: dict[str, str] = {}
     problems = []
@@ -504,11 +499,11 @@ def pending_duplicates(to: str) -> list[str]:
                 for line in lines[1:]:
                     match = re.match(r"^###\s+(.*?)\s*$", line)
                     if match and match.group(1):
-                        if match.group(1) in seen_cuts and seen_cuts[match.group(1)] != path:
+                        if match.group(1) in seen_cuts:
                             problems.append(f"cut entry `### {match.group(1)}` is in {seen_cuts[match.group(1)]} and {path}")
                         seen_cuts.setdefault(match.group(1), path)
             else:
-                if title in seen_notes and seen_notes[title] != path:
+                if title in seen_notes:
                     problems.append(f"note heading `## {title}` is in {seen_notes[title]} and {path}")
                 seen_notes.setdefault(title, path)
     return problems

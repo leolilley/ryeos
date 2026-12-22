@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:27:30Z:dfd02e05aa1bc4861bf633589e7f7b05759dbaa39f25eccb84e173cea5820a55:ed25519.lOiQQ4BlLnYKDaUyBranON24YLB0DTQS0Nu4zh5SgLypGG4Ua8RRIIl12Ga/PTXtM+GY4eK7qH9DqJWTZb3uDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:40:05Z:1671c96cc165bf458f95abbf58af266f2c95697119c423569b3a1d6f8fb60db4:ed25519.ibyVlGa2F9NdJZDIUsfIO/2ihyFN94M9H4+5PE/1zk3bnvxu4FNJzYCUACW+diNlv+/KpNPEzbpJK8PFU/fsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -485,13 +485,28 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.write("release-notes/pending/A-1.md", "## Gamma\n\ng\n\n## Cuts\n\n### two\nDetector: D6\nOperator steps:\n- x\n")
         self.repo.commit("notes")
         out = self.repo.run("notes-body", "0.6.0-rc.1").stdout
-        # file order (A-1 before B-2, 000-carried-over first); the cut entries of every file gather under one `## Cuts`
-        # where the first file that has one puts it
-        self.assertEqual(out, "# ryeos 0.6.0-rc.1\n\n## Alpha\n\na\n\n## Cuts\n\n"
+        # every note in file order (000-carried-over first, A-1 before B-2), then one `## Cuts` last holding the
+        # cut entries of every file in file order
+        self.assertEqual(out, "# ryeos 0.6.0-rc.1\n\n## Alpha\n\na\n\n## Gamma\n\ng\n\n## Beta\n\nb\n\n"
+                              "## Cuts\n\n"
                               "### one\nDetector: D6\nOperator steps:\n- x\n\n"
                               "### two\nDetector: D6\nOperator steps:\n- x\n\n"
-                              "### three\nDetector: D6\nOperator steps:\n- x\n\n"
-                              "## Gamma\n\ng\n\n## Beta\n\nb\n")
+                              "### three\nDetector: D6\nOperator steps:\n- x\n")
+
+    def test_a_note_heading_repeated_inside_one_file_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending/X-1.md", "## Known issues\n\nOne.\n\n## Known issues\n\nTwo.\n")
+        self.repo.commit("repeat")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "note heading `## Known issues` is in "
+                            "release-notes/pending/X-1.md and release-notes/pending/X-1.md")
+
+    def test_a_cut_entry_repeated_inside_one_file_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending/X-1.md", entry(EPOCH_ID) + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("repeat")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"cut entry `### {EPOCH_ID}` is in "
+                            "release-notes/pending/X-1.md and release-notes/pending/X-1.md")
 
     def merge_tree(self, first: str, second: str) -> int:
         """`git merge-tree --write-tree`, as merge-one.sh runs it; 1 on a conflict."""
@@ -550,7 +565,9 @@ class NotesBody(unittest.TestCase):
         self.repo.commit("notes")
         result = self.body()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n" + self.SECTIONS)
+        # notes first, then the one `## Cuts` last
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n## Known issues\n\nNone.\n\n"
+                                        "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
         self.assertNotIn("Pending release notes", result.stdout)
 
     def test_pending_without_a_section_is_refused(self):
