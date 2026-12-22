@@ -126,9 +126,9 @@ mod native_startup_probe {
         let root = root.as_path();
         let home = root.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let fixture =
+        let fast =
             populate_initialized_state_with_profile(root, &home, FastFixtureProfile::Core).unwrap();
-        register_core_bundle_at_state(root, &fixture).unwrap();
+        register_core_bundle_at_state(root, &fast).unwrap();
         seal_initialized_state(root).unwrap();
         let config = ryeos_node_runtime::config::Config {
             bind: "127.0.0.1:0".parse().unwrap(),
