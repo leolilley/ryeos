@@ -12,7 +12,7 @@ use super::first_run_plan::{
 use super::*;
 use crate::command_settings::item_settings;
 use crate::package_dispatch::{BootstrapHandler, on_current_runtime};
-use ryeos_runtime::{CommandDef, CommandDispatch};
+use ryeos_runtime::CommandDef;
 
 /// The lifecycle handlers, by the names their items give.
 pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
