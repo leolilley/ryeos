@@ -119,6 +119,11 @@ struct WorkerExecutionConfig {
     /// its presence.
     #[allow(dead_code)]
     thread_acts: Value,
+    /// The signed word of each route's act, judged by the daemon's gate
+    /// before a command reaches the runtime; the runtime only accepts its
+    /// presence.
+    #[allow(dead_code)]
+    route_acts: Value,
 }
 
 #[derive(Deserialize)]
@@ -1413,6 +1418,7 @@ mod tests {
             credential_subject_contract: None,
             route_fixed_params: None,
             thread_acts: serde_json::json!({}),
+            route_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
 
@@ -1514,6 +1520,7 @@ mod tests {
             credential_subject_contract: None,
             route_fixed_params: None,
             thread_acts: serde_json::json!({}),
+            route_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
         // A continuation that also names a session-start route is a
