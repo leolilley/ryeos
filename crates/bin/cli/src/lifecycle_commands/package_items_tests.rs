@@ -309,8 +309,10 @@ fn the_shipped_first_run_plan_names_the_item_the_profile_and_their_signers() {
                 .path
                 .ends_with("init/profiles/standard.yaml")
         );
-        assert_eq!(plan.item.content_hash.len(), 64);
-        assert!(plan.item.signer.starts_with("fp:") || plan.item.signer.len() == 64);
+        assert_eq!(plan.item.content_hash.len(), lillux::HASH_HEX_LEN);
+        assert!(
+            plan.item.signer.starts_with("fp:") || plan.item.signer.len() == lillux::HASH_HEX_LEN
+        );
         assert_eq!(
             plan.item.signer, plan.profile_file.signer,
             "one publisher signs both"
