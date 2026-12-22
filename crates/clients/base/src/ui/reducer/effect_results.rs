@@ -2241,7 +2241,7 @@ mod tests {
         admitted.binding_digest = "22".repeat(32);
         admitted.project_path = Some("/tmp/project-2".into());
         admitted.subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            project_key: "project-2".into(),
+            local_id: "project-2".into(),
         };
         let invocation = core.emit(RyeosEffectKind::InvokeBinding {
             request: crate::ui::binding::UiBindingRequest {

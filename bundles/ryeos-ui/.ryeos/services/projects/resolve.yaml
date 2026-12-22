@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:0743210f1d1fd4ce5a261498feef95cca446a4a7377416c32cfada6e7283ce65:ed25519.tmkL0a+r3X9wDC4hgN1sAddu65/5E2lN7DIzz7JPtHqSj7Im96LvO1BDwzicdMfH8dhi0QR2QcRRNYAa1bgpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:57Z:a542a09bc5b7b532b12358d2650be842da5ea60ba2ba73584fe471dab4c867f0:ed25519.40YX4vtJLM6ViV5zmS3lFduamuLC23jJwDGpuOmlo80wcSN8JKJ9+CLT/nInjQgRmhXRBrlptweJ8gnwy8r8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/resolve
 version: "1.0.0"
@@ -10,7 +10,7 @@ issues_authority: false
 availability: daemon_only
 disclosure:
   principal:
-    - "/project/local_id"
+    - "/project/project_key"
     - "/project/added_at"
     - "/project/exists"
     - "/project/current"

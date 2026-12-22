@@ -314,3 +314,35 @@ fn every_revision_head_and_cursor_is_named_through_the_registry_resolver() {
         "the resolver no longer names a registered checkout by identity and checkout id"
     );
 }
+
+#[test]
+fn the_ui_registry_and_saved_records_name_a_project_by_its_registered_key() {
+    // No row of the UI's own id is minted, and no saved record or client type
+    // keeps a field named for it. The binding subject's own `local_id` stays
+    // with the binding rework.
+    for file in [
+        "crates/daemon/ryeos-ui/src/handlers/ui_projects.rs",
+        "crates/daemon/ryeos-ui/src/handlers/ui_projects/reusable_surface.rs",
+        "crates/daemon/ryeos-ui/src/test_support.rs",
+        "crates/clients/base/src/surface/saved_surfaces.rs",
+        "crates/clients/base/src/surface/view_sets.rs",
+        "crates/clients/base/src/ui/dto.rs",
+        "crates/clients/base/src/ui/view_model.rs",
+    ] {
+        let text = production(file);
+        for forbidden in ["format!(\"prj_", "\"prj_{", "local_id"] {
+            // The loader reads the earlier id only to delete what carries it,
+            // and the binding subject keeps its own field.
+            let allowed = forbidden == "local_id" && file.ends_with("/ui_projects.rs");
+            assert!(
+                allowed || !text.contains(forbidden),
+                "{file} names a project by `{forbidden}`; rows are keyed by the registered key"
+            );
+        }
+    }
+    let rows = production("crates/daemon/ryeos-ui/src/handlers/ui_projects/registry_rows.rs");
+    assert!(
+        rows.contains("project_not_registered"),
+        "adding a folder no node registration holds no longer refuses with `project_not_registered`"
+    );
+}

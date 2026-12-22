@@ -875,7 +875,7 @@ mod tests {
             context: ParticularViewSetContext {
                 surface_ref: "surface:test/particular".into(),
                 project: Some(ParticularProjectRef {
-                    project_key: "prj_example".into(),
+                    project_key: "pid:v1:alice/example/0123456789abcdef0123456789abcdef".into(),
                 }),
                 work: Some(ParticularWorkRef {
                     chain_root_id: "T-chain-root".into(),
@@ -889,7 +889,10 @@ mod tests {
         let resume = particular("particular-1");
         validate_particular_view_set_resumes(std::slice::from_ref(&resume)).unwrap();
         let value = serde_json::to_value(&resume).unwrap();
-        assert_eq!(value["context"]["project"]["project_key"], "prj_example");
+        assert_eq!(
+            value["context"]["project"]["project_key"],
+            "pid:v1:alice/example/0123456789abcdef0123456789abcdef"
+        );
         assert_eq!(value["context"]["work"]["chain_root_id"], "T-chain-root");
         for forbidden in [
             "project_path",

@@ -625,6 +625,12 @@ Operator steps:
 
 The node's signed revision head and its announce cursor of a registered checkout are now named by the project's identity and the checkout id its registration minted (`pid:v1:<owner>/<name>/<id>`), so moving the folder keeps both; `ryeos project move <from> <to>` records the move on a stopped node. A head or cursor stored under a checkout's path before this release is ignored: the revision chains in the checkouts are untouched, the cursor is rebuilt from the chain heads at the next start, and the next recorded change writes a head under the new name. A folder no registration holds is still named by its path and carries no project identity. The `project.attachment_opened` journal row of a registered project names the project by identity and records no path.
 
+## The UI's project list and saved views follow a registered project, not an id of their own
+
+A project in the UI's project list, a recent project, and the project a saved Surface or saved view set names are now the registered checkout (`pid:v1:<owner>/<name>/<checkout id>`), so a folder moved with `ryeos project move` stays the same project in the list, in recents and in what you saved. Adding a folder to the list now needs it registered on the node first and is refused with `project_not_registered` otherwise. The list shows the folder the registration gives; a row no registration holds is not listed.
+
+The UI's old project list, recents, and every saved Surface and saved view set that named a project by the UI's old id are deleted when they are first read; nothing is migrated. To get a project back, register the folder (`ryeos project register <checkout>`), then add it to the list again. Saved views that named a project must be saved again.
+
 ## Cuts
 
 ### clean-cut
@@ -1801,3 +1807,27 @@ A project registration record (`.ryeos/node/projects/<owner>/<name>.yaml`) is no
 Detector: none: the registry read refuses a schema-2 record naming its file; no start check is needed
 Operator steps:
 - For each file under `.ryeos/node/projects/<owner>/` that is refused as schema 2, delete it with the node stopped, then run `ryeos project register <checkout>` for each checkout it listed (name the project with `--name` when the checkout's manifest names it differently). Each checkout gets a new id, so revision heads and announce cursors stored under its old path are ignored and rebuilt.
+
+### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::PROJECTS_VERSION
+
+The file holding the project list is now version 2. A version-1 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
+
+Detector: none: the first read deletes what carries the old id and logs a warning
+Operator steps:
+- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.
+
+### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::RECENT_VERSION
+
+The file holding recent projects is now version 2. A version-1 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
+
+Detector: none: the first read deletes what carries the old id and logs a warning
+Operator steps:
+- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.
+
+### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::RYEOS_UI_CONFIG_VERSION
+
+The file holding the saved Surfaces and saved view sets is now version 7. A version-6 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
+
+Detector: none: the first read deletes what carries the old id and logs a warning
+Operator steps:
+- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.

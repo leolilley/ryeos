@@ -160,7 +160,7 @@ Canonical source owners:
   Particular resume re-resolves retained subjects and its explicit Surface ref
   against the current principal-owned library revision and admission.
 - Principal-owned saved Surface records additionally retain mandatory
-  `origin: {surface_ref, project?: {local_id}}`. This explicit authored origin
+  `origin: {surface_ref, project?: {project_key}}`. This explicit authored origin
   owns contextual dialogs, background and Surface sources. Individual ordered
   particular-set refs retain their own work/project subjects. Resume revalidates
   origin and every tab under one checked generation and locked config snapshot,
@@ -449,7 +449,7 @@ Advance schema, compiler, saved records and fixtures together; per-set slot
 keys are not aliases for session mounts.
 
 Particular view sets have a separate revisioned principal-config collection.
-They retain reusable composition plus only a registered project `local_id` and
+They retain reusable composition plus only a registered project `project_key` and
 logical work `chain_root_id`. Resume reopens current project authority, compiles
 a fresh binding attachment, verifies every continuation placement against the
 same chain root, principal and project, resolves the current head, and then

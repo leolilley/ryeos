@@ -268,7 +268,7 @@ mod tests {
             descriptor.root_ref = format!("surface:test/{id}");
             descriptor.project_path = Some(format!("/fixture/{project}"));
             descriptor.subject = super::super::binding::UiBindingSubject::RegisteredProject {
-                project_key: project.into(),
+                local_id: project.into(),
             };
             descriptor.presentation =
                 crate::presentation::UiCompositionPresentation::from_effective_surface(json!({

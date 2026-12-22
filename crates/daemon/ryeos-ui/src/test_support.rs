@@ -240,11 +240,27 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
-    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("second-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let identity = register_operator_checkout(state, &project_root, &name);
+    let checkout_id = ryeos_app::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )
+    .expect("the registrations")
+    .into_iter()
+    .find(|loaded| loaded.registration.identity == identity)
+    .and_then(|loaded| {
+        loaded
+            .registration
+            .checkout_id(&project_root)
+            .map(str::to_owned)
+    })
+    .expect("the checkout's id");
+    let project_key = format!("{identity}/{checkout_id}");
     projects
         .projects
         .push(crate::handlers::ui_projects::ProjectEntry {
-            local_id: local_id.clone(),
+            project_key: project_key.clone(),
             name: "Second".into(),
             root: project_root.display().to_string(),
             added_at: lillux::time::iso8601_now(),
@@ -253,7 +269,7 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     store
         .write_yaml(&store.paths().projects_config(), &projects)
         .unwrap();
-    local_id
+    project_key
 }
 
 /// A presentation under the shipped shared Config bound to `project_root`,

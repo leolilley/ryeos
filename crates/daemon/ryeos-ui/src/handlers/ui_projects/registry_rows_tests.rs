@@ -1,0 +1,103 @@
+//! Rows of the project registry name a registered checkout: the key survives
+//! a move, a row no registration holds is not listed, and records of the
+//! earlier id are deleted at load.
+
+use super::*;
+use crate::test_support::{add_fixture_project, build_test_state};
+use ryeos_app::principal::{LOCAL_PRINCIPAL_ID, PrincipalStore};
+
+async fn operator_store(state: &AppState) -> ryeos_app::principal::LockedPrincipalStore {
+    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_row_keeps_its_key_when_the_registered_folder_moves() {
+    let (_tmp, _store, state) = build_test_state();
+    let from = tempfile::tempdir().unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let key = add_fixture_project(&state, from.path()).await;
+    assert!(
+        key.starts_with("pid:v1:")
+            && ryeos_client_base::surface::view_sets::valid_project_key(&key),
+        "{key}"
+    );
+    let store = operator_store(&state).await;
+    let listed = load_projects(&store, &state).unwrap().projects;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0].root,
+        from.path().canonicalize().unwrap().display().to_string()
+    );
+
+    let registrations = registry_rows::registrations(&state).unwrap();
+    let identity = registrations[0].registration.identity.clone();
+    ryeos_node::project_registry::move_checkout(&ryeos_node::project_registry::RegistrationMove {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"1".repeat(64),
+        from: &from.path().canonicalize().unwrap(),
+        to: &to.path().canonicalize().unwrap(),
+        identity: &identity,
+    })
+    .unwrap();
+
+    let moved = load_projects(&store, &state).unwrap().projects;
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[0].project_key, key);
+    assert_eq!(
+        moved[0].root,
+        to.path().canonicalize().unwrap().display().to_string()
+    );
+}
+
+#[tokio::test]
+async fn a_row_no_registration_holds_is_not_listed_and_a_folder_must_be_registered_to_be_added() {
+    let (_tmp, _store, state) = build_test_state();
+    let folder = tempfile::tempdir().unwrap();
+    let store = operator_store(&state).await;
+    let mut file = ProjectsFile::default();
+    file.projects.push(ProjectEntry {
+        project_key: "pid:v1:nobody/gone/0123456789abcdef0123456789abcdef".into(),
+        name: "gone".into(),
+        root: String::new(),
+        added_at: "2026-12-01T00:00:00Z".into(),
+        tags: Vec::new(),
+    });
+    store
+        .write_yaml(&store.paths().projects_config(), &file)
+        .unwrap();
+    assert!(load_projects(&store, &state).unwrap().projects.is_empty());
+
+    let refused =
+        registry_rows::key_for_registered_checkout(&state, &folder.path().canonicalize().unwrap())
+            .expect_err("an unregistered folder is refused");
+    assert!(
+        format!("{refused:?}").contains("project_not_registered"),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn records_keyed_by_the_earlier_local_id_are_deleted_at_load() {
+    let (_tmp, _store, state) = build_test_state();
+    let store = operator_store(&state).await;
+    let projects_path = store.paths().projects_config();
+    std::fs::create_dir_all(projects_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        projects_path,
+        "version: 1\nprojects:\n  - local_id: prj_old\n    name: old\n    root: /srv/old\n    added_at: \"2026-11-01T00:00:00Z\"\n    tags: []\n",
+    )
+    .unwrap();
+    assert!(load_projects(&store, &state).unwrap().projects.is_empty());
+
+    let mut config = serde_yaml::to_value(RyeosConfigFile::default()).unwrap();
+    config["version"] = serde_yaml::Value::from(RYEOS_UI_CONFIG_VERSION - 1);
+    config["particular_view_sets"] =
+        serde_yaml::from_str("[{id: vs_old, context: {project: {local_id: prj_old}}}]").unwrap();
+    let loaded = keyed_by_project_key(config).unwrap();
+    assert_eq!(loaded.version, RYEOS_UI_CONFIG_VERSION);
+    assert!(loaded.particular_view_sets.is_empty());
+    assert!(!serde_yaml::to_string(&loaded).unwrap().contains("local_id"));
+}

@@ -602,11 +602,11 @@ impl RyeosCore {
                 .ok_or("captured Surface definition is unavailable")?;
             let surface_ref = destination_attachment.root_ref.clone();
             let project = match &destination_attachment.subject {
-                crate::ui::binding::UiBindingSubject::RegisteredProject { local_id: project_key } => {
-                    Some(ParticularProjectRef {
-                        project_key: project_key.clone(),
-                    })
-                }
+                crate::ui::binding::UiBindingSubject::RegisteredProject {
+                    local_id: project_key,
+                } => Some(ParticularProjectRef {
+                    project_key: project_key.clone(),
+                }),
                 crate::ui::binding::UiBindingSubject::Projectless => None,
                 crate::ui::binding::UiBindingSubject::UnregisteredProject => {
                     return Err("register this project before retaining a particular view set; its project context cannot be discarded".into());
@@ -752,7 +752,7 @@ mod tests {
         }));
         session.binding_attachments[0].subject =
             crate::ui::binding::UiBindingSubject::RegisteredProject {
-                project_key: "collection-project".into(),
+                local_id: "collection-project".into(),
             };
         let core = test_support_core(session);
         let surface = core.active_surface().unwrap();
@@ -836,7 +836,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            project_key: "collection-project".into(),
+            local_id: "collection-project".into(),
         };
         let instance = core
             .active_view_set()
@@ -940,7 +940,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            project_key: "destination-project".into(),
+            local_id: "destination-project".into(),
         };
         let effects = core.save_particular_view_set_record(
             &instance,
