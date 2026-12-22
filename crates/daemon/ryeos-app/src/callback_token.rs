@@ -2022,7 +2022,7 @@ mod tests {
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
         ExecutionProvenance::root_live_fs(
-            crate::live_project_path::AdmittedLiveProject::for_test(&path).unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&path).unwrap(),
             minimal_engine(),
             authority,
         )
@@ -2592,8 +2592,10 @@ mod tests {
             expires_at: MonotonicDeadline::after(Duration::from_secs(300)),
             effective_caps: vec![],
             provenance: ExecutionProvenance::root_live_fs(
-                crate::live_project_path::AdmittedLiveProject::for_test(&PathBuf::from("/project"))
-                    .unwrap(),
+                crate::live_project_path::AdmittedLiveProject::for_test_named(&PathBuf::from(
+                    "/project",
+                ))
+                .unwrap(),
                 engine.clone(),
                 crate::execution_policy::synthetic_test_live_project_authority(Path::new(
                     "/project",
