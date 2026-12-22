@@ -27,7 +27,7 @@ use crate::browser_session::admission::{
 use crate::seat_auth::require_seat_caller;
 use crate::state::get_ui_state;
 
-const PROJECTS_VERSION: u32 = 2;
+pub const PROJECTS_VERSION: u32 = 2;
 const RYEOS_UI_CONFIG_VERSION: u32 = 7;
 const RECENT_VERSION: u32 = 2;
 

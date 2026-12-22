@@ -22,7 +22,10 @@ async fn verified_operator_passes_projects_read_gate() {
     .await
     .expect("verified operator should pass the projects read gate");
 
-    assert_eq!(listed["version"], 1);
+    assert_eq!(
+        listed["version"],
+        ryeos_ui::handlers::ui_projects::PROJECTS_VERSION
+    );
     assert!(listed["projects"].as_array().unwrap().is_empty());
 }
 
@@ -287,6 +290,7 @@ async fn the_operators_project_registry_lands_under_the_nodes_own_app_root() {
     let app_root = state.config.app_root.clone();
     let project = tempfile::tempdir().expect("project directory");
     let operator_ctx = local_operator_context(&state, vec!["*".into()]);
+    test_state::register_operator_checkout(&state, project.path(), "app-root-pin");
     let state = Arc::new(state);
 
     let added = ryeos_ui::handlers::ui_projects::handle_projects_add(
@@ -402,6 +406,7 @@ async fn seed_hosted_project(
         .load_yaml(&store.paths().projects_config())
         .expect("the member's projects");
     let canonical = root.canonicalize().unwrap();
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
     std::fs::write(
         canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
         "name: member\n",
