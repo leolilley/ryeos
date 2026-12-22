@@ -10073,6 +10073,9 @@ mod restart_skipped_tests;
 #[cfg(test)]
 mod exit_custody_tests;
 
+#[cfg(all(test, feature = "test-support"))]
+mod exit_custody_native_tests;
+
 #[cfg(test)]
 mod selected_composition_tests {
     use super::*;
