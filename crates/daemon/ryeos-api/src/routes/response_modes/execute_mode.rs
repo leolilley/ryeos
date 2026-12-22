@@ -4159,52 +4159,79 @@ mod tests {
     /// The live capability a run is admitted for in its caller's own
     /// checkout reaches the project authority only: a provider name whose
     /// recipients list that capability is not delivered to a caller who does
-    /// not hold the name everywhere.
+    /// not hold the name everywhere. The positive control lists a name the
+    /// caller does hold, in the same environment, and the name is delivered.
     #[test]
     fn the_sealed_live_capability_is_no_claim_on_a_node_secret() {
         let project = tempfile::tempdir().unwrap();
-        let environment = ryeos_app::vault::ProviderEnvironment::captured(
-            vec![ProviderEnvironmentName {
-                name: "ANTHROPIC_API_KEY".to_owned(),
-                recipients: NameRecipients {
-                    principals: Vec::new(),
-                    capabilities: vec![
-                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
-                    ],
-                },
-            }],
-            vec![(
-                "ANTHROPIC_API_KEY".to_owned(),
-                zeroize::Zeroizing::new(ANTHROPIC_VALUE.to_owned()),
-            )],
-        )
-        .unwrap();
+        let environment_listing = |capability: &str| {
+            ryeos_app::vault::ProviderEnvironment::captured(
+                vec![ProviderEnvironmentName {
+                    name: "ANTHROPIC_API_KEY".to_owned(),
+                    recipients: NameRecipients {
+                        principals: Vec::new(),
+                        capabilities: vec![capability.to_owned()],
+                    },
+                }],
+                vec![(
+                    "ANTHROPIC_API_KEY".to_owned(),
+                    zeroize::Zeroizing::new(ANTHROPIC_VALUE.to_owned()),
+                )],
+            )
+            .unwrap()
+        };
         let mut policy = ExecutionPolicy::local_live(ExecutionResponse::Wait);
         policy.environment = ExecutionEnvironmentPolicy::ProviderEnvironment {
             name_policy: exact(&["ANTHROPIC_API_KEY"]),
         };
         let names = vec!["ryeos.execute.tool.core/snapshot-create".to_owned()];
         let project_ceiling = sealed_capability_ceiling(&policy, &names);
-        let admitted = resolve_execution_project_authority_sealing(
-            &policy,
-            Some(project.path()),
-            None,
-            None,
-            "site:test",
-            &ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring(),
-            SealedCeilings {
-                recipient: &names,
-                project: &project_ceiling,
-            },
-            ProviderEnvironmentRecipient {
-                environment: &environment,
-                principal: "fp:bob",
-            },
-        );
+        let admit = |environment: &ryeos_app::vault::ProviderEnvironment| {
+            resolve_execution_project_authority_sealing(
+                &policy,
+                Some(project.path()),
+                None,
+                None,
+                "site:test",
+                &ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring(),
+                SealedCeilings {
+                    recipient: &names,
+                    project: &project_ceiling,
+                },
+                ProviderEnvironmentRecipient {
+                    environment,
+                    principal: "fp:bob",
+                },
+            )
+        };
+
+        let refused = admit(&environment_listing(
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+        ))
+        .expect_err("a name the caller may not receive refuses the admission");
+        let refusal = format!("{refused:#}");
         assert!(
-            admitted.is_err(),
-            "a name the caller may not receive refuses the admission"
+            refusal.contains(
+                &ryeos_app::vault::RecipientRefusal::NotListed
+                    .message("ANTHROPIC_API_KEY", "fp:bob")
+            ),
+            "the refusal is the recipient rule's: {refusal}"
         );
+
+        // The positive control: the same environment listing a name the
+        // caller holds delivers the name.
+        let admitted = admit(&environment_listing(&names[0]))
+            .expect("a name listed for a capability the caller holds is admitted");
+        let ryeos_state::objects::EnvironmentAuthority::ProviderEnvironment {
+            declared_names,
+            recipient_principal,
+            ..
+        } = admitted.environment()
+        else {
+            panic!("expected a provider-environment authority");
+        };
+        assert_eq!(declared_names, &["ANTHROPIC_API_KEY".to_owned()]);
+        assert_eq!(recipient_principal, "fp:bob");
 
         // A vault environment seals the caller's own names as its
         // recipient, while the project authority carries the live name.
