@@ -124,6 +124,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "sign-edit"],
+        summary: "Sign a node-space role file edited by hand on a stopped node, so the node takes it at its next start",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "offline-operation", "facts"],
         summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
         category: "lifecycle",
@@ -463,7 +468,6 @@ pub async fn try_dispatch(
     if argv.is_empty() {
         return Ok(false);
     }
-    require_operator_key_for_node_files(argv)?;
     match (argv[0].as_str(), argv.get(1).map(String::as_str)) {
         ("identity", _) => {
             run_identity_command(&argv[1..], console).map_err(map_local_err)?;
@@ -500,6 +504,10 @@ pub async fn try_dispatch(
             crate::authority_log_check::run(&argv[3..], console)
                 .await
                 .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("sign-edit")) => {
+            crate::node_sign_edit::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
@@ -7820,7 +7828,10 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
         Ok(snapshot) => check(
             "node_policy",
             OK,
-            serde_json::json!({ "generation_digest": snapshot.generation_digest() }),
+            serde_json::json!({
+                "generation_digest": snapshot.generation_digest(),
+                "section_schemas": node_policy_section_schemas(),
+            }),
         ),
         Err(error) => check(
             "node_policy",
@@ -7828,6 +7839,24 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
             node_policy_failure_detail(app_root, error),
         ),
     }
+}
+
+/// The schema numbers this build reads for each node-policy section, by
+/// section name: the schema set the node runs, as its own build states it.
+/// A section whose body carries no schema lists none.
+fn node_policy_section_schemas() -> serde_json::Value {
+    let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+    serde_json::Value::Object(
+        table
+            .sections()
+            .map(|section| {
+                (
+                    section.name().to_owned(),
+                    serde_json::json!(section.accepted_schemas()),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The finding for a section stored at a schema this release no longer reads:
@@ -8571,29 +8600,6 @@ pub(crate) fn parse_or_render_help<P: Parser>(
 const APP_ROOT_FIX: &str = "check that the app root names the node you mean (RYEOS_APP_ROOT or \
                             --app-root), then retry";
 
-/// Lifecycle commands act directly on a node's files, with no daemon to check
-/// the caller, so they need the node's operator key. With another key selected
-/// (`RYEOS_CLIENT_KEY`) they refuse; `help`-style entries touch no node files.
-fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> {
-    if acts_on_node_files(argv) {
-        crate::client_key::require_operator_key(&default_app_root())?;
-    }
-    Ok(())
-}
-
-/// Whether `argv` names a local command that acts on a node's files.
-fn acts_on_node_files(argv: &[String]) -> bool {
-    LOCAL_COMMANDS.iter().any(|descriptor| {
-        descriptor.category != "meta"
-            && argv.len() >= descriptor.tokens.len()
-            && descriptor
-                .tokens
-                .iter()
-                .zip(argv)
-                .all(|(want, got)| want == got)
-    })
-}
-
 /// The app root the CLI acts on when none is given: the engine's one
 /// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
 /// never resolves the platform default).
@@ -8618,16 +8624,6 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-
-    #[test]
-    fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
-        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        assert!(!super::acts_on_node_files(&argv(&[
-            "bundle", "resign", "--source", "/x"
-        ])));
-        // A node-file command is still subject to it.
-        assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
-    }
 
     fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
@@ -8679,6 +8675,15 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn the_doctor_row_lists_the_schemas_this_build_reads_for_every_policy_section() {
+        let schemas = node_policy_section_schemas();
+        let map = schemas.as_object().unwrap();
+        let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        assert_eq!(map.len(), table.sections().count());
+        assert_eq!(map["self_enrolment"], serde_json::json!([1]));
     }
 
     #[test]

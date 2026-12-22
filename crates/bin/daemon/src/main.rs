@@ -3606,7 +3606,9 @@ fn build_service_registry() -> Result<ryeos_app::service_registry::ServiceRegist
 }
 
 enum ServiceCatalogCheck {
-    Healthy,
+    /// The verified item's signed `limits`, kept so start can hand a bound
+    /// that other code reads to the service that owns it.
+    Healthy(ryeos_app::service_registry::ServiceLimits),
     Failed(String),
 }
 
@@ -3722,7 +3724,13 @@ fn check_service_catalog_entry(
         %endpoint,
         "operational service verified"
     );
-    ServiceCatalogCheck::Healthy
+    match ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra) {
+        Ok(limits) => ServiceCatalogCheck::Healthy(limits),
+        Err(error) => ServiceCatalogCheck::Failed(format!(
+            "service_limit_invalid: {}: {error:#}",
+            desc.service_ref
+        )),
+    }
 }
 
 fn installed_service_refs(
@@ -4343,7 +4351,9 @@ async fn run(
         .context("settle node-config quarantine leftovers before loading node config")?;
     // Under the same lock and before anything reads grants, roles or
     // policy: finish or drop what a crash left between an authority act's
-    // steps, so a logged revocation is in force from the first request.
+    // steps, so a logged revocation is in force from the first request,
+    // then judge any node-space file edited by hand while the node was
+    // stopped; an unsigned or unadmitted edit stops the start here.
     let settled = ryeos_node::offline_operation::settle_authority_acts(
         &selected_app_root,
         composition
@@ -4352,8 +4362,16 @@ async fn run(
             .context("daemon state lock is absent")?,
     )
     .context("settle staged authority acts before the daemon serves")?;
-    for seq in settled.finished {
+    for seq in settled.acts.finished {
         eprintln!("authority act {seq}: finished after an interruption");
+    }
+    for edit in settled.edits {
+        eprintln!(
+            "authority act {}: took the edit of {} signed by {}",
+            edit.seq,
+            edit.file.display(),
+            edit.signer
+        );
     }
 
     // Mark the attempt before complete config decoding. The explicit app root
@@ -4439,9 +4457,12 @@ async fn run(
 
     // Initialize tracing with file sink only after init-state passes so direct
     // `ryeosd` startup on a fresh system cannot create runtime state.
-    ryeos_tracing::init_subscriber(ryeos_tracing::SubscriberConfig::for_daemon_with_file_sink(
-        &config.app_root,
-    ));
+    // The file itself is opened below, once the signed `trace` policy names
+    // its size; lines written until then wait in a bounded buffer.
+    let (trace_config, trace_sink) =
+        ryeos_tracing::subscriber::SubscriberConfig::for_daemon_with_file_sink(&config.app_root);
+    ryeos_tracing::init_subscriber(trace_config);
+    let mut trace_sink = Some(trace_sink);
 
     // Repair only daemon-local artifacts. Missing operator artifacts
     // (user signing key, signer record) fail with guidance to run
@@ -4688,6 +4709,13 @@ async fn run(
                     host_runtime,
                     &provider_environment,
                 )?;
+            if let Some(sink) = trace_sink.take() {
+                let trace_policy = node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::trace::TracePolicy>(
+                )?;
+                sink.open(trace_policy.rotate_bytes)
+                    .context("open the trace sink at the size the node's trace policy names")?;
+            }
             let external_artifacts = engine.with_checked_bundle_generation(|_| {
                 ryeos_app::external_artifacts::resolve_external_execution_artifacts(
                     &engine.bundle_roots,
@@ -4702,6 +4730,9 @@ async fn run(
             // Self-check: verify every registered service resolves and is trusted.
             // Every service must resolve, verify, extract an endpoint, AND have a
             // registered handler. Any failure prevents daemon start (fail-closed).
+            // The replay byte bound that every internal replay shares, read
+            // from the signed `events/replay` item while the catalog verifies.
+            let shared_replay_budget = std::cell::Cell::new(None::<u64>);
             let catalog_health = engine.with_checked_bundle_generation(
                 |generation| -> anyhow::Result<ryeos_app::state::CatalogHealth> {
                     // Signed installed service items define the operational
@@ -4812,7 +4843,12 @@ async fn run(
                             &installed_namespaces,
                         );
                         match check {
-                            ServiceCatalogCheck::Healthy => {}
+                            ServiceCatalogCheck::Healthy(limits) => {
+                                if service_ref == event_store_service::SHARED_REPLAY_BUDGET_SERVICE {
+                                    shared_replay_budget
+                                        .set(limits.get(event_store_service::MAX_REPLAY_BYTES_LIMIT));
+                                }
+                            }
                             ServiceCatalogCheck::Failed(error) => {
                                 failed.push((service_ref.to_owned(), error));
                             }
@@ -5165,6 +5201,14 @@ async fn run(
             };
 
             let events = Arc::new(EventStoreService::new(state_store.clone()));
+            // Bundle install needs a stopped node, so the bound read at start
+            // holds for the daemon's life. An unset bound refuses each
+            // internal replay with a typed 503.
+            if let Some(bytes) = shared_replay_budget.get() {
+                events.set_shared_replay_budget(
+                    usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+                )?;
+            }
             // The hub is shared with the lifecycle service so its create/start/
             // finalize/continuation writes publish live (persist-then-publish),
             // and stored as `event_streams` for the SSE endpoints + events.append.
@@ -9400,6 +9444,30 @@ fn with_structured_service_body(error: anyhow::Error) -> anyhow::Error {
 ///
 /// Performs bootstrap: load config, build engine + trust store,
 /// load full node-config, build service registry, acquire state lock, dispatch via shared executor.
+/// The shared replay byte bound for a stopped-node service run, read from the
+/// signed `events/replay` item. A node without that item, or with one that
+/// does not verify, leaves the bound unset, so an internal replay refuses
+/// typed instead of taking a number from code.
+fn standalone_shared_replay_budget(
+    engine: &ryeos_engine::engine::Engine,
+    plan_ctx: &ryeos_engine::contracts::PlanContext,
+) -> Option<u64> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(
+        event_store_service::SHARED_REPLAY_BUDGET_SERVICE,
+    )
+    .ok()?;
+    let verified = engine
+        .resolve(plan_ctx, &canonical)
+        .and_then(|resolved| engine.verify(plan_ctx, resolved))
+        .map_err(|error| {
+            tracing::warn!(%error, "shared replay byte bound unread: events/replay did not verify");
+        })
+        .ok()?;
+    ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra)
+        .ok()?
+        .get(event_store_service::MAX_REPLAY_BYTES_LIMIT)
+}
+
 async fn run_service_standalone(
     config: &config::Config,
     service_ref: &str,
@@ -9719,6 +9787,11 @@ async fn run_service_standalone(
     let events = Arc::new(event_store_service::EventStoreService::new(
         state_store.clone(),
     ));
+    if let Some(bytes) = standalone_shared_replay_budget(&engine, &standalone_plan_ctx) {
+        events.set_shared_replay_budget(
+            usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+        )?;
+    }
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
     let threads = match thread_lifecycle::ThreadLifecycleService::new(
         state_store.clone(),
