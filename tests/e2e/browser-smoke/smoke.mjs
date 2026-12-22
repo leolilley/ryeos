@@ -164,11 +164,22 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 await page.addInitScript(() => {
   window.__frames = 0;
   window.__draws = 0;
-  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype].filter(Boolean)) {
-    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear']) {
+  // Every way Rune puts pixels on the canvas: WebGL draws and texture uploads, a WebGPU queue
+  // submit, and the CPU renderer's canvas 2d uploads and draws. Which of them a runner takes
+  // depends on its browser; the count is their sum, and the boot check below fails if it saw none.
+  const wrap = (proto, names) => {
+    if (!proto) return;
+    for (const name of names) {
       const call = proto[name];
-      if (call) proto[name] = function (...args) { window.__draws += 1; return call.apply(this, args); };
+      if (typeof call === 'function') proto[name] = function (...args) { window.__draws += 1; return call.apply(this, args); };
     }
+  };
+  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype]) {
+    wrap(proto, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'texImage2D', 'texSubImage2D']);
+  }
+  wrap(globalThis.GPUQueue?.prototype, ['submit', 'writeTexture', 'copyExternalImageToTexture']);
+  for (const proto of [globalThis.CanvasRenderingContext2D?.prototype, globalThis.OffscreenCanvasRenderingContext2D?.prototype]) {
+    wrap(proto, ['putImageData', 'drawImage']);
   }
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (callback) => raf((time) => {
@@ -205,11 +216,11 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
   const [framesAfter, drawsAfter] = await counts();
   const idle = framesAfter - frames;
-  // Draw calls are counted through the WebGL prototypes only. Rune draws through WebGPU or its
-  // CPU renderer, which they do not see, so a count of 0 is "not measured", never a pass; the
-  // animation-frame limit below is the idle check.
   const drawCalls = drawsAfter - draws;
-  console.log(`idle page: ${idle} animation frames and ${drawCalls > 0 ? `${drawCalls} draw calls` : 'draw calls not measured'} in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
+  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} since the page loaded)`);
+  // A counter that saw nothing on first load is blind, and a zero while idle would mean nothing.
+  if (drawsAfter === 0) failures.push('the draw counter saw no draw or upload at all since the page loaded: it is not measuring the renderer this browser uses');
+  // The count is printed, not limited: the first run on a runner gives the figure a limit would be set from.
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
