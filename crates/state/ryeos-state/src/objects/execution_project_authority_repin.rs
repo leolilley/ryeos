@@ -10,16 +10,19 @@ impl ExecutionProjectAuthority {
     /// capability ceiling, child policy and sealed signer project stay, and the
     /// generation the execution starts from (its base and its operational
     /// snapshot) becomes `snapshot_hash`, with no workspace outputs. A
-    /// copy-on-write realization keeps its result and publishes nothing to a
-    /// project head, so an execution that starts from an older snapshot can
-    /// never move the head over the snapshots made since. Only a
+    /// copy-on-write realization that would publish its result to a project
+    /// head keeps its result instead, so an execution that starts from an older
+    /// snapshot can never move the head over the snapshots made since; one that
+    /// keeps or discards its result is unchanged. The answer says whether the
+    /// publication was cleared. Only a
     /// pinned generation can be pinned again; a live or projectless authority
     /// answers `None`.
-    pub fn repinned_at(&self, snapshot_hash: &str) -> Option<Self> {
+    pub fn repinned_at(&self, snapshot_hash: &str) -> Option<(Self, bool)> {
         let Self::PinnedGeneration { .. } = self else {
             return None;
         };
         let mut repinned = self.clone();
+        let mut cleared = false;
         if let Self::PinnedGeneration {
             base_snapshot_hash,
             snapshot_hash: operational,
@@ -31,14 +34,21 @@ impl ExecutionProjectAuthority {
             *base_snapshot_hash = snapshot_hash.to_owned();
             *operational = snapshot_hash.to_owned();
             *workspace_outputs = None;
-            if matches!(realization, PinnedProjectRealization::Cow { .. }) {
+            if matches!(
+                realization,
+                PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead { .. }
+                        | PinnedTerminalPublication::RetainCurrentHead { .. }
+                }
+            ) {
                 *realization = PinnedProjectRealization::Cow {
                     terminal_publication: PinnedTerminalPublication::RetainResult,
                 };
+                cleared = true;
             }
         }
         repinned.validate().ok()?;
-        Some(repinned)
+        Some((repinned, cleared))
     }
 }
 
@@ -60,7 +70,8 @@ mod tests {
             vec!["ryeos.read".to_owned()],
         )
         .unwrap();
-        let moved = pinned.repinned_at(&"b".repeat(64)).unwrap();
+        let (moved, cleared) = pinned.repinned_at(&"b".repeat(64)).unwrap();
+        assert!(!cleared);
         assert_eq!(
             moved.subject_base_snapshot_hash(),
             Some("b".repeat(64).as_str())
@@ -98,7 +109,8 @@ mod tests {
             )
             .unwrap();
             checked += 1;
-            let moved = pinned.repinned_at(&"b".repeat(64)).unwrap();
+            let (moved, cleared) = pinned.repinned_at(&"b".repeat(64)).unwrap();
+            assert!(cleared);
             let ExecutionProjectAuthority::PinnedGeneration { realization, .. } = moved else {
                 panic!("a pinned generation");
             };
@@ -110,6 +122,32 @@ mod tests {
             );
         }
         assert_eq!(checked, 2);
+    }
+
+    #[test]
+    fn a_discarding_realization_stays_discarding() {
+        let pinned = ExecutionProjectAuthority::pinned(
+            "d".repeat(64),
+            None,
+            "a".repeat(64),
+            PinnedProjectRealization::Cow {
+                terminal_publication: PinnedTerminalPublication::Discard,
+            },
+            EnvironmentAuthority::None,
+            Vec::new(),
+        )
+        .unwrap();
+        let (moved, cleared) = pinned.repinned_at(&"b".repeat(64)).unwrap();
+        assert!(!cleared);
+        let ExecutionProjectAuthority::PinnedGeneration { realization, .. } = moved else {
+            panic!("a pinned generation");
+        };
+        assert_eq!(
+            realization,
+            PinnedProjectRealization::Cow {
+                terminal_publication: PinnedTerminalPublication::Discard
+            }
+        );
     }
 
     #[test]

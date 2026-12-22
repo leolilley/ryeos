@@ -177,16 +177,22 @@ async fn a_branch_keeps_the_anchors_base_across_a_daemon_restart() -> Result<()>
     let expected = json!({
         "base_project_snapshot_hash": first.snapshot_hash,
         "anchor_thread_id": thread_id,
+        "head_publication_cleared": false,
     });
     assert_eq!(
         link_of(&all_events(&h, &chain_root).await?),
         Some(expected.clone())
     );
+    assert_eq!(branched["result"]["head_publication_cleared"], json!(false));
+    let edge_hash = edge_hash_of(&all_events(&h, &chain_root).await?);
 
-    // After a restart, the edge still names the anchor's base and the branch
-    // thread is recorded on it.
+    // After a restart, the edge is the same content-addressed event, still
+    // names the anchor's base, and the branch thread's recorded base is that
+    // snapshot, not the head the project has moved to.
     h.restart_with(|_| {}).await?;
-    assert_eq!(link_of(&all_events(&h, &chain_root).await?), Some(expected));
+    let after = all_events(&h, &chain_root).await?;
+    assert_eq!(link_of(&after), Some(expected));
+    assert_eq!(edge_hash_of(&after), edge_hash);
     let (status, thread) = h
         .post_execute(
             "service:threads/get",
@@ -198,5 +204,107 @@ async fn a_branch_keeps_the_anchors_base_across_a_daemon_restart() -> Result<()>
         status.is_success(),
         "branch thread read: {status}: {thread:#}"
     );
+    assert_eq!(
+        pinned_snapshot_of(&thread),
+        first.snapshot_hash,
+        "the branch is based on the anchor's launch snapshot: {thread:#}"
+    );
+    assert_ne!(pinned_snapshot_of(&thread), parent);
+    Ok(())
+}
+
+/// The content hash of the branch edge event: the object a reader loads from
+/// the store, whose hash commits to everything in it.
+fn edge_hash_of(events: &[Value]) -> String {
+    events
+        .iter()
+        .find(|event| {
+            event["event_type"] == "edge_recorded"
+                && event["payload"]["child_thread_id"] == "T-branch-e2e"
+        })
+        .and_then(|event| event["event_hash"].as_str())
+        .expect("the branch edge")
+        .to_owned()
+}
+
+/// The snapshot a thread's pinned project authority runs from.
+fn pinned_snapshot_of(thread: &Value) -> String {
+    [
+        "/result/thread/project_authority/snapshot_hash",
+        "/result/project_authority/snapshot_hash",
+        "/thread/project_authority/snapshot_hash",
+    ]
+    .iter()
+    .find_map(|pointer| thread.pointer(pointer))
+    .and_then(Value::as_str)
+    .unwrap_or_else(|| panic!("no pinned snapshot on the thread: {thread:#}"))
+    .to_owned()
+}
+
+/// A launch on a restored head runs from the restored snapshot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_on_a_restored_head_has_the_restored_snapshot_as_its_base() -> Result<()> {
+    let (h, fixture) = DaemonHarness::start_fast().await?;
+    let source = tempfile::tempdir()?;
+    plant_probe_tool(
+        source.path(),
+        &fixture.publisher,
+        Path::new(PROBE_BINARY),
+        &ProbeAuthority::new(),
+    )?;
+    let live = tempfile::tempdir()?;
+    std::fs::create_dir_all(live.path().join(".ryeos"))?;
+    std::fs::copy(
+        source.path().join(".ryeos/manifest.yaml"),
+        live.path().join(".ryeos/manifest.yaml"),
+    )?;
+    let live_path = live.path().canonicalize()?.to_str().unwrap().to_owned();
+    note(source.path(), "first")?;
+    let first = project_push::capture_full_project_snapshot(source.path(), None)?;
+    let first = project_push::push_snapshot(&h, &live_path, &first).await?;
+    note(source.path(), "second")?;
+    let second =
+        project_push::capture_full_project_snapshot(source.path(), Some(&first.snapshot_hash))?;
+    let second = project_push::push_snapshot(&h, &live_path, &second).await?;
+
+    let (status, restored) = h
+        .post_execute(
+            "service:project/restore",
+            ".",
+            json!({
+                "project": {"kind": "named", "name": "cbprobe"},
+                "snapshot_hash": first.snapshot_hash,
+                "expected_head": second.snapshot_hash,
+            }),
+        )
+        .await?;
+    ensure!(status.is_success(), "restore: {status}: {restored:#}");
+    let head = restored["result"]["snapshot_hash"]
+        .as_str()
+        .or_else(|| restored["result"]["head"].as_str())
+        .with_context(|| format!("the restore answer names no new head: {restored:#}"))?
+        .to_owned();
+    ensure!(head != first.snapshot_hash && head != second.snapshot_hash);
+
+    let (status, body) = h
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": PROBE_TOOL_REF,
+                "ref_bindings": {},
+                "project_path": live_path,
+                "parameters": {"callback": "publish_state_anchor", "params": anchor_params()},
+                "execution_policy": ExecutionPolicy::local_pinned_snapshot_read_only(
+                    ExecutionResponse::Wait,
+                    head.clone(),
+                ),
+            }),
+        )
+        .await?;
+    ensure!(
+        status.is_success(),
+        "launch on the restored head: {status}: {body:#}"
+    );
+    assert_eq!(pinned_snapshot_of(&body), head);
     Ok(())
 }

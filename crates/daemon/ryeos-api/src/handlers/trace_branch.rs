@@ -325,12 +325,12 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // A branch from an earlier version holds the parent's authority pinned at
     // that version, so the branch's recorded base and its authority agree. A
     // parent that is not a pinned generation cannot be pinned again.
-    let project_authority = match &restore_point {
+    let (project_authority, head_publication_cleared) = match &restore_point {
         Some(point) => parent_authority.repinned_at(&point.base).ok_or_else(|| {
             tracing::info!("branch parent is not a pinned generation");
             refusal::BRANCH_ANCHOR_UNAVAILABLE.into_error()
         })?,
-        None => parent_authority,
+        None => (parent_authority, false),
     };
     let branch_thread = NewThreadRecord {
         thread_id: child_thread_id.clone(),
@@ -368,6 +368,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         "restore_link": restore_point.as_ref().map(|point| json!({
             "base_project_snapshot_hash": point.base,
             "anchor_thread_id": point.anchor_thread_id,
+            "head_publication_cleared": head_publication_cleared,
         })),
         "restore_contract": req.restore_contract,
         "metadata": req.metadata,
@@ -386,6 +387,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     Ok(json!({
         "thread": detail,
         "branch_events": branch_events,
+        "head_publication_cleared": head_publication_cleared,
     }))
 }
 

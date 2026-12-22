@@ -410,6 +410,7 @@ async fn a_branch_starts_from_the_snapshot_its_anchor_ran_on() {
         json!({
             "base_project_snapshot_hash": first,
             "anchor_thread_id": milestone.thread_id,
+            "head_publication_cleared": false,
         })
     );
 }
@@ -596,9 +597,14 @@ async fn a_branch_from_an_old_base_never_inherits_head_publishing() {
     let first = w.snapshots[0].clone();
     let (parent, milestone) =
         chain_under(&w, "adv", Some(&first), stated(&w), Parent::PinnedAdvancing);
-    branch(&w, &w.key, &parent, &event_ref(&milestone), "T-child-adv")
+    let answer = branch(&w, &w.key, &parent, &event_ref(&milestone), "T-child-adv")
         .await
         .unwrap();
+    assert_eq!(answer["head_publication_cleared"], json!(true));
+    assert_eq!(
+        edge_of(&answer)["payload"]["restore_link"]["head_publication_cleared"],
+        json!(true)
+    );
     let child = w
         .state
         .state_store
