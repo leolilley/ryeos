@@ -14,6 +14,8 @@ mod configuration_absence;
 mod opencode_double_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod schema_set_tests;
 mod workload_client_broker;
 mod workspace_field_check;
 
