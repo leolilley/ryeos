@@ -110,7 +110,7 @@ pub(crate) fn target_of(
         non_owner_refusal,
     } = &declared
     {
-        return records_acts(records, *non_owner_refusal, params, ctx, state, service_ref);
+        return records_acts(records, *non_owner_refusal, params, state, service_ref);
     }
     let (record_kind, fields, when_absent, when_record_absent, non_owner) = match declared {
         ServiceOwner::None => {
@@ -230,11 +230,9 @@ fn records_acts(
     records: &[(String, String)],
     non_owner: NonOwnerRefusal,
     params: &Value,
-    ctx: &ExecutionContext,
     state: &AppState,
     service_ref: &str,
 ) -> Result<Acts, DispatchError> {
-    let _ = ctx;
     let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
         service_ref: service_ref.to_owned(),
         cause,

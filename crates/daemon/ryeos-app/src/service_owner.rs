@@ -282,7 +282,6 @@ fn request_fields(
 fn records_form(
     records: &Value,
     refusal: Option<NonOwnerRefusal>,
-    _metadata_extra: &HashMap<String, Value>,
 ) -> Result<ServiceOwner, ServiceOwnerRefusal> {
     let Value::Array(entries) = records else {
         return Err(ServiceOwnerRefusal::RecordsInvalid(
@@ -360,7 +359,7 @@ pub fn extract_service_owner(
         if map.len() != 1 {
             return Err(ServiceOwnerRefusal::RecordsMixed);
         }
-        return records_form(records, refusal, metadata_extra);
+        return records_form(records, refusal);
     }
     let none = match map.get("none") {
         None => false,
