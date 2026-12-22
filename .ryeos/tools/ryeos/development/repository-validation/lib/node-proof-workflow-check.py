@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:e72a70403770b6b36420e18d213f3b6ea40e056bae6594521ed1cc121459243e:ed25519.KdJugpLQ7vlqje1/zeF0zq7QsmETXUJ7RgO6JbnnXTxkD9FHwTZybphuj4ucocirk0ruwROIaGnEX4sU7+6hBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:20:19Z:9c73b550497b601bfe416d7b56b7c3029d464f660b188ccfdd4913d102b4dceb:ed25519.V9Xk3T5ms8fQ1alxEWytPCX2jpbYmsRX1Xj3KegFcntqHEzkKdfxmsAWuaZ3duEsip7yA+rZQZ0mXM/v/p/qAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -11,7 +11,9 @@
 # refused when:
 #   - it has any trigger but workflow_dispatch (pull_request_target is named);
 #   - its text contains `secrets.` or `secrets: inherit`, or names `id-token`;
-#   - the workflow or a job holds any permission but `contents: read`;
+#   - the workflow holds any permission but `contents: read`, or a job holds
+#     any but `contents: read` and `actions: read` (to read the CI build a
+#     dispatch names);
 #   - a job calls a reusable workflow (`uses:` at job level);
 #   - a run step contains `git push`, `gh release`, `gh workflow run` or
 #     `publish-`;
@@ -52,8 +54,8 @@ def triggers(doc):
     return []
 
 
-def permission_faults(where, permissions):
-    if permissions == {"contents": "read"}:
+def permission_faults(where, permissions, allowed=({"contents": "read"},)):
+    if permissions in allowed:
         return []
     return [f"{where}: permissions must be exactly `contents: read`, found {permissions!r}"]
 
@@ -102,7 +104,11 @@ def faults(text):
     for job_name, job in (doc.get("jobs") or {}).items():
         where = f"job {job_name}"
         if "permissions" in job:
-            found += permission_faults(where, job["permissions"])
+            found += permission_faults(
+                where,
+                job["permissions"],
+                allowed=({"contents": "read"}, {"contents": "read", "actions": "read"}),
+            )
         if "uses" in job:
             found.append(f"{where}: calls a reusable workflow (job-level uses)")
         for number, step in enumerate(job.get("steps") or [], 1):

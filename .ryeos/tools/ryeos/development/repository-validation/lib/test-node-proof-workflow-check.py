@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:8defc4a21485c175614907c8f0cb09de60553b8bc1a88e9da1d69914472ecf82:ed25519.BcMimka+zuqoiR45MYHo5CPSdmphj067xadvIdy9qC2rPn1sbj4bjdjee6mVGubXkXyRUM4D2T0uSsWzkPEIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:20:32Z:9b5ae26c196838c04b81380d7ca387e37497d5054a30b86c7d53c0870535b177:ed25519.zV8YbaI2gQ9TELAPmcyXlksp1gf1Nzljjg/PKJRxSI1ZA8BC4KMOaRer1jG0pDR4w1Ybv3TxrFj4YOMklK8nDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -46,8 +46,15 @@ class NodeProofWorkflowCheck(unittest.TestCase):
     def test_a_write_permission_at_workflow_level_is_refused(self):
         self.refused(plant("permissions:\n  contents: read", "permissions:\n  contents: write"), "workflow: permissions")
 
-    def test_a_job_level_permission_is_refused(self):
-        self.refused(plant("    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n"), "job node-proof: permissions")
+    JOB_PERMS = "    permissions:\n      contents: read\n      actions: read\n"
+
+    def test_a_job_level_write_permission_is_refused(self):
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: write\n"), "job node-proof: permissions")
+
+    def test_a_job_may_read_actions_but_not_write_them(self):
+        self.assertEqual(check.faults(REAL), [])
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: read\n      actions: write\n"), "job node-proof: permissions")
+        self.refused(plant(self.JOB_PERMS, "    permissions:\n      contents: read\n      actions: read\n      packages: read\n"), "job node-proof: permissions")
 
     def test_id_token_is_refused(self):
         self.refused(REAL + "# id-token: write\n", "id-token")
