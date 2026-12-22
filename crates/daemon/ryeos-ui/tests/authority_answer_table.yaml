@@ -9269,6 +9269,7 @@ rows:
   differs: true
   why: 'a worker execution belongs to the owner of its chain: the row''s chain names no placement on the node, so every shape whose scope holds the capability gets the absent-object answer, which is also the answer a scope that does not reach the chain''s owner gets (g02_exact, g04_other, g05_second_key, g08_class take the full grant''s answer). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries; `after` gives them the absent-object answer'
   changes_with: AR-17
+  not_reached: 'the hand check is the chain lookup in the handler (chain_session, dedicated_sessions.rs): the row''s chain names no placement on the node and the table plants no hosted session, so every shape whose scope holds the capability answers not_found before the route''s signed word is read; the route words are judged in the executor''s act tests'
 - kind: service
   id: worker-executions/command-observation
   gap: none
