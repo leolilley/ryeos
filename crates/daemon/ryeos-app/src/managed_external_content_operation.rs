@@ -297,7 +297,7 @@ pub fn publish_activation_receipt(
     let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
         &cas,
         [receipt_hash.clone()],
-        ryeos_state::object_closure::ObjectClosureLimits::default(),
+        ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
     )?;
     if !closure.is_complete() {
         bail!("managed activation receipt closure is incomplete");
@@ -884,6 +884,13 @@ mod tests {
                 ),
             ]),
             limits: import_limits(),
+            content_tier:
+                ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                    max_entries: 64,
+                    max_file_bytes: 8192,
+                    max_total_bytes: 16384,
+                    max_manifest_bytes: 4096,
+                },
             managed_activation:
                 ryeos_node_runtime::node_policy::sections::external_content::ManagedExternalContentPolicy {
                     enabled: true,

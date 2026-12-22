@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:03Z:cd92b54dd128aa2df259ea70efd909ef3b4dfa5017a37937e2f7d51df40e7ac5:O8bHvJYlCOrKvzh1YC1mO7JS8tjr1gSX+MsB0RLm31InRaonNxLMzdg1pDwKIFUKK7/U6ehJ3E3ZepxegTweCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:4a8e419e09bafa1e17e83b7b4584ccbf910157733aa9db38d63e9c0da318d001:ed25519.ViBJ+o9I3MTlFECZm56ZPIpuAfiAyKeAcoB6B8jT4YcMl2b4JJNRGvwEf1IZc9oKE6OSuNfXzjtgdAFVsjRYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot-qualification-termination
 owner:
-  none: true
+  record_kind: qualification_termination
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/runtime-snapshot-qualification-termination"]
 schema:
   operation_id: string
-description: Read one exact operator-owned qualification termination record without provider contact
-# Requires the admitted or local configured operator; no principal is served.
+description: Read one exact qualification termination record without provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

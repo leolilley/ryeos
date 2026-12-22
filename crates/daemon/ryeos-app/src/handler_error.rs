@@ -273,6 +273,21 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     {
         return Some(selected_qualification_handler_error(refused));
     }
+    if let Some(immutable) = error
+        .downcast_ref::<crate::operator_external_content::qualification_testimony::AcceptedTestimonyImmutable>()
+    {
+        return Some(HandlerError::Structured {
+            code: immutable.code().to_owned(),
+            status: ryeos_state::caller_refusal::ACCEPTED_TESTIMONY_IMMUTABLE
+                .class
+                .status(),
+            body: serde_json::json!({
+                "code": immutable.code(),
+                "error": immutable.to_string(),
+                "retryable": false,
+            }),
+        });
+    }
     if let Some(refused) = error.downcast_ref::<ryeos_state::external_content::products::qualification::QualificationRefused>() {
         return Some(qualification_refusal_handler_error(refused));
     }

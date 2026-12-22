@@ -218,7 +218,7 @@ pub(crate) fn receiver_custody(
     carried: &[ryeos_node_runtime::condition::Condition],
     stated: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> Result<Option<ryeos_node_runtime::condition::KeyCustody>, HandlerError> {
-    use ryeos_node_runtime::condition::{KeyCustody, key_custody, names_custody};
+    use ryeos_node_runtime::condition::names_custody;
     let Some(stated) = stated else {
         if names_custody(carried) {
             return Err(HandlerError::Structured {
@@ -233,34 +233,48 @@ pub(crate) fn receiver_custody(
         }
         return Ok(None);
     };
-    if stated == KeyCustody::Unknown {
-        return Err(HandlerError::BadRequest(
-            "custody names a value this node does not know".to_owned(),
-        ));
-    }
-    let known = key_custody(
+    let node_fingerprint = state.identity.fingerprint();
+    match ryeos_node_runtime::condition::judge_stated_custody(
         &state.config.app_root,
-        state.identity.fingerprint(),
+        node_fingerprint,
         &state.engine.trust_store,
         receiver,
-        None,
-    );
-    if let Some((known, proof)) = known
-        && known != stated
-    {
-        return Err(HandlerError::Structured {
-            code: "grant_custody_conflict".to_owned(),
-            status: 409,
-            body: serde_json::json!({
-                "error": format!(
-                    "the receiving key fp:{receiver} is stated as {} but is already {} ({})",
-                    custody_text(stated),
-                    custody_text(known),
-                    proof.label()
-                ),
-                "error_code": "grant_custody_conflict",
-            }),
-        });
+        Some(stated),
+    ) {
+        Ok(_) => {}
+        Err(ryeos_node_runtime::condition::CustodyRefusal::Unknown) => {
+            return Err(HandlerError::BadRequest(
+                "custody names a value this node does not know".to_owned(),
+            ));
+        }
+        Err(ryeos_node_runtime::condition::CustodyRefusal::RecordsDisagree) => {
+            return Err(HandlerError::Structured {
+                code: "grant_custody_conflict".to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "error": format!(
+                        "the node's own records for the receiving key fp:{receiver} disagree \
+                         about where it is held"
+                    ),
+                    "error_code": "grant_custody_conflict",
+                }),
+            });
+        }
+        Err(ryeos_node_runtime::condition::CustodyRefusal::Conflict { known, proof }) => {
+            return Err(HandlerError::Structured {
+                code: "grant_custody_conflict".to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "error": format!(
+                        "the receiving key fp:{receiver} is stated as {} but is already {} ({})",
+                        custody_text(stated),
+                        custody_text(known),
+                        proof.label()
+                    ),
+                    "error_code": "grant_custody_conflict",
+                }),
+            });
+        }
     }
     Ok(Some(stated))
 }
@@ -376,3 +390,7 @@ pub(crate) fn issuance_terms(
 pub(crate) fn expiry_text(expiry: GrantExpiry) -> String {
     expiry.to_grant_text()
 }
+
+#[cfg(test)]
+#[path = "grant_terms_tests.rs"]
+mod tests;

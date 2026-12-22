@@ -107,21 +107,34 @@ pub fn read_installed_role(app_root: &Path, name: &str) -> Result<Role> {
 
 const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 
+/// The scope a first holder holds to unlock the node's own keys at start.
+pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
+
 /// The offline operations as direct capabilities of a first holder's grant,
-/// from the operation table: each exact scope at scope any. Each entry states
-/// whether it may be passed on: one only the local signer may ask for is
-/// kept, every other may be.
+/// from the operation table: each exact scope at scope any. One that only a
+/// request from this node's own machine may ask for is kept by its holder and
+/// counts only when the request shows the `local_socket` fact; every other
+/// may be passed on and has no condition.
 pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
     crate::offline_operation::table::operations()
         .iter()
         .map(|spec| {
             let capability = GrantCapability::any(spec.scope());
-            if spec.local_signer_only {
-                capability.kept()
+            if spec.local_socket_only {
+                capability
+                    .kept()
+                    .when(ryeos_node_runtime::condition::Condition::LocalSocket {})
             } else {
                 capability
             }
         })
+        .chain(std::iter::once(
+            // Unlocking the node's own keys at start. Nothing reads it until a
+            // row adds encrypted node keys; the entry is the grant it asks for.
+            GrantCapability::any(KEY_UNLOCK_SCOPE)
+                .kept()
+                .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
+        ))
         .collect()
 }
 
@@ -391,15 +404,15 @@ fn logged_genesis_keys(
     node_key: &Ed25519SigningKey,
     retention: &ryeos_node_runtime::authority_log::trim::Retention,
 ) -> Result<Vec<String>> {
-    let log = ryeos_node_runtime::authority_log::AuthorityLog::open(
+    let entries = ryeos_node_runtime::act_applier::Applier {
         app_root,
-        state_lock,
+        held: state_lock,
         node_key,
-        retention,
-        unix_now()?,
-    )?;
-    Ok(log
-        .entries()
+        retention: Some(retention),
+        now: unix_now()?,
+    }
+    .entries()?;
+    Ok(entries
         .iter()
         .filter(|entry| entry.envelope.kind == GENESIS_GRANT_KIND)
         .filter_map(|entry| entry.body.as_ref()?.act.get("key")?.as_str())
@@ -427,7 +440,7 @@ pub(super) fn write_genesis_log(
     genesis: &NodeGenesis,
     authorized_keys_dir: &Path,
 ) -> Result<()> {
-    use ryeos_node_runtime::authority_log::{AuthorityLog, Body};
+    use ryeos_node_runtime::authority_log::Body;
     let now = unix_now()?;
     let mut expected = Vec::with_capacity(genesis.holders.len() + 1);
     for (identity, key, role) in std::iter::once((
@@ -453,32 +466,15 @@ pub(super) fn write_genesis_log(
             after: Some(lillux::cas::sha256_hex(&bytes)),
         });
     }
-    let mut log = AuthorityLog::open(app_root, state_lock, node_key, retention, now)?;
-    let held = log.entries().len();
-    let is_prefix = held <= expected.len()
-        && log.entries().iter().zip(&expected).all(|(entry, want)| {
-            entry.envelope.kind == GENESIS_GRANT_KIND
-                && entry.body.as_ref().is_some_and(|body| {
-                    body.subject == want.subject && body.act == want.act && body.after == want.after
-                })
-        });
-    if !is_prefix {
-        bail!(
-            "authority_log_genesis_mismatch: the authority log holds {held} entries that are not \
-             the start of this node's genesis grants as their files stand; a first run writes \
-             into an empty log or resumes its own"
-        );
+    ryeos_node_runtime::act_applier::Applier {
+        app_root,
+        held: state_lock,
+        node_key,
+        retention: Some(retention),
+        now,
     }
-    for body in expected.into_iter().skip(held) {
-        log.append(
-            state_lock,
-            node_key,
-            retention,
-            now,
-            GENESIS_GRANT_KIND,
-            body,
-        )?;
-    }
+    .genesis(expected)
+    .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     Ok(())
 }
 
@@ -496,7 +492,7 @@ pub(super) fn profile_log_retention(
 }
 
 /// The kind of a genesis grant's log entry.
-pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
+pub use ryeos_node_runtime::act_applier::GENESIS_GRANT_KIND;
 
 /// One more holder named at first init: a public key read from a file
 /// outside the app root, and the custody stated for it.

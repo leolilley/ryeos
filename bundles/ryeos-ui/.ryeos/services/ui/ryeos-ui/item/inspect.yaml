@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:95d7f65536556792ddfd4214653e0bca5259a3e739174b064ccba434a24a04ef:hLkdYlrpzrTXDyaYxTsig1vUCM1GSH4FtWzfQ+N+bK32aH2UhKj1/87fEZotJO+0XUScIRPZ6XAsUzm3xGctCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:95d7f65536556792ddfd4214653e0bca5259a3e739174b064ccba434a24a04ef:ed25519.pZrZKYllOlH9ry5fjStaFYre+Lxf+iMSxt7++uAqukhvcYm0tVdXLjwFH9ZkIm5mp2PjR6nbdoV3YZsMuVQyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/item/inspect"]
 name: ryeos-ui/item/inspect

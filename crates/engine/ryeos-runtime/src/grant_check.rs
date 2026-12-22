@@ -251,6 +251,12 @@ pub enum Owner {
     Known(PrincipalId),
     /// The service names no owner for what it acts on.
     NoneDeclared,
+    /// Whichever owners the caller's entry reaches: a collection read, or a
+    /// call judged again at its record's owner further on. An entry at any
+    /// scope that can name an owner admits it (scope own only for a caller
+    /// with an identity); what the call then returns is narrowed to that
+    /// entry's scope.
+    Reachable,
     /// The node could not work out the owner.
     Unresolved {
         cause: String,
@@ -274,6 +280,14 @@ impl Target {
             owner: grant
                 .and_then(|grant| grant.identity.clone())
                 .map_or(Owner::NoneDeclared, Owner::Known),
+            resource: None,
+        }
+    }
+
+    /// A target whose owner is whichever owners the caller's entry reaches.
+    pub fn reachable() -> Self {
+        Self {
+            owner: Owner::Reachable,
             resource: None,
         }
     }
@@ -620,13 +634,15 @@ fn judge_entry(
             }
             match &target.owner {
                 Owner::Known(owner) if is_own(identity, Some(owner)) => Ok(()),
+                Owner::Reachable => Ok(()),
                 Owner::Known(_) | Owner::NoneDeclared => Err(outside()),
                 Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
             }
         }
         Scope::NamedOwners(owners) => match &target.owner {
             Owner::Known(owner) if owners.contains(owner) => Ok(()),
-            Owner::Known(_) | Owner::NoneDeclared => Err(outside()),
+            Owner::Reachable if !owners.is_empty() => Ok(()),
+            Owner::Known(_) | Owner::NoneDeclared | Owner::Reachable => Err(outside()),
             Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
         },
     }

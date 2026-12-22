@@ -40,6 +40,8 @@ use common::fast_fixture::FastFixture;
 pub(super) const HOSTED_REMOTE: &str = "hosted";
 
 const THREADS_CAP: &str = "ryeos.execute.service.remote/admin";
+/// The hosted node's thread listing, which a delegated threads call reaches.
+const THREADS_LIST: &str = "ryeos.execute.service.threads/list";
 const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
 const VAULT_SET: &str = "ryeos.execute.service.vault/set";
 const VAULT_DELETE: &str = "ryeos.execute.service.vault/delete";
@@ -181,6 +183,7 @@ pub(super) struct Pair {
 
 /// The grants U1 holds on HOSTED in the ordinary pair.
 const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    THREADS_LIST,
     VAULT_LIST,
     VAULT_SET,
     REVOKE_CAP,
@@ -233,6 +236,7 @@ pub(super) async fn start_pair_admitting(
                     // Reading the staged list is a plain principal's view.
                     "ryeos.execute.service.bundle/list",
                     THREADS_CAP,
+                    THREADS_LIST,
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
             )?;
@@ -272,7 +276,7 @@ pub(super) async fn start_pair_admitting(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
             Ok(())
         },
         |_| {},
@@ -525,7 +529,7 @@ async fn a_delegated_call_is_recorded_on_hosted_as_the_principal_and_revocation_
     let u1 = common::fast_fixture::user_signing_key();
     let u1_principal = format!("fp:{}", fingerprint(&u1));
     let delegation = pair
-        .delegate(&u1, &[THREADS_CAP, VAULT_LIST, REVOKE_CAP])
+        .delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, REVOKE_CAP])
         .await?;
     let digest = delegation.digest()?;
 
@@ -620,7 +624,7 @@ async fn effective_scopes_are_the_grant_intersected_with_the_delegation() -> Res
     let u1 = common::fast_fixture::user_signing_key();
     // U1's grant on HOSTED holds vault/list, vault/set and revoke; the
     // delegation lends vault/list (granted) and vault/delete (not granted).
-    pair.delegate(&u1, &[THREADS_CAP, VAULT_LIST, VAULT_DELETE])
+    pair.delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_DELETE])
         .await?;
 
     // Granted but not lent.
@@ -676,7 +680,7 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 
     // With a delegation that lends more than U2's grant on HOSTED holds, HOSTED
     // still refuses the capability outside the grant.
-    pair.delegate(&u2, &[THREADS_CAP, VAULT_LIST, VAULT_SET])
+    pair.delegate(&u2, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_SET])
         .await?;
     let (status, body) = pair
         .origin_service(
@@ -690,10 +694,15 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_operators() -> Result<()>
-{
+async fn authorize_bundle_install_and_pull_go_out_as_the_caller() -> Result<()> {
     let pair = start_pair().await?;
     let u2 = u2_key();
+    let pull = json!({
+        "remote": HOSTED_REMOTE,
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
+        "output_dir": "/nonexistent/out",
+    });
     let calls = [
         (
             "service:remote/authorize",
@@ -708,6 +717,10 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "service:remote/bundle-install",
             json!({"remote": HOSTED_REMOTE, "bundle_name": "knowledge"}),
         ),
+        // A pull writes into a host directory it names; its item declares no
+        // owner, so a caller holding it at scope any is let through and goes
+        // out as itself.
+        ("service:remote/pull", pull),
     ];
     for (service, params) in calls {
         let (status, body) = pair.origin_service(&u2, service, params).await?;
@@ -717,34 +730,14 @@ async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_opera
             "{service}: {body}"
         );
     }
-    // A pull writes into a host directory it names, so it is the operator's
-    // alone: a non-operator caller is refused before its delegation is read.
-    let (status, body) = pair
-        .origin_service(
-            &u2,
-            "service:remote/pull",
-            json!({
-                "remote": HOSTED_REMOTE,
-                "root": {"kind": "thread_result", "thread_id": "T-x"},
-                "object_hashes": ["object:00"],
-                "output_dir": "/nonexistent/out",
-            }),
-        )
-        .await?;
-    assert_eq!(
-        status,
-        reqwest::StatusCode::FORBIDDEN,
-        "remote/pull: {body}"
-    );
-    assert!(
-        body.to_string().contains("operator_key_required"),
-        "remote/pull: {body}"
-    );
     Ok(())
 }
 
+/// A key the operator's principal record adds, holding the pull at scope
+/// any, is judged by its grant alone: it goes out as itself and, with no
+/// delegation of its own, is refused for that, not for being another key.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
+async fn a_key_the_operators_record_adds_pulls_as_itself() -> Result<()> {
     let pair = start_pair().await?;
     let (status, body) = pair
         .origin_service(
@@ -764,8 +757,8 @@ async fn a_key_the_operators_record_adds_may_not_pull() -> Result<()> {
         "remote/pull: {body}"
     );
     assert!(
-        body.to_string().contains("operator_key_required"),
-        "a key the record adds is not the operator: {body}"
+        body.to_string().contains("remote_delegation_missing"),
+        "a key the record adds pulls under its own delegation: {body}"
     );
     Ok(())
 }

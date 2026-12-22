@@ -1,4 +1,4 @@
-//! Configured-operator snapshot comparison through the existing node owner.
+//! Snapshot comparison of a checkout, judged at the project's owner.
 //!
 //! This service is distinct from project.status (deployed snapshot metadata).
 //! Runtime Tools retain their sealed project/callback route. Neither endpoint
@@ -34,7 +34,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
-        ryeos_app::runtime_project_snapshot_service::local_operator_status(
+        ryeos_app::runtime_project_snapshot_service::checkout_status(
             &state,
             &caller,
             &request.project_path,

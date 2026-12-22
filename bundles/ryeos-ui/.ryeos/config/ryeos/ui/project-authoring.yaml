@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T09:40:15Z:7c2518de02f2577e6ef84265ba9d5701d4c17babda523649a91086cdcbd67e0c:CrHz6WgNcujDLdHxAYdynnV1rE9GT+7vON4tE4sH0m5imZvKUn/A+f6hzHIK1OHH2COhybwwIvUM7tbv5hK+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:7c2518de02f2577e6ef84265ba9d5701d4c17babda523649a91086cdcbd67e0c:ed25519./xe39UmoNNjyCnQd6o4/po8PFmGMGneSEQm5J+B4UFPoIQYlVwsl0ZHv212uz+tlg8AsMJLVDAMhADcZ7en7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: What a view or Surface authored in project space may bind.

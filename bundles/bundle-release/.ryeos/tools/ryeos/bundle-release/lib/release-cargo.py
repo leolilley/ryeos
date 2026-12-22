@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:29:46Z:9ba854f186b09d453cf57c239480dd5fe6ffd62403993559eb5adf7b4d17342c:CffgY0nLqHxLangUqZA35JpS/KADIf9R2EBuvVjQ75Bud5E6fK48YVdF3UeMjFYX2FxXxnUhk1/hhoW4y+yCDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:9ba854f186b09d453cf57c239480dd5fe6ffd62403993559eb5adf7b4d17342c:ed25519.2H3qZYZVzW7u5RS5HCBXETWw1sAga2IkZZJlkst9ZH67DqZZpQQuVlnOVXlWlXdRzfqxLmabj8rt+rVMfGiFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Declared native Cargo environment, including host build-script linkage."""
 from pathlib import Path
 

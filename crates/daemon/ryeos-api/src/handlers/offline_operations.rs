@@ -33,15 +33,11 @@ pub const OFFLINE_STOP_SCOPE: &str = ryeos_node_runtime::identity::OFFLINE_STOP_
 /// Refusal code for a stop asked without the stop scope.
 pub const OFFLINE_STOP_SCOPE_REQUIRED: &str = "offline_stop_scope_required";
 
-/// Refuse a stop the caller holds no authority for. The node's local
-/// configured operator carries it with its own authority; any other caller
-/// needs the exact stop scope in its grant. A delivery another node forwarded
-/// also needs the exact stop scope in that node's own grant.
-fn require_stop_authority(ctx: &HandlerContext, state: &AppState) -> Result<(), HandlerError> {
+/// Refuse a stop the caller holds no authority for. Every caller needs the
+/// exact stop scope in its grant. A delivery another node forwarded also needs
+/// the exact stop scope in that node's own grant.
+fn require_stop_authority(ctx: &HandlerContext) -> Result<(), HandlerError> {
     let holds = |scopes: &[String]| scopes.iter().any(|scope| scope == OFFLINE_STOP_SCOPE);
-    if ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_ok() {
-        return Ok(());
-    }
     let forwarder_holds =
         ctx.delegated_via.is_none() || ctx.forwarding_scopes.as_deref().is_some_and(holds);
     if holds(&ctx.scopes) && forwarder_holds {
@@ -106,7 +102,6 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted
         | RefusalReason::ConditionUnmet
-        | RefusalReason::LocalSignerOnly
         | RefusalReason::NotDelegable => 403,
         RefusalReason::Expired
         | RefusalReason::FromTheFuture
@@ -114,6 +109,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::StaleLedgerHead
         | RefusalReason::PreconditionFailed
         | RefusalReason::InboxFull
+        | RefusalReason::OfflineLimitsUnconfigured
         | RefusalReason::HandlerFailed
         | RefusalReason::Stuck => 409,
     };
@@ -153,7 +149,7 @@ pub async fn submit(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     if req.stop == Some(StopWhen::Now) {
-        require_stop_authority(&ctx, &state)?;
+        require_stop_authority(&ctx)?;
     }
     // A stop that cannot be performed is refused before anything is queued:
     // the caller asked for both or neither.
@@ -185,6 +181,9 @@ pub async fn submit(
     // signer: the remote operator's grant binds both to that same site.
     let delegated_via = ctx.delegated_via.clone();
     let request = req.request;
+    // Whether the delivery arrived on the node's operator socket, as the
+    // transport recorded it; a network delivery never did.
+    let arrived_local = ctx.facts.local_socket;
     let accepted = tokio::task::spawn_blocking(move || {
         accept(
             &app_root,
@@ -193,6 +192,7 @@ pub async fn submit(
             &request,
             &inputs,
             lillux::time::unix_secs_now(),
+            arrived_local,
         )
     })
     .await

@@ -356,12 +356,18 @@ fn resolution_error_to_engine(
             subject: requested_root.to_string(),
             detail: reason,
         },
-        ResolutionError::IntegrityFailure { item_ref, reason } => {
-            EngineError::EffectiveItemUntrusted {
-                canonical_ref: item_ref,
-                fingerprint: reason,
-            }
-        }
+        // A key its principal's record revoked keeps its typed refusal, so
+        // the answer carries `principal_key_revoked` and not only wording.
+        ResolutionError::IntegrityFailure {
+            refusal: Some(refusal),
+            ..
+        } => EngineError::Shared(refusal),
+        ResolutionError::IntegrityFailure {
+            item_ref, reason, ..
+        } => EngineError::EffectiveItemUntrusted {
+            canonical_ref: item_ref,
+            fingerprint: reason,
+        },
         ResolutionError::MissingItem { item_ref, .. } => EngineError::EffectiveItemNotFound {
             canonical_ref: item_ref,
         },
@@ -4680,49 +4686,7 @@ impl Engine {
         &self,
         roots: &ResolutionRoots,
     ) -> Result<ResolutionRoots, EngineError> {
-        let mut ordered = roots.ordered.clone();
-        let Some(node_config_root) = &self.node_config_root else {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        };
-        let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        let mut already_present = false;
-        for root in &ordered {
-            if !same_directory(&root.ai_root, &node_config_ai_root) {
-                continue;
-            }
-            refuse_beside_node_config(root.space, &node_config_ai_root)?;
-            already_present = true;
-        }
-        if already_present {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        }
-        let position = ordered
-            .iter()
-            .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
-            .unwrap_or(ordered.len());
-        ordered.insert(
-            position,
-            ResolutionRoot {
-                space: crate::contracts::ItemSpace::Node,
-                identity: crate::contracts::ItemSourceRoot::Node,
-                label: "node-config".to_string(),
-                ai_root: node_config_ai_root,
-                content_root: Some(node_config_root.clone()),
-            },
-        );
-        Ok(ResolutionRoots {
-            logical_project: roots.logical_project.clone(),
-            owned_namespaces: roots.owned_namespaces.clone(),
-            ordered,
-        })
+        launch_config_roots_for(self.node_config_root.as_deref(), roots)
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -4881,6 +4845,57 @@ fn append_identity_field(bytes: &mut Vec<u8>, field: &[u8]) {
     bytes.extend_from_slice(field);
 }
 
+/// [`Engine::launch_config_roots`] with the node-config root given directly,
+/// for a caller that reads items with no engine built.
+pub fn launch_config_roots_for(
+    node_config_root: Option<&Path>,
+    roots: &ResolutionRoots,
+) -> Result<ResolutionRoots, EngineError> {
+    let mut ordered = roots.ordered.clone();
+    let Some(node_config_root) = node_config_root else {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    };
+    let node_config_ai_root = node_config_root.join(crate::AI_DIR);
+    let mut already_present = false;
+    for root in &ordered {
+        if !same_directory(&root.ai_root, &node_config_ai_root) {
+            continue;
+        }
+        refuse_beside_node_config(root.space, &node_config_ai_root)?;
+        already_present = true;
+    }
+    if already_present {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    }
+    let position = ordered
+        .iter()
+        .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
+        .unwrap_or(ordered.len());
+    ordered.insert(
+        position,
+        ResolutionRoot {
+            space: crate::contracts::ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node-config".to_string(),
+            ai_root: node_config_ai_root,
+            content_root: Some(node_config_root.to_path_buf()),
+        },
+    );
+    Ok(ResolutionRoots {
+        logical_project: roots.logical_project.clone(),
+        owned_namespaces: roots.owned_namespaces.clone(),
+        ordered,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4888,7 +4903,6 @@ mod tests {
         EffectivePrincipal, ExecutionHints, ItemSpace, Principal, ProjectContext, TrustClass,
     };
     use crate::trust::{TrustStore, TrustedSigner};
-    use base64::Engine as _;
     use lillux::crypto::Ed25519SigningKey;
     use std::fs;
     use std::path::Path;
@@ -6228,8 +6242,13 @@ formats:
             }
             out
         };
-        let sig = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
+        let sig_b64 = lillux::signature::envelope::sign_field(
+            signing_key,
+            lillux::signature::envelope::LineDomain::Item,
+            "2026-04-10T00:00:00Z",
+            &hash,
+            fingerprint,
+        );
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
 
@@ -7013,6 +7032,7 @@ formats:
     /// nothing, and removing the bundle removes the line.
     #[test]
     fn installed_recording_depths_list_only_verified_installed_declarations() {
+        crate::skip_without_live_bundles!();
         let workspace = crate::test_support::workspace_root();
         let strip = |text: &str| -> String {
             text.lines()

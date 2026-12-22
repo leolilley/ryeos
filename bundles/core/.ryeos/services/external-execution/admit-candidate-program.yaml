@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:fb0977508c1e08a22bfec203ee1f9368a399091442752ad38108a6a3b60d48d6:lybz+8lGZJpninVTDTbY219+GIA4NhMDE2cuu+Xx9aZMEVvhuCN9BTbCA2HUVg+0tlE8PhB+TGBta/rR64ndAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:fb0977508c1e08a22bfec203ee1f9368a399091442752ad38108a6a3b60d48d6:ed25519.6/v9XVNu+FhSu6SJbBeYlfuJBN0qcIsOlbkCdHCshF1MarURI2PTb1aSTmxBzZ3kBkja98rmlAB+eTvLTggcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-candidate-program
 owner:

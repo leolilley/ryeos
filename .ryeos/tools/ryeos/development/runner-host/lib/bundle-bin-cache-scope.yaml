@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:07:01Z:9f23589d92dce160ac53db28e53f37248de19a117f710414480d337075b24af4:+MEgStacYi/A3NE6vsCZ97Vv/u9yj4lzk1855cpFOaBKvpuDAKXGDqrcGYJCrIJh3mX2IHyGlZzKlicM0XzTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:22Z:9f23589d92dce160ac53db28e53f37248de19a117f710414480d337075b24af4:ed25519.Am8Jbtb3Q+BCjBpXMeI7ynTg3bZXsApnu2nKacFun0yPhxz+tUWzKX71PT/p9qnTTIk0oggzKSFHI9v711nMCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Who may reach the bundle payload binary cache, read by bundle-bin-cache.py
 # check-scope. Anything not listed is refused, and release-side workflows are
 # refused whatever this file says.

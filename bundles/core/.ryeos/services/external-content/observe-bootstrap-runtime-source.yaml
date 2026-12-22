@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:03Z:b77135f2e0f8ed6e4c5c57328c4bbe58bf9f479f25b79c193c1447d14a869113:C4+A0jgeXOurdsRAaxhT//J2yvXtGQSKuX8dKfOHRkZQaBVH6CjhNh0P6mW0r6JOM+sOSGy2k+CvnRvMdAuQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:8d77b9d107fb1561ee1ccc52ac59e732ea8375edddd1399debab8f45eeb6702c:ed25519.RA1+OJ5PRST9u3oUR+V902etK98WQuAPlXgc6hq3sqVF2TDRsjl0Ux/WUm2zAP82r84Bxe3q2cWsbm4mdcqgAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.observe-bootstrap-runtime-source
 owner:
-  none: true
+  record_kind: bootstrap_operation
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/observe-bootstrap-runtime-source"]
 schema:
   operation_id: string
 description: Observe the exact created source sandbox through a bounded authenticated read-only request
-# Operator-only: the handler requires the admitted (or local configured) operator.
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

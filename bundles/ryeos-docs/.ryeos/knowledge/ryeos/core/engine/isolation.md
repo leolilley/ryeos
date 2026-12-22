@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T09:40:08Z:a3475b6e8be5479ab63c44e9e7ce15ee0c8bc833d60a2f2e6391a65b2f154f15:tQcp9hzoNMACeCQSkghoqGrmPmONzsRZHE6lql00UnjaeMkoeI3UgXENfBDY6KH7Gcs0zJrqyKBCZgRRGVzbAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:a3475b6e8be5479ab63c44e9e7ce15ee0c8bc833d60a2f2e6391a65b2f154f15:ed25519.ejSlwl0x7qB+33hJTb5QBkuhynNa3CrhLaNyrfd4vSLAizUUxEyz7BWA4uLwmPXQxoFThrhHzRhqaUaMLcMXAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/engine

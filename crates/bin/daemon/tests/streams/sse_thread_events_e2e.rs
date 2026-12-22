@@ -19,7 +19,7 @@ use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
-    write_authorized_key_signed_by,
+    write_authorized_key_signed_by, write_member_key,
 };
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::Ed25519SigningKey;
@@ -383,7 +383,7 @@ async fn boot_and_run_directive_with_extra_keys(
     .await;
     let mock_url = mock.base_url.clone();
 
-    let extra_key_bytes: Vec<[u8; 32]> = extra_keys.iter().map(|sk| *sk.expose_seed()).collect();
+    let extra_signing_keys: Vec<Ed25519SigningKey> = extra_keys.to_vec();
 
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
@@ -399,13 +399,19 @@ async fn boot_and_run_directive_with_extra_keys(
             // requested_by is the user fingerprint. Authorize the user key
             // so SSE requests signed by it pass the ryeos_signed verifier.
             write_authorized_key_signed_by(state_path, &fixture.user, &fixture.node)?;
-            for bytes in &extra_key_bytes {
-                let extra = Ed25519SigningKey::from_seed(bytes);
+            for extra in &extra_signing_keys {
                 // Authorized-key files MUST be signed by the node
                 // identity (auth.rs::load_authorized_key checks
                 // signer_fp == node_identity.fingerprint). When the
                 // subject is a different key, sign with the node key.
-                write_authorized_key_signed_by(state_path, &extra, &fixture.node)?;
+                // Another identity's member key: its own threads only.
+                write_member_key(
+                    state_path,
+                    extra,
+                    &fixture.node,
+                    &["*"],
+                    &["ryeos.use.vault.operator"],
+                )?;
             }
             Ok(())
         };

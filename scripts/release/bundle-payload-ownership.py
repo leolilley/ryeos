@@ -13,7 +13,7 @@ import tomllib
 import yaml
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-HEADER = re.compile(r"# ryeos:signed:.+:([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
+HEADER = re.compile(r"# ryeos:signed:(.+):([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 BUNDLE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_BUNDLES = 256
@@ -69,7 +69,7 @@ def load_ownership(repository_root: Path, config_path=None):
     match = HEADER.fullmatch(header)
     if not match or sum(line.startswith(b"# ryeos:signed:") for line in lines) != 1:
         raise ValueError("ownership config requires exactly one valid first-line signature envelope")
-    claimed_hash, encoded_signature, fingerprint = match.groups()
+    signed_at, claimed_hash, signature_field, fingerprint = match.groups()
     body = b"".join(lines[1:])
     if hashlib.sha256(body).hexdigest() != claimed_hash:
         raise ValueError("ownership config body hash does not match its signature envelope")
@@ -81,10 +81,16 @@ def load_ownership(repository_root: Path, config_path=None):
     if not isinstance(trust["public_key"], str) or not trust["public_key"].startswith(public_prefix):
         raise ValueError("publisher trust has no Ed25519 public key")
     public = base64.b64decode(trust["public_key"][len(public_prefix):], validate=True)
+    tag, _, encoded_signature = signature_field.partition(".")
+    if tag != "ed25519":
+        raise ValueError("ownership signature algorithm is not verified here")
     signature = base64.b64decode(encoded_signature, validate=True)
     if len(public) != 32 or len(signature) != 64 or hashlib.sha256(public).hexdigest() != fingerprint:
         raise ValueError("ownership signature key material is invalid")
-    Ed25519PublicKey.from_public_bytes(public).verify(signature, claimed_hash.encode("ascii"))
+    # The signature covers the digest of a domain-framed payload.
+    payload = f"ryeos-item-line-v1\n{signed_at}\n{claimed_hash}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
+    Ed25519PublicKey.from_public_bytes(public).verify(signature, message.encode("ascii"))
 
     document = yaml.load(body, Loader=StrictLoader)
     exact(document, {"category", "version", "description", "payload_ownership"}, "ownership config")

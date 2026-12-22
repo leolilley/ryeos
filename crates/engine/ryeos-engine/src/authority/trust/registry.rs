@@ -878,7 +878,14 @@ pub fn verify_node_signed_text(
             reason: "does not match its signed content hash".to_string(),
         });
     }
-    if !lillux::signature::verify_signature(&header.content_hash, &header.signature_b64, node_key) {
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+        node_key,
+    ) {
         return Err(TrustError::RecordTampered {
             path: path.to_path_buf(),
             reason: "carries an invalid node signature".to_string(),
@@ -1330,6 +1337,10 @@ pub struct SuccessionStatement {
     pub new_public_key: String,
     pub new_fingerprint: String,
     pub issued_at: String,
+    /// Where the new key is held, stated by the holder of the old key. Read
+    /// only for a key whose grant states a custody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody: Option<super::KeyCustody>,
 }
 
 impl SuccessionStatement {
@@ -1343,7 +1354,14 @@ impl SuccessionStatement {
             ),
             new_fingerprint: super::compute_fingerprint(new_key),
             issued_at: issued_at.to_string(),
+            custody: None,
         }
+    }
+
+    /// This statement, stating where the new key is held.
+    pub fn with_custody(mut self, custody: Option<super::KeyCustody>) -> Self {
+        self.custody = custody;
+        self
     }
 
     /// Render signed by the old key.
@@ -1377,8 +1395,11 @@ impl SuccessionStatement {
         if actual != header.content_hash {
             return Err("succession statement was edited after signing".to_string());
         }
-        if !lillux::signature::verify_signature(
+        if !lillux::signature::verify_line_signature(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
+            &header.signer_fingerprint,
             &header.signature_b64,
             &old_key,
         ) {

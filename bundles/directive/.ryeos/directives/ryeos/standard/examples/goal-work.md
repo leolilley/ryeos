@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T20:01:13Z:fe58f433f9f967630f16622821fe4bdc6318ec48e8f01ae8ddd61f5c642392a9:ER0jdwLWGlwEgv9IhtphNTCCZD7SL2GD6dyScCKBLD6WambjHUWykCtX8/8+y4Bjd+RaB78NrSdGzHb7eVhODQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:54Z:fe58f433f9f967630f16622821fe4bdc6318ec48e8f01ae8ddd61f5c642392a9:ed25519.yQET38Crwg2n27M89vEVvQkjlHux01PIxTd+FOqbGNAtKPBA9t0Yds+yd7KWIgCpuQnGqQe3F4fvBcDaz7/TBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Example working directive for the goal-and-judge graph: does the task and returns one deliverable. It is told only the goal, the round number and the author's repair text for criteria it failed."
 version: "1.0.0"

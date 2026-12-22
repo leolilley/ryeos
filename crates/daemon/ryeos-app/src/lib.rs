@@ -29,6 +29,7 @@ pub mod command_service;
 pub mod credential_backup;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
+pub mod diagnostic_tail;
 pub mod edit_counts;
 pub mod effective_program_preparation;
 pub mod enclosure_proof;
@@ -158,6 +159,7 @@ pub mod sync_apply_quarantine_report;
 pub mod temp_dir_guard;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support_grants;
+pub mod thread_acts;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-11T02:56:41Z:b2284ad5f69abaeb3229457c00b4dd8457ecf41ac177090b8d990badc4fed847:u+2ux8ppfnAdPBicY1gMCo0EMcbjyxVwYdEiQKrITLEZJQ7+MjQxoanKu3Upifj7cXYu+8/OtgeW2vuql0nTDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:b2284ad5f69abaeb3229457c00b4dd8457ecf41ac177090b8d990badc4fed847:ed25519.P3CNOHD7lDboQhBdv9W+UoK3RhhNu7ifozkBeBmAGl2babLRUwRe8RJ8UieVOy4CImuZbWBVdHlLT/ZCqSZoCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 
 # Verify and optionally materialize one Stage-0 development compiler payload.
 # This verifies transport and publisher testimony only. RyeOS's ordinary

@@ -1,9 +1,10 @@
 //! Services that take a host path from the request either admit it like any
 //! other live project path or are the operator's alone.
 //!
-//! Admitting services: a key that is not the operator gets one refusal for a
-//! path that does not exist and for an existing directory nobody registered to
-//! it, and the operator is not refused by admission. Reaching the success path
+//! Admitting services: a key whose grant holds the capabilities at scope own
+//! only gets one refusal for a path that does not exist and for an
+//! existing directory nobody registered to it, and the operator (whose grant
+//! holds everything at scope any) is not refused by admission. Reaching the success path
 //! for a registered checkout needs a registered owner, a signed manifest and a
 //! chain or snapshot per service, so that side is covered by the admission
 //! tests of `admit_live_project_path` itself; these tests pin the refusals and
@@ -44,6 +45,34 @@ fn another_local_key() -> HandlerContext {
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+}
+
+/// A verified local key that is not the operator and holds every capability
+/// at scope own only, so the paths it names reach only its own registered
+/// checkouts.
+fn a_key_at_scope_own() -> HandlerContext {
+    let key = format!("fp:{}", "b".repeat(64));
+    let identity = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&"b".repeat(64))
+        .unwrap()
+        .principal;
+    HandlerContext::new_with_authority(
+        key,
+        Vec::new(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+    .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+        identity: Some(identity),
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: "*".to_owned(),
+            scope: ryeos_runtime::grant_check::Scope::Own,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Direct,
+        }],
+    }))
 }
 
 /// A forwarded remote principal that does not speak for the operator's owner.
@@ -175,7 +204,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_missing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_at_scope_own(),
             request(missing.as_str()),
         )
         .await
@@ -183,15 +212,19 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_existing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_at_scope_own(),
             request(existing.as_str()),
         )
         .await
         .expect_err(endpoint);
         let (missing_text, existing_text) =
             (format!("{for_missing:#}"), format!("{for_existing:#}"));
+        // A service whose item names the checkout's owner is refused by the
+        // gate (a scope-own grant does not reach a path nobody registered to
+        // the caller); any other by the live-path admission.
         assert!(
-            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER),
+            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER)
+                || missing_text.contains("which does not reach this owner"),
             "{endpoint}: {missing_text}"
         );
         assert_eq!(
@@ -228,110 +261,30 @@ async fn admitting_services_do_not_refuse_the_operator_at_admission() {
     }
 }
 
-/// The bundle-release services that read a project path, a release input's
-/// project path or an executable path from the request.
-const BUNDLE_RELEASE_PATH_SERVICES: &[&str] = &[
-    "bundle-release.authority-measure",
-    "bundle-release.input-inspect",
-    "bundle-release.core-seed-inspect",
-    "bundle-release.core-seed-build",
-    "bundle-release.core-seed-capture",
-    "bundle-release.core-seed-qualify",
-    "bundle-release.generation-build",
-    "bundle-release.generation-capture",
-    "bundle-release.generation-qualify",
-    "bundle-release.substrate-build",
-    "bundle-release.substrate-qualify",
-];
-
+/// A pull's item declares no owner, so the gate admits it only at scope
+/// any; past the gate, the named remote is looked up before the output
+/// directory is touched, so a pull to an unknown remote creates nothing.
 #[tokio::test]
-async fn bundle_release_path_services_are_the_operators_alone() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    // A request that names paths: the refusal comes before it is read.
-    let request = json!({
-        "project_path": "/nonexistent-ih77-bundle-release",
-        "publisher_executable_path": "/nonexistent-ih77-bundle-release/publisher",
-        "release_input": {"project_path": "/nonexistent-ih77-bundle-release"},
-    });
-    for endpoint in BUNDLE_RELEASE_PATH_SERVICES {
-        for (label, ctx) in [
-            ("another local key", another_local_key()),
-            ("a foreign remote principal", foreign_remote_principal()),
-        ] {
-            let error = call(state.clone(), endpoint, ctx, request.clone())
-                .await
-                .expect_err(endpoint);
-            assert!(
-                is_not_operator_refusal(&error),
-                "{endpoint}, {label}: {error:#}"
-            );
-        }
-        // The operator is past the operator check: this request is not a valid
-        // one, so it is refused for that, never as a non-operator.
-        if let Err(error) = call(state.clone(), endpoint, operator(&state), request.clone()).await {
-            assert!(
-                !is_not_operator_refusal(&error),
-                "{endpoint}, operator: {error:#}"
-            );
-        }
-    }
-}
-
-/// Bundle-release operations served by the generic release handler, which
-/// requires the admitted operator before it reads any request.
-const GENERIC_RELEASE_SERVICES: &[&str] = &[
-    "bundle-release.status",
-    "bundle-release.request-authorization",
-    "bundle-release.substrate-release-authorization",
-];
-
-#[tokio::test]
-async fn the_generic_release_handler_refuses_every_key_but_the_operator() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    for endpoint in GENERIC_RELEASE_SERVICES {
-        for (label, ctx) in [
-            ("another local key", another_local_key()),
-            ("a foreign remote principal", foreign_remote_principal()),
-        ] {
-            let error = call(state.clone(), endpoint, ctx, json!({}))
-                .await
-                .expect_err(endpoint);
-            assert!(
-                is_not_operator_refusal(&error),
-                "{endpoint}, {label}: {error:#}"
-            );
-        }
-        if let Err(error) = call(state.clone(), endpoint, operator(&state), json!({})).await {
-            assert!(
-                !is_not_operator_refusal(&error),
-                "{endpoint}, operator: {error:#}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn remote_pull_is_the_operators_alone_and_touches_no_path_for_anyone_else() {
+async fn remote_pull_to_an_unknown_remote_touches_no_path() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     let workspace = tempfile::TempDir::new().unwrap();
     let parent = workspace.path().join("not-yet-created");
     let output_dir = parent.join("out");
-    // The request is refused before it is read, so no valid root is needed.
     let request = json!({
         "remote": "nowhere",
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
         "output_dir": output_dir.to_str().unwrap(),
     });
     for (label, ctx) in [
         ("another local key", another_local_key()),
         ("a foreign remote principal", foreign_remote_principal()),
+        ("the operator", operator(&state)),
     ] {
-        let error = call(state.clone(), "remote.pull", ctx, request.clone())
+        call(state.clone(), "remote.pull", ctx, request.clone())
             .await
             .expect_err(label);
-        assert!(is_not_operator_refusal(&error), "{label}: {error:#}");
         assert!(
             !parent.exists(),
             "{label}: the output directory's parent was created"
@@ -374,26 +327,23 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     assert!(text.contains("not a forwarded one"), "{text}");
 }
 
-/// Pulling a bundle, reading a signer's trust record and importing an
-/// admitted root are the operator's alone: every other key is refused as a
-/// non-operator before anything is fetched, read or imported.
+/// Pulling a bundle and reading a signer's trust record are the operator's
+/// alone: every other key is refused as a non-operator before anything is
+/// fetched or read. (Importing an admitted root has the node's key sign; its
+/// check is in remote_node_signature.rs.)
 #[tokio::test]
-async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operator() {
+async fn bundle_pull_and_trust_show_refuse_every_key_but_the_operator() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     // bundle.pull reads its request before its handler judges the caller, so
     // it gets a well-formed one; the refusal still comes before anything is
-    // fetched. The other two refuse before their request is read.
+    // fetched. trust.show refuses before its request is read.
     let pull = json!({
         "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
-    for (endpoint, params) in [
-        ("bundle.pull", pull),
-        ("trust.show", json!({})),
-        ("remote.import-admitted-root-advanced", json!({})),
-    ] {
+    for (endpoint, params) in [("bundle.pull", pull), ("trust.show", json!({}))] {
         for (label, ctx) in [
             ("another local key", another_local_key()),
             ("a foreign remote principal", foreign_remote_principal()),

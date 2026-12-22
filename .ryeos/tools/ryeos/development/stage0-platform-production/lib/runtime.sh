@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-11T02:56:41Z:fee01d976da4032465f7ed892f1020b57568bd90500166cd6264c297291c04b3:6EFJJ4iqJiqD7nxWeEhuakP84idOaQ1yHN52xjmiandAek0uQTWNCzvuWrgVZ+T4gdqWHM2ItL+9uPubYbjFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:fee01d976da4032465f7ed892f1020b57568bd90500166cd6264c297291c04b3:ed25519.XiXlsJL0WsRDtmHUdIkSRDI6OQfmiutYMXd9HTmPxd2TCA/btFUn20x/TRSxFXllIwJ+NxwqhDDW/f5q8RiKAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 
 # Canonical shared Stage-0 publisher/verifier functions. Source ownership here
 # does not grant execution: the external first-bootstrap publisher and the

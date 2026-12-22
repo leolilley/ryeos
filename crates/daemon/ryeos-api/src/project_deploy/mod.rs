@@ -65,20 +65,7 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         schedule_id: &str,
         owner: &ryeos_state::principal_id::PrincipalId,
     ) -> Result<()> {
-        use crate::handler_error::HandlerError;
-        self.caller
-            .require_verified()
-            .map_err(anyhow::Error::from)?;
-        let (caller, trust) = (&self.caller, &self.engine.trust_store);
-        if caller.is_owner(trust, Some(owner)) {
-            return Ok(());
-        }
-        if !self.caller.is_present() {
-            return Err(HandlerError::NotFound.into());
-        }
-        Err(HandlerError::Conflict(format!(
-            "schedule '{schedule_id}' in this project is registered by a different principal; deregister it on the remote or run the sync as its owner"
-        )).into())
+        require_reconciling_owner(&self.caller, &self.engine.trust_store, schedule_id, owner)
     }
 
     fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
@@ -112,6 +99,36 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
             execution,
         )
     }
+}
+
+/// Refuse a project sync's update or removal of schedule `schedule_id`
+/// unless the caller acts for `owner`, the identity that owns it.
+///
+/// Judged on the acting identity, never on the grant's scope: reconciling
+/// signs the schedule again with the caller's own identity as its owner and
+/// the caller's registration as its execution authority, so a scope that
+/// reached another identity's schedule would hand that schedule, and every
+/// fire after it, to the caller. A grant at scope any still reconciles only
+/// its own identity's schedules; another owner's is answered with a conflict
+/// that names no owner.
+fn require_reconciling_owner(
+    caller: &HandlerContext,
+    trust: &ryeos_engine::trust::TrustStore,
+    schedule_id: &str,
+    owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<()> {
+    use crate::handler_error::HandlerError;
+    caller.require_verified().map_err(anyhow::Error::from)?;
+    if caller.is_owner(trust, Some(owner)) {
+        return Ok(());
+    }
+    if !caller.is_present() {
+        return Err(HandlerError::NotFound.into());
+    }
+    Err(HandlerError::Conflict(format!(
+        "schedule '{schedule_id}' in this project is registered by a different principal; deregister it on the remote or run the sync as its owner"
+    ))
+    .into())
 }
 
 pub(crate) fn authenticated_schedule_authority_for_site(
@@ -335,8 +352,8 @@ impl ProjectScheduleSession for NoSchedulerProjectSession {
                     .transpose()?
                     .is_some()
                 {
-                    anyhow::bail!(
-                        "this project declares schedules but the selected composition has no scheduler service"
+                    return Err(
+                        ryeos_engine::caller_refusal::PROJECT_SCHEDULES_NEED_SCHEDULER.into_error(),
                     );
                 }
             }
@@ -890,5 +907,35 @@ mod require_scope_tests {
             }],
         };
         assert!(require_scope(&caller(&["x"], Some(own)), CAP, &trust()).is_err());
+    }
+
+    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_sync_reconciles_only_its_own_identitys_schedules_whatever_its_scope() {
+        let any = CallerGrant {
+            identity: Some(pid('b')),
+            entries: vec![GrantEntry {
+                capability: "*".to_owned(),
+                scope: Scope::Any,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let of_b = caller(&["*"], Some(any)).with_identity(Some(pid('b')));
+        let refused = require_reconciling_owner(&of_b, &trust(), "nightly", &pid('a'))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("registered by a different principal"),
+            "{refused}"
+        );
+        assert!(!refused.contains(&"a".repeat(64)), "{refused}");
+        assert!(require_reconciling_owner(&of_b, &trust(), "nightly", &pid('b')).is_ok());
     }
 }

@@ -5,8 +5,8 @@
 //! silently switch between thread-scoped and chain-scoped replay based
 //! on which optional field was set.
 //!
-//! Ownership check: callers can only replay events for
-//! threads they own.
+//! The service gate judges the caller's scope at the thread's owner; a
+//! thread outside that scope answers as one that does not exist.
 
 use std::sync::Arc;
 
@@ -37,7 +37,6 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership check against the thread.
     let thread = state
         .state_store
         .get_thread(&req.thread_id)
@@ -45,15 +44,7 @@ pub async fn handle(
 
     match thread {
         Some(detail) => {
-            ctx.require_owner(
-                &state.engine.trust_store,
-                ryeos_app::record_owner::thread_owner(
-                    &state,
-                    &detail.chain_root_id,
-                    &detail.thread_id,
-                )?
-                .as_ref(),
-            )?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
         }
         None => return Err(HandlerError::NotFound),
     }

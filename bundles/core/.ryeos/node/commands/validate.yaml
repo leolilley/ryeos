@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-02T08:09:26Z:63146169d3dc97304d477d4d7792e1c575af9464b2fb1af8ce4f8ec78645070c:9+vqwasR/Qy+/bgPOhHiYn4bk/oA+uyXVwD7kU1CVRebcOZlOluhsuq/cCesEQQy11vjpmlqnfzHDStKvxwYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:63146169d3dc97304d477d4d7792e1c575af9464b2fb1af8ce4f8ec78645070c:ed25519.7y58kb3S9tVr9JXu8edEFToiteLPB7V3mBEuUR05qX3ZUkVxvF8CvE9c0vTVtnIhTTaidLIp8VSpF/l3oeWmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - validate
 description: "Resolve and validate an executable item through its complete threadless admission path without creating a thread or contacting its runtime."

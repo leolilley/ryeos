@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:06:26Z:1bc253154c70987e6a90d0a187a1dc5f1342f823cbacef633ed3036fcdc8385b:s8vBobF6+eNQQpwrHlt1SKOaiq8NtNIOIVODqqpo2kIWDOtv25lhENKxiCBa06TtCpHURLFqaIvkmoFJ11kRBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:1bc253154c70987e6a90d0a187a1dc5f1342f823cbacef633ed3036fcdc8385b:ed25519.yeWe+bopsiVwkX2kt+LNnj81A8OPpycDiD70gXS4hMUJVLkiQsVr2je5SKzBlqOFasMB0MsHLjClK0c+TFBxDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, zai, glm, models]

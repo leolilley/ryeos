@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:9ddd45e5ff61da3747fd6d98aae6df7f2c3c81048194810b4b2e0bc7bddd7bb2:FSrT1mUPGAkH5fCZwZ6MFu93vjNqVjcANgqo53nA23ACxMermD9opl8zpZxbzpSWF3818XswYfiiavv6HVMtBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:9ddd45e5ff61da3747fd6d98aae6df7f2c3c81048194810b4b2e0bc7bddd7bb2:ed25519.pRWlnqc6Hi9owehQgTSrzdXoAyZyGFexFFbmIPOeSHdqoKCkxKNkoyuMkPuaywaORvQTi+GG/CqXDXjrWbiYBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, analytics, execution-family, effective-definition, cost]
 version: "0.3.1"

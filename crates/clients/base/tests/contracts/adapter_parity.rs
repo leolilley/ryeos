@@ -4,10 +4,10 @@
 
 use std::collections::BTreeSet;
 
-const LEDGER: &str = include_str!("../docs/adapter-parity.md");
-const EFFECT: &str = include_str!("../src/ui/effect.rs");
-const EVENT: &str = include_str!("../src/ui/event.rs");
-const VIEW_MODEL: &str = include_str!("../src/ui/view_model.rs");
+const LEDGER: &str = include_str!("../../docs/adapter-parity.md");
+const EFFECT: &str = include_str!("../../src/ui/effect.rs");
+const EVENT: &str = include_str!("../../src/ui/event.rs");
+const VIEW_MODEL: &str = include_str!("../../src/ui/view_model.rs");
 
 const STATUSES: [&str; 5] = ["native", "shared", "presentation", "neutral", "gap"];
 

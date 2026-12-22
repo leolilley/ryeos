@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:313ce94444d43ff7e79e2817f2e7bd2486cff032538666d05565d8fa23390929:OGLqnzwlW0PjuXVDg+3q6+eDiL6glZSHCtKLohTIPevPIR1ZbS4iKEGCIUnEXv2ncchGyA8t3eRYLdzLn4CtDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:313ce94444d43ff7e79e2817f2e7bd2486cff032538666d05565d8fa23390929:ed25519.yId+WhdmNOibtW29ytzlyAetV87kO3lNlQflJQzUjkZM/pbHMHVhmwyGXUe6RN0h+LCG0Oh8jnieqFzCElshAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: project-ai-surface-registry

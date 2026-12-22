@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:881fc54ceb3b6e33cf767cc7dfaee0adde16adf4056f2101192b949fecf0626c:3tOrawctrqy0/VuSBNR5ohEOHe+x6sI0YZG0JNHhOEkYWlAC51KVGGFkRGcGXJczHxuUEjr3G3BEolPCeb//Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:881fc54ceb3b6e33cf767cc7dfaee0adde16adf4056f2101192b949fecf0626c:ed25519.khJjgKNh5KgTjibixtyE8S4XRj/CRuvZ8xovc2CJf8VGQjI9+BsJvTovHi60z532GCDls6spmI8jmdQkkwDeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: trust.show
 owner:

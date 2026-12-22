@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T07:17:57Z:b724c0870811638afb94101255bcae0507b59651eb33bdb4565898c23bf48a9a:oNj8Jgyk9eKn4M2/CT39V50yt7RuaWluC7qF1qfVgy02seYLAdT5qyfQZBEC0jd43SCJn86zau2tJFowuCEfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:29Z:b724c0870811638afb94101255bcae0507b59651eb33bdb4565898c23bf48a9a:ed25519.o0WRBXnMUf61sqCESPF9s6tFiaY3aOkdpKAcX35u77JLlksTVx+aVhJRCQIoo9YHrtPSpY36kC6KSdjAQDh9Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: claude-code
 version: "0.1.0"
 description: "RyeOS-hosted Claude Code structured-session worker and activation surfaces (Claude Code worker driver)"

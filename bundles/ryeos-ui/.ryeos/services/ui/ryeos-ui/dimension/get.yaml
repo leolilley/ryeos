@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:0d6fac73a35d49759246990cd2fdb8d556122b8b2e8847f4627b6e185fb32e8f:xayOQaXm3vP8lo9aoAHs9dWVhG8mQzMdSPvFGP8bTO9XImE4PuTE2f1SJYnZKukbC1/ZAeRoajqX0IVgX0OGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:0d6fac73a35d49759246990cd2fdb8d556122b8b2e8847f4627b6e185fb32e8f:ed25519.gIN2RBkartP9flqyQpHxBuHHdDr/VAiPv3bqpvTNFt8KRaHtuwgliKj/KQCySXW5/+yUdYTTCXe200R2HJ6pCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/dimension/get"]
 name: ryeos-ui/dimension/get

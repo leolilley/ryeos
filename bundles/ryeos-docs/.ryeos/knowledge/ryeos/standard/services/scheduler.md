@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T12:31:32Z:41f6e55ae583437b9c100b67e4246182c64420db00aed6ff6c02b48b4c48eafd:mZ1hbGAaXbJbZY1wAPUpEqTLv1ocgwxKBO+hC5uj1/S/74MHiOkeq8RxuE8QrcRMOBQPjh/bXa/q8aQiL1m+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:41f6e55ae583437b9c100b67e4246182c64420db00aed6ff6c02b48b4c48eafd:ed25519.m4m0D+/KPeo1OhiduxVthcCt09N7CNqn4gklbehgloHwh0sOwKoB3YXUAT4SN/SLuDQRkYeFhKKVFt7eisPpBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]

@@ -237,7 +237,19 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            // The identity the registry gives the key once it is pinned, so a
+            // grant it passes on is judged as its holder's.
+            ryeos_engine::trust::TrustStore::load_node_registry(state_path)
+                .ok()
+                .and_then(|trust| {
+                    ryeos_node_runtime::identity::identity_of_key(
+                        &trust,
+                        &fingerprint(remote_principal),
+                    )
+                    .ok()
+                })
+                .unwrap_or_else(ryeos_node_runtime::grant_body::test_identity),
             "product-transport-operator",
             &scope_strings(scopes),
         ),
@@ -1049,6 +1061,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
             "remote admission attestation issuer mismatch",
             "admission signed by an unpinned key",
         );
+        assert_refused(
+            status,
+            &text,
+            "origin_admission_unverified",
+            "admission signed by an unpinned key: its code",
+        );
     }
 
     // The honest offer opens the stage the remaining refusals address.
@@ -1069,8 +1087,18 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        &format!("large-object chunk is out of order: expected offset 0, got {out_of_order}"),
+        "large-object chunk is out of order",
         "chunk past the staged length",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_out_of_order",
+        "chunk past the staged length: its code",
+    );
+    assert!(
+        !text.contains(&format!("got {out_of_order}")),
+        "the offsets belong in the node log, not the answer: {text}"
     );
 
     // A manifest the stage does not protect is refused.
@@ -1082,6 +1110,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "was not uploaded under this staging capability",
         "manifest the stage does not protect",
+    );
+    assert_refused(
+        status,
+        &text,
+        "publication_root_not_staged",
+        "manifest the stage does not protect: its code",
     );
 
     // Another principal cannot reopen the stage.
@@ -1097,6 +1131,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "durable CAS upload capability belongs to another principal",
         "stage reopened by a different owner",
+    );
+    assert_refused(
+        status,
+        &text,
+        "upload_capability_other_principal",
+        "stage reopened by a different owner: its code",
     );
 
     // Accepting while the large object is still absent is refused.
@@ -1118,8 +1158,14 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        "chunk 0 of the large object failed its hash",
+        "a chunk of the large object failed its hash",
         "tampered chunk",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_hash_mismatch",
+        "tampered chunk: its code",
     );
     let after = pair.offer_progress(&client, &record, &staging_id).await?;
     assert_eq!(after["large_objects"][0]["staged_bytes"], 0);
@@ -1146,6 +1192,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "same configured operator",
         "offer from a different operator principal",
+    );
+    assert_refused(
+        status,
+        &text,
+        "product_transfer_other_operator",
+        "offer from a different operator principal: its code",
     );
     Ok(())
 }
@@ -1495,6 +1547,8 @@ fn deliver_to_inbox(
                 .collect(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::read(hosted_state)?
+                .context("the hosted node records offline limits")?,
             lifetime_minutes: None,
             remote: Some(ryeos_node::offline_operation::sign::RemoteSigner {
                 grant_digest: lillux::sha256_hex(&grant),
@@ -1520,6 +1574,27 @@ fn deliver_to_inbox(
 
 /// Restart HOSTED so its startup applies the inbox, then stop it again, and
 /// return the request digests in its ledger.
+/// The refusal receipts the node wrote, for a failure message.
+fn refusal_receipts(state_path: &Path) -> String {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".refusal.json") {
+                out.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&state_path.join(ryeos_engine::AI_DIR), &mut out);
+    walk(&state_path.join("state"), &mut out);
+    out.join("\n")
+}
+
 async fn apply_at_restart(hosted: &mut DaemonHarness) -> Result<Vec<String>> {
     hosted.respawn_with(|_| {}).await?;
     hosted.kill_daemon().await?;
@@ -1536,8 +1611,18 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         hosted_node_key(),
         hosted_operator_key(),
         |state_path, _, _| {
-            authorize_remote_principal(state_path, &origin_operator, &origin_site, WIRING_SCOPES)?;
-            register_hosted_operator(state_path, &origin_operator)
+            // A delegated signer passes on only what it holds: the wiring
+            // operations plus every scope it grants.
+            let held: Vec<&str> = WIRING_SCOPES
+                .iter()
+                .chain(ORIGIN_NODE_SCOPES)
+                .chain(PUSH_SCOPES)
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            register_hosted_operator(state_path, &origin_operator)?;
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, &held)
         },
         |_| {},
     )
@@ -1578,7 +1663,34 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         }),
         &[],
     )?;
-    assert!(apply_at_restart(&mut hosted).await?.contains(&node_grant));
+    let applied = apply_at_restart(&mut hosted).await?;
+    assert!(
+        applied.contains(&node_grant),
+        "refusals: {} / pass-on judged directly: {:?}",
+        refusal_receipts(&hosted.state_path),
+        {
+            let node = ryeos_node_runtime::identity::NodeIdentity::load(
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )?;
+            ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+                &hosted.state_path,
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/auth/authorized_keys"),
+                &node,
+                lillux::time::unix_secs_now(),
+                &lillux::signature::compute_fingerprint(&origin_operator.public_key()),
+                &ORIGIN_NODE_SCOPES
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    );
 
     // 3. Add the push scopes to ORIGIN's operator's own grant.
     let operator_grant = deliver_to_inbox(

@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:03Z:0b58751012cc3b5abb049c3d07c3b390dd5e6f5881013fc42e75a6ea6650315b:treVu/+GVJSQ67cW+vwJXNFbrY7MfdAjw2lhJ0WqpU0zH5SD2D+bPqjbZeGFlFDi8g8M/pBaNMuGteBcBcC9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:73dd91da14af83c57c4c011fd8e7bc8320aeb78aa15e86899123591a716d5723:ed25519.D8YhvKAIX+PzCMUexK86rZ7812HspDlrLIxTGlgyGHx2877EFt3iAuhj+UFgWZks14XIq9S8OlIy4RZJAT+YBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.terminate-bootstrap-runtime-source
 owner:
-  none: true
+  record_kind: bootstrap_operation
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/terminate-bootstrap-runtime-source"]
 schema:
   operation_id: string
 description: Terminate the exact retained source sandbox with a durable one-shot claim and read-only recovery
-# Requires the admitted or local configured operator; no principal is served.
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

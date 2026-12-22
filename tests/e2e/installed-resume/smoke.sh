@@ -128,7 +128,19 @@ daemon_environment_check() {
   # systemd.exec(5), "Environment Variables in Spawned Processes", for the
   # floor version (254): PATH, LANG, the invocation and journal variables,
   # and the memory-pressure pair set for a unit with memory accounting.
-  allowed="$listed PATH LANG INVOCATION_ID JOURNAL_STREAM SYSLOG_IDENTIFIER SYSTEMD_EXEC_PID MANAGERPID NOTIFY_SOCKET LISTEN_PID LISTEN_FDS LISTEN_FDNAMES MEMORY_PRESSURE_WATCH MEMORY_PRESSURE_WRITE"
+  # The one list of what systemd adds, shared with the unit test in Lillux.
+  local fixed_file fixed
+  fixed_file="$(dirname "${BASH_SOURCE[0]}")/../../../crates/kernel/lillux/src/host_service/systemd-fixed-variables.txt"
+  [[ -r "$fixed_file" ]] || {
+    ryeos_term_fail "the shared list of systemd's own variables is missing: $fixed_file"
+    return 1
+  }
+  fixed="$(grep -v '^#' "$fixed_file" | grep -v '^$' | tr '\n' ' ')"
+  [[ -n "$fixed" ]] || {
+    ryeos_term_fail "the shared list of systemd's own variables is empty"
+    return 1
+  }
+  allowed="$listed $fixed"
   # Read as root: the daemon runs as root, and the redirection of a plain
   # `sudo cmd </proc/...` would be opened by this unprivileged shell.
   environ="$(sudo -n cat "/proc/$pid/environ" | tr '\0' '\n')" || {

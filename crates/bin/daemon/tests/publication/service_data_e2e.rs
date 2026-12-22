@@ -661,6 +661,10 @@ async fn stopped_node_services_reject_in_live_mode() {
             !status.is_success(),
             "{svc}: expected stopped-node failure in live mode, got {status}: {body}"
         );
+        assert_eq!(
+            body["code"], "service_requires_stopped_node",
+            "{svc}: {body}"
+        );
         let s = body.to_string().to_lowercase();
         assert!(
             s.contains("stopped-node") || s.contains("standalone") || s.contains("daemon"),
@@ -1066,7 +1070,7 @@ async fn run_chains_refuses_another_owner() {
     let plant_key = second.clone();
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {
-            common::fast_fixture::write_authorized_key_with_scopes(
+            common::fast_fixture::write_authorized_key_with_own_scopes(
                 state,
                 &plant_key,
                 &fixture.node,

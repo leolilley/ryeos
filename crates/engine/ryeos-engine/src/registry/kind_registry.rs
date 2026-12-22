@@ -1039,6 +1039,11 @@ pub struct ThreadProfileDecl {
     /// machine-only kinds opt out.
     #[serde(default = "default_true")]
     pub supports_operator_followup: bool,
+    /// Whether each thread's interrupt, follow-up and decline acts are the
+    /// ones its item signed and the launch sealed, rather than this kind's
+    /// constants. A kind that declares it reads them per thread.
+    #[serde(default)]
+    pub acts_from_item: bool,
     /// Whether terminal chains of this kind retire through a fenced
     /// retained-evidence manifest instead of immediate removal. Defaults
     /// `false`; only a kind that declares it is fenced.
@@ -2465,8 +2470,11 @@ pub fn verify_retained_kind_schema_evidence(
             canonical_ref: evidence.canonical_ref.clone(),
             fingerprint: evidence.signer_fingerprint.clone(),
         })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -2899,8 +2907,11 @@ fn load_and_verify_kind_schema(
                 }
             })?;
 
-            if !lillux::signature::verify_signature(
+            if !lillux::signature::verify_line_signature(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
+                &header.signer_fingerprint,
                 &header.signature_b64,
                 &signer.verifying_key,
             ) {

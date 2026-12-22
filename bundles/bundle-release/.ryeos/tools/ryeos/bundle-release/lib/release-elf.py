@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-23T04:29:46Z:8b9aa3dd2eeb70e96185f9a1875136f7d81a28dc7504ac2afe0f79442eadd4b2:/6Z6e3955VC+3a9jiyalQgjXbB297jvRVrIXnhTM2Hp2uFkwBU3wCg8jygaR3m6jgjWZ63p25iCkMIg3vCIPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:8b9aa3dd2eeb70e96185f9a1875136f7d81a28dc7504ac2afe0f79442eadd4b2:ed25519.3VHz36PmpRd8+Tq9wvBwyHP4EEhH3Kw1lkogVRhAvsgUraZKqChZK2E2SVPZwTTnyn3RWQjh4OQf+b/S363BBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Closed ELF contract for copied, owned release payloads (not build tools)."""
 import hashlib
 import os

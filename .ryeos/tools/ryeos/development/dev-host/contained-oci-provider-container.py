@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-13T06:47:49Z:a4ce7d8310ede4bf3bda0bb105e54d6b9b00f25ef9ea6bce7111035a8fd8083c:kXnYghdyWwV1MmsCNtvVEmo1HxWuCwY/pFE8kYVW4ppoQKNTsZxZ5FF6U5PJ2pIcFiZ0NCZN99yvi00k7KQhDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:a4ce7d8310ede4bf3bda0bb105e54d6b9b00f25ef9ea6bce7111035a8fd8083c:ed25519.k/lJxE9phkbqjrxE4hm+2fCj5tM6U9EqjbJL8cxaAjNTYIQAVuk6MlLtilEq81jK/ndDcvZttM/aQI/DO/WwBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/dev-host
 #   version: "1.0.0"

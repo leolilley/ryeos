@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T21:21:01Z:80d34cca83643eb0747730608b77efe55be757c9f9b4425d1123c7a569942fac:NhGlYv+DIm1UZT7Yy1gkjsfocPA5HtFlq1eNh/MY1R1JqvemQVJ7gr514raSt2DxuUxJ4EdDtVynxUtSJ052Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:80d34cca83643eb0747730608b77efe55be757c9f9b4425d1123c7a569942fac:ed25519.TWHK1aa1tZmmHPerfYBhLD2WSROG8jwftTtf0GXzvwlZkjCXBFdE4jemnPV4ug6J+ETHFZbLg1CEW/4SWCM9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/dialogues
 tags: [dialogues, work-without-agents, identity, directives, personas]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:07Z:3c0212fbd31564cf0f7ce0971056e6a0a44cc30dcfedc972a8edcdb043d8fa4b:u9QAPEq4bVu5W5923JDWzUANt7Y3hxZvekVAja7SE8URKA0IbPgYALmorOphOSrBttCkTNT/koq3uoUX2kwyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:3c0212fbd31564cf0f7ce0971056e6a0a44cc30dcfedc972a8edcdb043d8fa4b:ed25519.oYZKw/FlBP/aQ8S78zUfo2nL3+6pET4Gmh+1IxxeE8c1w5lCgK9Zhz8dNFKP1pYxZv+Ecn3iO6v7n9VZP8BXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: terminate
 kind: service

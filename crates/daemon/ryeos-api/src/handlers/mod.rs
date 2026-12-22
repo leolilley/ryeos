@@ -173,6 +173,7 @@ pub mod threads_chain;
 pub mod threads_children;
 pub mod threads_diagnostics;
 pub mod threads_get;
+pub mod threads_graph_state;
 pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
@@ -198,6 +199,28 @@ pub(crate) fn default_list_limit() -> usize {
 }
 pub(crate) fn default_replay_limit() -> usize {
     200
+}
+
+/// The limits each handler reads from its signed service item. A service's
+/// item must declare exactly these, so a bound is always the item's number:
+/// one missing, or one no handler reads, is refused when the node starts.
+const DECLARED_LIMITS: &[(&str, &[&str])] = &[
+    (
+        events_chain_replay::DESCRIPTOR.service_ref,
+        events_chain_replay::LIMITS,
+    ),
+    (
+        threads_run_chains::DESCRIPTOR.service_ref,
+        threads_run_chains::LIMITS,
+    ),
+];
+
+/// The limits the handler of `service_ref` reads from its signed item.
+pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
+    DECLARED_LIMITS
+        .iter()
+        .find(|(declared, _)| *declared == service_ref)
+        .map_or(&[], |(_, limits)| limits)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[
@@ -240,6 +263,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     items_list::DESCRIPTOR,
     threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_graph_state::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,

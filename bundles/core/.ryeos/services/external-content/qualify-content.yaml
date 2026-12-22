@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:dcb5d02c7a6795292c024d6304a5ac663454fb2eaf7025201321e3653ce88842:/HdEUmmZtGlgNBvQRzrDZm1cFiKk25jSe9ul8X3O6iMhehDRrFCWHuf+m0cuFYcf0o905odo6+6AFAvySZohDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:dcb5d02c7a6795292c024d6304a5ac663454fb2eaf7025201321e3653ce88842:ed25519.MRDoqnLobOH58oVC/aXiDKHo61wpiAzlnPJmIUsOvNZ9UErewCVrOV60hAVqp1NJMduwhfPTM/s6eL5pnJDXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.qualify-content
 owner:

@@ -6,8 +6,9 @@
 //! / fleet identity is built on this: a launcher stamps `fleet=<run id>` +
 //! `game=<id>` post-launch, and `threads.list` filters on it.
 //!
-//! Ownership: a caller may only tag a thread they own (absent/non-owned both
-//! surface as `NotFound` — no existence leak).
+//! Scope: the service gate judges the caller's scope at the thread's owner, so
+//! a caller may only tag a thread its scope reaches (absent and out of scope
+//! both surface as `NotFound` — no existence leak).
 
 use std::sync::Arc;
 
@@ -40,11 +41,7 @@ pub async fn handle(
         .get_thread(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
-            .as_ref(),
-    )?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
 
     if req.key.trim().is_empty() {
         return Err(HandlerError::BadRequest(
@@ -120,31 +117,5 @@ mod tests {
     #[test]
     fn descriptor_route_and_cap() {
         assert_eq!(DESCRIPTOR.endpoint, "threads.set_facet");
-    }
-
-    #[test]
-    fn a_non_owner_cannot_set_the_title_facet() {
-        // The ownership guard `handle` applies before appending: a verified
-        // caller whose identity does not own the thread gets NotFound,
-        // whatever the key.
-        let identity = |digit: char| -> ryeos_state::principal_id::PrincipalId {
-            format!("pid:v1:{}", digit.to_string().repeat(64))
-                .parse()
-                .unwrap()
-        };
-        let owner_id = identity('a');
-        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
-            .with_identity(Some(identity('b')));
-        let error = ctx
-            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
-            .expect_err("non-owner must be refused");
-        assert!(matches!(error, HandlerError::NotFound), "got {error:?}");
-        let owner = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
-            .with_identity(Some(owner_id.clone()));
-        assert!(
-            owner
-                .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
-                .is_ok()
-        );
     }
 }

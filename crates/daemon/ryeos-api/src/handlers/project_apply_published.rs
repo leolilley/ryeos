@@ -49,14 +49,24 @@ pub struct Request {
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ctx.require_verified().map_err(|e| anyhow!(e))?;
-    // The fixed live-write capability, before anything is read.
+    // The fixed live-write capability, before anything is read: the one
+    // check, at the identity whose checkout the result is applied to (the
+    // calling key's own; a key with no identity reaches no checkout).
+    let checkout_owner = ryeos_app::project_owner::owner_principal(&state, &ctx.fingerprint).ok();
     state
         .authorizer
-        .authorize(
-            &ctx.scopes,
+        .check(
+            &ctx.grant_at_gate(),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
             ),
+            &ryeos_runtime::grant_check::Target {
+                owner: checkout_owner.map_or(
+                    ryeos_runtime::grant_check::Owner::NoneDeclared,
+                    ryeos_runtime::grant_check::Owner::Known,
+                ),
+                resource: None,
+            },
         )
         .map_err(|_| {
             typed_refusal(
@@ -478,6 +488,7 @@ mod tests {
             message: Some(marker.to_owned()),
             created_at: "2026-11-26T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }

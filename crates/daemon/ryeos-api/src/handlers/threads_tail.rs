@@ -1,15 +1,16 @@
 //! `threads.tail` — issue a descriptor for a thread's live event stream.
 //!
-//! This service does NOT stream bytes. It validates ownership and returns a
+//! This service does NOT stream bytes. It returns a
 //! *stream descriptor* telling the client which signed SSE route to open. The
 //! daemon mediates — it resolves the command to this item, authorizes, and hands
 //! back a descriptor — but stays out of the byte path; the client opens the
 //! stream itself. Any client (CLI, TUI, web) handles it identically, so this is
 //! not CLI-specific.
 //!
-//! Ownership is enforced here at descriptor-issue time AND again by the SSE route
-//! on open. Returns NotFound for an unknown thread (like `threads.get`, to avoid
-//! leaking existence).
+//! The caller's scope is judged at the thread's owner by the service gate at
+//! descriptor-issue time AND again by the SSE route on open. A thread outside
+//! that scope answers NotFound, as an unknown one does (like `threads.get`, to
+//! avoid leaking existence).
 
 use std::sync::Arc;
 
@@ -56,15 +57,7 @@ pub async fn handle(
         // caller's are one answer (`NotFound`), so existence is not leaked.
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(
-            &state,
-            &view.thread.chain_root_id,
-            &view.thread.thread_id,
-        )?
-        .as_ref(),
-    )?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &view.thread.thread_id)?;
 
     // Tailing the braid is the default: the chain stream spans continuations and
     // only ends on EOF, so it never drops the caller when a thread continues.

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T00:19:46Z:a9963c218a4faf0e8eb076f3b4e69c3fee40f25fab364f957c4058cbebcbfafe:pjvts04OjgDH19S2WxaW+dj/rCQwfxWTrdsLIuMg0ouD9Kw9FWegAuNtGmzPyVx1D2DyENUomNh+0guqWXMkAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:a9963c218a4faf0e8eb076f3b4e69c3fee40f25fab364f957c4058cbebcbfafe:ed25519.Mx5s/fJhGzMS+jenZVHlmPNg3OLOTtCkV5MD/VlBT6pFzo3viE/1jyiT3N/AV8J7qFiUfJMZWwNHU/4vOU0ZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "list-principals"

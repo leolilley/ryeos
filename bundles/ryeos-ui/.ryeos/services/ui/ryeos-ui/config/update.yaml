@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T18:41:34Z:7460cd7440bbb54f4ebabf8f7b80580b183b5eb316b1d17ceb503635b58eb7e0:HDwx6uq2hIpRI21X0Iab6oDitIqks7F8scA6ACg6KWTE9dNqCnvfYqER9d9jCQwB0nSLBTGAcT3hPiJ/2yGMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:7460cd7440bbb54f4ebabf8f7b80580b183b5eb316b1d17ceb503635b58eb7e0:ed25519.QXWvLRYMYZxUTH854hw7WhMTRuOjNwtryq+0gZDXl4W5bXLLI7KB0ng/HHJRid4JZSzbwFwAsh91Tfh4KH3gBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/update"]
 name: ryeos-ui/config/update

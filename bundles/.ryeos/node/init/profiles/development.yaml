@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T07:47:46Z:553fb1a7d0c7739057f69aeeb65acaa3055e4a7d145490a20f7e3961745e1354:KijjqWAgUI6wNswuKq1+4LCDOPJbAQBEGN/5VqfoAdD5mPnXLO5LMiTsJTBJ7ATdnCnhbbBicYKmkRS/AtA5AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:40:53Z:4f83b0379eaec32eb372b48094bad5866791243ebafe0d3675cc0672fa34f51b:ed25519.XcaXf8B66gC69vDVPuAr5Rmjjs9eaq3oPIexNxF+6XkFSW1gC0gHXSMIblLFesxd9zN7uonpb8ugME+gFUFxCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -22,7 +22,23 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
+  # What happens when authority changes. Each value is the profile's starting
+  # statement; a node's owner changes them as data.
+  authority_change:
+    schema: 1
+    # A run whose owner's grant is withdrawn stops at once.
+    run_on_grant_narrowing: at_once
+    # An act that would leave nobody able to issue grants or change roles is refused.
+    node_may_be_sealed: false
+    # Seconds a high-impact change signed by one key waits; 0 is no wait.
+    one_key_change_delay_secs: 0
   bundle_publication:
     schema: 2
     # Publication is disabled until the operator installs measured release authority.
@@ -609,7 +625,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     # Operator-staged trees the retained platform chain imports: the pinned
     # development platform and the authoring build-support inputs. Init
@@ -625,11 +641,21 @@ policies:
       # operations compose that platform with the independently retained vendor
       # closure, so the aggregate ceiling must admit both exact manifests.
       # Ordinary profiles stay unchanged.
+      # The figure counts every directory as well as every file, plus seven to
+      # ten entries the import adds, so it overstates the file count.
       max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296
       minimum_free_bytes: 2147483648
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:

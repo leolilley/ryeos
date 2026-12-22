@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T21:02:53Z:544ed111ace0941d458522907dc578fbe16c1892448901142a2547eb5aa42b87:mQCxW+qItdsAYiT4bzhG6hLSmWqvvyizhC+KfUOK9r1A5TrSbv8YFVDRgEwncXylIw/UYa/MgNgw3svraRu0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:544ed111ace0941d458522907dc578fbe16c1892448901142a2547eb5aa42b87:ed25519.cZRbRjoBBw+pS0UpXSxS2LnPBPWskNbQgJgJwQD41LCZj2f6uPssi9egWuy6MjsiyQQg/VAn7MI+lYh/TppyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/core
 version: "1.0.0"
 description: "The network destinations a node with no configured peers may reach at boot and while idle: nothing beyond its own host. The idle-outbound test runs the daemon under a throwaway account, logs every IPv4 and IPv6 packet that account sends, and fails on any whose destination is not listed here. Packets sent by a process running under another account are not logged and the test does not see them. `ryeos node doctor` prints this list."

@@ -377,8 +377,8 @@ fn install_live_engine(
     lease_budget: Option<ryeos_node_runtime::node_policy::sections::execution::ExternalLeaseBudget>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     // Retained-product composition still uses ordinary bounded import staging.
@@ -433,6 +433,20 @@ fn install_live_engine(
                 256 * 1024 * 1024
             },
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            max_file_bytes: if large_runtime {
+                512 * 1024 * 1024
+            } else {
+                64 * 1024 * 1024
+            },
+            max_total_bytes: if large_runtime {
+                1024 * 1024 * 1024
+            } else {
+                128 * 1024 * 1024
+            },
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };
@@ -824,7 +838,7 @@ fn install_external_large_runtime_content(
             let bytes = lillux::read_open_regular_file_exact_bounded(
                 file,
                 expected_size,
-                ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+                ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
             )?;
             Ok((self.cas.store_blob(&bytes)?, expected_size))
         }
@@ -847,6 +861,7 @@ fn install_external_large_runtime_content(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap();
@@ -1287,12 +1302,15 @@ async fn prepare_external_worker_program_and_binding(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let context = ryeos_app::handler_context::HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = ryeos_app::test_support_grants::judged_at_scope_any(
+        ryeos_app::handler_context::HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.external-content/compose-product",
     );
     // Static qualification consumption must not dispatch another verifier.
     // Compare verified durable chain heads, not the thread-list projection.
@@ -1778,6 +1796,7 @@ fn run_signed_worker_admission_on(
                 created_at: "2026-09-22T00:00:00Z".into(),
                 message: None,
                 source: "ordinary-worker-admission-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )
@@ -3572,6 +3591,7 @@ fn composed_controller_attachment_on(
         created_at: "2026-09-21T00:00:00Z".into(),
         message: None,
         source: "external-controller-composed-test".into(),
+        restored_from: None,
     };
     let base_snapshot_hash = cas.store_object(&base_snapshot.to_value()).unwrap();
     drop(guard);
@@ -4952,6 +4972,7 @@ async fn run_production_tls_candidate(
                 created_at: "2026-09-21T00:00:00Z".into(),
                 message: None,
                 source: "external-supervisor-composed-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )
@@ -7069,6 +7090,7 @@ async fn evaluate_integrate_and_publish_candidate(
                     created_at: "2026-09-22T00:00:01Z".into(),
                     message: None,
                     source: "external-candidate-competing-head-test".into(),
+                    restored_from: None,
                 }
                 .to_value(),
             )
@@ -7420,6 +7442,7 @@ fn exercise_activation_fault(fault: &str) {
                 created_at: "2026-09-21T00:00:00Z".into(),
                 message: None,
                 source: "external-activation-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )

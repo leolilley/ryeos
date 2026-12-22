@@ -1,8 +1,8 @@
 //! `threads.get` — fetch one thread row plus result, artifacts, and facets.
 //!
-//! Ownership check: callers can only access their own threads.
-//! Returns 404 (not 403) for a thread that is not the caller's and for one
-//! that does not exist alike, so existence does not leak.
+//! The service gate judges the caller's scope at the thread's owner before
+//! this handler runs. A thread outside that scope answers 404 (not 403),
+//! exactly as one that does not exist, so existence does not leak.
 
 use std::sync::Arc;
 
@@ -33,15 +33,7 @@ pub async fn handle(
 
     match thread {
         Some(view) => {
-            ctx.require_owner(
-                &state.engine.trust_store,
-                ryeos_app::record_owner::thread_owner(
-                    &state,
-                    &view.thread.chain_root_id,
-                    &view.thread.thread_id,
-                )?
-                .as_ref(),
-            )?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &view.thread.thread_id)?;
 
             let facets = state
                 .state_store

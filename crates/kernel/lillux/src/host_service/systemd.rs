@@ -1492,15 +1492,14 @@ mod tests {
 
     #[test]
     fn a_unit_lists_exactly_the_launch_variables_and_inherits_none() {
-        // What systemd itself adds to every service it starts.
-        const SYSTEMD_FIXED_VARIABLES: [&str; 6] = [
-            "PATH",
-            "LANG",
-            "INVOCATION_ID",
-            "JOURNAL_STREAM",
-            "SYSLOG_IDENTIFIER",
-            "SYSTEMD_EXEC_PID",
-        ];
+        // What systemd itself adds to every service it starts: the one list
+        // the installed smoke reads too.
+        let systemd_fixed_variables: Vec<&str> = include_str!("systemd-fixed-variables.txt")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        assert!(systemd_fixed_variables.contains(&"PATH"));
+        assert!(systemd_fixed_variables.contains(&"MEMORY_PRESSURE_WRITE"));
         let launch = launch(serde_json::json!({"A": "1", "B": "2"}));
         let rendered =
             String::from_utf8(render_unit("ryeos-x", &launch, &policy()).unwrap()).unwrap();
@@ -1524,7 +1523,7 @@ mod tests {
                 .iter()
                 .filter(|name| {
                     !listed.iter().any(|own| own == *name)
-                        && !SYSTEMD_FIXED_VARIABLES.contains(name)
+                        && !systemd_fixed_variables.contains(name)
                 })
                 .map(|name| (*name).to_owned())
                 .collect()

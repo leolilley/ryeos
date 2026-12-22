@@ -1,13 +1,13 @@
-# ryeos:signed:2026-11-13T21:35:38Z:f32320704e0391cff36453472768767bbcf8965aed3efa707d86a2a72342c7c7:c41NLCagcqDAhCNoYvLHSPw+05qGaxUKIGOM8THrWuSQxPdD1+tABhQF0mIim96kegrEIEnSJ4dUkBNg/8OPCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:15:55Z:97571c8b962c552a7cdf536f788415acc6e960593fb47f87a5560b4cfb4addd2:ed25519.ZyRBOk2/vrpqE3GW7ul/W1XpnAWjKGzoxOIGZVD66CjqCyknm2nbiN4mTUGdElxMC6yCrcRMDn2aL4GEBUJMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote
 - admit
-description: Claim a one-time admission token on a configured remote node, as this node or (with --as-principal) as yourself
+description: Claim a one-time admission token on a configured remote node, as this node or (with --as-principal) as yourself; the node states where its own key is held, and --custody states where yours is, required when the token asks for it
 help:
-  usage: "ryeos remote admit --remote <name> --token <token> --scopes <scope> [--scopes <scope>...] [--label <label>] [--as-principal]"
+  usage: "ryeos remote admit --remote <name> --token <token> --scopes <scope> [--scopes <scope>...] [--label <label>] [--as-principal [--custody file|hardware_store]]"
   examples:
     - "ryeos remote admit --remote prod --token <one-time-token> --scopes ryeos.execute.service.objects/has"
-    - "ryeos remote admit --as-principal --remote hosted --token <one-time-token> --scopes ryeos.execute.service.remote/run"
+    - "ryeos remote admit --as-principal --remote hosted --token <one-time-token> --scopes ryeos.execute.service.remote/run --custody file"
 parameter_binding:
   mode: tail_object
   flag_key_normalization: hyphen_to_underscore

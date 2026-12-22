@@ -13,12 +13,17 @@ fn local_operator(state: &ryeos_app::state::AppState) -> HandlerContext {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec![CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    // Called directly, so the context carries the proof the service gate
+    // would have attached: the capability at scope any.
+    ryeos_app::test_support_grants::judged_at_scope_any(
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec![CAP.to_owned()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        CAP,
     )
 }
 
@@ -122,29 +127,37 @@ fn service_request_requires_explicit_budget_and_refuses_unknown_authority() {
 }
 
 #[tokio::test]
-async fn unauthorized_callers_are_refused_before_project_path_observation() {
+async fn an_unverified_caller_is_refused_before_project_path_observation() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let local = local_operator(&state);
-    let contexts = [
-        // The gate admits any holder of the capability; the handler's own
-        // operator check is what refuses a caller that was never verified.
-        {
-            let mut unverified = HandlerContext::anonymous();
-            unverified.scopes = vec![CAP.into()];
-            unverified
-        },
+    let state = Arc::new(state);
+    let mut unverified = HandlerContext::anonymous();
+    unverified.scopes = vec![CAP.into()];
+    let error = ryeos_app::state::test_support::call_service(
+        &DESCRIPTOR,
+        json!({"project_path":"relative","time_budget_ms":0}),
+        unverified,
+        state.clone(),
+    )
+    .await
+    .unwrap_err();
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("snapshot status requires a verified caller"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("project_path must be an absolute"),
+        "{error}"
+    );
+    // The gate judged a verified caller at the project's owner; the handler
+    // asks nothing of the key's class or origin.
+    let verified = [
         HandlerContext::new_with_authority(
             local.fingerprint.clone(),
             vec![CAP.to_owned()],
             true,
             Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
-            Some("site:remote".into()),
-        ),
-        HandlerContext::new_with_authority(
-            local.fingerprint.clone(),
-            vec![CAP.to_owned()],
-            true,
-            Some(AuthorizedKeyPrincipalClass::LocalClient),
             Some("site:remote".into()),
         ),
         HandlerContext::new_with_authority(
@@ -154,9 +167,9 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
         ),
+        local,
     ];
-    let state = Arc::new(state);
-    for caller in contexts {
+    for caller in verified {
         let error = ryeos_app::state::test_support::call_service(
             &DESCRIPTOR,
             json!({"project_path":"relative","time_budget_ms":0}),
@@ -165,29 +178,12 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
         )
         .await
         .unwrap_err();
-        let error = format!("{error:#}");
-        assert!(
-            error.contains("snapshot status requires the configured local operator"),
-            "{error}"
-        );
-        assert!(
-            !error.contains("project_path must be an absolute"),
-            "{error}"
-        );
+        assert!(format!("{error:#}").contains("project_path must be an absolute path"));
     }
-    let error = ryeos_app::state::test_support::call_service(
-        &DESCRIPTOR,
-        json!({"project_path":"relative","time_budget_ms":0}),
-        local,
-        state,
-    )
-    .await
-    .unwrap_err();
-    assert!(format!("{error:#}").contains("project_path must be an absolute path"));
 }
 
 #[tokio::test]
-async fn local_operator_status_reuses_principal_head_comparison_without_creating_a_head() {
+async fn checkout_status_reuses_principal_head_comparison_without_creating_a_head() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
@@ -326,6 +322,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
         message: None,
         created_at: lillux::time::iso8601_now(),
         source: "test".to_owned(),
+        restored_from: None,
     };
     let head = cas.store_object(&snapshot.to_value()).unwrap();
     let caller = local_operator(&state);

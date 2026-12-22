@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:07Z:9aaa5f84c8106a83929fce0e7e428c2d419c0d3d931a7fb16a396b2ba8cab05c:1ydD+4XFdpbs1RJtPrVBze+LiUDu7ClfoGVnwAVnAL0QcKwGg7uJRC7KzJBhmym7LPLdju/b0OltFfeGSfbxDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:9aaa5f84c8106a83929fce0e7e428c2d419c0d3d931a7fb16a396b2ba8cab05c:ed25519.soSlKbnsTIRLoPhR2cGd5pK5Nxv0ZEqktd2rQwlISrqfHiy2xcTdFjBFHao4DpRw7/0BzT2e7ZHj/Nyd6/jLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: model-providers.validate
 owner:

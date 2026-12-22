@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
+    FastFixture, register_workflow_bundles, write_authorized_key_with_own_scopes,
 };
 use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
@@ -155,13 +155,13 @@ async fn start() -> World {
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
             plant_vault_with_zen_key(state_path)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &p2_plant,
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,

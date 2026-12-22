@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:1ce4ccbacf0b83e577a13ed5f10f1014d119f22021f5568362f5afcd94fd1b28:+ca1wXrH+1kRHV4rG7OfNybmsPGTWTHAxROMCMnGCRfWKzqH9SsH9idGXRu6Ng7jGl4eNIb8VBu+d76OBJgVBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:1ce4ccbacf0b83e577a13ed5f10f1014d119f22021f5568362f5afcd94fd1b28:ed25519.ae7pHYR39rUTQ487R0/iRnTk9CkwgBJi1KG7rbOXRs8j3OOK6OEaOSZ2RVHXI7sKprbWwmKK3rt4gBJyOg3MDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/raw"]
 name: ryeos-ui/timeline/raw

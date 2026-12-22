@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:cc4c1ed1dda53225e2f63b35180f9386696621f4c8223c83eda1e7b0a9d10fb4:uyh4YDE6+ZmdPbIIgVmbU+DsQ+5MvbKocRK4YMzUEdegJwzZ6YZ1SmFpwrGg7Ijh4LRe+00UKAGANGd+yc9dBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:cc4c1ed1dda53225e2f63b35180f9386696621f4c8223c83eda1e7b0a9d10fb4:ed25519.NRnNSizb/8ZyqnWfYY0C2iNG1EJUF/DYFm32iR5vso938aRZoGrh+57EBZc9qwqCe+yF8t/0idhnlWsG9yKTDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/remotes/probe"]
 name: ryeos-ui/remotes/probe

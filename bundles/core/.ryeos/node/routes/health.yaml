@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-09T05:54:13Z:955bdceca66efff10d03c766d5da2519fef5cdac95a1fec3dc74ab2254a0220c:OvK2AqjFlprHVmRkZ4B3G+nmiY+u8ib7u3M2hkCBBfvpKcKr2/oAI8jOsSlIwRMb+HlOsRisfkHLFNNW1Q0BDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:40Z:955bdceca66efff10d03c766d5da2519fef5cdac95a1fec3dc74ab2254a0220c:ed25519.dahd5dDWXUCUHCFmpFr8UPSk86758uHR2kpsnKCMd9fjr5GG4KYszyBxJwEv7ZP8xJagMSuTy2gcCRMM3p8DCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: health/status
 path: /health
 methods:

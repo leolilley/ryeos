@@ -111,6 +111,7 @@ fn node_bounds() -> crate::LargeContentCaptureBounds {
         max_depth: 16,
         max_file_bytes: 4096,
         max_total_bytes: 8192,
+        max_blob_file_bytes: 32 * 1024 * 1024,
     }
 }
 
@@ -151,6 +152,7 @@ fn snapshot(cas: &lillux::CasStore) -> VerifiedProjectSnapshotClosure {
         created_at: "2026-09-07T00:00:00Z".into(),
         source: "test".into(),
         message: None,
+        restored_from: None,
     };
     VerifiedProjectSnapshotClosure::load(cas, &cas.store_object(&snapshot.to_value()).unwrap())
         .unwrap()

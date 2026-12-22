@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T05:08:00Z:bf544b474fa339f7ef882798b40ff684172a5d494e4076462a43390ae62451b7:obTDcVLlHAYvkHYHFd+FJJycQjhTidWDwrKI3J7SojpHfXZGkWxyFDFb+cDq46X5u7IdwXeeWAt2hO71cV3XBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:32Z:bf544b474fa339f7ef882798b40ff684172a5d494e4076462a43390ae62451b7:ed25519.eqUU5NNy5cLxEbanG+QGJCWeHypqmb21AJVSpjaWLaOQ9ZyzwNrPV5RQPxzjomUpBGyMl+8thksnTimVMrzmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - admission-token
 description: "Mint a one-time node-local admission token that admits one grant class (local_client, remote_node, or remote_principal bound to an origin site) whose grant gives one role installed on this node; the minter must hold every capability of that role with leave to pass it on. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."

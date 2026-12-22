@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T08:22:29Z:c396fb08c11379c0f49ea3ff025f03ade9efdf55d95226ed85e8bc507bea8644:oGHxkDxoePL1lPy7LufU1XV4MFKMF6/REPh+Pm+yTErLq6CfvAN4Aiu8FyuSvJLoWUUWmyzGp44A+SHDwsZQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T12:05:59Z:1f5d4c6432fe4f1490856c69e15541bfbff082751c4b9a2f82fb1ca51a44f8ad:ed25519.mwu+1NXXvhUZz9Qd4vJz3CaUmd6izlaPDhfNCNjTneixFwtn75Pc1iHzkNkIqCm9INhcJSgbFQ5KaFXdi97sAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: local-inference
 tags: [execution, managed-activation, persistent-session, local-model, replay]
@@ -87,6 +87,7 @@ schema: 3
 roots: {}
 limits:
   max_depth: 11
+  # max_entries counts directories as well as files, plus 7 to 10 import entries
   max_entries: 4480
   max_file_bytes: 1503300328
   max_total_bytes: 1514745854

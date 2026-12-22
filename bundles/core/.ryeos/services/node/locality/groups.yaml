@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:d08c50371b2bbf877efab71e8ae283d6fe8a6a07b4f14a281fccdea4d2d2f1e3:FBfq7LcoPZi0U8QrpUAwVac6Pii2QM4/nmPr/u3S3kVOhwvHK+jhVLFrukP0FQvG5jVIKMcik2jBo7OSqxnsDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:46Z:d08c50371b2bbf877efab71e8ae283d6fe8a6a07b4f14a281fccdea4d2d2f1e3:ed25519.MINFr2zA90TxipwdCjX166qRfjgrzqob32VA3Li+6lkbvPQcJiuiV700sIPTeQ5qEvQ5vaNZKD3+QgtiCGXMBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.locality.groups
 owner:

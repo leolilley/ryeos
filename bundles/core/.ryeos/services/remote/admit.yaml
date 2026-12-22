@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:ac00930c1bdbaa3eb6b40836c39ff09ce0d48adca2f408c5b7befbfe5b5dd331:rdHsmRAM+syGqpLCj+wpTzArruUTQrg0EX4EaMCp42MCJLnh0Rf5GbvlUaK6uehLJOLIBffyLKmKf0f0kwgJDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:48Z:ac00930c1bdbaa3eb6b40836c39ff09ce0d48adca2f408c5b7befbfe5b5dd331:ed25519.aHHAySoZmLYh4Z6Y3p7r6mDu8fk/Zx4yx8Noo/BFaA977oPTn+aTgfaJBOdIS1La4e198zmzmTW+NpmddrrzCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.admit
 owner:

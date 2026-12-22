@@ -2054,6 +2054,22 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
+macro_rules! own_descriptor {
+    ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
+        pub const $name: ServiceDescriptor = ServiceDescriptor {
+            service_ref: $service_ref,
+            endpoint: $endpoint,
+            availability: ServiceAvailability::DaemonOnly,
+            handler: |params, ctx, proof, state| {
+                Box::pin(async move {
+                    super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+                    $handler(params, ctx, state).await
+                })
+            },
+        };
+    };
+}
+
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
         pub const $name: ServiceDescriptor = ServiceDescriptor {
@@ -2097,7 +2113,7 @@ descriptor!(
     "projects.open",
     handle_projects_open
 );
-descriptor!(
+own_descriptor!(
     UI_PROJECTS_LIST_DESCRIPTOR,
     "service:ui/projects/list",
     "ui.projects.list",
@@ -2109,19 +2125,19 @@ descriptor!(
     "ui.projects.add",
     handle_projects_add
 );
-descriptor!(
+own_descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
     "service:ui/projects/forget",
     "ui.projects.forget",
     handle_projects_forget
 );
-descriptor!(
+own_descriptor!(
     UI_PROJECTS_RESOLVE_DESCRIPTOR,
     "service:ui/projects/resolve",
     "ui.projects.resolve",
     handle_projects_resolve
 );
-descriptor!(
+own_descriptor!(
     RYEOS_UI_PROJECTS_LIST_DESCRIPTOR,
     "service:ui/ryeos-ui/projects/list",
     "ui.ryeos.projects.list",
@@ -2133,49 +2149,49 @@ descriptor!(
     "ui.ryeos.projects.add",
     handle_projects_add
 );
-descriptor!(
+own_descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
     "service:ui/ryeos-ui/projects/forget",
     "ui.ryeos.projects.forget",
     handle_projects_forget
 );
-descriptor!(
+own_descriptor!(
     RYEOS_UI_PROJECTS_RESOLVE_DESCRIPTOR,
     "service:ui/ryeos-ui/projects/resolve",
     "ui.ryeos.projects.resolve",
     handle_projects_resolve
 );
-descriptor!(
+own_descriptor!(
     RECENT_TOUCH_DESCRIPTOR,
     "service:ui/ryeos-ui/recent/touch",
     "ui.ryeos.recent.touch",
     handle_recent_touch
 );
-descriptor!(
+own_descriptor!(
     RECENT_LIST_DESCRIPTOR,
     "service:ui/ryeos-ui/recent/list",
     "ui.ryeos.recent.list",
     handle_recent_list
 );
-descriptor!(
+own_descriptor!(
     CONFIG_GET_DESCRIPTOR,
     "service:ui/ryeos-ui/config/get",
     "ui.ryeos.config.get",
     handle_config_get
 );
-descriptor!(
+own_descriptor!(
     CONFIG_UPDATE_DESCRIPTOR,
     "service:ui/ryeos-ui/config/update",
     "ui.ryeos.config.update",
     handle_config_update
 );
-descriptor!(
+own_descriptor!(
     PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/view-sets/resume",
     "ui.ryeos.view-sets.resume",
     handle_particular_view_set_resume
 );
-descriptor!(
+own_descriptor!(
     PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/surfaces/resume",
     "ui.ryeos.surfaces.resume",

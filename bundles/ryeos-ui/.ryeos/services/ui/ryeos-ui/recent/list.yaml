@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:27cb35293add93717c25d097ab46bee888a73ecaba719f2236ec9b26ab3edb26:dH7jJLfQlNGaXvbeEg3OGQ/AGRdjx34Jo50914maVCh5dRTSn68opLDyeoEHhVyH9KNLbDqHyxvE0IYN8+pNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:27cb35293add93717c25d097ab46bee888a73ecaba719f2236ec9b26ab3edb26:ed25519.oDyR5Jjzm7kzXubzHQfIyhB8tbviGBMxXm0gp76KCjIprHaB+7/nfcwgBXG4LTctTZVHdEXvDZ3ijm7nK9OtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/list"]
 name: ryeos-ui/recent/list

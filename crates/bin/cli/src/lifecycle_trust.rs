@@ -178,13 +178,11 @@ struct SuccessionStatementArgs {
 /// The new key named by `--new-key`: an inline `ed25519:<base64>` public key,
 /// or a publisher trust document read from the path.
 fn read_new_key(source: &str) -> Result<lillux::crypto::PublicKey> {
-    if let Some(encoded) = source.strip_prefix("ed25519:") {
-        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
-            .context("--new-key is not valid base64")?;
-        let array: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("--new-key must decode to 32 bytes"))?;
-        return lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &array)
+    let tagged_inline = source
+        .split_once(':')
+        .is_some_and(|(tag, _)| lillux::crypto::KeyAlgorithm::from_tag(tag).is_some());
+    if tagged_inline {
+        return lillux::crypto::PublicKey::parse_ed25519(source)
             .map_err(|error| anyhow::anyhow!("--new-key is not an ed25519 public key: {error}"));
     }
     let bytes = crate::offline_apply::read_input(

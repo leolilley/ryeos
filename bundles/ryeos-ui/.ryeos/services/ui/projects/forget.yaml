@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:6c8acc08eae6dfebf053b16d07a6435ddda0c2102fc3594744fa9d75fd2426a3:3qETEoAE/rNoH0WYFMuvqiy0V6XcSzKZ/UNen7BF6qIzNUeMrpD6AXz/SArDcOgJ4sNA2J8ze7uFYAhSdCdeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:6c8acc08eae6dfebf053b16d07a6435ddda0c2102fc3594744fa9d75fd2426a3:ed25519.Oov0XjeI55Y5PgTBjTY2E5ZaqdivWNS0G2j232OINRf4EbJo56Bbu9//ncW6IKndAf/GycRDNV+O47FcbSDBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/projects/forget"]
 name: projects/forget

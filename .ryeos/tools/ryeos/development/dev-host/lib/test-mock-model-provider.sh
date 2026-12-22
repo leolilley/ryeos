@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T03:23:32Z:d5b55cf2d75b76e3daf122978ed4525923ef1aef3d46987cbd74cd1946fdbdbb:LFbgAqYW4Pq0MicNGMs1D9CcFeBcXXM11Uh35sFaO1By1pcjthmF4MuQxZFoeUmkYZeL/NYjCXjJaWsnysg0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T19:30:06Z:07cb79f93f4ca520b423ea4bbef32a6e4aff91a3180cda91b1e16bbd513346ba:ed25519.zQdrKunXt4TJrBKlImPYzLeAGyYohitqFVMQPtRBjbdBNZ+1tbCMvp0K94dBsOJY8AD2SHeyD9S5DB9n6chtDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -26,17 +26,22 @@ pub="$w/dev-public.pem"
 openssl pkey -in "$key" -pubout -out "$pub" 2>/dev/null
 dev_fp="$(openssl pkey -in "$key" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -d' ' -f1)"
 # verify_signed FILE: the signature line must carry the dev key's fingerprint,
-# the hash of the rest of the file, and an ed25519 signature of that hash that
-# the dev public key verifies (the scheme sign-dev.sh writes).
+# the hash of the rest of the file, and an ed25519 signature of the digest of
+# the domain-framed payload (kind, signed time, hash, fingerprint, algorithm)
+# that the dev public key verifies (the scheme sign-dev.sh writes).
 verify_signed() {
-    local file=$1 line hash sig fp body
+    local file=$1 line signed_at hash sig fp body
     line="$(grep -m1 '^# ryeos:signed:' "$file")" || { echo "FAIL: $file has no signature line" >&2; fail=1; return; }
     line="${line#\# ryeos:signed:}"
+    signed_at="$(cut -d: -f1-3 <<<"$line")"
     hash="$(cut -d: -f4 <<<"$line")"; sig="$(cut -d: -f5 <<<"$line")"; fp="$(cut -d: -f6 <<<"$line")"
+    [[ $sig == ed25519.* ]] || { echo "FAIL: $file's signature field names no ed25519 algorithm" >&2; fail=1; return; }
+    sig="${sig#ed25519.}"
     [[ $fp == "$dev_fp" ]] || { echo "FAIL: $file is signed by $fp, not the dev key $dev_fp" >&2; fail=1; return; }
     body="$w/body.$$"; grep -v '^# ryeos:signed:' "$file" > "$body"
     [[ "$(sha256sum "$body" | cut -d' ' -f1)" == "$hash" ]] || { echo "FAIL: $file's hash does not match its content" >&2; fail=1; return; }
-    printf '%s' "$hash" > "$w/hash.$$"; printf '%s' "$sig" | base64 -d > "$w/sig.$$"
+    printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$signed_at" "$hash" "$fp" | sha256sum | cut -d' ' -f1 | tr -d '\n' > "$w/hash.$$"
+    printf '%s' "$sig" | base64 -d > "$w/sig.$$"
     openssl pkeyutl -verify -pubin -inkey "$pub" -rawin -in "$w/hash.$$" -sigfile "$w/sig.$$" >/dev/null 2>&1 || { echo "FAIL: $file's signature does not verify against the dev key" >&2; fail=1; }
 }
 check() { if [[ $2 == "$3" ]]; then :; else echo "FAIL: $1: got '$2', want '$3'" >&2; fail=1; fi; }

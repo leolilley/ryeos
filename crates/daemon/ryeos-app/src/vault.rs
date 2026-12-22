@@ -1227,10 +1227,10 @@ impl SealedEnvelopeVault {
         secret_key: &lillux::vault::VaultSecretKey,
     ) -> Result<HashMap<String, String>> {
         ryeos_vault::sealed::read_sealed_secrets(&self.store_path, secret_key).map_err(|error| {
-            anyhow!(
-                "vault: read sealed store {}: {error:#}",
+            error.context(format!(
+                "vault: read sealed store {}",
                 self.store_path.display()
-            )
+            ))
         })
     }
 
@@ -1605,10 +1605,10 @@ impl ReadOnlySealedVault {
             let mut entries =
                 ryeos_vault::sealed::read_sealed_secrets(&self.store_path, &secret_key).map_err(
                     |error| {
-                        anyhow!(
-                            "vault: read sealed store {}: {error:#}",
+                        error.context(format!(
+                            "vault: read sealed store {}",
                             self.store_path.display()
-                        )
+                        ))
                     },
                 )?;
             let mut names: Vec<String> = entries
@@ -1642,10 +1642,10 @@ impl ReadOnlySealedVault {
             let mut entries =
                 ryeos_vault::sealed::read_sealed_secrets(&self.store_path, &secret_key).map_err(
                     |error| {
-                        anyhow!(
-                            "vault: read sealed store {}: {error:#}",
+                        error.context(format!(
+                            "vault: read sealed store {}",
                             self.store_path.display()
-                        )
+                        ))
                     },
                 )?;
             let present = entries.contains_key(access.physical_key());

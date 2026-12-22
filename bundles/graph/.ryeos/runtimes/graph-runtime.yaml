@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:f341443db39612a874f363c63cf1d4f722cedbc3484d65454fa07f17a544ec77:3l8MkaECBVCgQA++uoOi7rFr4flJWBxsyjMs1xlUzHMy+MbxICPb13uEWZScGVLWTyWL7tGriFzRZTlTh5CcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T10:17:26Z:afe86501bf34aaf1d3256fbee112de2b867b9620535775a575665da75866787a:ed25519.g5JT2COG1qNiv8nV3tCk0hGWSK0qESVzbgI8kacv1iF69zhQHjDHHR+8nQuC2E5Vfd6N9IuK6I6y1hMFg0zfCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: graph
 default: true
@@ -35,7 +35,9 @@ launch_contract:
   preparation:
     kind: handler
     handler: handler:ryeos/standard/graph-launch
-    config: {}
+    config:
+      walker_limits:
+        step_state_max_bytes: 16384
     execution_cache: content_addressed
   config_inputs: {}
   execution_dependencies:
@@ -67,7 +69,7 @@ launch_contract:
   secret_policy:
     max_requirements: 0
     allowed_names: []
-  required_runtime_data: []
+  required_runtime_data: [walker_limits]
   runtime_facts:
     product_recipe:
       required: false

@@ -662,6 +662,7 @@ fn fixture() -> Result<Fixture> {
                 local_verification: None,
             }),
             Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
+            Arc::new(ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord::test_record()),
         ]),
     );
     let operator =
@@ -1509,6 +1510,7 @@ fn pinned_snapshot(fixture: &Fixture) -> Result<SnapshotLease> {
         message: None,
         created_at: "2026-09-29T00:00:00Z".into(),
         source: "qualification source acceptance fixture".into(),
+        restored_from: None,
     };
     let snapshot = cas.store_object(&snapshot.to_value())?;
     let materialization =

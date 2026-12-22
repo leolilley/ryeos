@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-06T01:55:13Z:332bc96ff2dd7c438972fe2dff58c3155b2e15824699f4affeab8a5e521d9dfb:UFUZZae/LsXjLp6kZoOW1Nyw22Zb37SdKl21tH0e6AWKo9Ifug6uGuph/obcgHd8HWdFPqDraCGJsYfnc9RJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:332bc96ff2dd7c438972fe2dff58c3155b2e15824699f4affeab8a5e521d9dfb:ed25519.eZ3x40lpt5wxuk5KQU4PlYIpXpEUauLOvavSj0loTMn/doEe1yvc2DPS0ub3YbyXT8ir661BeeVPsZMELbIrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, subprocess, executor]

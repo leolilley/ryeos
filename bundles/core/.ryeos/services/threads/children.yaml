@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:dd5a7456e7632f297a6b41fb5d91428d8fa8dafdbffe71058c13490b49da0350:NsONYDFw5yiox7YrTaz0kzk+UwMyqo8LGUEaiC42A6AIyRi+hJsPGEYrRl3kh38cRvVQtJbeAaqcvA+xKem0Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:13Z:d371af90e3f3aa9f065c40a4884817b4a69b8ce9127aaa9975404fe9671a48b4:ed25519.cPSOfeV+XFs/USZHmkEDtbYwga0/tzm7eSdSzGieCAC/0ynVuJV++KWf6dqRX/vxslAP6bICDYGpavHvkZfuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "children"
 kind: service
@@ -9,7 +9,7 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/children"]
 schema:
   thread_id: string
 description: "List child threads of a parent thread"

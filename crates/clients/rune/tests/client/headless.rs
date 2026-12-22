@@ -2,8 +2,7 @@
 //! presses, typing and keys go through Rune's own input routing, and the
 //! assertions read the core's view model and the element tree.
 
-#[path = "../fixtures/presentation.rs"]
-mod presentation;
+use super::presentation;
 
 use std::rc::Rc;
 

@@ -11,6 +11,7 @@ pub mod registry;
 
 pub mod calibration_policy;
 
+pub mod act_applier;
 pub mod admission_token;
 pub mod authority_log;
 pub mod bundle_bootstrap;
@@ -40,5 +41,6 @@ pub mod role_gate;
 
 pub mod node_policy;
 pub mod offline_admission;
+pub mod offline_limits;
 
 pub mod state_lock;

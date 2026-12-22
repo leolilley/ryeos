@@ -61,20 +61,36 @@ async fn a_member_reads_own_and_the_answer_states_the_scope_and_window() {
 }
 
 #[tokio::test]
-async fn a_member_asking_for_node_is_refused_with_a_typed_code() {
+async fn a_member_at_scope_any_reads_node() {
     let (_tmp, _owner, state) = test_state::build_test_state();
-    let error = read(
+    let answer = read(
         Arc::new(state),
         member(),
+        json!({"window":"last_7d","scope":"node"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["scope"], "node");
+}
+
+#[tokio::test]
+async fn a_browser_seat_asking_for_node_is_refused_with_a_typed_code() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let seat = member().with_seat_reader(ryeos_app::seat_authority::ThreadReader::for_signed_key(
+        &"a".repeat(64),
+    ));
+    let error = read(
+        Arc::new(state),
+        seat,
         json!({"window":"last_7d","scope":"node"}),
     )
     .await
     .unwrap_err();
     match error.downcast_ref::<ryeos_app::handler_error::HandlerError>() {
         Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) => {
-            assert_eq!(code, "node_scope_requires_operator");
+            assert_eq!(code, "node_scope_requires_scope_any");
             assert_eq!(*status, 403);
-            assert_eq!(body["code"], "node_scope_requires_operator");
+            assert_eq!(body["code"], "node_scope_requires_scope_any");
         }
         other => panic!("expected the structured refusal, got {other:?} ({error:#})"),
     }

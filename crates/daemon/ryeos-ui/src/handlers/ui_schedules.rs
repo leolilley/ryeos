@@ -69,5 +69,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/schedules/list",
     endpoint: "ui.ryeos.schedules.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move {
+            super::own_records::require_reaches_caller(&ctx, &proof, &state)?;
+            handle(params, ctx, state).await
+        })
+    },
 };

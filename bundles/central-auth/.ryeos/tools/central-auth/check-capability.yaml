@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:580e9522caad7d627fbf03e60756bd5fcfaf0468f78d6249764a14299c18ca40:MYz7hW70yHTjTsmhqFrJvuawOpAlNQBRr4efNC9oPt173uPpZLczWgZSFfll8k6wsfZxaC2Wz1bVHoXQS46pDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:580e9522caad7d627fbf03e60756bd5fcfaf0468f78d6249764a14299c18ca40:ed25519.rwzLFPrB1uOOcuPpo122EjH7phE3Ws1JoZ4oa5Fuspt2ot6asOAPRtAvSaj7EDzojslE1rexTmemRA7VqnOHCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "check-capability"

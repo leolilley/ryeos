@@ -289,6 +289,11 @@ pub struct NodeInitProfile {
     /// initialization; absent is refused there, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genesis_roles: Option<GenesisRoles>,
+    /// The bounds on offline requests the node starts with. Read only by a
+    /// first initialization, which records them in the signed init
+    /// completion; nothing reads them from the profile afterwards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
     pub policies: BTreeMap<String, Value>,
 }
 
@@ -309,6 +314,9 @@ impl NodeInitProfile {
         }
         if self.exact_bundles.is_empty() {
             bail!("node policy set exact_bundles is empty");
+        }
+        if let Some(limits) = &self.offline_limits {
+            limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
         for host_class in self.host_classes()? {
@@ -1175,15 +1183,34 @@ pub fn load_signed_policy_member(
         .with_context(|| format!("node policy generation has no `{section}` member"))
 }
 
-/// Publish one complete validated generation. The caller must hold the same
-/// state lock used by the daemon and every offline node mutation.
-pub fn publish_policy_update(
+/// A complete generation staged beside the live one and verified, not yet
+/// in its place: [`publish_policy_update`] exchanges it in, and the act
+/// applier does when an authority act changes the policy.
+pub struct StagedPolicyGeneration {
+    node_root: lillux::PinnedDirectory,
+    current: Option<lillux::PinnedDirectory>,
+    staging: lillux::PinnedDirectory,
+    path: PathBuf,
+}
+
+impl StagedPolicyGeneration {
+    /// Where the staged generation is, beside the live one.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Stage and verify one complete validated generation beside the live one,
+/// after checking it replaces the generation it was prepared against. The
+/// caller must hold the same state lock used by the daemon and every
+/// offline node mutation.
+pub fn stage_policy_update(
     app_root: &Path,
     update: &NodePolicyUpdate,
     identity: &NodeIdentity,
     trust_store: &ryeos_engine::trust::TrustStore,
     state_lock: &crate::state_lock::StateLock,
-) -> Result<PathBuf> {
+) -> Result<StagedPolicyGeneration> {
     state_lock
         .ensure_protects_app_root(app_root)
         .context("node policy publication requires this app root's state lock")?;
@@ -1247,8 +1274,7 @@ pub fn publish_policy_update(
     let staging = node_root
         .create_child(&staging_name, 0o700)
         .context("create node policy staging directory")?;
-    let mut committed = false;
-    let result = (|| {
+    let written = (|| {
         for (section_name, body) in &update.generation.policies {
             let filename = OsString::from(format!("{section_name}.yaml"));
             let bytes =
@@ -1291,6 +1317,48 @@ pub fn publish_policy_update(
             );
         }
 
+        Ok::<(), anyhow::Error>(())
+    })();
+    if let Err(error) = written {
+        if let Some(candidate) = node_root.open_child_directory(&staging_name)?
+            && candidate.is_same_directory(&staging)?
+        {
+            let _ = candidate.remove_contents_recursive_bounded(
+                lillux::DirectoryTraversalBudget::new(MAX_POLICY_FILES, MAX_POLICY_DEPTH),
+            );
+            let _ = node_root
+                .remove_empty_child_if_same(&staging_name, &candidate)
+                .map(|receipt| receipt.is_some());
+        }
+        return Err(error);
+    }
+    Ok(StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        path: node_root_path.join(POLICY_STAGING_DIRECTORY),
+    })
+}
+
+/// Publish one complete validated generation. The caller must hold the same
+/// state lock used by the daemon and every offline node mutation.
+pub fn publish_policy_update(
+    app_root: &Path,
+    update: &NodePolicyUpdate,
+    identity: &NodeIdentity,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    state_lock: &crate::state_lock::StateLock,
+) -> Result<PathBuf> {
+    let StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        ..
+    } = stage_policy_update(app_root, update, identity, trust_store, state_lock)?;
+    let target_name = OsStr::new(POLICIES_DIRECTORY);
+    let staging_name = OsString::from(POLICY_STAGING_DIRECTORY);
+    let mut committed = false;
+    let result = (|| {
         if let Some(current) = current.as_ref() {
             match node_root.exchange_child_directories_if_same(
                 target_name,
@@ -1568,7 +1636,7 @@ mod tests {
         let app_root = tempfile::tempdir().unwrap();
         let mut profile = authored_profile("core").for_host_class("local").unwrap();
         let mut body = serde_json::json!({
-            "schema": 3,
+            "schema": 4,
             "roots": {},
             "declared_roots": {"inline": {"path": "{app_root}/imports/inline"}},
             "limits": {
@@ -1578,6 +1646,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": false, "limits": null}
         });

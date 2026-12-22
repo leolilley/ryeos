@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:f63f2ba0bab73b68882c0f5bc60b3e4eb8ba207f491f1fd7038567d817dbaa3c:aEe7PuqqlYxgnM6V70D2IYpvEOJe1jg+Z996VIbwRovh3OZ9zJb9gnBQYVcLu0fZeeIdTIwbtsHYPsTfa7USDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:f63f2ba0bab73b68882c0f5bc60b3e4eb8ba207f491f1fd7038567d817dbaa3c:ed25519.t9klYHs3h/Fskcg59VCFHTaGL9VHZeseiJVmlR9CT5zV+lYLG95eq0jtZtP60aAEPnFTkpHxYqZXGg1mFDVWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: native-modularity-and-bundle-composition

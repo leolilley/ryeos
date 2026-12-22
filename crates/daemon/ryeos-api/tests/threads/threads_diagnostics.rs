@@ -1,7 +1,9 @@
-//! `threads/diagnostics` serves the operator-side reason a launch ended in
-//! `engine_error` to the node's admitted operator only. The thread's own
-//! terminal error holds just the code and the step, so the owner's thread read
-//! never carries the reason.
+//! `threads/diagnostics` serves the reason a launch ended in `engine_error`.
+//! The thread's own terminal error holds just the code and the step, so the
+//! owner's thread read never carries the reason. Who may read the reason (a
+//! holder of the capability at scope any, the item declaring no owner) is
+//! tested through the real route by the ryeos-ui `authority_family_threads`
+//! test.
 
 use ryeos_api::test_support as test_state;
 
@@ -12,7 +14,6 @@ use ryeos_api::handlers::{threads_diagnostics, threads_get};
 use ryeos_app::runtime_db::ThreadFailureDiagnostics;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{FinalizeThreadRecord, NewThreadRecord};
-use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use ryeos_state::objects::{
     EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
     PinnedTerminalPublication,
@@ -98,37 +99,18 @@ fn fail_at_spawn(state: &AppState, thread_id: &str) {
 
 const MEMBER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
 
-fn operator(state: &AppState) -> HandlerContext {
-    let owner =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap()
-            .principal_id();
-    HandlerContext::new_with_authority(
-        owner,
-        Vec::new(),
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
-    )
-}
-
-async fn diagnostics(
-    state: Arc<AppState>,
-    ctx: HandlerContext,
-    thread_id: &str,
-) -> anyhow::Result<Value> {
+async fn diagnostics(state: Arc<AppState>, thread_id: &str) -> anyhow::Result<Value> {
     threads_diagnostics::handle(
         threads_diagnostics::Request {
             thread_id: thread_id.to_owned(),
         },
-        ctx,
         state,
     )
     .await
 }
 
 #[tokio::test]
-async fn only_the_operator_reads_a_launch_failure_reason() {
+async fn the_reason_is_served_beside_the_thread_and_never_in_its_read() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     create_thread(&state, "T-fail", MEMBER);
     create_thread(&state, "T-quiet", MEMBER);
@@ -145,51 +127,19 @@ async fn only_the_operator_reads_a_launch_failure_reason() {
     );
     let state = Arc::new(state);
 
-    // The thread's owner holds the capability's worth of access to its own
-    // thread, and is still refused the reason; so is a remote node key.
-    let member = HandlerContext::new_with_authority(
-        MEMBER.to_owned(),
-        Vec::new(),
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
-    );
-    assert!(
-        diagnostics(state.clone(), member, "T-fail").await.is_err(),
-        "a key that is not the operator read a failure reason"
-    );
-    let remote_node = HandlerContext::new_with_authority(
-        MEMBER.to_owned(),
-        Vec::new(),
-        true,
-        Some(AuthorizedKeyPrincipalClass::RemoteNode),
-        Some(format!("site:{}", "b".repeat(64))),
-    );
-    assert!(
-        diagnostics(state.clone(), remote_node, "T-fail")
-            .await
-            .is_err()
-    );
-
-    // The operator reads the reason, or null when none was recorded.
-    let answer = diagnostics(state.clone(), operator(&state), "T-fail")
-        .await
-        .unwrap();
+    // The reason, or null when none was recorded.
+    let answer = diagnostics(state.clone(), "T-fail").await.unwrap();
     assert_eq!(answer["thread_id"], "T-fail");
     assert_eq!(
         answer["diagnostics"],
         json!({ "schema_version": 1, "step": "spawn", "reason": reason })
     );
-    let quiet = diagnostics(state.clone(), operator(&state), "T-quiet")
-        .await
-        .unwrap();
+    let quiet = diagnostics(state.clone(), "T-quiet").await.unwrap();
     assert_eq!(quiet["diagnostics"], Value::Null);
 
     // A thread that does not exist is not found, and an unknown field is a
     // bad request.
-    let missing = diagnostics(state.clone(), operator(&state), "T-none")
-        .await
-        .unwrap_err();
+    let missing = diagnostics(state.clone(), "T-none").await.unwrap_err();
     assert!(
         matches!(
             missing.downcast_ref::<ryeos_api::handler_error::HandlerError>(),

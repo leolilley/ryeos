@@ -1,8 +1,8 @@
 //! Subscription stream invoker — path-driven event tail for existing threads.
 //!
-//! Extracts `thread_id` from `input`, checks principal ownership,
-//! subscribes to thread events, and returns `RouteInvocationResult::Stream`
-//! with initial replay and lag recovery.
+//! Extracts `thread_id` from `input`, judges the tail capability at the
+//! thread's owner, subscribes to thread events, and returns
+//! `RouteInvocationResult::Stream` with initial replay and lag recovery.
 
 use crate::route_error::RouteDispatchError;
 use crate::routes::invocation::{
@@ -34,7 +34,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
-        require_tail_capability(&ctx)?;
+        require_tail_capability_held(&ctx)?;
         // Thread ID comes from input (mode interpolates from captures).
         let thread_id = ctx
             .input
@@ -46,13 +46,8 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         // Last-Event-ID for resumption.
         let last_event_id = parse_last_event_id(&ctx.headers)?;
 
-        // Ownership check: only the identity that owns the thread can
-        // subscribe.
-        let principal = ctx
-            .principal
-            .as_ref()
-            .ok_or(RouteDispatchError::Unauthorized)?;
-
+        // The tail capability is judged at the thread's owner: a scope that
+        // does not reach it answers as a thread that does not exist.
         let thread_detail = ctx
             .state
             .state_store
@@ -66,12 +61,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
             &thread_detail.thread_id,
         )
         .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
-        if !principal
-            .handler_context()
-            .is_owner(&ctx.state.engine.trust_store, owner.as_ref())
-        {
-            return Err(RouteDispatchError::NotFound);
-        }
+        require_tail_at_owner(&ctx, &thread_id, owner)?;
 
         // Built once for the stream; every record below passes it.
         let floor = caller_floor(&ctx.state, ctx.principal.as_ref())?;

@@ -158,7 +158,7 @@ const DEFAULT_REPLAY_LIMIT: usize = 32;
 // few bounded internal 500-record scans. Runtime callbacks apply their tighter
 // trust-boundary limit before entering this service.
 const MAX_REPLAY_LIMIT: usize = 500;
-const MAX_REPLAY_SERIALIZED_BYTES: usize = 6 * 1024 * 1024;
+pub const MAX_REPLAY_SERIALIZED_BYTES: usize = 6 * 1024 * 1024;
 
 fn default_replay_limit() -> usize {
     DEFAULT_REPLAY_LIMIT
@@ -1138,6 +1138,7 @@ mod tests {
         "graph_foreach_iteration",
         "graph_follow_suspended",
         "graph_node_retry",
+        "graph_state_recorded",
         "provider_retry",
         "cost_untracked",
         "thread_usage",

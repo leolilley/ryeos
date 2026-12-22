@@ -276,36 +276,6 @@ async fn remote_configure_refuses_descriptor_signed_by_another_key() {
 }
 
 #[tokio::test]
-async fn remote_configure_requires_the_local_operator() {
-    let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
-    let remote_state = remote_identity();
-    let public_key = public_key_response(&remote_state);
-    let fingerprint = public_key["fingerprint"].as_str().unwrap().to_owned();
-    let (url, contacts) = start_mock_remote(public_key).await.unwrap();
-    let app_root = local_state.config.app_root.clone();
-
-    let error = remote_configure::handle(
-        remote_configure::Request {
-            remote: Some("prod".to_owned()),
-            url: Some(url),
-            descriptor: None,
-            expect_fingerprint: Some(fingerprint),
-        },
-        other_context(),
-        Arc::new(local_state),
-    )
-    .await
-    .unwrap_err();
-
-    assert!(
-        format!("{error:#}").contains("configured local operator"),
-        "{error:#}"
-    );
-    assert_eq!(contacts.claim_count.load(Ordering::SeqCst), 0);
-    assert!(config::load_remotes(&app_root).unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn remote_configure_rejects_credential_url_before_contact_or_persistence() {
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
     let app_root = local_state.config.app_root.clone();
@@ -558,10 +528,8 @@ async fn remote_bind_project_refuses_a_remote_that_reports_no_owner() {
 }
 
 #[tokio::test]
-async fn remote_bind_project_refuses_an_unpinned_remote_and_a_non_operator() {
+async fn remote_bind_project_refuses_an_unpinned_remote() {
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
-    let remote_state = remote_identity();
-    let public_key = public_key_response(&remote_state);
     let project_root = tempfile::tempdir().unwrap();
     let project_root = project_root.path().canonicalize().unwrap();
     declare_project(&project_root, "bound-project");
@@ -580,24 +548,6 @@ async fn remote_bind_project_refuses_an_unpinned_remote_and_a_non_operator() {
     .await
     .unwrap_err();
     assert!(format!("{error:#}").contains("not found"), "{error:#}");
-
-    install_remote(
-        &local_state,
-        &remote_config("prod", "https://project.example.com", &public_key),
-    );
-    let error =
-        remote_bind_project::handle(request(), other_context(), Arc::new(local_state.clone()))
-            .await
-            .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("configured local operator"),
-        "{error:#}"
-    );
-    assert!(
-        config::load_remotes(&local_state.config.app_root).unwrap()["prod"]
-            .project_bindings
-            .is_empty()
-    );
 }
 
 #[tokio::test]
@@ -875,16 +825,6 @@ fn store_operator_delegation(state: &AppState, remote: &RemoteConfig) {
 }
 
 /// A verified local client that is not the configured local operator.
-fn other_context() -> HandlerContext {
-    HandlerContext::new_with_authority(
-        "fp:not-the-operator".to_string(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
-    )
-}
-
 /// Pin a remote as `remote configure` would, signed by the local node key.
 fn install_remote(state: &AppState, config: &RemoteConfig) {
     config::write_remote_pin(

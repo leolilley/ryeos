@@ -1518,6 +1518,8 @@ composer: handler:ryeos/core/identity
         .context("temporary signature malformed")?;
         ensure!(
             lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,
@@ -1646,7 +1648,7 @@ impl SourceClosureStore for RetainedSourceClosureStore {
         let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
             &cas,
             [binding_hash.to_owned()],
-            ryeos_state::object_closure::ObjectClosureLimits::default(),
+            ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
         )?;
         Ok(closure.is_complete())
     }

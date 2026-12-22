@@ -351,7 +351,7 @@ pub(crate) struct HostPlan {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AttachAnswer {
-    controller_key_hex: String,
+    controller_key_pem: String,
     bootstrap_b64: String,
     uid: u32,
     gid: u32,
@@ -494,6 +494,7 @@ fn base_snapshot(
             parent_hashes: Vec::new(),
             created_at: "2026-11-03T00:00:00Z".into(),
             source: "guest-start-rehearsal".into(),
+            restored_from: None,
         }
         .to_value(),
     )?;
@@ -1147,7 +1148,7 @@ fn prepare(
         answer_attach: if request.answer_attach {
             let lillux::GuestRuntimeAccount::Unix { uid, gid } = request.profile.account;
             Some(AttachAnswer {
-                controller_key_hex: hex::encode(*controller_key.expose_seed()),
+                controller_key_pem: controller_key.to_pkcs8_pem()?.to_string(),
                 bootstrap_b64: STANDARD.encode(&bootstrap_bytes),
                 uid,
                 gid,
@@ -1863,10 +1864,8 @@ fn answer_attach(plan: &HostPlan, answer: &AttachAnswer) -> Result<()> {
         EXTERNAL_CHANNEL_TRANSPORT_SCHEMA, ExternalChannelAttachRequest,
         ExternalChannelAttachResponse, ExternalRelayResponseEnvelope, ExternalRelayResponseKind,
     };
-    let key_bytes: [u8; 32] = hex::decode(&answer.controller_key_hex)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("rehearsal controller key has the wrong length"))?;
-    let controller_key = lillux::crypto::Ed25519SigningKey::from_seed(&key_bytes);
+    let controller_key =
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&answer.controller_key_pem)?;
     let bootstrap: ExternalSupervisorBootstrap =
         serde_json::from_slice(&STANDARD.decode(&answer.bootstrap_b64)?)?;
     let request_bytes = std::fs::read(format!("{}/{ATTACH_REQUEST}", plan.mailbox_root))?;

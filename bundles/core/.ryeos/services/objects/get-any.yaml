@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:e06a2b23d89fedec4101da206b657d6be08ddcc3e51a82ce9304390ef6db2756:+bDHbbr+NXqWyDar/tBFpENNCVMBgLin+XjGUQdOxItlG/JB2VTu+KH7b+Abi4J0LX7SeQCDtThBqTltQr/QAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:47Z:e06a2b23d89fedec4101da206b657d6be08ddcc3e51a82ce9304390ef6db2756:ed25519.lrmJW4lBE+f4pHZX8WKbNbgxiazOl50aMnUki1iDewvBrFVdTVNVaO7PNyJXE3XQBTEoiXbp/i/Fy6ID1ysuDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.get-any
 owner:

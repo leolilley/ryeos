@@ -18,8 +18,11 @@ fn signed_protocol() -> (VerifiedProtocol, String) {
     let header =
         lillux::signature::parse_signature_line(document.lines().next().unwrap(), "#", None)
             .unwrap();
-    assert!(lillux::signature::verify_signature(
+    assert!(lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &key.public_key(),
     ));
@@ -72,6 +75,7 @@ fn retained_inputs_capsule(
         parent_hashes: Vec::new(),
         created_at: "2026-09-23T00:00:00Z".into(),
         source: "external-direct-input-component-test".into(),
+        restored_from: None,
     };
     let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
     let project = ExecutionProjectAuthority::pinned(

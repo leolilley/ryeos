@@ -62,25 +62,10 @@ fn default_authorize_client_label() -> String {
 }
 
 impl AuthorizeClientRequest {
-    /// Parameters for a grant written on behalf of anyone but the node's local
-    /// operator: no scope under the offline-operation prefix may be granted.
+    /// Parameters for a grant. Every name, offline-operation names included,
+    /// is held to what the issuer holds and may pass on; a wildcard under the
+    /// offline prefix is never granted.
     pub fn into_params(self, app_root: PathBuf) -> Result<AuthorizeClientParams> {
-        self.build_params(app_root, false)
-    }
-
-    /// Parameters for a grant the node's local operator asks for, either on
-    /// the volume itself or through the daemon after it proved the caller is
-    /// the configured local operator. Exact offline-operation scopes may be
-    /// granted this way, and only this way; wildcards under the prefix never.
-    pub fn into_params_as_local_operator(self, app_root: PathBuf) -> Result<AuthorizeClientParams> {
-        self.build_params(app_root, true)
-    }
-
-    fn build_params(
-        self,
-        app_root: PathBuf,
-        local_operator: bool,
-    ) -> Result<AuthorizeClientParams> {
         if self.origin_site_id.is_some() && self.remote_node_origin_site_id.is_some() {
             bail!("origin_site_id and remote_node_origin_site_id are mutually exclusive");
         }
@@ -107,9 +92,6 @@ impl AuthorizeClientRequest {
                 .map_err(|error| anyhow::anyhow!("invalid scope: {error}"))?;
         }
         ryeos_node_runtime::identity::reject_offline_scope_wildcards(&scopes)?;
-        if !local_operator {
-            ryeos_node_runtime::identity::reject_offline_grant_scopes(&scopes)?;
-        }
         let subject = match (self.origin_site_id, self.remote_node_origin_site_id) {
             (Some(origin_site_id), None) => {
                 AuthorizeClientSubject::RemotePrincipal { origin_site_id }
@@ -324,10 +306,7 @@ impl MintAdmissionTokenRequest {
             .filter(|scope| !scope.is_empty())
             .map(str::to_owned)
             .collect::<Vec<String>>();
-        // An admission token is redeemed by the party being admitted, never by
-        // the local operator, so it cannot carry an offline-operation scope or
-        // the scope that stops the node.
-        ryeos_node_runtime::identity::reject_offline_grant_scopes(&scopes)?;
+        // The mint is judged by the minter's holdings, offline names included.
         Ok(MintAdmissionTokenParams {
             app_root,
             scopes,
@@ -1134,22 +1113,17 @@ admission_enabled: {admission_enabled}
     }
 
     #[test]
-    fn only_the_local_operator_may_grant_an_exact_offline_operation_scope() {
+    fn an_exact_offline_operation_scope_is_an_ordinary_name_for_the_writer() {
         let scopes =
             "ryeos.offline.node.external-execution.compose,ryeos.execute.service.remote/run";
         let params = offline_scope_request(scopes)
-            .into_params_as_local_operator(std::path::PathBuf::from("/nonexistent"))
+            .into_params(std::path::PathBuf::from("/nonexistent"))
             .unwrap();
         assert_eq!(params.scopes.len(), 2);
-        let error = offline_scope_request(scopes)
-            .into_params(std::path::PathBuf::from("/nonexistent"))
-            .err()
-            .expect("an offline scope was granted on behalf of someone else");
-        assert!(format!("{error:#}").contains("local operator"), "{error:#}");
-        // Wildcards under the prefix are refused even for the local operator.
+        // Wildcards under the prefix are never granted.
         assert!(
             offline_scope_request("ryeos.offline.*")
-                .into_params_as_local_operator(std::path::PathBuf::from("/nonexistent"))
+                .into_params(std::path::PathBuf::from("/nonexistent"))
                 .is_err()
         );
     }
@@ -1284,7 +1258,7 @@ admission_enabled: {admission_enabled}
     }
 
     #[test]
-    fn an_admission_token_cannot_carry_an_offline_operation_scope() {
+    fn an_admission_token_may_name_an_offline_operation_scope_the_minter_holds() {
         let request = MintAdmissionTokenRequest {
             scopes: "ryeos.offline.node.allow-restart".to_owned(),
             label: None,
@@ -1294,10 +1268,11 @@ admission_enabled: {admission_enabled}
             origin_site_id: None,
             grant_lifetime_secs: None,
         };
-        assert!(
-            request
-                .into_params(std::path::PathBuf::from("/nonexistent"))
-                .is_err()
-        );
+        // The mint is judged by the minter's holdings, so the name builds
+        // here; a wildcard under the prefix is still refused.
+        let params = request
+            .into_params(std::path::PathBuf::from("/nonexistent"))
+            .unwrap();
+        assert_eq!(params.scopes, ["ryeos.offline.node.allow-restart"]);
     }
 }

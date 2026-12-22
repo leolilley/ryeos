@@ -2784,7 +2784,7 @@ impl RecordingMockClient {
         client
     }
 
-    fn recorded_events(&self) -> Vec<(String, String, Value)> {
+    pub(super) fn recorded_events(&self) -> Vec<(String, String, Value)> {
         self.events.lock().unwrap().clone()
     }
 
@@ -3339,7 +3339,7 @@ fn live_tool_failure_retry_requires_idempotent() {
     )
     .unwrap_err();
     assert!(
-        format!("{err:#}").contains("declare retry.idempotent: true if it is safe"),
+        format!("{err:#}").contains("declare retry.idempotent: true if a retry is idempotent"),
         "{err:#}"
     );
 }

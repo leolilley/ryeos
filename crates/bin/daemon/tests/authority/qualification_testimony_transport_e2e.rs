@@ -1135,6 +1135,12 @@ async fn testimony_is_accepted_only_under_receiver_policy() -> Result<()> {
         "was not received from this origin by this operator",
         "testimony for a product that was never pushed",
     );
+    assert_refused(
+        status,
+        &text,
+        "qualified_product_not_received",
+        "testimony for a product that was never pushed: its code",
+    );
 
     let pushed = pair.push().await?;
     assert_hash(&pushed["acceptance_hash"], "product acceptance_hash");
@@ -1170,6 +1176,12 @@ async fn testimony_is_accepted_only_under_receiver_policy() -> Result<()> {
         &text,
         "differs from the embedded attestation",
         "tampered embedded attestation hash",
+    );
+    assert_refused(
+        status,
+        &text,
+        "qualification_attestation_hash_mismatch",
+        "tampered embedded attestation hash: its code",
     );
 
     // An embedded attestation signed by a key that is not the pinned origin
@@ -1448,6 +1460,12 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         "attestation is not product qualification testimony",
         "a content attestation declared as the product lane",
     );
+    assert_refused(
+        status,
+        &text,
+        "attestation_not_product_qualification",
+        "a content attestation declared as the product lane: its code",
+    );
 
     // The same swap in the other direction: a product attestation declared as
     // the content lane.
@@ -1462,6 +1480,12 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         &text,
         "attestation is not activated-content qualification testimony",
         "a product attestation declared as the content lane",
+    );
+    assert_refused(
+        status,
+        &text,
+        "attestation_not_content_qualification",
+        "a product attestation declared as the content lane: its code",
     );
 
     // A testimony issued beyond the policy's clock skew is refused.
@@ -1552,7 +1576,8 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         !status.is_success()
             && body
                 .to_string()
-                .contains("content qualification is not published at the exact coordinate"),
+                .contains("content qualification is not published at the exact coordinate")
+            && body["code"] == "content_qualification_not_published",
         "export of an unheld content qualification did not name the absence: {status} {body}"
     );
 

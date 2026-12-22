@@ -392,6 +392,8 @@ pub fn verify_retained_signed_bundle_manifest_bytes(
     })?;
     if lillux::crypto::fingerprint(verifier) != expected_signer
         || !lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
@@ -3550,9 +3552,13 @@ config:
             }
             out
         };
-        use base64::Engine;
-        let sig = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
+        let sig_b64 = lillux::signature::envelope::sign_field(
+            &signing_key,
+            lillux::signature::envelope::LineDomain::Item,
+            "2026-04-10T00:00:00Z",
+            &hash,
+            &fp,
+        );
         let signed_content =
             format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fp}\n{body}");
         // Tamper after signing

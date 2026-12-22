@@ -193,14 +193,8 @@ impl EphemeralPki {
         // The root signing key is dropped here, after it has signed the leaf.
         drop(root_key);
 
-        // PKCS#8 v1 (no embedded public key): the ring provider loads Ed25519
-        // keys through a loader that accepts both v1 and v2 forms and derives
-        // the public key from the seed.
-        let mut pkcs8 = vec![
-            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
-            0x04, 0x20,
-        ];
-        pkcs8.extend_from_slice(&*leaf_key.expose_seed());
+        // Lillux writes the key in PKCS#8; the ring provider loads it.
+        let pkcs8 = leaf_key.to_pkcs8_der()?.to_vec();
 
         Ok(Self {
             root_der,

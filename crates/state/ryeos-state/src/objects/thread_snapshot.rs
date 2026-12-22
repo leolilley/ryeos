@@ -1653,6 +1653,7 @@ mod tests {
             message: None,
             source: "test".into(),
             created_at: "2026-04-21T12:00:00Z".into(),
+            restored_from: None,
         };
         let base_hash = cas.store_object(&base.to_value()).unwrap();
         let result = ProjectSnapshot {
@@ -1679,6 +1680,7 @@ mod tests {
                 storage: ProductStorage::Content,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),

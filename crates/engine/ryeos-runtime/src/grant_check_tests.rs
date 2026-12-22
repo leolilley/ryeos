@@ -82,6 +82,53 @@ fn named_owners_admit_only_the_named() {
 }
 
 #[test]
+fn a_reachable_target_admits_every_scope_that_can_name_an_owner() {
+    let reachable = Target::reachable();
+    let named_other = grant(Some(b()), vec![entry(LIST, Scope::NamedOwners(vec![a()]))]);
+    let proof = check(&named_other, LIST, &reachable).unwrap();
+    assert_eq!(proof.scope_of(LIST), Some(&Scope::NamedOwners(vec![a()])));
+    assert!(
+        check(
+            &grant(Some(a()), vec![entry(LIST, Scope::Own)]),
+            LIST,
+            &reachable
+        )
+        .is_ok()
+    );
+    assert!(
+        check(
+            &grant(None, vec![entry(LIST, Scope::Any)]),
+            LIST,
+            &reachable
+        )
+        .is_ok()
+    );
+
+    assert_eq!(
+        reason(check(
+            &grant(None, vec![entry(LIST, Scope::Own)]),
+            LIST,
+            &reachable
+        )),
+        GrantRefusalReason::ScopeOutside { scope: Scope::Own }
+    );
+    assert_eq!(
+        reason(check(
+            &grant(Some(a()), vec![entry(LIST, Scope::NamedOwners(Vec::new()))]),
+            LIST,
+            &reachable
+        )),
+        GrantRefusalReason::ScopeOutside {
+            scope: Scope::NamedOwners(Vec::new())
+        }
+    );
+    assert_eq!(
+        reason(check(&grant(Some(a()), vec![]), LIST, &reachable)),
+        GrantRefusalReason::NoCapability
+    );
+}
+
+#[test]
 fn any_admits_every_owner_and_none_refuses_every_owner() {
     let any = grant(Some(b()), vec![entry(LIST, Scope::Any)]);
     let none = grant(Some(a()), vec![]);

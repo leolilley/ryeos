@@ -63,6 +63,11 @@ pub struct GrantCapability {
     /// such a capability could be passed on then.
     #[serde(default = "passed_on_by_default")]
     pub pass_on: bool,
+    /// Facts the request must show for this capability to count. Empty: none.
+    /// Judged beside the grant's own conditions, for this entry alone, so an
+    /// entry can ask for the operator socket while its siblings do not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<GrantCondition>,
 }
 
 fn passed_on_by_default() -> bool {
@@ -77,7 +82,14 @@ impl GrantCapability {
             scope: GrantScope::Any,
             resources: None,
             pass_on: true,
+            conditions: Vec::new(),
         }
+    }
+
+    /// This capability, counting only for a request that shows `condition`.
+    pub fn when(mut self, condition: GrantCondition) -> Self {
+        self.conditions.push(condition);
+        self
     }
 
     /// This capability, kept by its holder: it may not be passed on.
@@ -456,6 +468,8 @@ pub fn validate_capabilities(capabilities: &[GrantCapability]) -> Result<(), Gra
             validate_resources(resources)
                 .map_err(|problem| GrantFieldError::new(field("resources"), problem))?;
         }
+        validate_conditions(&capability.conditions)
+            .map_err(|error| GrantFieldError::new(field(&error.field), error.problem))?;
     }
     Ok(())
 }
@@ -522,6 +536,7 @@ const CAPABILITY_KEYS: &[(&str, bool)] = &[
     ("scope", true),
     ("resources", false),
     ("pass_on", false),
+    ("conditions", false),
 ];
 const ISSUED_KEYS: &[(&str, bool)] = &[
     ("kind", true),

@@ -600,6 +600,10 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.http_status(),
             _ => {}
         }
+        if let Some(refusal) = caller_refusal(self) {
+            return StatusCode::from_u16(refusal.class.status())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        }
         if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
@@ -718,6 +722,9 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.code(),
             _ => {}
         }
+        if let Some(refusal) = caller_refusal(self) {
+            return refusal.code;
+        }
         if native_headroom_refusal(self).is_some() {
             return ryeos_app::native_headroom::NativeHeadroomInsufficient::CODE;
         }
@@ -831,6 +838,19 @@ impl DispatchError {
     }
 }
 
+/// A declared caller refusal raised below the dispatch layer travels as an
+/// internal error's cause; it answers its own code and fixed text.
+pub(crate) fn caller_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::caller_refusal::CallerRefusal> {
+    match error {
+        DispatchError::Internal(error) => {
+            ryeos_engine::caller_refusal::CallerRefusal::in_chain(error)
+        }
+        _ => None,
+    }
+}
+
 /// A source-owner signature refusal raised below the dispatch layer travels
 /// as an internal error's cause; it is still a launch-policy refusal and is
 /// reported as one.
@@ -876,6 +896,7 @@ fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust
             TrustError::SignerRevoked { .. }
                 | TrustError::SignerRetired { .. }
                 | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
         )
         .then_some(trust)
     })
@@ -1466,6 +1487,19 @@ mod tests {
         }));
         assert_eq!(retired.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(retired.code(), "trust_signer_retired");
+        // A key its principal's pinned record revoked, for an item the record
+        // does not vouch for, answers its own code on the same path.
+        let record_revoked = DispatchError::Internal(
+            anyhow::Error::new(EngineError::Trust(TrustError::PrincipalKeyRevoked {
+                fingerprint: "12".repeat(32),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            }))
+            .context("verify the launch root"),
+        );
+        assert_eq!(record_revoked.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(record_revoked.code(), "principal_key_revoked");
+        let body = crate::structured_error::dispatch_error_value(&record_revoked);
+        assert_eq!(body["code"], "principal_key_revoked");
         let other = DispatchError::Internal(anyhow::Error::new(EngineError::Trust(
             TrustError::Unreadable {
                 path: "x".into(),

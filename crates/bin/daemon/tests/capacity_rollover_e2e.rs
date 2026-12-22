@@ -163,8 +163,8 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
 
     let operator = operator_key(&app_root);
     assert_eq!(
-        *operator.expose_seed(),
-        *fixture.user.expose_seed(),
+        operator.public_key(),
+        fixture.user.public_key(),
         "the fixture operator is the user key"
     );
     let lock = StateLock::acquire(&default_lock_path(&app_root)).expect("stopped node lock");

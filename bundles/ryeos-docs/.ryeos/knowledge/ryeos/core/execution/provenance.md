@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:34:32Z:a4a66a69c7358a733e254fde54a7b859342639745bb984143571d5bc554a8993:Ug5jy7WJRPxVTgNtjDSaQoDyX+h5Ix8FmRvvBatTvNKoiINmIwQYPPrZyRQeWUJ/tFp4lrXVIBmqQ+zVArBDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:a4a66a69c7358a733e254fde54a7b859342639745bb984143571d5bc554a8993:ed25519.vD+9zNoKlHDeD/a7mpmiO4gl3KFFtix4RgeeyTqj7Ah5S4SJecZt1MbaftpyQ8a2ZMAfEe9G7LU+Qz9rVoq2DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/execution
 tags: [execution, provenance, callbacks, pushed-head, typestate]

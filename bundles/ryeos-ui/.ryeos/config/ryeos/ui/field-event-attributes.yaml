@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T02:18:30Z:9f077a3b396e4f85feb1d0b04ceedf8b9882aad98d7788a5e3b014afccfc304b:cvQsLBzeP1/NpqhC4GMokLo6/KHC9tkNmsEoE/77dOtAh/sg7FCt0IttZ8uxYt4KaY8bZv7YBcjJO/HuZbXQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:9f077a3b396e4f85feb1d0b04ceedf8b9882aad98d7788a5e3b014afccfc304b:ed25519.C+yfO2cLYleeMbubHp/ukLbtxz6kP5O2SCBfIVLhgLB4jZYHmk1X1UtHsvHJNWklZxpdYa5odv19v1mIAm24CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: Which fields of a thread event's payload a field fact carries to views.

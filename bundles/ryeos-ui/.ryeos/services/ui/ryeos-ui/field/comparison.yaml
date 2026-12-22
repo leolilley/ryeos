@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:bc9ff349dcf599c8409bd49a6f8c5f3f35d91db87dd4dd0351316a4c40d7c7c1:yhiF/u7+Bi++k3rAoPHUT2EjJemi7pXYXD+M7R+RbMY9Kq3Ljpde8h96CNSgrGD9KKRYRLPWg1dtn9GARL3tAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:bc9ff349dcf599c8409bd49a6f8c5f3f35d91db87dd4dd0351316a4c40d7c7c1:ed25519.oD3pclqdpcem24vv2qtGmhu/csK7OlHbCeLDHq+5oBd9SE0iiLhmI4lTtvP8yWYwwrnTa5djatmMOq8CEhX4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/comparison"]
 name: ryeos-ui/field/comparison

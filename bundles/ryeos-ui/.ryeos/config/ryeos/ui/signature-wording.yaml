@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T03:41:09Z:fe306254649f3d251b55fd45d90b34a4b826d9cc3220fe33a168502be88fe487:zXQ2uU/3kG+FFWQ1lKWM8Xon6+FIpXjcS6UnJWStFyxBqpMRtkkToAVbOjgxfAJ/0hET6hevmZUPFgfUoplfCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:fe306254649f3d251b55fd45d90b34a4b826d9cc3220fe33a168502be88fe487:ed25519.BByPI5psf7/f6RhmPP2flGNEfZ3bmeru8WD9E1Pnc619CtHFYS/IlaRpM6XovbsHhw57juRdYG0ZnW5mgTiDCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: Every sentence a client draws about a signature, in one signed entry.

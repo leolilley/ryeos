@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:6b9fc8789a3ed00b3768aaf056ef18e406a7b6b1bf5e1ddb39b734f0c8aad996:YFrYL7/C3pxKWFf2YiNaTWEAeoFo2uOH8ClVb1IWZuyfoqtOhXqSzRQv6wNPcYEV2TSf/wy4MeEHzC/QV3omAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:36:17Z:d2f69df71d57e36627df4d451dcdb39b86163c5c3d755bec2edebe43ddb611d7:ed25519.V/k9tucxfqR6DAOWGrwn5b0Mfzj8rpzBN2IPDj4bqCi/EdBfM0gZfQP7is+IUvQnWGp1JtlPru7GWTQdO12EBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "list"
 kind: service
@@ -10,7 +10,7 @@ issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.commands/list"]
 schema: {}
 description: "Node command records with per-session invocability (completion data: the grammar shown is the grammar held)"
 disclosure:

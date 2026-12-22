@@ -18,6 +18,26 @@ use crate::handler_context::HandlerContext;
 use crate::state::AppState;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
 
+/// The key a call on node-wide external content acts as. Such a call reaches
+/// every owner's content, so the gate must have admitted every capability
+/// the service required at scope any. A browser seat never does: the
+/// capability names it was minted with carry no owner scope. The answer is
+/// the calling key's bare fingerprint, the form upload stages are owned by.
+pub fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    if !context.reaches_every_owner() {
+        return Err(crate::handler_error::typed_refusal(
+            "scope_any_required",
+            403,
+            "this action needs the service's capability at scope any",
+        )
+        .into());
+    }
+    crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)
+}
+
 pub mod candidate_program;
 pub mod consumer_qualification_context;
 pub mod content_qualification;
@@ -503,6 +523,7 @@ async fn import_filesystem(
         ImportStorage::Content => capture_content_import(
             &request,
             &policy.limits,
+            &policy.content_tier,
             &source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -513,6 +534,7 @@ async fn import_filesystem(
         ImportStorage::LargeContent => capture_large_import(
             &request,
             &policy.limits,
+            &policy.content_tier,
             &source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -740,6 +762,7 @@ pub fn import_managed_activation_component(
         ImportStorage::Content => capture_content_import(
             &request,
             &limits,
+            &import_policy.content_tier,
             source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -750,6 +773,7 @@ pub fn import_managed_activation_component(
         ImportStorage::LargeContent => capture_large_import(
             &request,
             &limits,
+            &import_policy.content_tier,
             source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -1857,6 +1881,7 @@ struct ResolvedConsumerContract {
 fn capture_content_import(
     request: &FilesystemImportRequest,
     limits: &ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits,
+    content_tier: &ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits,
     source_root: &lillux::PinnedDirectory,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     guard: &ryeos_state::CasMutationGuard,
@@ -1864,15 +1889,28 @@ fn capture_content_import(
     stage: &mut ryeos_state::DurableCasUploadStage,
     request_digest: String,
 ) -> anyhow::Result<ImportResponse> {
+    if limits.max_entries > content_tier.max_entries {
+        anyhow::bail!(
+            "external-content import limit max_entries {} is above content_tier.max_entries {}",
+            limits.max_entries,
+            content_tier.max_entries
+        );
+    }
     let mut budget = ryeos_state::LaunchCaptureBudget::bounded(
         limits.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH),
-        limits.max_entries.min(ryeos_state::MAX_CAPTURE_ENTRIES),
+        limits.max_entries,
         limits
             .max_file_bytes
             .min(request.maximum_bytes)
-            .min(ryeos_state::MAX_CAPTURE_FILE_BYTES),
-        request.maximum_bytes.min(ryeos_state::MAX_CAPTURE_BYTES),
-    )?;
+            .min(content_tier.max_file_bytes),
+        request.maximum_bytes.min(content_tier.max_total_bytes),
+    )?
+    .naming_bound_fields(
+        (content_tier.max_file_bytes < limits.max_file_bytes.min(request.maximum_bytes))
+            .then_some("content_tier.max_file_bytes"),
+        (content_tier.max_total_bytes < request.maximum_bytes)
+            .then_some("content_tier.max_total_bytes"),
+    );
     let capture_policy =
         ryeos_state::ExternalCapturePolicy::new(request.path.clone(), configured_ignore)?;
     let mut sink = DurableContentSink { _guard: guard, cas };
@@ -1933,6 +1971,7 @@ fn capture_content_import(
 fn capture_large_import(
     request: &FilesystemImportRequest,
     limits: &ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits,
+    content_tier: &ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits,
     source_root: &lillux::PinnedDirectory,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     guard: &ryeos_state::CasMutationGuard,
@@ -1949,6 +1988,7 @@ fn capture_large_import(
             .min(ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES),
         max_file_bytes: limits.max_file_bytes.min(request.maximum_bytes),
         max_total_bytes: request.maximum_bytes,
+        max_blob_file_bytes: content_tier.max_file_bytes,
     };
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),
@@ -2302,6 +2342,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scope_any_call_acts_as_the_bare_key_fingerprint() {
+        let fingerprint = "a".repeat(64);
+        let capability = "ryeos.execute.service.external-content/import";
+        let scopes = vec![capability.to_string()];
+        let proof = ryeos_runtime::authorizer::Authorizer::new()
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::at_gate(None, &scopes),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &ryeos_runtime::grant_check::Target::undeclared(),
+            )
+            .unwrap();
+        let context =
+            HandlerContext::new(format!("fp:{fingerprint}"), scopes, true).with_gate_proof(proof);
+        assert_eq!(require_every_owner(&context).unwrap(), fingerprint);
+        let unproved = HandlerContext::new(format!("fp:{fingerprint}"), Vec::new(), true);
+        assert!(require_every_owner(&unproved).is_err());
+    }
+
+    #[test]
     fn synchronous_import_roots_completed_manifest_not_each_blob() {
         for storage in [ImportStorage::Content, ImportStorage::LargeContent] {
             let temp = tempfile::tempdir().unwrap();
@@ -2345,6 +2404,13 @@ mod tests {
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 0,
                 };
+            let tier =
+                ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                    max_entries: 32,
+                    max_file_bytes: 4096,
+                    max_total_bytes: 4096,
+                    max_manifest_bytes: 65536,
+                };
             let ignore = ryeos_state::ignore::IgnoreMatcher::from_config(
                 &ryeos_state::ignore::IgnoreConfig { patterns: vec![] },
             )
@@ -2363,6 +2429,7 @@ mod tests {
                 ImportStorage::Content => capture_content_import(
                     &request,
                     &limits,
+                    &tier,
                     &root,
                     &ignore,
                     &guard,
@@ -2378,6 +2445,7 @@ mod tests {
                     capture_large_import(
                         &request,
                         &limits,
+                        &tier,
                         &root,
                         &ignore,
                         &guard,
@@ -2409,6 +2477,113 @@ mod tests {
                 .unwrap()
                 .ensure_protects_object(&imported.manifest_hash)
                 .unwrap();
+        }
+    }
+
+    #[test]
+    fn an_import_over_a_limit_is_refused_with_the_code_naming_that_limit() {
+        use ryeos_state::caller_refusal::{
+            CallerRefusal, EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
+            EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
+        };
+        for storage in [ImportStorage::Content, ImportStorage::LargeContent] {
+            for (max_depth, max_entries, expected) in [
+                (8, 8, EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED),
+                (2, 32, EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED),
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let state_dir = temp.path().join("state");
+                let source = temp.path().join("source");
+                std::fs::create_dir_all(source.join("tree/a/b/c")).unwrap();
+                for n in 0..16 {
+                    std::fs::write(source.join(format!("tree/file-{n}")), format!("file {n}"))
+                        .unwrap();
+                }
+                let recovery =
+                    ryeos_state::RecoveryStore::from_runtime_state_dir(&state_dir).unwrap();
+                let guard = ryeos_state::CasMutationGuard::acquire_shared(&state_dir).unwrap();
+                let cas = lillux::CasStore::new(state_dir.join("cas"));
+                let key =
+                    ryeos_state::DurableCasPublicationKey::external_content_import(&"a".repeat(64))
+                        .unwrap();
+                let mut stage = recovery
+                    .begin_durable_cas_upload_admitted(
+                        &guard,
+                        &"b".repeat(64),
+                        "test-import",
+                        &key,
+                        None,
+                    )
+                    .unwrap();
+                let root = lillux::PinnedDirectory::open(&source).unwrap().unwrap();
+                let request = FilesystemImportRequest {
+                    root: "fixture".into(),
+                    path: "tree".into(),
+                    shape: ImportShape::Tree,
+                    storage,
+                    maximum_bytes: 4096,
+                    expected_file_sha256: None,
+                    hold: None,
+                };
+                let limits =
+                    ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits {
+                        max_depth,
+                        max_entries,
+                        max_file_bytes: 4096,
+                        max_total_bytes: 4096,
+                        store_budget_bytes: 8192,
+                        minimum_free_bytes: 0,
+                    };
+                let tier =
+                    ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                        max_entries: 32,
+                        max_file_bytes: 4096,
+                        max_total_bytes: 4096,
+                        max_manifest_bytes: 65536,
+                    };
+                let ignore = ryeos_state::ignore::IgnoreMatcher::from_config(
+                    &ryeos_state::ignore::IgnoreConfig { patterns: vec![] },
+                )
+                .unwrap();
+                let refused = match storage {
+                    ImportStorage::Content => capture_content_import(
+                        &request,
+                        &limits,
+                        &tier,
+                        &root,
+                        &ignore,
+                        &guard,
+                        &cas,
+                        &mut stage,
+                        "a".repeat(64),
+                    )
+                    .unwrap_err(),
+                    ImportStorage::LargeContent => {
+                        let runtime = lillux::PinnedDirectory::open(&state_dir).unwrap().unwrap();
+                        let large =
+                            ryeos_state::LargeObjectStore::open_or_create_under(&runtime).unwrap();
+                        capture_large_import(
+                            &request,
+                            &limits,
+                            &tier,
+                            &root,
+                            &ignore,
+                            &guard,
+                            &cas,
+                            &large,
+                            &mut stage,
+                            "a".repeat(64),
+                            None,
+                        )
+                        .unwrap_err()
+                    }
+                };
+                assert_eq!(
+                    CallerRefusal::in_chain(&refused),
+                    Some(&expected),
+                    "{storage:?} depth {max_depth} entries {max_entries}: {refused:#}"
+                );
+            }
         }
     }
 

@@ -100,6 +100,7 @@ fn grant_requiring(
                     scope: scope.clone(),
                     resources: None,
                     pass_on: true,
+                    conditions: Vec::new(),
                 })
                 .collect(),
             conditions,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T07:47:46Z:6fa2fed76a4a3b7bcb7b5d3841c9f2a43ef878bc6db8cddc0e92be65f0ff6940:B7gvS6cbhqx0/Az2cgMHuwjTdvECDkylf5AHGmz+lXe4BbyWCTFrG85uNtVKW7KaxaO9tOWkp8UnPBxnOqj8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:40:53Z:b335846f2eae2d6f4f38e0305cbeca10aa7d319d0539cad81abcee1ef5834210:ed25519.sHHloI4cGaHNzcNujUVOb0b+xao18OelcuXcQNWvX2FyfUy5P3OHWJyeNfBLizg8keCXY99SEB0mubI9VhDWDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -14,7 +14,23 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
+  # What happens when authority changes. Each value is the profile's starting
+  # statement; a node's owner changes them as data.
+  authority_change:
+    schema: 1
+    # A run whose owner's grant is withdrawn stops at once.
+    run_on_grant_narrowing: at_once
+    # An act that would leave nobody able to issue grants or change roles is refused.
+    node_may_be_sealed: false
+    # Seconds a high-impact change signed by one key waits; 0 is no wait.
+    one_key_change_delay_secs: 0
   bundle_publication:
     schema: 2
     # Publication is disabled until the operator installs measured release authority.
@@ -521,7 +537,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     limits:
       max_depth: 8
@@ -530,6 +546,14 @@ policies:
       max_total_bytes: 536870912
       store_budget_bytes: 1073741824
       minimum_free_bytes: 1073741824
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:

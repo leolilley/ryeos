@@ -115,11 +115,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
-        "authorize_client",
-        "reconcile_authorized_key_toml_scopes_for_subject",
-    ),
-    (
-        "crates/daemon/ryeos-node/src/offline_operation/handlers.rs",
         "principal_pin",
         "write_principal_pin",
     ),

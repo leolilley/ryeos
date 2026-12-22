@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:442a3da37b4970f067ce6fd4d7cc3ee035d2ae2cb8646fec2a53a24ddb3daca9:6z3W7LdNv4SgKklhKmOwEOT2ZwJK8xdGZa9Z/UtFC5cCxg6z5a8lNGRVe2jBXUlVhw2hfmUJ2IOKQxJ5ANBBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:43Z:442a3da37b4970f067ce6fd4d7cc3ee035d2ae2cb8646fec2a53a24ddb3daca9:ed25519.4ZO94nEKd+IzAkX7xPooUgyPo5YhLDcjd7IIFov8e0oEjd6eLJc5j+OszngbpMBQQsn/1cIUaLWhi4nN7Em6Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.profile-sign
 owner:

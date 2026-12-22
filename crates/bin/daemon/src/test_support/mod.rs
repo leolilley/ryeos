@@ -54,6 +54,7 @@ pub mod catalog_policy_fixture;
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
 pub mod launcher;
+pub mod live_session;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
@@ -1787,6 +1788,57 @@ impl DaemonHarness {
         let resp = req.send().await?;
         let status = resp.status();
         let value: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
+        Ok((status, value))
+    }
+
+    /// POST JSON to an authenticated daemon route over the node's operator
+    /// socket, signed as [`Self::post_json`] signs it: the request arrives on
+    /// the machine, as the command line's local delivery does.
+    pub async fn post_json_on_operator_socket(
+        &self,
+        route_path: &str,
+        body: serde_json::Value,
+    ) -> anyhow::Result<(reqwest::StatusCode, serde_json::Value)> {
+        use base64::Engine as _;
+        let body_bytes = serde_json::to_vec(&body)?;
+        let (Some(user_key), Some(node_key)) = (&self.user_key, &self.node_key) else {
+            anyhow::bail!("the operator socket needs the fast fixture's keys");
+        };
+        let headers: serde_json::Map<String, serde_json::Value> =
+            build_signed_headers_for_bytes(user_key, node_key, "POST", route_path, &body_bytes)
+                .into_iter()
+                .map(|(name, value)| (name, serde_json::Value::String(value)))
+                .chain(std::iter::once((
+                    "content-type".to_owned(),
+                    serde_json::Value::String("application/json".to_owned()),
+                )))
+                .collect();
+        let params = serde_json::json!({
+            "method": "POST",
+            "path": route_path,
+            "headers": headers,
+            "body": base64::engine::general_purpose::STANDARD.encode(&body_bytes),
+        });
+        let env = ryeos_node::LocalLifecycleEnv::load(Some(self.state_path.clone()))?;
+        let answer = env
+            .call_operator_socket_within(
+                "service.request",
+                params,
+                std::time::Duration::from_secs(30),
+            )
+            .await?;
+        let status = answer
+            .get("status")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|status| u16::try_from(status).ok())
+            .and_then(|status| reqwest::StatusCode::from_u16(status).ok())
+            .ok_or_else(|| anyhow::anyhow!("the socket answer has no status"))?;
+        let bytes = answer
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
+            .ok_or_else(|| anyhow::anyhow!("the socket answer's body is not base64"))?;
+        let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::json!({}));
         Ok((status, value))
     }
 

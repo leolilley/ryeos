@@ -14,10 +14,9 @@ use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::contract::{
-    DEFAULT_REQUEST_LIFETIME_SECS, MAX_REQUEST_LIFETIME_SECS, REQUEST_SCHEMA, RequestBody,
-    SignedRequest,
-};
+use ryeos_node_runtime::offline_limits::OfflineLimits;
+
+use super::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
 use super::facts::MANDATORY_FACTS;
 use super::table::lookup;
 
@@ -39,9 +38,12 @@ pub struct SignDraft {
     pub expected_result: BTreeMap<String, String>,
     /// The node facts the request is signed against, by name.
     pub pins: BTreeMap<String, String>,
-    /// How long the request stays valid, in minutes; `None` signs for
-    /// [`DEFAULT_REQUEST_LIFETIME_SECS`]. The clock is the library's: a caller
-    /// never reasons about time.
+    /// The node's recorded offline limits, from the facts report the request
+    /// is signed against.
+    pub limits: OfflineLimits,
+    /// How long the request stays valid, in minutes; `None` signs for the
+    /// limits' default lifetime. The clock is the library's: a caller never
+    /// reasons about time.
     pub lifetime_minutes: Option<u32>,
     /// Absent for the node's local operator.
     pub remote: Option<RemoteSigner>,
@@ -80,14 +82,14 @@ pub fn sign_request_now(draft: SignDraft, key: &Ed25519SigningKey) -> Result<Del
 /// Sign `draft` as of `now_secs`, Unix seconds.
 pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) -> Result<Delivery> {
     let lifetime = match draft.lifetime_minutes {
-        None => DEFAULT_REQUEST_LIFETIME_SECS,
+        None => draft.limits.default_request_lifetime_secs,
         Some(minutes) => u64::from(minutes) * 60,
     };
     ensure!(lifetime > 0, "the lifetime must be positive");
     ensure!(
-        lifetime <= MAX_REQUEST_LIFETIME_SECS,
-        "the lifetime exceeds {} hours",
-        MAX_REQUEST_LIFETIME_SECS / 3600
+        lifetime <= draft.limits.max_request_lifetime_secs,
+        "the lifetime exceeds the node's maximum of {} seconds",
+        draft.limits.max_request_lifetime_secs
     );
     let spec = lookup(&draft.operation)
         .with_context(|| format!("this build has no offline operation `{}`", draft.operation))?;
@@ -171,6 +173,11 @@ mod tests {
                 ("ledger_head".to_owned(), "b".repeat(64)),
                 (FACT_RESTART_INHIBITION.to_owned(), "absent".to_owned()),
             ]),
+            limits: OfflineLimits {
+                max_inbox_requests: 16,
+                max_request_lifetime_secs: 24 * 60 * 60,
+                default_request_lifetime_secs: 60 * 60,
+            },
             lifetime_minutes: None,
             remote: None,
         }
@@ -204,6 +211,33 @@ mod tests {
         let mut none = draft();
         none.lifetime_minutes = Some(0);
         assert!(sign_request(none, &key, NOW).is_err());
+    }
+
+    #[test]
+    fn the_signer_reads_its_lifetimes_from_the_node_limits() {
+        let key = lillux::crypto::generate_signing_key();
+        let mut short = draft();
+        short.limits = OfflineLimits {
+            max_inbox_requests: 4,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        };
+        let delivery = sign_request(
+            SignDraft {
+                limits: short.limits,
+                ..draft()
+            },
+            &key,
+            NOW,
+        )
+        .unwrap();
+        let body = &delivery.request.body;
+        assert_eq!(
+            body.not_after().unwrap().unix_secs() - body.issued_at().unwrap().unix_secs(),
+            300
+        );
+        short.lifetime_minutes = Some(11);
+        assert!(sign_request(short, &key, NOW).is_err());
     }
 
     #[test]

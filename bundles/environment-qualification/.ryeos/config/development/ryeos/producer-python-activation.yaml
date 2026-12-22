@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-15T00:18:41Z:757774606dba702069e60df73d95c8d0c2a244ba533075b96d0c9ea04a79921d:mCUSxoITb9yGnIbOGJ6Z/XOb+Q8icqk8lyFSS4zhGUnt3uvanGEZXsT1fE0ulUqyXqTfJy/nCfFZmZxd+QspDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:757774606dba702069e60df73d95c8d0c2a244ba533075b96d0c9ea04a79921d:ed25519.sSHIkuy2E5sx0C3vVI2y+Y5yWjjTDiNXB5WdCtpQNHwHEuiTbZXgHsV7DG4gNDPBs3FBMWshm58+F55hpJ/GCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.external_content_activation.v3
 consumer_ref: tool:ryeos/environments/qualification/native-authoring/verify

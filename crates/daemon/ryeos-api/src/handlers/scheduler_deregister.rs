@@ -1,6 +1,7 @@
 //! `scheduler.deregister` — remove a schedule spec.
 //!
-//! Ownership check: callers can only deregister their own schedules.
+//! The service gate judges the caller's capability scope at the schedule's
+//! owner.
 
 use std::io::Read as _;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let yaml_path = super::scheduler_register::canonical_schedule_source_path(
         scheduler.app_root(),

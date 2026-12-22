@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:3c2537cc05c02cb72071fcc4e6f0fcae0b6cf8f251ef2923163b945e09277285:zZfozAvjr0/ZKtqYLH3U//8mkNtARkBpuV9i1vGfj/Rz6wqf02o1CycQ9nhsTyNQH48foovEks3EmHRvJtGIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:4623c5f7180a3fcede0de728c00c2faedfdd21eb4beb399eabbc73aa4edd1c5a:ed25519./bq0OfX4UtNb3B2hjUYQOmJSO08HFe13qy36zEAlhp1hItTLlu8Tuq3pfJJLe4jG1xFTmvdx7OMciGpzCWUhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -9,7 +9,7 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/get"]
 schema:
   thread_id: string
 description: "Get thread detail, result, artifacts, and facets"

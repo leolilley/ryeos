@@ -17,8 +17,11 @@ fn signed(body: &str) -> (String, lillux::signature::SignatureHeader) {
     let header =
         lillux::signature::parse_signature_line(document.lines().next().unwrap(), "#", None)
             .unwrap();
-    assert!(lillux::signature::verify_signature(
+    assert!(lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &key.public_key()
     ));

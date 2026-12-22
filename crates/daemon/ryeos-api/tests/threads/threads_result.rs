@@ -1,7 +1,8 @@
-//! `threads/result` returns the body a thread finished with to the thread's
-//! owner only, names it by the digest `threads/get` also carries, answers a
-//! thread that is not the caller's exactly as one that does not exist, and is
-//! refused (never cut) when the body is over the item's bound.
+//! `threads/result` returns the body a thread finished with, names it by the
+//! digest `threads/get` also carries, and is refused (never cut) when the body
+//! is over the item's bound. Who may read it (the caller's scope judged at the
+//! thread's owner by the service gate) is tested through the real route by
+//! the ryeos-ui `authority_family_threads` test.
 
 use ryeos_api::test_support as test_state;
 
@@ -100,7 +101,6 @@ fn complete(state: &AppState, thread_id: &str, body: Value) {
 }
 
 const OWNER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
-const OTHER: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 
 /// The identity a test key acts for: its digest as an identity id.
 fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
@@ -152,45 +152,6 @@ async fn the_owner_gets_the_body_and_its_digest_matches_the_thread_read() {
         answer["result_digest"],
         json!(ryeos_state::objects::canonical_value_digest(&json!({"answer": 42})).unwrap())
     );
-}
-
-#[tokio::test]
-async fn another_key_gets_the_answer_a_missing_thread_gets() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
-    create_thread(&state, "T-private", OWNER);
-    complete(&state, "T-private", json!({"secret": true}));
-    let state = Arc::new(state);
-
-    let stranger = result(state.clone(), "T-private", OTHER).await.unwrap_err();
-    let missing = result(state, "T-nowhere", OTHER).await.unwrap_err();
-    assert!(matches!(stranger, HandlerError::NotFound));
-    assert!(matches!(missing, HandlerError::NotFound));
-}
-
-/// A node-started thread is owned by no identity, so a caller acting for an
-/// identity owns nothing of it: the owner read answers as for a thread that
-/// does not exist.
-#[tokio::test]
-async fn a_thread_with_no_owner_is_refused_to_an_owner_read() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
-    create_thread_with(&state, "T-node", None, None);
-    complete(&state, "T-node", json!({"node": true}));
-    let state = Arc::new(state);
-
-    for key in [OWNER, OTHER] {
-        let read = threads_get::handle(
-            threads_get::Request {
-                thread_id: "T-node".to_owned(),
-            },
-            ctx(key),
-            state.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(read, HandlerError::NotFound), "{key}: {read:?}");
-        let body = result(state.clone(), "T-node", key).await.unwrap_err();
-        assert!(matches!(body, HandlerError::NotFound), "{key}: {body:?}");
-    }
 }
 
 #[test]

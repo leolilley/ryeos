@@ -10,7 +10,8 @@ use ryeos_app::operator_external_content::{ImportRequest, RetainedBindingImportR
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::external_content::{
-    ExternalContentImportLimits, ExternalContentImportPolicyRecord, ManagedExternalContentPolicy,
+    ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+    ManagedExternalContentPolicy,
 };
 use ryeos_state::objects::{ExternalContentBinding, ExternalContentConsumerAuthority};
 use serde_json::json;
@@ -68,6 +69,12 @@ fn fixture_on(
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 1,
                 },
+                content_tier: ContentTierLimits{
+                    max_entries: 8,
+                    max_file_bytes: 1024,
+                    max_total_bytes: 1024,
+                    max_manifest_bytes: 4096,
+                },
                 managed_activation: ManagedExternalContentPolicy {
                     enabled: false,
                     limits: None,
@@ -90,12 +97,17 @@ fn fixture_on(
         WildcardPolicy::Reject,
     )
     .unwrap();
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        scopes,
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    // The handler is called directly, so the context carries the proof the
+    // service gate would have attached.
+    let context = ryeos_app::test_support_grants::judged_at_scope_any(
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            scopes,
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.external-content/import",
     );
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();
@@ -436,6 +448,12 @@ async fn bind_through_managed_activation_owner(
                     max_total_bytes: 4096,
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 1,
+                },
+                content_tier: ContentTierLimits{
+                    max_entries: 8,
+                    max_file_bytes: 1024,
+                    max_total_bytes: 1024,
+                    max_manifest_bytes: 4096,
                 },
                 managed_activation: ManagedExternalContentPolicy {
                     enabled: false,
@@ -973,7 +991,12 @@ async fn local_operator_explicitly_imports_an_admitted_remote_owned_binding() {
     )
     .await
     .unwrap_err();
-    assert!(format!("{error:#}").contains("local_client configured operator"));
+    // Refused by the binding's own rule (another key authorized it), not by
+    // the caller's class.
+    assert!(
+        !format!("{error:#}").contains("local_client configured operator"),
+        "{error:#}"
+    );
 }
 
 #[tokio::test]
@@ -997,14 +1020,8 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
             .await
             .is_err()
     );
-    let mut remote = context.clone();
-    remote.authorized_key_class = Some(AuthorizedKeyPrincipalClass::RemotePrincipal);
-    remote.authenticated_origin_site_id = Some("site:other".to_owned());
-    assert!(
-        external_content_import::handle(request(&hash, 11), remote, Arc::clone(&state))
-            .await
-            .is_err()
-    );
+    // A forwarded remote principal is judged as any key: by the scope its
+    // proof holds, not by its class or origin, so it is no case of its own.
     assert!(
         external_content_import::handle(
             request(&"d".repeat(64), 11),

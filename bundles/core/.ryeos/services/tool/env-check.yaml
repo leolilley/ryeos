@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:b8fd6463513d4f9e2acbdb489e074078b1d458bf53e714d0258a1e92dac3d92e:Mccfon6KLeORqME58AtrEnCHIoQip/uyAZXc+L4uqLo6ySS4SKxaW8rINjwZmjzqKJV//aKwFCLQty2RX+71DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:50Z:b8fd6463513d4f9e2acbdb489e074078b1d458bf53e714d0258a1e92dac3d92e:ed25519.URe2DjxS9MG7LtrGB5Ka/n4+Y1XjoGRl2ypwjHgFSdGnNa0DcLj46FRjZEtgJSYnPzmxqaPEInil8j88ln8fBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: tool.env-check
 owner:

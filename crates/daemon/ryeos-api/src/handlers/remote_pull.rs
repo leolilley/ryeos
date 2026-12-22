@@ -262,9 +262,8 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             // The output directory is a host path this service creates and
-            // writes into, so the service is the operator's alone; judged
-            // before the request is read.
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+            // writes into; the item declares no owner, so the gate admitted
+            // the caller only at scope any.
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
         })

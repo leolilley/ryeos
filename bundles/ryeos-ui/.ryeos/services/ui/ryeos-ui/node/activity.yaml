@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:f3add211458e811c1f60ed316e8de1e6e1d717836dbf86d3b3e6807c737c43ea:HJl+Gkt8bEOETYPFZrMg54bKfyhS8xoidOc0bDt3rV9DesfolLwv9ILl1YCU4dYeHTPB2mQsp+JIrWKDv36GCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:f3add211458e811c1f60ed316e8de1e6e1d717836dbf86d3b3e6807c737c43ea:ed25519.jD9f9S3I8/c76CRodz/I9m9cpRJbYpGa00m/zHcCJKx/RMQlaiZMql/xYpsAkC0s0h7OaNhUa9uCEn2tBuACDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/activity"]
 name: ryeos-ui/node/activity

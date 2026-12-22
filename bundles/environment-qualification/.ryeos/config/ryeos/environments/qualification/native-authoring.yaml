@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:6c28b2e73b943dc029b7e77206d11eb561e268312ba012eab2fcf7e91e7f0178:GMErjhtpFUhMnzVSE49Gg24TrWFAqLOWkXYD/jVZCIPVv+AWIY1b/xcDTcviSC2+GT2wdeMosvPPPxuzfJRHAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:6c28b2e73b943dc029b7e77206d11eb561e268312ba012eab2fcf7e91e7f0178:ed25519.yn3q0krQRXHD8cxnJU9BD/10zATmnBx3i+qNU0P56E17JICtAcBLoKzO2M6jbv36eVObh4mAZubVC0/E/lrSCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification
 version: "1.0.0"
 description: Independent policy for the exact selected native authoring runtime

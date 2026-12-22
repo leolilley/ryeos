@@ -485,8 +485,11 @@ pub async fn start(
         .context("remote-worker workflow start requires a recorded service root")?
         .to_owned();
     ryeos_executor::executor::validate_service_invocation_id(&invocation_root)?;
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any. The workflow belongs to the requesting key, which drives it.
+    ctx.require_verified()?;
     let operator_fingerprint =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+        super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         &invocation_root,
@@ -563,7 +566,8 @@ pub async fn resume(
     let invocation_root = ctx
         .recorded_service_root_id()
         .context("remote-worker workflow resume requires a recorded service root")?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    let operator = super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         invocation_root,
@@ -576,9 +580,6 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    if operation.operator_fingerprint != operator {
-        bail!("remote-worker workflow not found");
-    }
     drive_operation(state, operation, false, invocation_root).await
 }
 
@@ -961,16 +962,14 @@ fn typed_remote_http_refusal(error: anyhow::Error) -> anyhow::Error {
 pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ryeos_runtime::validate_runtime_thread_id(&req.source_work_id)
         .map_err(|e| typed_refusal("source_work_id_invalid", 400, e.to_string()))?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     let job = state
         .state_store
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow not found")?;
     let operation: Operation = serde_json::from_value(job.operation.clone())?;
     validate_operation(&operation)?;
-    if operation.operator_fingerprint != operator {
-        bail!("remote-worker workflow not found");
-    }
     validate_recorded_owner(&state, &operation)?;
     let retained = job
         .result
@@ -3020,6 +3019,39 @@ fn exact_snapshot_execution_policy(
     Ok(policy)
 }
 
+/// The owner of the workflow `source_work_id` names, for the service gate:
+/// the identity the key that started it acts for now. A workflow that does
+/// not exist, or whose id is malformed, is absent; one whose starting key no
+/// longer resolves to an identity is unowned, so only a call that reaches
+/// every owner reads or resumes it.
+pub(crate) fn record_owner(
+    state: &AppState,
+    source_work_id: &str,
+) -> std::result::Result<ryeos_app::owner_resolvers::RecordOwner, String> {
+    use ryeos_app::owner_resolvers::RecordOwner;
+    if ryeos_runtime::validate_runtime_thread_id(source_work_id).is_err() {
+        return Ok(RecordOwner::Absent);
+    }
+    let Some(job) = state
+        .state_store
+        .with_state_db(|db| db.get_sync_job(&job_id(source_work_id)))
+        .map_err(|error| format!("{error:#}"))?
+    else {
+        return Ok(RecordOwner::Absent);
+    };
+    let operation: Operation =
+        serde_json::from_value(job.operation).map_err(|error| format!("{error:#}"))?;
+    Ok(
+        match ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &operation.operator_fingerprint,
+        ) {
+            Ok(identity) => RecordOwner::Owned(identity),
+            Err(_) => RecordOwner::Unowned,
+        },
+    )
+}
+
 fn job_id(source_work_id: &str) -> String {
     format!("remote-worker-workflow:{source_work_id}")
 }
@@ -3125,6 +3157,10 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "remote_worker_workflows_plant.rs"]
+pub mod plant;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3206,8 +3242,8 @@ mod tests {
             &RecordedThreadPlacement::Root
         ));
     }
+    use super::plant::{operation_fixture, plant_workflow};
     use super::*;
-    use base64::Engine as _;
     use ryeos_state::signer::Signer;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -4362,55 +4398,6 @@ mod tests {
         assert_eq!(attempts[0].state, ryeos_state::SyncJobAttemptState::Running);
     }
 
-    fn operation_fixture() -> Operation {
-        let target_key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]).public_key();
-        let request = serde_json::json!({
-            "workflow_ref": "config:development/remote-worker",
-            "credential_profile_id": "personal",
-            "task": {"objective": "edit"},
-            "target_product_selections": [],
-        });
-        let source_invocation_id = "svc-1789074790258-1427d4e2".to_owned();
-        let source_work_id = derive_source_work_id(&source_invocation_id).unwrap();
-        Operation {
-            operation_type: OPERATION_TYPE.into(),
-            schema: OPERATION_SCHEMA.into(),
-            source_work_id: source_work_id.clone(),
-            source_invocation_id,
-            source_site_id: "site:source".into(),
-            admitted_start_request_digest: ryeos_state::objects::canonical_value_digest(&request)
-                .unwrap(),
-            admitted_start_request: request,
-            operator_fingerprint: "a".repeat(64),
-            delegation_digest: "b".repeat(64),
-            remote: "default".into(),
-            remote_url: "https://example.invalid".into(),
-            target_site_id: "site:target".into(),
-            target_principal_id: format!("fp:{}", lillux::crypto::fingerprint(&target_key)),
-            target_signing_key: format!(
-                "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(target_key.raw_bytes())
-            ),
-            local_project_path: "/source".into(),
-            target_project_path: "/target".into(),
-            project_name: ryeos_state::project_identity::ProjectName::new("demo").unwrap(),
-            remote_owner: format!("pid:v1:{}", "c".repeat(64)).parse().unwrap(),
-            admitted_source_snapshot_hash: "d".repeat(64),
-            source_snapshot_hash: "d".repeat(64),
-            workflow_ref: "config:development/remote-worker".into(),
-            credential_profile_id: "personal".into(),
-            task_digest: ryeos_state::objects::canonical_value_digest(
-                &serde_json::json!({"objective":"edit"}),
-            )
-            .unwrap(),
-            task: serde_json::json!({"objective":"edit"}),
-            target_product_selections: Vec::new(),
-            target_product_selections_digest: target_product_selections_digest(&Vec::new())
-                .unwrap(),
-            target_launch_id: derive_target_launch_id(&source_work_id).unwrap(),
-        }
-    }
-
     fn receipt_fixture(operation: &Operation) -> Receipt {
         let candidate_result = candidate_result_fixture(operation);
         Receipt {
@@ -4534,5 +4521,54 @@ mod tests {
             disposition: ryeos_app::hosted_candidate_result::HostedCandidateDisposition::Retained,
         };
         HostedCandidateResultResponse::new(evidence, &signer).unwrap()
+    }
+
+    /// The gate reads a workflow's owner as the identity its starting key
+    /// acts for now; an unknown or malformed id is absent.
+    #[test]
+    fn a_workflow_is_owned_by_the_identity_of_the_key_that_started_it() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let identity = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, operator.fingerprint());
+        assert_eq!(
+            record_owner(&state, &started),
+            Ok(RecordOwner::Owned(identity))
+        );
+        assert_eq!(record_owner(&state, "T-absent"), Ok(RecordOwner::Absent));
+        assert_eq!(
+            record_owner(&state, "not a work id!"),
+            Ok(RecordOwner::Absent)
+        );
+    }
+
+    /// A key the node holds no record for is its own identity, so another
+    /// key's workflow is not the operator's.
+    #[test]
+    fn another_keys_workflow_is_not_the_operators() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let operator = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, &"c".repeat(64));
+        let Ok(RecordOwner::Owned(owner)) = record_owner(&state, &started) else {
+            panic!("another key's workflow is owned by that key's identity");
+        };
+        assert_ne!(owner, operator);
     }
 }

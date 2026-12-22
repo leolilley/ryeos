@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-24T08:05:52Z:50dfb9171668c2b72e592c56aa5840e0480442c58859da736ae16c0d9f829cb0:zPneD8AJybiACdysR0T6VxF4Q9A144EUlfhpgcObwfcDDma3qRa1shzVYhH0mpN6Ll8kcB2RSuunsp0niXUGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:50dfb9171668c2b72e592c56aa5840e0480442c58859da736ae16c0d9f829cb0:ed25519.gN9peuPvXsoVjLgYuCRnT/UYa0hHLnifJJbZhDIjQgUqfnYScr5stVzYXDeXX91fv0780DpCtMSwYDKDgLsNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.0.0"
 description: Purpose-separated installed-substrate authority-calibration producer.

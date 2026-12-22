@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:19Z:93fcb7c5214f8775eb176723b28bce970845747197414685260c766210f1ff8d:F0r23dIwByYCNbu/GS79TCdAhlLCgUSsk4LJ0BQltNKRIdIoAXaT68Cn73LyBsvaLDDCuvHrJcmwxcNy3yR+BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:52Z:93fcb7c5214f8775eb176723b28bce970845747197414685260c766210f1ff8d:ed25519.igIrgpdYXRIGlFtFGqV7DiygvjIn24l/0UhcWjbFYCygEi7lrs1/Lbujak+cN6kFtG+7Phk4rt0iwiv08P9CBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 executor_id: "@subprocess"
 execution_protocol: "protocol:ryeos/core/tool_callback"

@@ -422,7 +422,7 @@ pub(crate) async fn endorse_items(
         if let Some(kind) = kinds.iter().find(|kind| !allowed.contains(&kind.as_str())) {
             return Err(refused(
                 format!(
-                    "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing \
+                    "endorsement_kind_not_standing: kind `{kind}` is not a standing \
                  grant (kinds that can: {}). A standing grant would trust everything the \
                  authoring key signs of it from now on",
                     if allowed.is_empty() {
@@ -1079,19 +1079,7 @@ pub(crate) async fn admission_claim(
         })?;
     // Where the claiming key is held, as the claimant states it: required
     // when the token's role asks for custody, and signed into the claim.
-    let custody = match parameters.get("custody").and_then(Value::as_str) {
-        None => None,
-        Some(word) => Some(
-            serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
-                .ok()
-                .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
-                .ok_or_else(|| {
-                    usage(format!(
-                        "--custody `{word}` is not file, hardware_store or browser_non_extractable"
-                    ))
-                })?,
-        ),
-    };
+    let custody = stated_custody(parameters)?;
     let signer = crate::transport::signing::Signer::resolve(app_root)?;
     let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
@@ -1158,9 +1146,10 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         .await;
     }
 
-    // The claim is signed over sorted, unique scopes.
+    // The claim is signed over sorted, unique scopes and the custody stated.
     scopes.sort();
     scopes.dedup();
+    let custody = stated_custody(parameters)?;
     let template = execute_service(
         app_root,
         &signer,
@@ -1200,7 +1189,7 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         &scopes,
         signed_at,
         &nonce,
-        None,
+        custody,
     );
     let digest = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = signer.sign_bytes_base64(digest.as_bytes());
@@ -1215,6 +1204,9 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
     if let Some(label) = label {
         params["label"] = json!(label);
     }
+    if let Some(custody) = custody {
+        params["custody"] = serde_json::to_value(custody).map_err(bug_error)?;
+    }
     execute_service(
         app_root,
         &signer,
@@ -1226,6 +1218,40 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         }),
     )
     .await
+    .map_err(|error| custody_cure(error, custody.is_some()))
+}
+
+/// `--custody`: where the claiming key is held, as the claimant states it.
+/// Absent: the claim states none.
+fn stated_custody(
+    parameters: &Value,
+) -> Result<Option<ryeos_node_runtime::condition::KeyCustody>, CliError> {
+    let Some(word) = parameters.get("custody").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
+        .ok()
+        .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
+        .map(Some)
+        .ok_or_else(|| {
+            usage(format!(
+                "--custody `{word}` is not file, hardware_store or browser_non_extractable"
+            ))
+        })
+}
+
+/// A remote's refusal of a claim that stated no custody when its token asks
+/// for one, with the cure named.
+fn custody_cure(error: CliError, stated: bool) -> CliError {
+    let text = error.to_string();
+    if stated || !text.contains("grant_custody_missing") {
+        return error;
+    }
+    refused(
+        text,
+        "the remote's token asks where your key is held: rerun with \
+         --custody file|hardware_store",
+    )
 }
 
 /// `--scopes` is a comma-separated list, or a JSON array from a structured
@@ -1595,16 +1621,11 @@ pub(crate) async fn thread_verify_attestation(
 }
 
 fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::PublicKey, CliError> {
-    let encoded = text
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| node_bug("the node's signing key is not ed25519:<base64>"))?;
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|error| node_bug(format!("the node's signing key is not base64: {error}")))?
-        .try_into()
-        .map_err(|_| node_bug("the node's signing key is not 32 bytes"))?;
-    lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
-        .map_err(|error| node_bug(format!("the node's signing key is invalid: {error}")))
+    lillux::crypto::PublicKey::parse_ed25519(text).map_err(|error| {
+        node_bug(format!(
+            "the node's signing key is not ed25519:<base64>: {error}"
+        ))
+    })
 }
 
 #[cfg(test)]

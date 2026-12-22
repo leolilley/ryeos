@@ -72,6 +72,8 @@ pub struct HandlerContext<'a> {
     pub inputs: &'a VerifiedInputs,
     pub host: &'a dyn OfflineHost,
     pub node: &'a NodeIdentity,
+    /// Whether the request arrived on the node's operator socket.
+    pub arrived_local: bool,
 }
 
 impl HandlerContext<'_> {
@@ -181,8 +183,10 @@ pub struct OperationSpec {
     /// granting all, so a remote signer may request it only when the node's
     /// signed profile delegates it.
     pub authority_bearing: bool,
-    /// Only the node's local operator may sign it.
-    pub local_signer_only: bool,
+    /// Its authority entry counts only for a request that arrived on this
+    /// node's own machine: the entries written for it carry the
+    /// `local_socket` condition.
+    pub local_socket_only: bool,
     /// Applied alone in its startup: nothing is applied before it in the same
     /// startup, and nothing after.
     pub alone: bool,
@@ -235,7 +239,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.policy-generation",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -258,7 +262,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.policy-apply",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -283,7 +287,7 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         // The acceptance is the operator's own act on their own policy
         // sections; a delegated grant cannot make it.
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -306,7 +310,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.compose",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -360,7 +364,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.qualification-session-compose",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -394,7 +398,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.snapshot-compose",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -428,7 +432,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.snapshot-qualification-compose",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -463,7 +467,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.recompose",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -486,7 +490,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.external-execution.retire",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -507,7 +511,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Local operator only: it releases CAS roots a release run holds, so
         // no delegation can cover it.
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -526,7 +530,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.capacity.reissue",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -550,7 +554,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // writes), but it overwrites the node's capacity record, so only the
         // node's own operator may request it and no delegation can cover it.
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -569,7 +573,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.capacity.reanchor",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -588,7 +592,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.allow-restart",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: true,
@@ -605,9 +609,32 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.limits.set",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: ryeos_node_runtime::offline_limits::OfflineLimits =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::set_limits),
+        recovery: Recovery {
+            record: "the node's init completion, which records the limits the request names",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "resealing the completion with limits it already records changes nothing further",
+        },
+    },
+    OperationSpec {
         id: "node.reset.execution-history",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -626,7 +653,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.execution-history-scratch",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -645,7 +672,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.accounting-ledger",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -668,7 +695,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.replay-indexes",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -687,7 +714,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.external-content-bindings",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -706,7 +733,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.large-objects.purge-quarantine",
         authority_bearing: false,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -725,7 +752,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authorize-client",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -748,7 +775,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.remote.pin",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -775,7 +802,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.registry.pin",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -798,7 +825,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.registry.unpin",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -821,7 +848,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle.replace",
         authority_bearing: true,
-        local_signer_only: false,
+        local_socket_only: false,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -851,7 +878,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Only the node's own operator key may sign it. Without a grant that
         // names the exact stage, any key holding the scope could activate any
         // staged digest, so the delegated form is not offered.
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -881,7 +908,7 @@ static OPERATIONS: &[OperationSpec] = &[
         // Only the node's own operator key may sign it, for the reason
         // `node.bundle.apply-staged` is: without a grant that names the exact
         // stages, any key holding the scope could activate any staged bundle.
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: true,
         clears_start_gate: false,
@@ -908,7 +935,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle-state.export",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -931,7 +958,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle-state.import",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -958,7 +985,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.bundle-state.remove",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -984,7 +1011,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.reset.authorization",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: true,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1006,7 +1033,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authorization.revoke",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1032,7 +1059,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.credentials.backup",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1055,7 +1082,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.pin",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1082,7 +1109,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.scope",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1105,7 +1132,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.retire",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1128,7 +1155,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.revoke",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1151,7 +1178,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.trust.succeed",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1174,7 +1201,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.operator.rotate",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: true,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1206,7 +1233,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.authoring.rotate",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1229,7 +1256,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.project.register",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1252,7 +1279,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.project.unregister",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1275,7 +1302,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1302,7 +1329,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.principal.unpin",
         authority_bearing: true,
-        local_signer_only: true,
+        local_socket_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1371,7 +1398,7 @@ pub fn validate_table() -> Result<()> {
                 spec.id
             );
         }
-        if spec.local_signer_only && !spec.authority_bearing {
+        if spec.local_socket_only && !spec.authority_bearing {
             bail!(
                 "operation `{}` is local-signer-only without being authority-bearing",
                 spec.id
@@ -1406,6 +1433,7 @@ mod tests {
             "node.capacity.repair-account",
             "node.capacity.reanchor",
             "node.allow-restart",
+            "node.limits.set",
             "node.reset.execution-history",
             "node.reset.execution-history-scratch",
             "node.reset.accounting-ledger",
@@ -1440,7 +1468,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 44);
+        assert_eq!(operations().len(), 45);
     }
 
     #[test]
@@ -1482,6 +1510,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.limits.set",
                 "node.reset.accounting-ledger",
                 "node.authorize-client",
                 "node.remote.pin",
@@ -1512,7 +1541,7 @@ mod tests {
     }
 
     #[test]
-    fn trust_operations_are_local_signer_only_and_authority_bearing() {
+    fn trust_operations_are_local_socket_only_and_authority_bearing() {
         for id in [
             "node.trust.pin",
             "node.trust.scope",
@@ -1521,25 +1550,25 @@ mod tests {
             "node.trust.succeed",
         ] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
     }
 
     #[test]
-    fn accepting_a_shipped_section_is_local_signer_only_and_authority_bearing() {
+    fn accepting_a_shipped_section_is_local_socket_only_and_authority_bearing() {
         let spec = lookup("node.policy.accept-shipped").unwrap();
-        assert!(spec.local_signer_only && spec.authority_bearing);
+        assert!(spec.local_socket_only && spec.authority_bearing);
         assert!(!spec.daemon_start_only);
         assert!(spec.preconditions.contains(&FACT_POLICY_GENERATION));
         assert!(!spec.id.contains("upgrade"));
     }
 
     #[test]
-    fn principal_pin_operations_are_local_signer_only_and_authority_bearing() {
+    fn principal_pin_operations_are_local_socket_only_and_authority_bearing() {
         for id in ["node.principal.pin", "node.principal.unpin"] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
         assert!(
@@ -1551,10 +1580,10 @@ mod tests {
     }
 
     #[test]
-    fn key_rotations_are_local_signer_only_and_the_operator_one_is_alone() {
+    fn key_rotations_are_local_socket_only_and_the_operator_one_is_alone() {
         for id in ["node.operator.rotate", "node.authoring.rotate"] {
             let spec = lookup(id).unwrap();
-            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(spec.local_socket_only && spec.authority_bearing, "{id}");
             assert!(spec.slot("succession").is_some_and(|s| s.required), "{id}");
             assert!(spec.preconditions.contains(&FACT_TRUST_REGISTRY), "{id}");
         }
@@ -1581,7 +1610,7 @@ mod tests {
         for id in ["node.registry.pin", "node.registry.unpin"] {
             let spec = lookup(id).unwrap();
             assert!(spec.authority_bearing, "{id}");
-            assert_eq!(spec.local_signer_only, remote.local_signer_only, "{id}");
+            assert_eq!(spec.local_socket_only, remote.local_socket_only, "{id}");
             assert!(!spec.daemon_start_only && !spec.alone, "{id}");
             assert_eq!(spec.preconditions, [FACT_REGISTRIES], "{id}");
             assert!(spec.inputs.is_empty(), "{id}");
@@ -1591,14 +1620,14 @@ mod tests {
     #[test]
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
-        assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 26);
+        assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
     }
 
     #[test]
     fn apply_staged_is_authority_bearing_local_only_with_no_inputs() {
         let spec = lookup("node.bundle.apply-staged").unwrap();
-        assert!(spec.authority_bearing && spec.local_signer_only && !spec.alone);
+        assert!(spec.authority_bearing && spec.local_socket_only && !spec.alone);
         assert!(spec.inputs.is_empty());
         assert_eq!(spec.preconditions, &[FACT_BUNDLE_REGISTRATIONS]);
         assert!(spec.expected_result.is_empty() && spec.required_expected_result.is_empty());

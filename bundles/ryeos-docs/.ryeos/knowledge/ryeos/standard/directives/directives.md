@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T01:59:42Z:018d779c92013b64a1f9df8778a80d1ac72937b81a4a3a90c74f7eeb7d662e0a:MoPJPzarQcqsk2OIcW18U+alQAL04HOcvsl2pSp1KFgrxHuKtdrbbd21VUgLbccsqrGooJk4Xsdfde4oaAx4BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:018d779c92013b64a1f9df8778a80d1ac72937b81a4a3a90c74f7eeb7d662e0a:ed25519.iPsG5TGXuU3lsuA1xT6tpG8Jj+yiGly7qrFaJtYamX2is3JBDUJuoCBSe+nq8HSxXpCyMSZw68Sbteyps+f9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"

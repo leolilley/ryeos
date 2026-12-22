@@ -111,6 +111,39 @@ impl std::fmt::Display for SelectedQualificationRefused {
 
 impl std::error::Error for SelectedQualificationRefused {}
 
+/// A different testimony or acceptance policy is offered for a coordinate that
+/// already holds an acceptance. Accepted testimony is immutable there, so only
+/// re-qualification at the origin cures it; the answer names the incumbent
+/// acceptance, which is a content hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedTestimonyImmutable {
+    message: String,
+}
+
+impl AcceptedTestimonyImmutable {
+    pub const CODE: &'static str = ryeos_state::caller_refusal::ACCEPTED_TESTIMONY_IMMUTABLE.code;
+
+    pub fn new(coordinate_id: &str, incumbent_hash: &str) -> Self {
+        Self {
+            message: format!(
+                "a different remote qualification testimony or acceptance policy is already accepted at coordinate {coordinate_id} as acceptance {incumbent_hash}; accepted testimony is immutable at its coordinate, so re-qualification at the origin is the remedy, not a re-signed testimony"
+            ),
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        Self::CODE
+    }
+}
+
+impl std::fmt::Display for AcceptedTestimonyImmutable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for AcceptedTestimonyImmutable {}
+
 fn selection_refused(message: &str) -> anyhow::Error {
     anyhow::Error::new(SelectedQualificationRefused::new(message))
 }
@@ -734,12 +767,12 @@ pub fn accept_testimony_for_owner(
     )? {
         let incumbent = load_acceptance_attestation(&authority, limits, &head.target_hash)?;
         let incumbent = verify_acceptance_attestation(&incumbent, &node_key)?;
-        ensure!(
-            incumbent.evidence == evidence,
-            "a different remote qualification testimony or acceptance policy is already accepted at coordinate {} as acceptance {}; accepted testimony is immutable at its coordinate, so re-qualification at the origin is the remedy, not a re-signed testimony",
-            accepted.coordinate_id,
-            incumbent.hash
-        );
+        if incumbent.evidence != evidence {
+            return Err(anyhow::Error::new(AcceptedTestimonyImmutable::new(
+                &accepted.coordinate_id,
+                &incumbent.hash,
+            )));
+        }
     }
     let _permit = state
         .write_barrier
@@ -1510,7 +1543,7 @@ fn find_received_acceptance(
     );
     matching
         .pop()
-        .context("the qualified product was not received from this origin by this operator")
+        .ok_or_else(|| ryeos_state::caller_refusal::QUALIFIED_PRODUCT_NOT_RECEIVED.into_error())
 }
 
 fn acceptance_byte_limit(limits: ObjectClosureLimits) -> u64 {

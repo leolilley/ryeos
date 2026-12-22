@@ -181,6 +181,7 @@ fn base_snapshot(
             parent_hashes: Vec::new(),
             created_at: "2026-10-23T00:00:00Z".into(),
             source: "guest-wire-probe".into(),
+            restored_from: None,
         }
         .to_value(),
     )?;
@@ -406,7 +407,11 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
         + image.len() as u64
         + manifest_record.len() as u64;
     let maximum_regular_bytes = known_regular + 64 * 1024;
-    let maximum_framed_bytes = maximum_regular_bytes + 4 * 1024 * 1024;
+    // The producer's framed bound grows with the carried bytes (deflate worst
+    // case: one eighth plus one sixty-fourth, plus chunk headers), so the
+    // admitted framed bytes grow with them: a flat allowance ran out as the
+    // supervisor and launcher binaries grew.
+    let maximum_framed_bytes = maximum_regular_bytes + maximum_regular_bytes / 6 + 4 * 1024 * 1024;
     let expected = GuestStagingExpected {
         inputs: &projection,
         activation_request_digest: &activation_request_digest,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-19T04:40:31Z:3a248e271fa5e619c82595a360b0adcc8e2c6bf0c3d12cbc343a4538a02b808d:m+QwCsEB+uGFeV5N+W63uoemNyz8izdjoosWHGmH5Dh1kgDimimlokgymcYn+XyL2YIX5tXUrbkQ9zhpNTSjCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:56Z:3a248e271fa5e619c82595a360b0adcc8e2c6bf0c3d12cbc343a4538a02b808d:ed25519.E5lgl3SO42he9pkAMKQtqULwZdYmxXeukmOHZQDIkAaTN6Lkh5icUNyXYOJ5+/VIkBn9DasMGfJasma9F2BHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """RyeOS Modal lease facade: fixed HTTP routes over Modal sandboxes.
 
 One ``asgi_app`` behind Modal proxy auth serves eight fixed POST paths. The only

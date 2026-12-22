@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:1ddeaa7be13139db497cbf6cdce9fce7dd489c1e49aa0c388e0a5190b3cf9f75:cWdnT45phRDyexNNeTDKZ6YqnztkSuZO3I64pncGhzUD5NKxRZDBb6HO/pgbvgsNChdh6Uo6WXJyPGr3Dcw9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:1ddeaa7be13139db497cbf6cdce9fce7dd489c1e49aa0c388e0a5190b3cf9f75:ed25519.wT8McNe7JJwPVk9KedqYPTDU30TFxuBZCfbXA75jJ/mntOXhIuxTp+ZSihPDi77Evv9wPOBDD68ioPapsyn/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/tree"]
 name: ryeos-ui/files/tree

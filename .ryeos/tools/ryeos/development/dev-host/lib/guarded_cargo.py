@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-13T06:47:49Z:986ffba7401177ebb9d64c6a1aa2e87699d4c53d431b74e19531dfadd4208f50:pN4Fq1GrPFEd484aQLXyedfOuhQCxAHSZ4BabmSd7jPW8p5pYat4/b25wqJfsqwInMPsBIBhZI5y1X+Saa6DDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:986ffba7401177ebb9d64c6a1aa2e87699d4c53d431b74e19531dfadd4208f50:ed25519.uhUq+BIayG8OXOQWOtwco+meUl+JxA4c+wyMuCn9VzUNz8j+3hBUz/KabwnDK0sUvTsM44YTeJxUK55fzmvLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Run one cargo command for a worktree under the machine's shared build guard.
 
 External development host tool; it grants no RyeOS authority. One guarded

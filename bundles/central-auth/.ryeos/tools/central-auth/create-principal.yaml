@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:2ef840016461b8eb5d2228becc47aca1dd130db5a46667aa7a212fca6b8273b2:mAoNR9P6W8yx6AL8veFfWXYafU/an9vuAG7vSr+q9hoAfnXQyQXDzGgB1wPvrBbpeMeH3PvItO1tdny8ewCbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:2ef840016461b8eb5d2228becc47aca1dd130db5a46667aa7a212fca6b8273b2:ed25519.NUXQjaPwgO0IAktHpAG8dkJqzFABvgilQztOHgjVzGU8SUx53HdVF1ynWqAH92osPmUvLVkKczmefKRpKArZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "create-principal"

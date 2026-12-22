@@ -799,17 +799,8 @@ impl SignedNodeCapabilityReport {
         {
             return Err(ReportReadFailure::WrongSigner.into());
         }
-        let key_bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-            .decode(
-                identity
-                    .signing_key
-                    .strip_prefix("ed25519:")
-                    .context("public node identity requires an ed25519 key")?,
-            )?
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key =
-            lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &key_bytes)?;
+        let key = lillux::crypto::PublicKey::parse_ed25519(&identity.signing_key)
+            .context("public node identity requires an ed25519 key")?;
         if !lillux::signature::verify_signature(
             &signed_message(&self.digest),
             &self.signature,

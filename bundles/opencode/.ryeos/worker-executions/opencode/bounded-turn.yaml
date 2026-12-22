@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-10T10:35:03Z:169a2ccf44f92076ac6ac9e29a09426d86a488ecf27c4c947b9ab40840b384ae:+JJOQesKkm8asHsYwwEvg+j6vnW7B1Ka9J0o14KODvH8zOHF4Ko/d6B6+2S1b0BGUUV8wXg81bmgkGHP3kqSCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:20Z:489f6b80448a15a9c8455278f05911991fecd6432f676a585aa1bdc12e848919:ed25519.W4ym8uyJkQyq8ay3DFLbAW0n08/8ix2S+gPYfuXriX/qKiVQ2ej4U2F4maI+oESdTkaxkuTfJndDlZCLhmpPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: opencode
 description: Run one completion-fenced opencode turn and retain its private candidate for owner review.
@@ -26,6 +26,12 @@ config:
   candidate_disposition: retained_for_review
   # Development environments add their finite Tool set explicitly.
   workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

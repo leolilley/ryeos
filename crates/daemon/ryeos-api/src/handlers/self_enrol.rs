@@ -190,21 +190,10 @@ fn eligibility(
     if !ctx.verified {
         return Err(refuse("the request is not signed"));
     }
-    let key_b64 = request
-        .public_key
-        .strip_prefix("ed25519:")
-        .ok_or_else(|| HandlerError::BadRequest("public_key must be `ed25519:<base64>`".into()))?;
-    let key_bytes = base64::engine::general_purpose::STANDARD
-        .decode(key_b64)
-        .map_err(|error| {
-            HandlerError::BadRequest(format!("invalid base64 in public_key: {error}"))
-        })?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| HandlerError::BadRequest("an ed25519 public key is 32 bytes".into()))?;
     let public_key =
-        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &key_bytes)
-            .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
+        lillux::crypto::PublicKey::parse_ed25519(&request.public_key).map_err(|error| {
+            HandlerError::BadRequest(format!("public_key must be `ed25519:<base64>`: {error}"))
+        })?;
     let fingerprint = lillux::signature::compute_fingerprint(&public_key);
     // The signer must be the key being enrolled: one key cannot enrol another.
     if ctx
@@ -268,7 +257,7 @@ fn eligibility(
 
     Ok(Eligible {
         fingerprint,
-        public_key_b64: key_b64.to_owned(),
+        public_key_b64: base64::engine::general_purpose::STANDARD.encode(public_key.raw_bytes()),
         evidence: EnrolmentEvidence {
             owner: principal,
             policy_generation: state.node_policy.generation_digest().to_owned(),

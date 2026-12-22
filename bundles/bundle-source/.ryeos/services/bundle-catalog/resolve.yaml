@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:66494c78e77941637b7c125bac35341e7d74e80c1a2fe204ce783029ac584a48:xVdMIosdQXK9hc3TvneXq0yNr/LizHder/TRf9H43vGVafR9yplQBUnK7Xap2Y85qrwC72xNDBaICLTsdussBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:66494c78e77941637b7c125bac35341e7d74e80c1a2fe204ce783029ac584a48:ed25519.nrCGmjLU5qYelmAzmdLySVCiOcM2SKPLceDcpiZUK0sa6b7VelCykEymjWJ5Btvj+vUDsD7ffDf+fsIlp2GQAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle-catalog.resolve
 owner:

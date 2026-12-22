@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
+use common::fast_fixture::{FastFixture, write_authorized_key_with_own_scopes};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
@@ -299,7 +299,8 @@ struct Scenario {
 }
 
 impl Scenario {
-    /// `narrow` is a second key the node authorizes with exactly `scopes`.
+    /// `narrow` is a second key the node authorizes with exactly `scopes`, each
+    /// at scope own.
     async fn start(narrow: Option<(Ed25519SigningKey, &'static [&'static str])>) -> Result<Self> {
         Self::start_with(narrow, None).await
     }
@@ -320,7 +321,8 @@ impl Scenario {
                     install_declaring_bundle(state, user, fixture, digest)?;
                 }
                 if let Some((key, scopes)) = &narrow {
-                    write_authorized_key_with_scopes(state, key, &fixture.node, scopes)?;
+                    // A member's key: each capability at scope own.
+                    write_authorized_key_with_own_scopes(state, key, &fixture.node, scopes)?;
                 }
                 Ok(())
             },

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:37:56Z:08ffcd43ec057f5c3332e6832cb3d7dc53e243c5bddd8573eeb46dad3ecea557:K8asGdKokCZkHClzYnAXnjjc70hpcFdjIA9LEF7Dr6Yrn0Xdq2F9d+D9j/Q0jGHhINWP1eNDWJslhLVT7q0CCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:53Z:08ffcd43ec057f5c3332e6832cb3d7dc53e243c5bddd8573eeb46dad3ecea557:ed25519.ZyBVoSSXxwoIxz39CDcgWlWkSZCPGvt2DQqWKh7AIQEAZlmrwaGRV3moCt0vJepGPYMajxm8gTcgbO1EMTPwAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {seed: true, temperature: true}

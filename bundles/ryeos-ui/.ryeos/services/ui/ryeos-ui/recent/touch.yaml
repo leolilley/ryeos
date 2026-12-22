@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:2068b19184cc5a61f8fa5b84fe6ba94b04f04023839e2fded62c19b623e7c5b2:BN4WrVng9Je79pYqrIdH9QAugfLr72TcTn/K62Hs5Jd9BIY58/nw59hs0SUSIapC7hx5xs1O16NmrzT3Hh8MBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:2068b19184cc5a61f8fa5b84fe6ba94b04f04023839e2fded62c19b623e7c5b2:ed25519.CcbIbtZDuhWvye3yKFomsTl0DIMOB2vRNZsFHTsCmp2Lcp4J6Tmu/dR+9t/sjEvLm5/VZnGYskBmmXOgVJuxBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/touch"]
 name: ryeos-ui/recent/touch

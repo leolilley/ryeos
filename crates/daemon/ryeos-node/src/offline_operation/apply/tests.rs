@@ -27,6 +27,15 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_stop(false)
+}
+
+/// The fixture whose operator holds the stop name as the full role does
+/// (`passes_on` false: no leave to hand it on) or with leave to hand it on.
+fn fixture_with_stop(passes_on: bool) -> Fixture {
+    crate::offline_operation::limits::test_limits::set(Some(
+        crate::offline_operation::limits::test_limits::FIXTURE,
+    ));
     let root = tempfile::tempdir().unwrap();
     let runtime = RuntimeRoot::new(root.path().to_path_buf());
     let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
@@ -41,7 +50,7 @@ fn fixture() -> Fixture {
     );
     std::fs::create_dir_all(runtime.state()).unwrap();
     write_operator_genesis(root.path(), &node, &operator);
-    write_operator_first_grant(root.path(), &node, &operator);
+    write_operator_first_grant(root.path(), &node, &operator, passes_on);
     let store = Store::for_app_root(root.path());
     store.create_layout().unwrap();
     Fixture {
@@ -55,6 +64,12 @@ fn fixture() -> Fixture {
 /// The grant genesis writes for the node's first holder: the full role and
 /// every offline operation as a direct capability, its key on the volume.
 /// The custody rule of the full role the fixture installs.
+/// A name the fixture operator holds but may not pass on.
+const KEPT_NAME: &str = "ryeos.execute.service.objects/kept";
+/// A name the fixture operator holds only for a request that shows the
+/// operator socket.
+const CONDITIONED_NAME: &str = "ryeos.execute.service.objects/conditioned";
+
 fn full_role_rule() -> ryeos_node_runtime::condition::Condition {
     use ryeos_node_runtime::condition::KeyCustody;
     ryeos_node_runtime::condition::Condition::Custody {
@@ -105,17 +120,49 @@ fn operator_identity(
     )
 }
 
-fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &Ed25519SigningKey) {
+fn write_operator_first_grant(
+    app_root: &Path,
+    node: &NodeIdentity,
+    operator: &Ed25519SigningKey,
+    stop_passes_on: bool,
+) {
     let directory = authorized_keys_dir(app_root);
     std::fs::create_dir_all(&directory).unwrap();
     crate::init::genesis::write_genesis_grant(
         &directory,
         &operator.public_key(),
-        &crate::init::genesis::first_holder_content(
-            &operator_identity(app_root, operator),
-            "full",
-            Some(&full_role_rule()),
-        ),
+        &{
+            // The fixture has no installed bundles, so no role can be read:
+            // the names its grant operations pass on are direct entries.
+            let mut content = crate::init::genesis::first_holder_content(
+                &operator_identity(app_root, operator),
+                "full",
+                Some(&full_role_rule()),
+            );
+            content.capabilities.extend(
+                [
+                    "ryeos.execute.service.external-content/product-offer",
+                    "ryeos.execute.service.objects/get",
+                    "ryeos.execute.service.objects/stage-chunk",
+                    "ryeos.execute.service.remote/run",
+                ]
+                .map(ryeos_node_runtime::grant_body::GrantCapability::any),
+            );
+            content
+                .capabilities
+                .push(ryeos_node_runtime::grant_body::GrantCapability::any(KEPT_NAME).kept());
+            content.capabilities.push(
+                ryeos_node_runtime::grant_body::GrantCapability::any(CONDITIONED_NAME)
+                    .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
+            );
+            let stop = ryeos_node_runtime::grant_body::GrantCapability::any(
+                ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE,
+            );
+            content
+                .capabilities
+                .push(if stop_passes_on { stop } else { stop.kept() });
+            content
+        },
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
         node.signing_key(),
@@ -189,6 +236,16 @@ impl Fixture {
 
     fn drop_bytes(&self, bytes: &[u8]) -> String {
         let name = lillux::sha256_hex(bytes);
+        // A request that names no grant digest is a local signer's: the
+        // command wrote it into the inbox on this machine. A remote
+        // operator's request names the grant it was signed under and
+        // arrives over the network.
+        let remote = SignedRequest::parse(bytes)
+            .map(|request| request.body.signer_grant_digest.is_some())
+            .unwrap_or(false);
+        if !remote {
+            self.store.record_local_arrival(&name).unwrap();
+        }
         std::fs::write(self.store.inbox_dir().join(format!("{name}.json")), bytes).unwrap();
         name
     }
@@ -298,7 +355,25 @@ impl Fixture {
             &directory,
             &fp,
             &encoded,
-            &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
+            &{
+                // As genesis writes them: an operation that needs the machine
+                // is granted only for a request that arrived on it.
+                let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "remote operator",
+                    &scopes,
+                );
+                for capability in &mut content.capabilities {
+                    if super::super::table::operations()
+                        .iter()
+                        .any(|spec| spec.local_socket_only && spec.scope() == capability.name)
+                    {
+                        capability
+                            .conditions
+                            .push(ryeos_node_runtime::condition::Condition::LocalSocket {});
+                    }
+                }
+                content
+            },
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &self.node,
@@ -713,7 +788,7 @@ fn only_the_local_operator_may_reset_authorization() {
     let body = fx.remote_body(&key, &grant, SITE, "node.reset.authorization");
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────
@@ -971,7 +1046,7 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
 }
 
 /// An Operator-role signer holds no authority to create another: pinning an
-/// Operator signer is `local_signer_only`, so a key that is an active Operator
+/// Operator signer is `local_socket_only`, so a key that is an active Operator
 /// signer and holds a grant naming the pin scope is still refused, and the
 /// registry gains nothing.
 #[test]
@@ -1012,7 +1087,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     fx.drop_input(&document);
     fx.drop_request(&SignedRequest::sign(body, &signer).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
     let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
     assert!(
         registry.signer(&fingerprint(&second)).is_none(),
@@ -1423,6 +1498,7 @@ fn a_node_that_died_inside_a_handler_three_times_is_stuck() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     fx.store
@@ -1483,6 +1559,7 @@ fn a_node_that_died_after_the_effect_writes_the_receipt_without_rerunning_it() {
             result: Some(json!({ "done": true })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1517,6 +1594,7 @@ fn a_node_that_died_after_the_receipt_only_cleans_up() {
             result: Some(json!({})),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1545,6 +1623,7 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1566,8 +1645,11 @@ fn install_full_role(app_root: &Path) {
     .unwrap();
 }
 
+/// A reset request; the node's signed policy is planted first, since the
+/// act applier reads the authority log's retention from it.
 fn reset_request(fx: &Fixture) -> SignedRequest {
     install_full_role(fx.path());
+    plant_authorization_policy(fx);
     fx.sign(fx.body("node.reset.authorization", json!({})))
 }
 
@@ -1669,6 +1751,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1690,6 +1773,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
     let request = reset_request(&fx);
     let digest = request.digest().unwrap();
     let candidate = Candidate {
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes().unwrap(),
         digest,
@@ -1703,6 +1787,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
         store: &fx.store,
         lock: &lock,
         clock: lillux::time::unix_secs_now,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
         bumped: RefCell::new(BTreeMap::new()),
         notes: RefCell::new(Vec::new()),
     };
@@ -1896,6 +1981,7 @@ fn pending_for(fx: &Fixture, request: SignedRequest, phase: Phase) -> Pending {
         result: Some(json!({ "done": true })),
         discarded_grant_digests: Vec::new(),
         started_at: "2026-10-28T00:00:00Z".to_owned(),
+        arrived_local: true,
     }
 }
 
@@ -2150,6 +2236,13 @@ fn plant_authorization_policy(fx: &Fixture) {
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
     )
     .unwrap();
+    let log =
+        "schema: 1\nbody_retention_days: 90\nenvelope_retention_days: 365\nmax_bytes: 67108864\n";
+    std::fs::write(
+        directory.join("authority_log.yaml"),
+        lillux::signature::sign_content(log, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
 }
 
 fn apply_grant(fx: &Fixture, arguments: Value) -> ApplyReport {
@@ -2290,8 +2383,103 @@ fn authorize_client_operation_merges_scopes() {
 }
 
 #[test]
-fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
-    for scope in ["ryeos.offline.node.allow-restart", "ryeos.execute.*"] {
+fn authorize_client_operation_passes_on_only_what_the_signer_holds() {
+    // A name the signer holds with no leave to pass it on, and one it does
+    // not hold at all, are refused; neither writes a grant.
+    for scope in [KEPT_NAME, "ryeos.execute.service.objects/unheld"] {
+        let fx = fixture();
+        let peer = lillux::crypto::generate_signing_key();
+        let report = apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));
+        assert!(grant_failed(&report), "{scope}: {report:?}");
+        assert!(
+            ryeos_node_runtime::identity::load_verified_authorized_key(
+                &fingerprint(&peer),
+                &authorized_keys_dir(fx.path()),
+                &fx.node,
+            )
+            .unwrap()
+            .is_none(),
+            "{scope}"
+        );
+    }
+}
+
+#[test]
+fn the_stop_name_passes_on_only_through_an_entry_that_may_be_passed_on() {
+    let stop = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
+    // Held as the full role holds it, with no leave to pass it on: refused.
+    let fx = fixture_with_stop(false);
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(&fx, grant_arguments(&peer, &[stop], "remote_node", false));
+    assert!(grant_failed(&report), "{report:?}");
+    // The same name in an entry that carries pass_on: written.
+    let fx = fixture_with_stop(true);
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(&fx, grant_arguments(&peer, &[stop], "remote_node", false));
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+}
+
+#[test]
+fn authorize_client_operation_carries_the_conditions_of_the_entry_it_passes_on() {
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(&peer, &[CONDITIONED_NAME], "remote_node", false),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint(&peer),
+        &authorized_keys_dir(fx.path()),
+        &fx.node,
+    )
+    .unwrap()
+    .expect("the grant was written");
+    assert!(
+        grant
+            .content
+            .conditions
+            .contains(&ryeos_node_runtime::condition::Condition::LocalSocket {}),
+        "{:?}",
+        grant.content.conditions
+    );
+}
+
+#[test]
+fn authorize_client_operation_passes_an_offline_name_on_only_through_an_entry_that_may_be_passed_on()
+ {
+    // The first holder's entry for an operation that does not need the
+    // machine carries pass_on: written. An operation that needs the machine
+    // is held kept, with its condition: refused.
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.allow-restart"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.reset.authorization"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert!(grant_failed(&report), "{report:?}");
+}
+
+#[test]
+fn authorize_client_operation_never_grants_wildcard_scopes() {
+    for scope in ["ryeos.execute.*", "ryeos.offline.*"] {
         let fx = fixture();
         let peer = lillux::crypto::generate_signing_key();
         apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));
@@ -2449,7 +2637,10 @@ fn a_host_without_the_cores_refuses_remote_pin_and_bundle_replace() {
 
 // ── The authorization revocation ─────────────────────────────────────────
 
+/// A revocation request; the node's signed policy is planted first, since
+/// the act applier reads the authority log's retention from it.
 fn revoke_request(fx: &Fixture, fingerprint: &str, reason: &str) -> SignedRequest {
+    plant_authorization_policy(fx);
     fx.sign(fx.body(
         "node.authorization.revoke",
         json!({ "fingerprint": fingerprint, "reason": reason }),
@@ -2527,6 +2718,8 @@ fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
         node: &fx.node,
         now: lillux::time::unix_secs_now(),
         enforce_clock: false,
+        arrived_local: false,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
     }
     .check(request)
 }
@@ -2863,7 +3056,7 @@ mod principal_pins {
     }
 
     #[test]
-    fn principal_pin_is_local_signer_only() {
+    fn principal_pin_needs_the_local_socket() {
         let fx = fixture();
         let record = record_adding(&[2]);
         let scope = "ryeos.offline.node.principal.pin";
@@ -2876,7 +3069,7 @@ mod principal_pins {
         fx.drop_input(&bytes);
         fx.drop_request(&SignedRequest::sign(body, &remote).unwrap());
         fx.run();
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert!(!principal_pins_dir(fx.path()).exists());
     }
 }
@@ -3382,7 +3575,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
     }
 
@@ -3582,7 +3775,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
         assert_eq!(stages_left(&fx), 2);
     }
@@ -3874,6 +4067,7 @@ mod apply_staged {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: stamp(-10),
+                arrived_local: true,
             })
             .unwrap();
         let host = StagingHost::new(Behaviour::Install);
@@ -4254,3 +4448,5 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
 mod gate_probe;
 
 mod admission;
+
+mod act_log;

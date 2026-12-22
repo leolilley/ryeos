@@ -760,8 +760,14 @@ pub enum ResolutionError {
         item_ref: String,
         referenced_by: String,
     },
-    /// Item signature invalid or missing.
-    IntegrityFailure { item_ref: String, reason: String },
+    /// Item signature invalid or missing. `refusal` keeps the typed trust
+    /// refusal when the signer's key was revoked by its principal's pinned
+    /// record, so the answer can carry its code and not only its wording.
+    IntegrityFailure {
+        item_ref: String,
+        reason: String,
+        refusal: Option<std::sync::Arc<crate::error::EngineError>>,
+    },
     /// Path-anchoring validator caught a mismatch between metadata
     /// and on-disk location, OR a `required: true` rule found no
     /// value. Distinct from `IntegrityFailure` (signature/hash) and
@@ -846,7 +852,9 @@ impl std::fmt::Display for ResolutionError {
                     item_ref, referenced_by
                 )
             }
-            ResolutionError::IntegrityFailure { item_ref, reason } => {
+            ResolutionError::IntegrityFailure {
+                item_ref, reason, ..
+            } => {
                 write!(f, "integrity check failed for {}: {}", item_ref, reason)
             }
             ResolutionError::MetadataAnchoringFailed { item_ref, source } => {

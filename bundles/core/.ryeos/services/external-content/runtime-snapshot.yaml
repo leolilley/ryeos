@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:03Z:0d33cee9cfcc83f4e17b0604c20b1987a462190d1c3b5a778262b57e1d1f2fb4:7mFIlULDJgi1WWf4lCY4yMIcCoZzylCcH5h68YFZzmgxf4uYFJGLuH9GQOGALknrg7ciD8EvruGi7p8en8DZBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:6dd3f26f45e2ee6a9dcb2a05dfdbfc31506301da780c712c56bec30e4bff527f:ed25519.eKzA/PtpoTUrfLeb0Ok/Xih7BKwzJPEhuNhD3Anj3/XApBC03fb6QXWSzt8WmVvz+L/t3iSmctArm4xr31TQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot
 owner:
-  none: true
+  record_kind: snapshot_operation
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/runtime-snapshot"]
 schema:
   operation_id: string
-description: Read one exact retained runtime snapshot operation owned by the admitted operator without provider contact
-# Reads a retained runtime snapshot operation; requires an admitted operator.
+description: Read one exact retained runtime snapshot operation without provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

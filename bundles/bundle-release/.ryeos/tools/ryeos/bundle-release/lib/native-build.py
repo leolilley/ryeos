@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:30a1bdd98ecbcddb7aa414c6212f65e2b181100f71b72c61b748e9e6094dba0e:OVS1LkXY0KkO4j6VPC73EUBe+Y9e0KPgkJA+wfUb+0gcClivLbR5obCH5I62NDF0YjhMgyACeNZeiAoW2r2cAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:30a1bdd98ecbcddb7aa414c6212f65e2b181100f71b72c61b748e9e6094dba0e:ed25519.9cz0Mt6cI80VepRicUsb5JtMO+kXQQHoDCImMm/M5MsyHNf78j8GRPZMsDrqMXa/FCxcIP/masWoS+uTUNXmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Build one exact non-core bundle selected by the ownership contract."""
 import hashlib, importlib.util, json, os, pathlib, re, resource, shutil, stat, subprocess, sys, tempfile
 sys.dont_write_bytecode = True

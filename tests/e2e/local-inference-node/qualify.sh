@@ -194,7 +194,7 @@ declared_roots = {}
 if archive_root:
     declared_roots["local-inference-archives"] = {"path": archive_root}
 external = {
-    "schema": 3,
+    "schema": 4,
     "roots": {},
     "declared_roots": declared_roots,
     "limits": {
@@ -204,6 +204,12 @@ external = {
         "max_total_bytes": max(item["maximum_total_bytes"] for item in bounds),
         "store_budget_bytes": 4 * 1024**3,
         "minimum_free_bytes": minimum_free_bytes,
+    },
+    "content_tier": {
+        "max_entries": 10000,
+        "max_file_bytes": 32 * 1024**2,
+        "max_total_bytes": 256 * 1024**2,
+        "max_manifest_bytes": 1024**2,
     },
     "managed_activation": {
         "enabled": True,

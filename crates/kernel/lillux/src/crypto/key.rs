@@ -47,7 +47,7 @@ impl KeyAlgorithm {
         }
     }
 
-    fn from_tag(tag: &str) -> Option<Self> {
+    pub fn from_tag(tag: &str) -> Option<Self> {
         match tag {
             "ed25519" => Some(KeyAlgorithm::Ed25519),
             "p256" => Some(KeyAlgorithm::P256),
@@ -326,6 +326,18 @@ impl PublicKey {
                 reason: MalformedKey::Base64,
             })?;
         Self::from_raw(algorithm, &bytes)
+    }
+
+    /// Parse `ed25519:<base64>`: the tagged form, refusing any other
+    /// algorithm. For the places that admit Ed25519 only.
+    pub fn parse_ed25519(text: &str) -> Result<Self, KeyParseError> {
+        let key = Self::parse(text)?;
+        if key.algorithm() != KeyAlgorithm::Ed25519 {
+            return Err(KeyParseError::UnknownAlgorithm {
+                tag: key.algorithm().tag().to_string(),
+            });
+        }
+        Ok(key)
     }
 
     /// A key from its raw bytes, for stores that hold the bytes untagged.
@@ -614,6 +626,18 @@ impl TaggedSignature {
             algorithm,
             signature: KeySignature::from_bytes(&bytes)?,
         })
+    }
+
+    /// Parse `ed25519:<base64>`, refusing any other algorithm, and give the
+    /// signature. For the places that admit Ed25519 only.
+    pub fn parse_ed25519(text: &str) -> Result<KeySignature, SignatureParseError> {
+        let tagged = Self::parse(text)?;
+        if tagged.algorithm != KeyAlgorithm::Ed25519 {
+            return Err(SignatureParseError::UnknownAlgorithm {
+                tag: tagged.algorithm.tag().to_string(),
+            });
+        }
+        Ok(tagged.signature)
     }
 
     pub fn to_tagged_string(&self) -> String {

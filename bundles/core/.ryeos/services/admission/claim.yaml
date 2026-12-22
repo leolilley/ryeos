@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T05:45:36Z:1503cbe0c7b8df00e2a024757f1d9c493c643482a49c1d80f5c2abd89ecc6832:zfxEI+GDruDzs6zqvTvS07K+eiWiWW3iCEZuAYZP7LcLIWI+7vhJjfUBhISbK0YIJqpyiXAc2X+z73SbCezlAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:1503cbe0c7b8df00e2a024757f1d9c493c643482a49c1d80f5c2abd89ecc6832:ed25519.hMMnt+9IATHub/0WbYT/ejjH7rb4Qt/BxgYmHgkZrA+d9PijVpcSBC645nIlLEzKa2yCcI2YFBO5+Io2QrN0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.claim
 owner:

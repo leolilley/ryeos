@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:430e7aea8900ba10423637126253303e848e85de7534cacb4dfacdf1fd9d41ee:sFw56qVtebQ7E+Fc5Zewca6nFolgsBXOK7Ad1uE1QsiTnxW8y2oDDZpk/smcHOU5SeD/CGJ3J5e9Nzd7QFvmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -1500,7 +1500,7 @@ from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
 Current release-authority acquisition (2026-12-07) used this entry and the
-crates.io-only root lock (sha256 `66dbaff1a53c7e6507506bcc120604085c480060ff482a33b25fef231aa4fd57`,
+crates.io-only root lock (sha256 `0a8ab6d2d5ba62b736e9495fa6b54bd5d71345e270c03036b59f3ae6879d8aa3`,
 437 locked registry entries). A node import under a declared `release-imports`
 root measured 1,199 entries, 75,087,660 bytes and manifest
 `6e1612da6f9dad50f6926fb3127086709f466370bcf723495380cd3fba88ed97`

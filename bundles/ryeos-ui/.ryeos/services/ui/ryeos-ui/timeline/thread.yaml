@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:3b4b6f7e43c1bce83968c7b4b1a44caf460776aba78c28b5c39dc8487812f2e4:OhF3zBCHXeCnwDYkR8FdqfWBtY1w7Z5k6B3q3aZiaaCJF0uktqzdmCplF2kdJ1hpFEM3U5q+VZsIQVI0Bs6cDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:3b4b6f7e43c1bce83968c7b4b1a44caf460776aba78c28b5c39dc8487812f2e4:ed25519.wEF3CspRhVWu/K5nWQmjkjRafcgASqg3gt0A4hhbE9WGYTKDozs4AJiEsv7wIRPfcUSEn42ofAj/zoBmauk7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/thread"]
 name: ryeos-ui/timeline/thread

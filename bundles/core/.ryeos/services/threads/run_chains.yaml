@@ -1,13 +1,15 @@
-# ryeos:signed:2026-12-13T08:01:06Z:a26e509397ca2364b10a3282e0b76b164d7fdffae98c190456288c249461e9fb:cp2QxoiwGWWOw72724HBAjr5t41Wc7IemTaS0+0Vy77j2nHH3F1j/d4Lur6lPZkOmZVuzQ6Ap4BCmIYEo9rtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:48d41cc170b4d4d44d6c99f845a2973ecbefe4da4e9c248fff37b0864b67a3ea:ed25519.BzNr041Te+pfModkCw15VNlojIU5wDeAK2ZFsmRvaVl8NDHqw8J7xg6Z+8oIDKH6N45OZHhGQxKE4v2DOmHxAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "run_chains"
 kind: service
 endpoint: threads.run_chains
 owner:
-  none: true
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/run_chains"]
 schema:
   thread_id: string
 description: "List every chain of the run a thread belongs to: the root chain and each followed or spawned descendant chain, with each chain's head and how it was linked"

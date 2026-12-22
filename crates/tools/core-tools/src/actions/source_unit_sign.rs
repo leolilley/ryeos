@@ -310,6 +310,8 @@ fn valid_signature_for_owner(
     let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
@@ -366,6 +368,8 @@ fn verify_published_unit(
         }
         let header = header.ok_or_else(|| anyhow!("published source unit file is unsigned"))?;
         if !lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
@@ -540,6 +544,8 @@ mod tests {
         let header = header.unwrap();
         let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T00:12:00Z:49b0f87aeba55ef7dd23bd5d45e958d10fa19624b8991671db92a1011d1cfb87:VtrVwSC3uisApP45KA4wgVUYoeSn1WrTcCRzDAt+kExsC017WLVGhUQxJlRzfzul6KNzn+R1Z1b9eDaWcwYLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T00:11:17Z:081d1b8e58e8e9049db1f231b880495a38d3bb213df84557bd5bbd70d34b178d:ed25519.FyECZimodEwiqzpCjbW//i8yDzAL2vZHjJ4OTRmOGdMcPXjQxtLQrG9eC3Y73gjkbP9/648SBoKEp++hqzq+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -11,4 +11,11 @@ capabilities:
       - fact: custody
         accepted: [file, hardware_store, node_volume_file]
     pass_on: true
+  # A wildcard never carries the stop: a request that stops the node needs
+  # this exact name, so a role that lists names instead of `*` can leave it out.
+  - name: ryeos.execute.service.offline-operations/stop
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
 expiry_required: false

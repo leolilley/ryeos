@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-17T05:23:22Z:1f644776ebd06da9d3e40611af46574b9306e7b2830589e875278fb22fca369e:lEqploWLF7uv35k3elNeEAxViKb0o445I53WhFf0Y+YwULTq0ZXU9Si+Gq5QvJgDkSE77rMcFEJFIJW5Vn+WBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:1f644776ebd06da9d3e40611af46574b9306e7b2830589e875278fb22fca369e:ed25519.6fykldQiltUlLc2BAq41mFZ98nrENnwaiq02NZfAtKIzlwr9IaL8lE5Ir8uloUpTgpFzdU9qEO7po/jqi0uuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/handlers
 tags: [handler, directive, extends]

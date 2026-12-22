@@ -193,6 +193,8 @@ jobs:
       # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
       # its shards instead of the changed-crates job. Unset (a fault) shards.
       test_sharded: ${{ steps.classify.outputs.test_sharded || 'true' }}
+      test_whole_repository: ${{ steps.classify.outputs.test_whole_repository || 'true' }}
+      test_shard_count: ${{ steps.classify.outputs.test_shard_count || '8' }}
       # JSON list of the daemon e2e test binaries the e2e jobs build and run, chosen by
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
@@ -254,7 +256,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -289,6 +291,13 @@ jobs:
       # (a packages.microsoft.com source is deleted) cannot be forced on a
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
+      # The dev key a signing helper reads exists, is an Ed25519 key and is the
+      # trusted dev fingerprint; the test shows each way the check fails.
+      - name: Check the dev signing key
+        run: |
+          ./.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh --check
+          ./.ryeos/tools/ryeos/development/maintainer/lib/test-sign-dev-check.sh
+
       - name: Check the apt-update helper's failure and removal paths
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
@@ -852,7 +861,7 @@ jobs:
 
       # The browser renderer is its own Cargo workspace (crates/clients/rune), so the root
       # workspace commands above do not reach it. Its page entry and the runtime's web platform
-      # compile only for wasm32; the native build carries its tests (tests/headless.rs).
+      # compile only for wasm32; the native build carries its tests (tests/client/headless.rs).
       - name: Check browser renderer Clippy policy
         run: |
           cargo clippy --locked -p ryeos-client-runtime --target wasm32-unknown-unknown -- -D warnings
@@ -1103,6 +1112,9 @@ jobs:
       # (runner-host/lib/workspace-archive-groups.json).
       ui_ignored_shard: ${{ steps.groups.outputs.ui-ignored }}
       multicall_coreutils_shard: ${{ steps.groups.outputs.multicall-coreutils }}
+      # The shards that hold binaries, as a JSON list: all of them for the whole workspace, only the
+      # non-empty ones for a selection (the matrix of the shard jobs is this list).
+      shard_list: ${{ steps.archived.outputs.list }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1156,9 +1168,27 @@ jobs:
         # test binary, balanced on measured seconds: each shard downloads only
         # its own binaries, and the last shard takes every binary the others
         # do not name, so a new test binary always runs somewhere.
+        env:
+          # A merge gate whose change is not whole-repository archives only the binaries its classifier
+          # selected, over as many shards as their measured seconds need (test_shard_count). Every other run,
+          # and a whole-repository gate, archives the whole workspace; a run with no gate classification
+          # uses the most shards the policy allows.
+          MERGE_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+          WHOLE_REPOSITORY: ${{ needs.classify.outputs.test_whole_repository }}
+          SHARD_COUNT: ${{ needs.classify.outputs.test_shard_count }}
+          TEST_PACKAGES: ${{ needs.classify.outputs.test_packages }}
         run: |
           mkdir -p "$RUNNER_TEMP/test-archive"
-          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
+          select_args=()
+          shards="$SHARD_COUNT"
+          if [[ "$MERGE_GATE" == true && "$WHOLE_REPOSITORY" == false ]]; then
+            printf '%s' "$TEST_PACKAGES" > "$RUNNER_TEMP/test-packages.json"
+            select_args=(--archive-select "$RUNNER_TEMP/test-packages.json")
+          fi
+          if [[ "$MERGE_GATE" != true ]]; then
+            shards="$(python3 -I -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["merge_gate"]["shard_count_max"])' crates/bin/daemon/tests/e2e-coverage.toml)"
+          fi
+          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards "$shards" "${select_args[@]}"
           du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
 
       - name: Disk left after building the archives
@@ -1176,6 +1206,10 @@ jobs:
           python3 -I -c 'import json,sys
           for name, shard in sorted(json.load(open(sys.argv[1])).items()):
               print(f"{name}={shard}")' "$RUNNER_TEMP/test-archive/plan/groups.json" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Name the shards that hold binaries
+        id: archived
+        run: echo "list=$(cat "$RUNNER_TEMP/test-archive/plan/archived-shards.json")" | tee -a "$GITHUB_OUTPUT"
 
       - name: Build the static guest executables and carry them with the archive
         # The remote-lease scenario runs the real guest owner in an enclosure
@@ -1221,7 +1255,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The uploads are written out for shards 1 to 8, the most [merge_gate] shard_count_max allows today;
+      # raising that key past 8 needs an upload step for each new shard.
       - name: Upload the shard 1 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 1) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-1
@@ -1231,6 +1268,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 2 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 2) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-2
@@ -1240,6 +1278,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 3 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 3) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-3
@@ -1249,6 +1288,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 4 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 4) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-4
@@ -1258,6 +1298,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 5 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 5) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-5
@@ -1267,6 +1308,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 6 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 6) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-6
@@ -1276,6 +1318,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 7 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 7) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-7
@@ -1285,6 +1328,7 @@ jobs:
           retention-days: 1
 
       - name: Upload the shard 8 test archive
+        if: ${{ contains(fromJSON(steps.archived.outputs.list), 8) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-8
@@ -1294,7 +1338,7 @@ jobs:
           retention-days: 1
 
   test-shard:
-    name: Workspace tests shard ${{ matrix.shard }}/8
+    name: Workspace tests shard ${{ matrix.shard }}/${{ strategy.job-total }}
     # The shards start after the workspace archive (about 30 minutes), when the
     # cheap policy jobs (5 to 8 minutes) are long done, so waiting on them adds
     # no time to a green run and spares the shards' hour when one of them failed.
@@ -1308,7 +1352,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(needs.workspace-archive.outputs.shard_list) }}
     env:
       # Shards only run prebuilt binaries.
       RUSTC_WRAPPER: ""
@@ -1445,7 +1489,8 @@ jobs:
 
   ui-ignored-tests:
     name: Ignored UI seat tests
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
+    # A selection that holds no ryeos-ui binary names no shard for the group: nothing to run.
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.workspace-archive.outputs.ui_ignored_shard != '' }}
     # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
     # the bundle state carries. Nothing else runs them, so a regression in a
     # seat read, dispatch or authority path would pass every other job. They
@@ -1560,7 +1605,8 @@ jobs:
 
   multicall-coreutils:
     name: Multi-call coreutils (Ubuntu 26.04)
-    if: ${{ needs.reuse.outputs.skip != 'true' }}
+    # A selection with none of the group's binaries names no shard for it: nothing to run.
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.workspace-archive.outputs.multicall_coreutils_shard != '' }}
     # Ubuntu 26.04's Rust coreutils refuse unless the executable's own file
     # name matches the requested utility. The rest of CI stays pinned to 24.04;
     # this job runs the disabled-isolation command delivery and the e2e tools
@@ -2684,6 +2730,8 @@ jobs:
         include:
           - label: directive native-resume cuts
             phase: directive
+          - label: directive compaction and continuation cuts
+            phase: compaction
           - label: explicit worker handoff cuts
             phase: handoff
           - label: project schedule deploy cuts
@@ -3211,7 +3259,7 @@ jobs:
     # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
     # split the matrix's cases. Both splits are by measured time
     # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
-    # suite. The report job below checks that every case and every test ran
+    # suite and shard 3 the launch thread acts suite. The report job below checks that every case and every test ran
     # exactly once.
     strategy:
       fail-fast: false
@@ -3417,7 +3465,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e')) }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -3584,6 +3632,11 @@ jobs:
         # enclosure placement, the shipped image's shape).
         run: |
           "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
+
+      - name: Launch thread acts (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 2 0
 
       - name: No suite skips on its own
         run: |

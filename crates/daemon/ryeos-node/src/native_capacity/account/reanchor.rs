@@ -47,7 +47,6 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use base64::Engine as _;
 
 use lillux::{PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFileIdentity};
 use ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy;
@@ -276,13 +275,8 @@ fn issued_binding(
         "capacity issuance is foreign"
     );
     let operator = lineage.issuing().1;
-    let encoded = document
-        .signature
-        .strip_prefix("ed25519:")
+    let signature = lillux::crypto::TaggedSignature::parse_ed25519(&document.signature)
         .context("capacity signature encoding invalid")?;
-    let signature = lillux::crypto::KeySignature::from_bytes(
-        &base64::engine::general_purpose::STANDARD.decode(encoded)?,
-    )?;
     operator.verify(
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
@@ -676,6 +670,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     };
     // The completion now embeds the re-anchored binding and names the
     // document; until it is resealed boot still honours the previous one.
+    // The reseal carries the recorded offline limits forward, as every other
+    // completion operation's does; a seal path of its own would need its own
+    // survive test.
     crate::init::seal_current_init_completion(app_root, None, signer, None)?;
     append_evidence_once(
         &state,
@@ -1319,6 +1316,7 @@ mod controls {
     //! admission.
 
     use super::*;
+    use base64::Engine as _;
     use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::node_policy::sections::native_capacity::{
         NativeCapacityUnits, NativeIncarnationEnvelope, NativeRecoveryEnvelope,

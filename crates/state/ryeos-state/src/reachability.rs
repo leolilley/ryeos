@@ -685,8 +685,7 @@ mod tests {
             "message": null,
             "parent_hashes": [],
             "created_at": "2026-04-22T00:00:00Z",
-            "source": "local"
-        });
+            "source": "local", "restored_from": null, });
         let proj_snap_hash = write_object(&cas_root, &proj_snap);
 
         let head_path = refs_root.join("projects/principal-test/test_project/head");
@@ -753,8 +752,7 @@ mod tests {
                 "message": null,
                 "parent_hashes": [],
                 "created_at": "2026-07-14T00:00:00Z",
-                "source": "admission_test",
-            }),
+                "source": "admission_test", "restored_from": null, }),
         );
         let attestation = crate::objects::Attestation::unsigned(
             snapshot_hash.clone(),

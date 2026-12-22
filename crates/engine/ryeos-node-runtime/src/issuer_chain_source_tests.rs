@@ -172,3 +172,36 @@ fn a_node_that_cannot_resolve_an_issuers_key_fails_to_read() {
         "{refusal:?}"
     );
 }
+
+/// A grant written before an entry's own conditions rode on what it passes
+/// on holds the name without them: the issuer now holds it only with them,
+/// so the older grant stops holding it at use until it is re-issued.
+#[test]
+fn a_grant_passed_on_without_the_entrys_condition_no_longer_holds_the_name() {
+    use crate::condition::Condition;
+    use crate::grant_body::{GrantCapability, GrantContent};
+    use crate::issuer_chain::{Holding, issuer_holds};
+    use ryeos_runtime::grant_check::Scope;
+
+    let mut content = GrantContent::direct_any(id('a'), "operator", &[]);
+    content
+        .capabilities
+        .push(GrantCapability::any(READ).when(Condition::LocalSocket {}));
+    let held = direct(&content, &content.capabilities[0]);
+    assert!(held.conditions.contains(&Condition::LocalSocket {}));
+    let passed = |conditions: Vec<Condition>| Holding {
+        capability: READ.to_owned(),
+        scope: Scope::Any,
+        resources: None,
+        conditions,
+        pass_on: true,
+        max_hops: None,
+    };
+    let holdings = [held];
+    assert!(issuer_holds(
+        &id('a'),
+        &holdings,
+        &passed(vec![Condition::LocalSocket {}])
+    ));
+    assert!(!issuer_holds(&id('a'), &holdings, &passed(Vec::new())));
+}

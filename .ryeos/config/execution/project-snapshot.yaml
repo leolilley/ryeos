@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-14T19:29:34Z:241dc86b63a57f8d7a6390f5c5f3730443cbe85e71f2fa62a142f81c0498c1e1:fd8Ip8ZnUxlMAVwowQ04KGW7O5lpacubfrheqI8Z2Jr+HwGU8C0kJbtGMWRiHG4pCXs0t8ZY4Gul42HSDIBqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:241dc86b63a57f8d7a6390f5c5f3730443cbe85e71f2fa62a142f81c0498c1e1:ed25519.8kWX4l414nwrTw6/oirTRqwFHtCHIYCpCga4tzN3DP83WwgeCgAgmmbCi4lRDkRcF/uFwnBQcceqx6zMVrEdCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Repository capture intent, composed with the target's signed node patterns.
 # Git ignores are not snapshot authority. Keep source and the public developer
 # signing fixture, but never send local artifacts or nested worktrees as source.

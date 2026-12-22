@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:7663fbafa79965f9bfa843c3e3c8405433e6cb8ad9997309bfb849a8dcdb5fa3:9e6lEi19We+ohToH5LNo7hL+HXmH+WCfYIFYIP9XJ/MpZkctqqcVg6hTAIjYd8TIO1lPKeopmobT3bZBaZoWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:7663fbafa79965f9bfa843c3e3c8405433e6cb8ad9997309bfb849a8dcdb5fa3:ed25519.rTehX1xfCIp+kAnKFe4yYm8Wm77sHosUaolra+vevYyYdgW8W8Y8GSL8Y+vfUi5en2+Kvz7xwIORFRPhDU7WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.project-status
 owner:

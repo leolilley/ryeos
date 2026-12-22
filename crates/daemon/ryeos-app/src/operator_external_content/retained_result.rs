@@ -1,4 +1,7 @@
 //! Exact owner-authorized retained result admission, using ordinary import staging.
+//!
+//! The call needs the import capability at scope any, and the result must
+//! have been requested by the calling key.
 
 use super::*;
 use ryeos_state::external_content::products::{ProductDeclaration, ProductShape, ProductStorage};
@@ -9,8 +12,8 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedResultImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = crate::operator_authority::require_local_configured_operator(&state, &context)?;
-    import_inner(state, context, request, None, operator)?
+    let operator = super::require_every_owner(&context)?;
+    import_inner(state, request, None, operator, context.fingerprint)?
         .context("retained result selection is absent")
 }
 
@@ -18,7 +21,7 @@ pub(super) fn import(
 /// The caller must establish the declaration's admitted recipe relationship.
 pub(super) fn import_product(
     state: Arc<AppState>,
-    context: HandlerContext,
+    producer: &str,
     request: RetainedResultImportRequest,
     product: &ProductDeclaration,
 ) -> anyhow::Result<Option<ImportResponse>> {
@@ -39,18 +42,19 @@ pub(super) fn import_product(
     {
         bail!("retained product request contradicts its admitted declaration");
     }
-    // Only the exact product-capture owner enters this lane. Public retained
-    // result import remains local-only; no remote filesystem import is granted.
-    let operator = crate::operator_authority::require_admitted_operator(&state, &context)?;
-    import_inner(state, context, request, Some(product), operator)
+    // The service gate has judged the caller against the identity that owns the
+    // thread. The lane reads the thread's own producing key: the result must
+    // have been requested by that key, and nothing here consults the caller.
+    let operator = crate::operator_authority::canonical_key_fingerprint(producer)?;
+    import_inner(state, request, Some(product), operator, producer.to_owned())
 }
 
 fn import_inner(
     state: Arc<AppState>,
-    context: HandlerContext,
     request: RetainedResultImportRequest,
     product: Option<&ProductDeclaration>,
     operator: String,
+    requested_by: String,
 ) -> anyhow::Result<Option<ImportResponse>> {
     validate_relative_path(&request.path)?;
     if !lillux::valid_hash(&request.result_project_snapshot_hash)
@@ -91,27 +95,21 @@ fn import_inner(
         .context("retained result chain root does not exist")?;
     // Thread authors use the canonical principal (`fp:...`); upload stages
     // retain the operator key fingerprint. Do not interchange these owners.
-    authorize_result(&root, &thread, &request, &context.fingerprint)?;
+    authorize_result(&root, &thread, &request, &requested_by)?;
     let cas = authority.cas_store()?;
     let snapshot = ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
         &cas,
         &request.result_project_snapshot_hash,
     )?;
-    let mut bounds = ryeos_state::LargeContentCaptureBounds {
-        max_depth: policy.limits.max_depth,
-        max_entries: policy.limits.max_entries,
-        max_file_bytes: policy.limits.max_file_bytes.min(request.maximum_bytes),
-        max_total_bytes: request.maximum_bytes,
+    let storage = match request.storage {
+        ImportStorage::Content => ryeos_state::external_content::products::ProductStorage::Content,
+        ImportStorage::LargeContent => {
+            ryeos_state::external_content::products::ProductStorage::LargeContent
+        }
     };
-    if request.storage == ImportStorage::Content {
-        bounds.max_depth = bounds.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH);
-        bounds.max_entries = bounds.max_entries.min(ryeos_state::MAX_CAPTURE_ENTRIES);
-        bounds.max_total_bytes = bounds.max_total_bytes.min(ryeos_state::MAX_CAPTURE_BYTES);
-        bounds.max_file_bytes = bounds
-            .max_file_bytes
-            .min(ryeos_state::MAX_CAPTURE_FILE_BYTES)
-            .min(bounds.max_total_bytes);
-    }
+    let mut bounds = policy.capture_bounds(storage);
+    bounds.max_total_bytes = bounds.max_total_bytes.min(request.maximum_bytes);
+    bounds.max_file_bytes = bounds.max_file_bytes.min(bounds.max_total_bytes);
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),
         state.ignore_matcher.as_ref(),
@@ -263,12 +261,28 @@ pub(super) fn authorize_terminal_result(
     result_snapshot_hash: &str,
     operator: &str,
 ) -> anyhow::Result<()> {
+    if root.requested_by.as_deref() != Some(operator)
+        || thread.requested_by.as_deref() != Some(operator)
+    {
+        bail!("retained result execution is not owned at the requested coordinate");
+    }
+    check_terminal_result(root, thread, chain_root_id, thread_id, result_snapshot_hash)
+}
+
+/// The coordinate and terminal checks of a retained result, with no owner
+/// compare: the caller is judged by the service gate against the identity that
+/// owns the thread, and the thread's own producing key is read from the record.
+pub(super) fn check_terminal_result(
+    root: &ryeos_state::ThreadSnapshot,
+    thread: &ryeos_state::ThreadSnapshot,
+    chain_root_id: &str,
+    thread_id: &str,
+    result_snapshot_hash: &str,
+) -> anyhow::Result<()> {
     if root.thread_id != chain_root_id
         || root.chain_root_id != chain_root_id
-        || root.requested_by.as_deref() != Some(operator)
         || thread.chain_root_id != chain_root_id
         || thread.thread_id != thread_id
-        || thread.requested_by.as_deref() != Some(operator)
     {
         bail!("retained result execution is not owned at the requested coordinate");
     }

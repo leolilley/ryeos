@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:fa1b03fdda53be84bea47945e8aba739c9adf42a73a5c1c76931797c8b547445:iEIu1hbiBRdCo6G2rH9U8pOHcL0I+oQZLLpl3cPZ1ilHv+yQ6jyOiMFOcGemBPSXmY4CrOtLcc7TAS1jP5TbBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:fa1b03fdda53be84bea47945e8aba739c9adf42a73a5c1c76931797c8b547445:ed25519.UTBVQxQky6nKa/l487n6vcBwe5wr/DflRZ9q07Nwd8sqzNZJlIkg6X5wrGMaqB+8FE4lZc8WFEoP7CtS27O+BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: ryeos-native-development-platform

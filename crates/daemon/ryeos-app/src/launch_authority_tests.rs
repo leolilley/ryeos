@@ -278,6 +278,65 @@ fn a_schedule_capability_outside_the_live_grant_is_typed_narrowed() {
     assert_eq!(refusal.kind.fire_outcome(), "authority_narrowed");
 }
 
+/// A schedule fire reaches every owner's checkouts only while the
+/// registrant's live grant holds the schedule's capabilities at scope any:
+/// narrowing the grant to scope own withdraws that reach at the next fire.
+#[test]
+fn a_schedule_reaches_every_owner_only_while_its_live_grant_is_scope_any() {
+    use ryeos_scheduler_contract::{ScheduleExecution, ScheduleExecutionAuthority};
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 21, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let execution = ScheduleExecution {
+        owner: ryeos_node_runtime::grant_body::test_identity(),
+        authority: ScheduleExecutionAuthority::Authenticated {
+            principal_id: format!("fp:{holder}"),
+            principal_class:
+                ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::LocalClient,
+            effective_origin_site_id: "site:test".to_owned(),
+            grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: "00".repeat(32),
+                forwarding: None,
+            },
+            registration_request_hash: "88".repeat(32),
+        },
+        capabilities: vec![CAPABILITY.to_owned()],
+        policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+            ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+        ),
+        limits: None,
+        max_fires: None,
+        expires_at: None,
+        sealed_project: None,
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    assert!(
+        crate::scheduled_execution_authority::live_grant_reaches_every_owner(&parts, &execution)
+    );
+
+    // The grant is narrowed to scope own: the next fire is judged on it.
+    std::fs::remove_file(
+        state
+            .config
+            .authorized_keys_dir
+            .join(format!("{holder}.toml")),
+    )
+    .unwrap();
+    let mut narrowed = direct(&[]);
+    narrowed
+        .capabilities
+        .push(ryeos_node_runtime::grant_body::GrantCapability {
+            scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+            ..ryeos_node_runtime::grant_body::GrantCapability::any(CAPABILITY)
+        });
+    assert_eq!(
+        grant(&state, 21, &narrowed, &GrantTerms::for_tests()),
+        holder
+    );
+    assert!(
+        !crate::scheduled_execution_authority::live_grant_reaches_every_owner(&parts, &execution)
+    );
+}
+
 fn job_record(thread_id: &str, acting: &str) -> crate::state_store::NewThreadRecord {
     crate::state_store::NewThreadRecord {
         thread_id: thread_id.to_owned(),

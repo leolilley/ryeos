@@ -1,7 +1,8 @@
 //! `scheduler.explain` — explain a schedule's current planning state.
 //!
-//! Ownership check: callers can only explain schedules they own; the
-//! configured local operator may also explain node-owned schedules.
+//! The service gate judges the caller's capability scope at the schedule's
+//! owner: a scope-own caller explains its own schedules, a scope-any caller
+//! every schedule, node-owned ones included.
 
 use std::sync::Arc;
 
@@ -41,20 +42,8 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    // The configured local operator may also read node-owned schedules;
-    // everyone else only their own. Mutation handlers keep their owner check.
-    let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
-    if sees_node_owned
-        && super::scheduler_list::visible_to(
-            &spec.execution,
-            ctx.acting_identity(&state.engine.trust_store).as_ref(),
-            true,
-        )
-    {
-        // visible
-    } else {
-        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
-    }
+    // The service gate judged the caller's scope at the schedule's owner.
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let last_fire = db
         .get_last_fire(&req.schedule_id)

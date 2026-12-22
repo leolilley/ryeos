@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:20e90ba378c293b9591d56de6e7b173c2d3695c2326623445209916eef902cc8:1dh8Zk08jSX6uDofgyHqittyyNQi7TvFrW0WxOL/it7Ez6+4m7UQ5Sj0O4u5rSI7vG8da67H6MSBTVcV8+fxBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:6fdf74b1ff8c0695aa4d4c224271087e627e7794f8f8d7ead0c8317b94910a6f:ed25519.LBhlacNJ/z8ABN6rCJpaJJ0UzEdaTzm7Vh17W0v2I9jqHGn6/89zd2ygzH2uBaUQs7ng66rzz1v6Voz97IQUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "receipts"
 kind: service
@@ -9,7 +9,7 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/receipts"]
 schema:
   thread_id: string
 description: "Per-node graph receipts (node, step, error, cache_hit, elapsed_ms) sorted by step"

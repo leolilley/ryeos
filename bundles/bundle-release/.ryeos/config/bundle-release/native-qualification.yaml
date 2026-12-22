@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:480d27d8e8ba66bf3a5ccc04f87ff37f705e399438e067742a0d8996755723d0:9cYkt5wBu4Sz30HODbAjS9PDjG/GgIxTf3dIXEpJhAAG5fNP7xRUXMrk5zN+yOtJr+jcNZJTPZ88+h3rEHmNDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:480d27d8e8ba66bf3a5ccc04f87ff37f705e399438e067742a0d8996755723d0:ed25519.aWBAKKvwIiyDlzfnQ7kE3OA4dwwz4Xo9CrjSOriRzNiu5k3i4eq3GmyofTTQF0RD9G69v9NOOvJ7FJM0/hRkCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.1.0"
 description: Independent release qualification for an exact captured native bundle tree.

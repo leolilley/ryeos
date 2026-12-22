@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:72d9e3a8ce754690b8e6a64d9d9a6438c1175bdd65f7cdc4bac62e25d22eaee5:Rr5vYj+n69LXewY1hD9uMX/i+FRvhPYRdUk6p/cIA30PvY1gzHy4OLAdXQh32LixSQwsPHsQiYtMPE7Wd0qrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:72d9e3a8ce754690b8e6a64d9d9a6438c1175bdd65f7cdc4bac62e25d22eaee5:ed25519.GzxExyfr0tGH7+IHHNr6BgvJl39Ah4jWc1rKBWhuDzAJ66vjTAEOZZmmITJTMduDB1EQDXR5awtuV/RZ18MFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/approval-history"]
 name: ryeos-ui/work/approval-history

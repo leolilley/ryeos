@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T06:09:54Z:5dbb08dfe67b1b095a1bb82af568c1dfe6a0752de38a29dba41425ea3457d29c:8xVK2bOhGHhTnrMy7ZNi5heWM1TO1kYPvPjD7cfm76dozHn+yg2I7NKahJ6qkBQffQwkKkdLwN6gI7DgdPCiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:5dbb08dfe67b1b095a1bb82af568c1dfe6a0752de38a29dba41425ea3457d29c:ed25519.xUdOKV9QE+3OsDT04jRywJ1VFYr2Sg1I05DBCOMCRw78HXHSTkdyzxvbr+5Jnw1nAo+6VKcc/w3jjE+sE942DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, knowledge, composition, context]
 version: "1.0.0"

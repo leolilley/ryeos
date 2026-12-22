@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:687db5bc97d7aeb3bc0e81ef9cbb1f75b02ae3beabd178c642e4fa4cae9fd241:dJo+Yjmi7qInhhfHwI8354TxnsQUPGaO1uWX14QOd6CFKrhGY4NFn2AOJzmMSUtmxUYGqwRbrlbpy3lqmCWfAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:687db5bc97d7aeb3bc0e81ef9cbb1f75b02ae3beabd178c642e4fa4cae9fd241:ed25519.LFyfqorTbsSbbWSlyzL2m/LYHGF8n+tmOIyE11LSPj+heW69fk/1LB3rdapGjPwSNEV/6aCslOhEtt4/o0/LDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "verify-session"

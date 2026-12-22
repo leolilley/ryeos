@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T13:46:05Z:24d56fd8f6dbb5119fab1ea31eb72acdd8f709c57bd649d67dfa01a3f17fd793:naZU02OQcr2CiMAS2tQErTcLKvVfrctURx8nzmg/PkjShOc/pXLWYJdn5vjvfebx4JnpdN/h86QQgYWh/o9sCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:24d56fd8f6dbb5119fab1ea31eb72acdd8f709c57bd649d67dfa01a3f17fd793:ed25519.ONOKxVkyfUBaov4OUHPXFm86cygpDeH4Y7mGSnj/iB+k8s+2pu/VKorrt5uY5aUdAkXT0aRWYDzUpEnNwMCODg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, external-execution, runtime-snapshot, qualification, recompose, operator]

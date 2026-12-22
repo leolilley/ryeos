@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:6b6cc5e2c88aad289257dfb7ede691988737a2b23a1097768bb043a581ee5f51:Yc8PDflQSQRTtBD9e8CxXXFOe+R0tn3t7lsvhe+YDYX7HHagV6R/CUTL+vfGBSCH2EVIiiOZkEL7vIrRRlWBDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:6b6cc5e2c88aad289257dfb7ede691988737a2b23a1097768bb043a581ee5f51:ed25519.yjhCkAZmNJPhRBhmMKofLycKqyXaXbSN0arvotUmt5lVNnYOWLKsZCTyh/ksDKMRpYwxKGiKbmKTTsrORNdtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: platform-direction-and-delivery

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-18T02:33:39Z:684f709a6c0002d683cc3b2ba56595bed47a892a45af122b9a80c1d78bf991bd:F60sdn47w1nLQc3JyR7G6JuKfeV1bqS0qarkSIdRDA/CXYfFADktIkjw7vbO3pivi+zVDmmYiSTJgUObzF92Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:684f709a6c0002d683cc3b2ba56595bed47a892a45af122b9a80c1d78bf991bd:ed25519.+r51Q2ePi8eV7x371+5TukuOjVAJyxGEEGt25C66kym+L5Ms04VS/ekrLZ2UgjbwckzJT5MBrbettXPfxC+FAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/environments/qualification/native-authoring
 #   version: "1.0.0"

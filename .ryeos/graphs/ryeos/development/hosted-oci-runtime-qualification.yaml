@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T08:28:31Z:68bc105b6e74467493279e5822e29ef5abb60655801268d7126b8a2d1e0b7e85:oNI9En2wTVmMp6BnBCZvRDa6aOBTEAiOidxc3GUEbuqhDPWvVhhSYccv7a9aWQod6ZLzqiycrb0gE5w9wbieCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:68bc105b6e74467493279e5822e29ef5abb60655801268d7126b8a2d1e0b7e85:ed25519.aS4yWWvDCv3agnP6cFRzzAR/kk5kejk8BHpLM7rJkfwQb6cpE+WHcRsKHqXnNKlamRMoSybaOeF4bATLPA46CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Validate bounded hard-contained OCI qualification evidence without provisioning a host

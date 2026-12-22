@@ -1,5 +1,4 @@
-<!-- ryeos:signed:2026-11-13T21:47:42Z:e78988a2e1738868ba4c8ee771c9bb45dbcab99be1b56682169203c6cff8af8f:I/2VHpLdQiA/Isp82nMZ1Oq3jHxsrQRjkatynv1KIokBC9ppKft1NXyEDAIl+sLHwz87OKVGtBLPCfLqa+pMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
-# ryeos:signed:2026-06-07T05:37:38Z:95417768d40775d343015bb79fa0f1163e391134ca4b26dca583357afc3c1ba7:SSv1m5KFbBOHiHT8pQr1hwcCNOCzVu37joyhdShDfJOb6slr0ZeqS01JgaZkVyD7VEiAtPy/YiP27666CuMnDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+<!-- ryeos:signed:2026-12-18T17:25:04Z:667ae774b5eba31a6faec4f6ac46bf6224a881913fa78ea3c5a2f3e4ccb8b1e1:ed25519.Fv3NXF5zeL4aDkdnsCozL0uUu2d/isBewjZCzVh3f7kc4fYsIt8LR+omv/7OKGYN2oN6+lXNVNKG0eTBgq9lDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/handlers
 tags: [handler, parser, regex]

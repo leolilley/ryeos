@@ -7,7 +7,8 @@
 //! every edge against its signed proof, all or nothing. One member the reader
 //! may not read makes the whole tree absent, the same absence as an
 //! unreadable thread; a tree is never answered with a member dropped. Every
-//! member the reader may read is a row, whatever its kind.
+//! member the reader may read is a row, whatever its kind. A signed key's
+//! reader reaches the owners the service gate's scope reaches.
 //!
 //! The tree is bounded by depth and size, not paged, and its members are
 //! located by a projection, so the answer never claims an exact total.
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
+use crate::owner_filter::OwnerFilter;
 use crate::read_envelope::{
     Coverage, CoverageState, Page, ReadEnvelope, TotalBasis, authorization_digest, filter_digest,
     not_modified, revision_of,
@@ -28,8 +30,12 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 
 use super::threads_list::{handler_error, signed_project, signers_for};
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.threads/tree";
 
 /// The schema every answer of this read carries.
 pub const SCHEMA: &str = "ryeos.read.threads.tree/v1";
@@ -113,13 +119,16 @@ struct FilterKey<'a> {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     let bounds = bounds(req.max_depth, req.max_nodes)?;
 
     // A caller that reads no thread (no key, or a raw browser session) gets
     // an empty answer, never a reader made up from its principal string.
-    let Some(reader) = ctx.thread_reader() else {
+    // The reader reaches the owners the gate's scope reaches.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    let Some(reader) = scope.thread_reader(&ctx) else {
         return no_reader_answer(&ctx, &state);
     };
     let thread_id = selected_thread(req.thread_id.as_deref());
@@ -279,10 +288,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/tree",
     endpoint: "threads.tree",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

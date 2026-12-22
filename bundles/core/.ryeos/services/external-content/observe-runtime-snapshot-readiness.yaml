@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-13T08:01:03Z:06ce34e9ebd1754c9acaeff7e60c29edbf0a7c2b9c90b0955e1098b5313db6f9:+jSk6DPej85Xwx8cEph6S+L89g1Kb+xU5D+U6yzf5f/yBG2bhGbIenvPOTcYIXQyLw6x+8DTc6enhePLueUxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:c0de8e3582f7b66d18ed0d58ed00d53149ef0bff2abd8e3faecbbd8aace75fd5:ed25519.LV5j8s6xiEG6JvXVNzG+tcHtwKp6XAL7HsYTv8HaOGpiHC5tURxPo2lAmhAUTnK0Kl96YBp0uKr9k9wFTVCbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.observe-runtime-snapshot-readiness
 owner:
-  none: true
+  record_kind: snapshot_operation
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/observe-runtime-snapshot-readiness"]
 schema:
   operation_id: string
 description: Observe provider readiness for one exact bound runtime snapshot; does not qualify restored content
-# The handler requires the admitted node operator (external content acquisition and qualification).
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

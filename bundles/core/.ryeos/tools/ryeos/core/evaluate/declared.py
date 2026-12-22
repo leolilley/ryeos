@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T19:50:32Z:a6390d6a3505a3ad6024518159f3a90ce2e1ff2a61c462ad4dd5af82d03cb70d:eEYu9YLzLmjWdEFAT2Ugzd/pANkLKavjxp+xoUmdBaBQ6SmX9Snw17lYulA0zGeQbzyUppB8AwD+p8hjPeg9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:52Z:a6390d6a3505a3ad6024518159f3a90ce2e1ff2a61c462ad4dd5af82d03cb70d:ed25519.tF2X7XK3evNreOdnUPIKz/H2RZYvjdwr3vDXjUOS2J7AlCYMi5iSCTPWIYIwkOkvcOGXt7X/CqbD43Ajy/KoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/core/evaluate
 #   version: "1.0.0"

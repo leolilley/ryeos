@@ -3111,7 +3111,7 @@ async fn run_node_offline_operation_facts_command(
                 "operation": spec.id,
                 "scope": spec.scope(),
                 "authority_bearing": spec.authority_bearing,
-                "local_signer_only": spec.local_signer_only,
+                "local_socket_only": spec.local_socket_only,
                 "pins": ryeos_node::offline_operation::facts::MANDATORY_FACTS
                     .iter()
                     .chain(spec.preconditions)
@@ -6914,6 +6914,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
                 "owner": summary.principal,
                 "root_key": summary.root_key,
                 "current_keys": summary.current_keys,
+                "revoked_keys": summary.revoked_keys,
             })).collect::<Vec<_>>(),
             "note": "each project owner (pid:v1:) with the key its principal is named after and the active keys that act for it",
         }),

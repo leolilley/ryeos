@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:bc232957d4dbbdfe4905a85bc38f71ebae0bc7ae688bc05d829b4003c29821af:uCwEUj5SDw9aQkhxaIFOFwe2szeKV14nz9z+V5T0eFcAnLcADjOHFFZlHjKgbo+YrTulHbsJskzgJa8AMnJPDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:bc232957d4dbbdfe4905a85bc38f71ebae0bc7ae688bc05d829b4003c29821af:ed25519.VaeJUbfZXb2O9RdfibCB08+J2/3nnNA7FhQpM1RTz4+SXAXwxUgDyDX7WxAyW7+mrVUXGxPpPVGnWoqCLA4/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/definition"]
 name: ryeos-ui/field/definition

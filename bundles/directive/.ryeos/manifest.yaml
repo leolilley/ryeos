@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T15:22:04Z:0bc53dd66acc3d7fb985e706f1ec5eca77a7b06865cf41bb6245a02e3e6602d9:Q512FIsjnFqK86ib+DR3fyfeBaFlIa82Gv/NQUnN65CajNuqu1hS5TxCraTQF2QfX2xk3dD4RukmVT8R5RNsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:0bc53dd66acc3d7fb985e706f1ec5eca77a7b06865cf41bb6245a02e3e6602d9:ed25519.Ef7Q5sU9tf27aClIKyik6+iCgUeiA15e+p9UrlFebIFCN0f86Mam9ie08kX/de//RmFoMkyuRoBi6n4Hk39iDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: directive
 version: 0.5.0
 description: Directive kind, directive runtime, model providers, and model routing
