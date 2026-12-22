@@ -481,7 +481,7 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 
 ## Trace, usage window, record and external-content reads are judged by capability scope
 
-`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged.
+`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The three are exact-grant services: a wildcard entry (`*`) no longer covers them (see "Exact-grant services" below).
 
 ## Project, object and revision services are judged by capability scope
 
@@ -616,6 +616,10 @@ Operator steps:
 Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
+
+## Exact-grant services
+
+`external-content/stranded`, `external-content/import` and `external-content/capture-product` declare `exact_grant: true`: only a grant entry that names the capability exactly meets it, and a wildcard entry (`*` or `ryeos.execute.service.external-content/*`) never does. A grant written at init holds each by an exact entry with the `local_socket` condition, so the operator's own use on the node's machine is unchanged and the same grant on a forwarded request is refused `condition_unmet`. A grant or role that holds the exact name with no condition works remotely. Detector: a `*` holder refused `capability_missing` on one of the three, naming the exact capability. Operator steps: a node initialised before this build has no exact entries; grant each key that needs them the exact capability, or init a new node.
 
 ## A graph run's state is readable at each step
 
