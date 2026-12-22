@@ -25,7 +25,9 @@ fn opencode_profile() -> StructuredSessionProfile {
 /// profile names but the loader leaves out fails the test as it fails a worker.
 fn opencode_schemas() -> HashMap<String, Value> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted");
+        .join("../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted")
+        .canonicalize()
+        .expect("the shipped OpenCode profile directory");
     load_profile_schemas(&root, &opencode_profile()).expect("the bridge loads the shipped schemas")
 }
 
