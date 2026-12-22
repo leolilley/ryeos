@@ -84,10 +84,6 @@ impl CliHost {
         inputs: BTreeMap<String, Vec<u8>>,
         expected_result: BTreeMap<String, String>,
     ) -> Result<LocalApplied> {
-        // The operator's own process is where the operator key is read. An
-        // offline operation applies to the node's own files, so the key it is
-        // signed with must be the node's operator key, not another client key.
-        crate::client_key::require_operator_key(app_root)?;
         // Every local offline operation (policy apply, trust pin and retire,
         // resets and the rest) changes a stopped node's files, so none runs
         // between the steps of an upgrade apply by another process.

@@ -1344,7 +1344,6 @@ fn run_node_policy_generation_reset_command(
     // first, so the doctor row names them until they are re-applied or the
     // shipped value is accepted.
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
-    crate::client_key::require_operator_key(&app_root)?;
     crate::node_upgrade::record_not_reapplied_for_reset(
         &app_root,
         &source,
