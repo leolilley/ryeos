@@ -331,6 +331,7 @@ async fn a_second_identity_reruns_a_directive_by_its_execute_capability_alone() 
 
     // Each run is its launcher's own thread: the second identity's rerun does
     // not join or reuse the first's.
+    let mut run_threads = Vec::new();
     for launcher in [&first, &second] {
         let threads = threads_listed_to(&h, launcher).await;
         let runs: Vec<_> = threads
@@ -338,6 +339,7 @@ async fn a_second_identity_reruns_a_directive_by_its_execute_capability_alone() 
             .filter(|thread| thread.item_ref == PUBLISHED)
             .collect();
         assert_eq!(runs.len(), 1, "{threads:#?}");
+        run_threads.push(runs[0].thread_id.clone());
         assert_eq!(
             runs[0]
                 .requested_by
@@ -349,9 +351,28 @@ async fn a_second_identity_reruns_a_directive_by_its_execute_capability_alone() 
         );
     }
     let (attempts_before, _) = read_fanout_ledger(&h);
-    assert!(
-        attempts_before.len() >= 2,
-        "both runs reserved against the provider: {attempts_before:#?}"
+    // Each run holds its own reservation: the ledger attributes one attempt to
+    // each run's thread, on two different execution accounts, and the two
+    // threads are different.
+    assert_ne!(run_threads[0], run_threads[1], "{run_threads:?}");
+    for thread_id in &run_threads {
+        let own: Vec<_> = attempts_before
+            .iter()
+            .filter(|attempt| &attempt.thread_id == thread_id)
+            .collect();
+        assert!(
+            !own.is_empty(),
+            "the run {thread_id} reserved against the provider: {attempts_before:#?}"
+        );
+    }
+    let accounts: std::collections::BTreeSet<&str> = attempts_before
+        .iter()
+        .map(|attempt| attempt.execution_budget_id.as_str())
+        .collect();
+    assert_eq!(
+        accounts.len(),
+        2,
+        "each run draws on its own execution account: {attempts_before:#?}"
     );
 
     // Without the execute capability the launch is refused, typed, naming it.
