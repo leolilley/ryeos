@@ -100,14 +100,20 @@ fn authorize_local_client(
     key: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "delegation-e2e-local",
+        &strings(scopes),
+    );
+    // A key that signs a delegation holds the capability through the shipped
+    // full role, which carries the delegation limit.
+    if scopes.contains(&ryeos_node_runtime::remote_delegation::DELEGATE_CAP) {
+        content.roles = vec!["full".to_owned()];
+    }
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(key),
         &public_b64(key),
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
-            "delegation-e2e-local",
-            &strings(scopes),
-        ),
+        &content,
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.node,
