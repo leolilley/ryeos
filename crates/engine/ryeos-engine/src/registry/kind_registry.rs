@@ -6566,7 +6566,7 @@ execution:
   delegate:
     via: runtime_registry
 ";
-        let tp = parse_exec(yaml).unwrap().thread_profile.unwrap();
+        let tp = parse_exec(yaml).unwrap().unwrap().thread_profile.unwrap();
         assert!(tp.acts_from_item);
     }
 
