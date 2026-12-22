@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T09:34:53Z:ad721ddefd656b8a4f580788a000c261a51cb482d9c38d903b830bbf0b853196:ed25519.qpfqJseX7FgQF+CGdh8F4XS37k38gP+bGZ4Hkq8DV5Xj+1vfxSMMWf7Z3F3KjnK7S0f3fqd8tolomP/pq6srBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:48:21Z:5a11f0d265208c6006d9db42e705205131088a3a50cb405761465977dcf8c4c3:ed25519.OkRttzH9aEEIr3GY7GBJ2MFAltWYFi8/aJcflWTCpZxUX7D5p9hAwyHUdR1v3cXdX3z56h4HX5cEQ6SWaw2qAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
 # the Rune package name and `path` is relative to that package's root. Rune is several
 # packages, and each can declare snippets. This is the one declared list: build-rune-web.sh
@@ -62,6 +62,9 @@ path = "src/webgpu/hot.js"
 [[snippets]]
 crate = "rune-window"
 path = "inline0.js"
+# The module wasm-bindgen emits for the one `inline_js` this crate declares; check-rune-snippets.py
+# holds the literal in the Rust source to this digest.
+body_sha256 = "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
 
 # Snippet modules Rune packages declare that this renderer does not link, so wasm-bindgen emits
 # none for them (the declaring function is never called). check-rune-snippets.py requires
