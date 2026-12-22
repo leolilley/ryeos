@@ -268,7 +268,7 @@ mod tests {
             descriptor.root_ref = format!("surface:test/{id}");
             descriptor.project_path = Some(format!("/fixture/{project}"));
             descriptor.subject = super::super::binding::UiBindingSubject::RegisteredProject {
-                local_id: project.into(),
+                project_key: project.into(),
             };
             descriptor.presentation =
                 crate::presentation::UiCompositionPresentation::from_effective_surface(json!({
@@ -289,8 +289,8 @@ mod tests {
                 origin: crate::surface::saved_surfaces::SavedSurfaceOrigin {
                     surface_ref: descriptor.root_ref.clone(),
                     project: Some(crate::surface::view_sets::ParticularProjectRef {
-                        local_id: match &descriptor.subject {
-                            super::super::binding::UiBindingSubject::RegisteredProject { local_id } => local_id.clone(),
+                        project_key: match &descriptor.subject {
+                            super::super::binding::UiBindingSubject::RegisteredProject { local_id: project_key } => project_key.clone(),
                             _ => unreachable!(),
                         },
                     }),

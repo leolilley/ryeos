@@ -2241,7 +2241,7 @@ mod tests {
         admitted.binding_digest = "22".repeat(32);
         admitted.project_path = Some("/tmp/project-2".into());
         admitted.subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            local_id: "project-2".into(),
+            project_key: "project-2".into(),
         };
         let invocation = core.emit(RyeosEffectKind::InvokeBinding {
             request: crate::ui::binding::UiBindingRequest {
@@ -2253,7 +2253,7 @@ mod tests {
                     affordance_id: "open-project".to_string(),
                 },
                 payload: crate::ui::binding::UiBindingPayload::Selection {
-                    record: serde_json::json!({"local_id": "project-2"}),
+                    record: serde_json::json!({"project_key": "project-2"}),
                 },
             },
             request_bounds: crate::ui::binding::UiBindingRequestBounds {

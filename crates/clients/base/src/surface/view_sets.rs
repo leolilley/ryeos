@@ -27,7 +27,19 @@ pub const MAX_SAVED_VIEW_SET_ID_BYTES: usize = 64;
 pub const MAX_SAVED_VIEW_SET_LIBRARY_BYTES: usize = 256 * 1024;
 pub const MAX_PARTICULAR_VIEW_SETS: usize = 64;
 pub const MAX_PARTICULAR_VIEW_SET_LIBRARY_BYTES: usize = 256 * 1024;
-pub const MAX_PROJECT_LOCAL_ID_BYTES: usize = 128;
+pub const MAX_PROJECT_KEY_BYTES: usize = 256;
+
+/// Whether `value` has the shape of a project key,
+/// `pid:v1:<owner>/<name>/<checkout id>`: a bounded run of the characters
+/// such a key is made of. The node judges which key names a registered
+/// checkout; this only bounds what a saved record may carry.
+pub fn valid_project_key(value: &str) -> bool {
+    value.starts_with("pid:v1:")
+        && value.len() <= MAX_PROJECT_KEY_BYTES
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'/' | b'.')
+        })
+}
 pub const MAX_VIEW_SET_SEQUENCE_BYTES: usize = 64;
 /// Kind prefix of the item ref a Surface uses to name one view set.
 pub const VIEW_SET_REF_PREFIX: &str = "view_set:";
@@ -167,7 +179,7 @@ pub struct SavedViewSelectionRelationship {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParticularProjectRef {
-    pub local_id: String,
+    pub project_key: String,
 }
 
 /// Durable logical-work identity. Placement thread ids are intentionally not
@@ -355,10 +367,10 @@ pub fn validate_particular_view_set_resumes(
             ));
         }
         if let Some(project) = &resume.context.project
-            && !bounded_identifier(&project.local_id, MAX_PROJECT_LOCAL_ID_BYTES)
+            && !valid_project_key(&project.project_key)
         {
             return Err(format!(
-                "{location}.context.project.local_id must be a bounded identifier"
+                "{location}.context.project.project_key must be a bounded identifier"
             ));
         }
         if let Some(work) = &resume.context.work
@@ -863,7 +875,7 @@ mod tests {
             context: ParticularViewSetContext {
                 surface_ref: "surface:test/particular".into(),
                 project: Some(ParticularProjectRef {
-                    local_id: "prj_example".into(),
+                    project_key: "prj_example".into(),
                 }),
                 work: Some(ParticularWorkRef {
                     chain_root_id: "T-chain-root".into(),
@@ -877,7 +889,7 @@ mod tests {
         let resume = particular("particular-1");
         validate_particular_view_set_resumes(std::slice::from_ref(&resume)).unwrap();
         let value = serde_json::to_value(&resume).unwrap();
-        assert_eq!(value["context"]["project"]["local_id"], "prj_example");
+        assert_eq!(value["context"]["project"]["project_key"], "prj_example");
         assert_eq!(value["context"]["work"]["chain_root_id"], "T-chain-root");
         for forbidden in [
             "project_path",
@@ -930,7 +942,7 @@ mod tests {
                 .contains("project or logical work")
         );
         let mut bad_project = resume.clone();
-        bad_project.context.project.as_mut().unwrap().local_id = "../project".into();
+        bad_project.context.project.as_mut().unwrap().project_key = "../project".into();
         assert!(validate_particular_view_set_resumes(&[bad_project]).is_err());
         let mut bad_work = resume;
         bad_work.context.work.as_mut().unwrap().chain_root_id = "work id".into();

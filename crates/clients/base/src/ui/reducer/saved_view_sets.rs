@@ -51,8 +51,8 @@ impl RyeosCore {
     ) -> Result<Option<ParticularProjectRef>, String> {
         match subject {
             crate::ui::binding::UiBindingSubject::Projectless => Ok(None),
-            crate::ui::binding::UiBindingSubject::RegisteredProject { local_id } => {
-                Ok(Some(ParticularProjectRef { local_id: local_id.clone() }))
+            crate::ui::binding::UiBindingSubject::RegisteredProject { local_id: project_key } => {
+                Ok(Some(ParticularProjectRef { project_key: project_key.clone() }))
             }
             crate::ui::binding::UiBindingSubject::UnregisteredProject => Err(
                 "register this project before saving its Surface; project context cannot be discarded".into(),
@@ -602,9 +602,9 @@ impl RyeosCore {
                 .ok_or("captured Surface definition is unavailable")?;
             let surface_ref = destination_attachment.root_ref.clone();
             let project = match &destination_attachment.subject {
-                crate::ui::binding::UiBindingSubject::RegisteredProject { local_id } => {
+                crate::ui::binding::UiBindingSubject::RegisteredProject { local_id: project_key } => {
                     Some(ParticularProjectRef {
-                        local_id: local_id.clone(),
+                        project_key: project_key.clone(),
                     })
                 }
                 crate::ui::binding::UiBindingSubject::Projectless => None,
@@ -752,7 +752,7 @@ mod tests {
         }));
         session.binding_attachments[0].subject =
             crate::ui::binding::UiBindingSubject::RegisteredProject {
-                local_id: "collection-project".into(),
+                project_key: "collection-project".into(),
             };
         let core = test_support_core(session);
         let surface = core.active_surface().unwrap();
@@ -836,7 +836,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            local_id: "collection-project".into(),
+            project_key: "collection-project".into(),
         };
         let instance = core
             .active_view_set()
@@ -940,7 +940,7 @@ mod tests {
             .unwrap()
             .descriptor
             .subject = crate::ui::binding::UiBindingSubject::RegisteredProject {
-            local_id: "destination-project".into(),
+            project_key: "destination-project".into(),
         };
         let effects = core.save_particular_view_set_record(
             &instance,
@@ -955,7 +955,7 @@ mod tests {
             panic!("selection producer")
         };
         assert_eq!(
-            record["particular_view_sets"][0]["context"]["project"]["local_id"],
+            record["particular_view_sets"][0]["context"]["project"]["project_key"],
             "destination-project"
         );
         assert_eq!(
