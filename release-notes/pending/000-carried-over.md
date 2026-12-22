@@ -621,10 +621,6 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
-## A service's failure text is never read for a code
-
-A caller who is not the node's operator is told one code for a failure its service did not declare, `service_failed`, with one fixed sentence. The failure's own text is no longer searched for a leading code, so a code in text no longer reaches a caller by accident. A remote that does not report its project owner answers `remote_owner_unreported` (422), and a worker session past its deadline answers `budget_exhausted` (409), each as a declared refusal with fixed text.
-
 ## Cuts
 
 ### clean-cut
