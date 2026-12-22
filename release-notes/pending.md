@@ -608,6 +608,22 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
+## A browser without WebGPU gets the CPU renderer
+
+A browser that has no WebGPU now gets Rune's software (CPU) renderer. The renderer is built on a newer Rune, which retired its WebGL2 renderer, so the WebGL2 path a browser without WebGPU used before is gone; the page looks the same and draws more slowly there.
+
+Detector: none: the node serves the new package; no stored record changes
+Operator steps:
+- None. A browser without WebGPU shows the same page drawn by the CPU renderer.
+
+## The browser package is rebuilt on the newer Rune
+
+The shipped browser packageis rebuilt on the newer Rune, and its closed asset set changes with it: the renderer's JavaScript modules are a different set (the list in `rune-snippets.toml`), and one of them is an inline module Rune declares, pinned by a digest in that list. The checks that read the places Rune can fetch or start code at runtime were updated to the newer Rune; the page still fetches only the three full Inter faces it ships.
+
+Detector: none: the node serves the new package; no stored record changes
+Operator steps:
+- None.
+
 ## Cuts
 
 ### clean-cut
@@ -1770,15 +1786,3 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
-
-A browser that has no WebGPU now gets Rune's software (CPU) renderer. The renderer is built on a newer Rune, which retired its WebGL2 renderer, so the WebGL2 path a browser without WebGPU used before is gone; the page looks the same and draws more slowly there.
-
-Detector: none: the node serves the new package; no stored record changes
-Operator steps:
-- None. A browser without WebGPU shows the same page drawn by the CPU renderer.
-
-The shipped browser package is rebuilt on the newer Rune, and its closed asset set changes with it: the renderer's JavaScript modules are a different set (the list in `rune-snippets.toml`), and one of them is an inline module Rune declares, pinned by a digest in that list. The checks that read the places Rune can fetch or start code at runtime were updated to the newer Rune; the page still fetches only the three full Inter faces it ships.
-
-Detector: none: the node serves the new package; no stored record changes
-Operator steps:
-- None.
