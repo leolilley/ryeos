@@ -180,6 +180,13 @@ fn decode_slot(buf: &[u8; SLOT_SIZE]) -> Option<AnchorRecord> {
     })
 }
 
+/// Pin a directory by path, once, for the anchor's lock, open and sync.
+fn pin_directory(dir: &Path) -> Result<lillux::PinnedDirectory> {
+    lillux::PinnedDirectory::open(dir)
+        .with_context(|| format!("open financial anchor directory {}", dir.display()))?
+        .ok_or_else(|| anyhow::anyhow!("financial anchor directory is missing: {}", dir.display()))
+}
+
 fn read_slot(file: &mut File, index: usize) -> Result<[u8; SLOT_SIZE]> {
     let mut buf = [0u8; SLOT_SIZE];
     file.seek(SeekFrom::Start((index * SLOT_SIZE) as u64))
@@ -242,7 +249,17 @@ impl AccountingAnchor {
     /// AND its parent directory on first initialization. Holds an exclusive
     /// OS file lock for the lifetime of the returned value.
     pub fn open_or_init(dir: &Path, site_id: &str, epoch: u64) -> Result<Self> {
-        Self::open_with_policy(dir, site_id, epoch, true)
+        Self::open_with_policy(&pin_directory(dir)?, site_id, epoch, true)
+    }
+
+    /// As [`Self::open_or_init`], in a directory the caller already holds pinned, so the anchor
+    /// and the caller's own files cannot end up in different directories if the path moves.
+    pub fn open_or_init_in(
+        directory: &lillux::PinnedDirectory,
+        site_id: &str,
+        epoch: u64,
+    ) -> Result<Self> {
+        Self::open_with_policy(directory, site_id, epoch, true)
     }
 
     /// Open the anchor for an established active epoch. A missing anchor here
@@ -250,11 +267,20 @@ impl AccountingAnchor {
     /// could revive pre-issue holds or old execution allowances — so it fails
     /// closed permanently for the epoch.
     pub fn open_requiring_existing(dir: &Path, site_id: &str, epoch: u64) -> Result<Self> {
-        Self::open_with_policy(dir, site_id, epoch, false)
+        Self::open_with_policy(&pin_directory(dir)?, site_id, epoch, false)
+    }
+
+    /// As [`Self::open_requiring_existing`], in a directory the caller already holds pinned.
+    pub fn open_requiring_existing_in(
+        directory: &lillux::PinnedDirectory,
+        site_id: &str,
+        epoch: u64,
+    ) -> Result<Self> {
+        Self::open_with_policy(directory, site_id, epoch, false)
     }
 
     fn open_with_policy(
-        dir: &Path,
+        pinned: &lillux::PinnedDirectory,
         site_id: &str,
         epoch: u64,
         allow_initialize: bool,
@@ -262,16 +288,12 @@ impl AccountingAnchor {
         if site_id.is_empty() || site_id.len() > SITE_ID_MAX {
             bail!("anchor site id must be 1..={SITE_ID_MAX} bytes");
         }
+        let dir = pinned.path();
         let path = dir.join(ACCOUNTING_ANCHOR_FILENAME);
         // One pinned directory serves the lock, the open and the sync, so the file opened is the
-        // one in the directory that was locked: a path swapped in after this line is never read.
-        let pinned = lillux::PinnedDirectory::open(dir)
-            .with_context(|| format!("open financial anchor directory {}", dir.display()))?
-            .ok_or_else(|| {
-                anyhow::anyhow!("financial anchor directory is missing: {}", dir.display())
-            })?;
+        // one in the directory that was locked: a path swapped in after the pin is never read.
         let name = std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME);
-        let lock = lillux::ExclusiveFileLock::acquire_in(&pinned, name)
+        let lock = lillux::ExclusiveFileLock::acquire_in(pinned, name)
             .with_context(|| format!("lock financial anchor {}", path.display()))?;
 
         // A link at the anchor's path, dangling or not, is an open error here and never "missing":
@@ -611,6 +633,23 @@ mod tests {
         std::fs::create_dir_all(held.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
         assert!(AccountingAnchor::open_or_init(&held, SITE, EPOCH).is_err());
         assert!(AccountingAnchor::open_or_init(&dir.path().join("missing"), SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_directory_keeps_the_anchor_in_its_own_directory_when_the_path_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = dir.path().join("held");
+        std::fs::create_dir(&held).unwrap();
+        let pinned = lillux::PinnedDirectory::open(&held).unwrap().unwrap();
+        drop(AccountingAnchor::open_or_init_in(&pinned, SITE, EPOCH).unwrap());
+        // The path now names another, empty directory.
+        std::fs::rename(&held, dir.path().join("moved")).unwrap();
+        std::fs::create_dir(&held).unwrap();
+        let anchor = AccountingAnchor::open_requiring_existing_in(&pinned, SITE, EPOCH).unwrap();
+        assert_eq!(anchor.read_valid().unwrap().ledger_epoch, EPOCH);
+        assert!(!held.join(ACCOUNTING_ANCHOR_FILENAME).exists());
+        assert!(AccountingAnchor::open_requiring_existing(&held, SITE, EPOCH).is_err());
     }
 
     #[cfg(unix)]
