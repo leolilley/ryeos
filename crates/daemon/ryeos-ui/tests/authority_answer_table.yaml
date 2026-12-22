@@ -6915,6 +6915,7 @@ rows:
     target:
       kind: thread
       thread_id: T-00000000-0000-4000-8000-0000000000a1
+    intent: steer
   today:
     g01_full: admit
     g02_exact: admit
@@ -9237,6 +9238,11 @@ rows:
 - kind: service
   id: worker-executions/command
   gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    idempotency_key: answer-table
+    route_id: turn.start
+    payload: {}
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9433,6 +9439,12 @@ rows:
 - kind: service
   id: worker-executions/resolve-approval
   gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    approval_id: answer-table
+    request_digest: answer-table
+    option_set_digest: answer-table
+    accept: false
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
