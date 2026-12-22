@@ -609,6 +609,10 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
+
 ## A graph run's state is readable at each step
 
 A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
@@ -617,11 +621,11 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
-## A signer refusal behind a cached resolution keeps its code on every path
+## The doctor's node policy row lists the schemas the build reads
 
-A command input whose resolution failed on a revoked, retired or otherwise not-standing signer through two cache layers answered a 400 with wording only; it now answers the refusal's own code and status (403), as it did through one layer. Nothing else changes.
+`ryeos node doctor`'s `node_policy` row now also lists `section_schemas`: for each node-policy section, the schema numbers this build reads, so the schema set a node runs is read from the node itself.
 
-Detector: none: a refusal that reached a caller as wording now carries its code
+Detector: none: a new field in a read-only report; no stored record changes
 Operator steps:
 - None.
 
@@ -773,11 +777,15 @@ Operator steps: None: the adapter and the daemon ship together in the node archi
 
 A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family is refused `provider_family_unregistered` at resume, and one sealed without `capabilities` fails to decode; both go through the same load check a record does.
 
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
+
 Detector: D3b, D6, D8
 
 Operator steps:
 - If you ship your own provider records, rename `family` to the wire shape (`anthropic_messages` becomes `content_blocks`, `google_generate_content` becomes `generate_content`), add `capabilities` (`seed: false` for `content_blocks` and `generate_content`), and re-sign. The shipped records already carry both.
 - A thread paused under an older snapshot (its sealed provider snapshot names a retired family or has no `capabilities`) is not resumable: reset it or re-launch the directive so a fresh snapshot is sealed.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema core/protocol
 
@@ -1429,15 +1437,6 @@ Operator steps:
 
 Detector: D3b
 
-### kind-schema directive/directive
-
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
-
-Detector: D3b
-Operator steps:
-- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
-- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
-
 ### kind-schema knowledge/knowledge
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
@@ -1793,3 +1792,11 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+### node-policy section trace.rs
+
+The size past which the daemon's trace file (`.ryeos/state/trace-events.ndjson`) rotates is now the required `rotate_bytes` field of a new signed node-policy section `trace`, not a 32 MiB constant; the shipped profiles carry 33554432. The size is read once when the node starts, so a later policy generation changes it at the next start. The file opens after the policy loads; the first lines of start-up wait in a bounded buffer (1 MiB, 4096 lines) and are written when it opens, with one line saying how many were dropped if the buffer overflowed.
+
+Detector: D4
+Operator steps:
+- A node whose policy generation has no `trace` section refuses to load it. Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); a node initialised or reset on this release's profiles already carries the section. A node that wants a different size sets `rotate_bytes` (at least 1048576) in its policy and restarts.
