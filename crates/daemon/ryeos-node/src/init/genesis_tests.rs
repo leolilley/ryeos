@@ -270,36 +270,6 @@ fn a_first_holder_holds_each_exact_grant_service_on_the_local_socket_only() {
 }
 
 #[test]
-fn a_first_holder_reaches_each_exact_grant_service_on_the_local_socket_and_nowhere_else() {
-    use ryeos_node_runtime::grant_body::GrantContent;
-    use ryeos_node_runtime::role_gate::{RequestFacts, caller_grant_from};
-    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
-    use ryeos_runtime::grant_check::Target;
-    let mut grant = GrantContent::for_tests("first-holder", &[]);
-    grant.capabilities = super::first_holder_offline_capabilities();
-    for name in super::EXACT_LOCAL_SERVICE_CAPABILITIES {
-        let check = |local_socket: bool| {
-            let facts = RequestFacts {
-                local_socket,
-                ..RequestFacts::default()
-            };
-            let caller =
-                caller_grant_from(&grant, None, &facts, |_| unreachable!("no role")).unwrap();
-            Authorizer::new()
-                .check(
-                    &caller,
-                    &AuthorizationPolicy::require_all_exact(&[name]),
-                    &Target::undeclared(),
-                )
-                .map(|_| ())
-                .map_err(|refusal| refusal.code())
-        };
-        assert_eq!(check(true), Ok(()), "{name} on the local socket");
-        assert_eq!(check(false), Err("condition_unmet"), "{name} elsewhere");
-    }
-}
-
-#[test]
 fn the_exact_grant_names_genesis_writes_are_the_shipped_items_that_declare_one() {
     fn collect(dir: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
