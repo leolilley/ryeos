@@ -9306,7 +9306,6 @@ server.serve_forever()
 
     #[test]
     fn control_descriptor_is_close_on_exec() {
-        use std::os::fd::AsRawFd as _;
         let (left, _right) = UnixStream::pair().unwrap();
         lillux::protect_descriptor_from_exec(&left).unwrap();
         assert!(lillux::tree_entry::test_support::is_close_on_exec(&left).unwrap());

@@ -155,7 +155,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn links_unsafe_ancestors_and_fifo_refuse_without_reading_contents() {
-        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
         let candidate = root.path().join("config");
         let mut inventory = empty();
