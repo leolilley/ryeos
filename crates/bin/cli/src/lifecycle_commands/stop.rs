@@ -19,9 +19,9 @@ pub(super) struct StopArgs {
     #[arg(long)]
     pub(super) force: bool,
 
-    /// How long to wait for the node to stop, in seconds. Defaults to 10; at
-    /// most 600.
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=600))]
+    /// How long to wait for the node to stop, in seconds; more than 0. The
+    /// stop command item gives it when the command does not.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     pub(super) timeout_secs: Option<u64>,
 }
 
@@ -29,13 +29,13 @@ pub(crate) async fn run_stop_command(argv: &[String], console: &crate::tty::Cons
     let Some(args) = parse_or_render_help::<StopArgs>(argv, console)? else {
         return Ok(());
     };
-    let mut options = StopOptions {
+    let secs = args
+        .timeout_secs
+        .context("a stop needs its wait: --timeout-secs, or the stop item's timeout_secs")?;
+    let options = StopOptions {
         force: args.force,
-        ..StopOptions::default()
+        timeout: std::time::Duration::from_secs(secs),
     };
-    if let Some(secs) = args.timeout_secs {
-        options.timeout = std::time::Duration::from_secs(secs);
-    }
     let mut progress = crate::tty::LifecycleProgress::new(
         crate::tty::LifecycleProgressAction::Shutdown,
         console.capabilities(),

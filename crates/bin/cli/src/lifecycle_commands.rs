@@ -7532,7 +7532,7 @@ fn acts_on_node_files(argv: &[String]) -> bool {
 /// The app root the CLI acts on when none is given: the engine's one
 /// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
 /// never resolves the platform default).
-fn default_app_root() -> PathBuf {
+pub(crate) fn default_app_root() -> PathBuf {
     ryeos_engine::roots::app_root().expect("could not determine XDG data directory")
 }
 

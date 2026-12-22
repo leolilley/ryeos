@@ -92,7 +92,7 @@ fn probe(command: &CommandDef, tail: &[String], _: &Console) -> Result<Value, Cl
 const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
-    core_item: None,
+    install_publisher_only: false,
 }];
 
 /// Counted only by the fail-closed test, so tests running beside it cannot
@@ -107,7 +107,7 @@ fn fail_closed_probe(_: &CommandDef, _: &[String], _: &Console) -> Result<Value,
 const FAIL_CLOSED_HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: fail_closed_probe,
-    core_item: None,
+    install_publisher_only: false,
 }];
 
 fn console() -> Console {
@@ -278,6 +278,8 @@ fn a_probe_error_other_than_not_found_is_refused() {
             verified: Vec::new(),
             refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
+            install_publisher: None,
+            signers: Default::default(),
         },
         &Denied,
         HANDLERS,

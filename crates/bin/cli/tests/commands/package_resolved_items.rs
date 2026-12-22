@@ -73,7 +73,7 @@ fn probe(command: &CommandDef, tail: &[String], _: &Console) -> Result<Value, Cl
 const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
-    core_item: None,
+    install_publisher_only: false,
 }];
 
 fn console() -> Console {
@@ -423,19 +423,39 @@ fn stop_on_a_node_whose_config_does_not_verify_runs_through_the_stop_item() {
 }
 
 #[test]
-fn a_lifecycle_handler_named_by_an_item_outside_the_core_bundle_is_refused() {
+fn a_lifecycle_handler_runs_only_for_an_item_the_install_publisher_signed() {
+    // Another bundle brings its own publisher trust and signs an item that
+    // names the stop handler: it verifies, but not under the install's own
+    // publisher, so the handler refuses it.
     let share = tempfile::tempdir().unwrap();
     install(share.path(), &[]);
+    let other = Ed25519SigningKey::from_seed(&[12u8; 32]);
+    write(
+        &share.path().join("other/.ryeos/PUBLISHER_TRUST.toml"),
+        &trust_text(&other),
+    );
     write(
         &share.path().join("other/.ryeos/node/commands/stop.yaml"),
-        &sign(&item(
-            "stop",
-            "lifecycle_stop",
-            "package",
-            "  settings:\n    timeout_secs: 10\n",
-        )),
+        &lillux::signature::sign_content(
+            &item(
+                "stop",
+                "lifecycle_stop",
+                "package",
+                "  settings:\n    timeout_secs: 10\n",
+            ),
+            &other,
+            "#",
+            None,
+        ),
     );
     let package = load_package_commands(share.path());
+    assert!(
+        package
+            .verified
+            .iter()
+            .any(|command| command.tokens == ["stop"]),
+        "the other bundle's item verifies under its own trust"
+    );
     let error = run_package_resolved(
         &args(&["stop"]),
         &package,
@@ -446,7 +466,9 @@ fn a_lifecycle_handler_named_by_an_item_outside_the_core_bundle_is_refused() {
     .unwrap_err();
     assert_eq!(error.code(), "command_item_unverified", "{error}");
     assert!(
-        error.to_string().contains("core bundle's own item"),
+        error
+            .to_string()
+            .contains("signed by the install's own publisher"),
         "{error}"
     );
 }

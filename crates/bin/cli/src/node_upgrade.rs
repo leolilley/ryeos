@@ -3557,6 +3557,20 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
         anyhow::bail!("the step has no command line");
     };
+    // A verb that is a package command item (init, start, stop, node host
+    // setup) runs through its item, as the dispatcher would run it on a node.
+    if crate::package_dispatch::run_package_resolved(
+        verb_argv,
+        &crate::help_source::load_installed_package_commands(),
+        crate::package_dispatch::NodePresence::Present,
+        crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        console,
+    )
+    .map_err(anyhow::Error::new)?
+    .is_some()
+    {
+        return Ok(());
+    }
     // The dispatcher reaches this verb again, so the future is boxed.
     match Box::pin(crate::lifecycle_commands::try_dispatch(verb_argv, console)).await {
         Ok(true) => Ok(()),

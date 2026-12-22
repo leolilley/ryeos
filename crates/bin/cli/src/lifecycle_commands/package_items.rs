@@ -15,22 +15,22 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
     BootstrapHandler {
         name: "lifecycle_init",
         run: run_init_item,
-        core_item: Some("init.yaml"),
+        install_publisher_only: true,
     },
     BootstrapHandler {
         name: "lifecycle_node_host_setup",
         run: run_node_host_setup_item,
-        core_item: Some("node-host-setup.yaml"),
+        install_publisher_only: true,
     },
     BootstrapHandler {
         name: "lifecycle_start",
         run: run_start_item,
-        core_item: Some("start.yaml"),
+        install_publisher_only: true,
     },
     BootstrapHandler {
         name: "lifecycle_stop",
         run: run_stop_item,
-        core_item: Some("stop.yaml"),
+        install_publisher_only: true,
     },
 ];
 
@@ -152,7 +152,6 @@ fn run_init_item(
             item: command.name.clone(),
             reason,
         })?;
-    crate::client_key::require_operator_key(&default_app_root())?;
     let has_host_service = lillux::host_floor::init_system().has_host_service_adapter();
     let argv = init_argv(tail, &settings, &source, has_host_service, &|app_root| {
         crate::package_dispatch::node_presence(app_root, &crate::package_dispatch::FsReads)
@@ -222,7 +221,6 @@ fn run_start_item(
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;
-    crate::client_key::require_operator_key(&default_app_root())?;
     on_current_runtime(run_start_command(tail, console)).map_err(map_local_err_with(
         "run `ryeos node doctor` for the cause, then `ryeos start`",
     ))?;
@@ -235,16 +233,12 @@ fn run_stop_item(
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings: StopSettings = item_settings(command, &["timeout_secs"])?;
-    if !(1..=600).contains(&settings.timeout_secs) {
+    if settings.timeout_secs == 0 {
         return Err(CliError::CommandItemSettingInvalid {
             item: command.name.clone(),
-            reason: format!(
-                "timeout_secs is {}, outside 1 to 600",
-                settings.timeout_secs
-            ),
+            reason: "timeout_secs is 0; a stop needs a positive wait".to_owned(),
         });
     }
-    crate::client_key::require_operator_key(&default_app_root())?;
     let argv = stop_argv(tail, &settings);
     on_current_runtime(run_stop_command(&argv, console)).map_err(map_local_err_with(
         "run `ryeos node status`; if the node is still running, retry `ryeos stop`",
@@ -274,7 +268,6 @@ fn run_node_host_setup_item(
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;
-    crate::client_key::require_operator_key(&default_app_root())?;
     run_node_host_setup_command(tail, console).map_err(map_local_err_with(
         "fix the cause it names, then run `ryeos node host setup --confirm` again",
     ))?;
