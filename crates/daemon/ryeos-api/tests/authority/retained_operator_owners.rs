@@ -34,16 +34,35 @@ fn grant_holding(
     key: &lillux::crypto::Ed25519SigningKey,
     capability: &str,
 ) -> String {
+    grant_holding_at(
+        state,
+        key,
+        capability,
+        ryeos_node_runtime::grant_body::GrantScope::Any,
+    )
+}
+
+/// The same grant, reaching `scope`.
+fn grant_holding_at(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    capability: &str,
+    scope: ryeos_node_runtime::grant_body::GrantScope,
+) -> String {
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "retained owner test key",
+        &[capability.to_owned()],
+    );
+    for entry in &mut content.capabilities {
+        entry.scope = scope.clone();
+    }
     let verifying = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint,
         &base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
-            "retained owner test key",
-            &[capability.to_owned()],
-        ),
+        &content,
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -111,6 +130,16 @@ fn plant_session(state: &AppState, thread: &str, owner: &str) {
 /// Publish an active binding authorized by `owner` (an `fp:` principal) under
 /// `BIND` for a consumer named by `consumer_ref`. Returns the binding.
 fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalContentBinding {
+    plant_binding_over(state, owner, consumer_ref, Vec::new())
+}
+
+/// The same binding, made over records held by `bound_owners`.
+fn plant_binding_over(
+    state: &AppState,
+    owner: &str,
+    consumer_ref: &str,
+    bound_owners: Vec<Option<String>>,
+) -> ExternalContentBinding {
     let bare = owner.strip_prefix("fp:").unwrap();
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();
@@ -124,7 +153,7 @@ fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalC
             "entry_count": 1, "total_bytes": 11,
         }))
         .unwrap();
-    let binding = ExternalContentBinding::active(
+    let binding = ExternalContentBinding::active_for(
         manifest,
         ryeos_state::objects::EXTERNAL_CONTENT_MANIFEST_KIND.to_owned(),
         ExternalContentConsumerAuthority::installed_bundle(consumer_ref.to_owned(), "a".repeat(64))
@@ -132,6 +161,7 @@ fn plant_binding(state: &AppState, owner: &str, consumer_ref: &str) -> ExternalC
         state.identity.fingerprint().to_owned(),
         bare.to_owned(),
         BIND.to_owned(),
+        bound_owners,
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -234,6 +264,33 @@ fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
     let message = format!("{refused:#}");
     assert!(message.contains(&binding.binding_id), "{message}");
     assert!(message.contains(BIND), "{message}");
+}
+
+/// A bind that reached another identity's records at scope any is judged at
+/// that identity at every later use: narrowing the grant to scope own refuses
+/// the next use, though the key still holds the capability for its own records.
+#[test]
+fn a_binding_over_another_identitys_records_stops_when_the_grant_is_narrowed() {
+    let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
+    let other = "pid:v1:someone-else/identity".to_owned();
+    let binding = plant_binding_over(&state, &signer, "tool:test/signer", vec![Some(other)]);
+    ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+        .expect("scope any reaches another identity's records");
+
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+    grant_holding_at(
+        &state,
+        &key,
+        BIND,
+        ryeos_node_runtime::grant_body::GrantScope::Own,
+    );
+    let refused =
+        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+            .expect_err("scope own no longer reaches the other identity's records");
+    assert!(
+        format!("{refused:#}").contains(&binding.binding_id),
+        "{refused:#}"
+    );
 }
 
 #[test]

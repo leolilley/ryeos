@@ -209,7 +209,7 @@ fn build_fixture_with_remote_owner(
     }
     let scopes = vec![
         "ryeos.execute.service.external-content/capture-product".to_owned(),
-        "ryeos.execute.service.external-content/import".to_owned(),
+        "ryeos.execute.service.external-content/import-retained-product".to_owned(),
         "ryeos.execute.service.external-content/product".to_owned(),
         "ryeos.execute.service.external-content/launch-product-qualification".to_owned(),
         "ryeos.execute.service.external-content/launch-content-qualification".to_owned(),

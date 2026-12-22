@@ -110,7 +110,7 @@ pub(crate) fn target_of(
         non_owner_refusal,
     } = &declared
     {
-        return records_acts(records, *non_owner_refusal, params, ctx, state, service_ref);
+        return records_acts(records, *non_owner_refusal, params, state, service_ref);
     }
     let (record_kind, fields, when_absent, when_record_absent, non_owner) = match declared {
         ServiceOwner::None => {
@@ -230,11 +230,9 @@ fn records_acts(
     records: &[(String, String)],
     non_owner: NonOwnerRefusal,
     params: &Value,
-    ctx: &ExecutionContext,
     state: &AppState,
     service_ref: &str,
 ) -> Result<Acts, DispatchError> {
-    let _ = ctx;
     let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
         service_ref: service_ref.to_owned(),
         cause,
@@ -277,6 +275,7 @@ pub(crate) fn judge(
     ctx: &ExecutionContext,
     service_ref: &str,
     needed: &[String],
+    exact: bool,
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
     let mut proofs = Vec::new();
@@ -287,6 +286,7 @@ pub(crate) fn judge(
             &ctx.caller_scopes,
             service_ref,
             needed,
+            exact,
             target,
             acts.non_owner,
         )?);
@@ -302,11 +302,16 @@ fn judge_grant(
     caller_scopes: &[String],
     service_ref: &str,
     needed: &[String],
+    exact: bool,
     target: &Target,
     non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
-    let policy =
-        AuthorizationPolicy::require_all(&needed.iter().map(String::as_str).collect::<Vec<_>>());
+    let needed_refs = needed.iter().map(String::as_str).collect::<Vec<_>>();
+    let policy = if exact {
+        AuthorizationPolicy::require_all_exact(&needed_refs)
+    } else {
+        AuthorizationPolicy::require_all(&needed_refs)
+    };
     let grant = CallerGrant::at_gate(caller_grant, caller_scopes);
     authorizer
         .check(&grant, &policy, target)

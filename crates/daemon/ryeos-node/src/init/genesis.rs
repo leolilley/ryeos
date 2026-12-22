@@ -110,6 +110,15 @@ const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 /// The scope a first holder holds to unlock the node's own keys at start.
 pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 
+/// The services whose item declares `exact_grant`: a wildcard entry never
+/// meets them, so a first holder holds each by an exact entry that counts only
+/// when the request shows the `local_socket` fact.
+pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 3] = [
+    "ryeos.execute.service.external-content/stranded",
+    "ryeos.execute.service.external-content/import-filesystem",
+    "ryeos.execute.service.external-content/capture-product",
+];
+
 /// The scope that admits a node-space role edited by hand on a stopped node,
 /// judged at the next start. Kept like the policy apply's scope: it counts
 /// only for an edit on this node's own machine.
@@ -133,6 +142,11 @@ pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
                 capability
             }
         })
+        .chain(EXACT_LOCAL_SERVICE_CAPABILITIES.iter().map(|name| {
+            GrantCapability::any(*name)
+                .kept()
+                .when(ryeos_node_runtime::condition::Condition::LocalSocket {})
+        }))
         .chain(std::iter::once(
             GrantCapability::any(ROLE_CHANGE_SCOPE)
                 .kept()

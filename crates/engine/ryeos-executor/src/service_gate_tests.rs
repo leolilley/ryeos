@@ -44,6 +44,7 @@ fn gate(
         scopes,
         SERVICE,
         &[LIST.to_owned()],
+        false,
         target,
         None,
     )
@@ -185,6 +186,7 @@ fn a_scope_own_holder_of_launch_cancel_is_refused_at_the_gate() {
         &[],
         "service:launch/cancel",
         &required,
+        false,
         &Target::undeclared(),
         None,
     )
@@ -197,6 +199,7 @@ fn a_scope_own_holder_of_launch_cancel_is_refused_at_the_gate() {
         &required,
         "service:launch/cancel",
         &required,
+        false,
         &Target::undeclared(),
         None,
     )
@@ -218,6 +221,7 @@ fn a_stopped_node_call_is_judged_from_the_stored_grant_like_a_live_one() {
             scopes,
             "service:projection/rebuild",
             &[REBUILD.to_owned()],
+            false,
             &Target::undeclared(),
             None,
         )
@@ -250,6 +254,7 @@ fn a_caller_turned_away_by_scope_is_told_no_such_record_when_the_item_hides_it()
             &[],
             SERVICE,
             &[LIST.to_owned()],
+            false,
             &owned_by(pid('b')),
             non_owner,
         )
@@ -276,6 +281,7 @@ fn a_caller_turned_away_by_scope_is_told_no_such_record_when_the_item_hides_it()
         &[],
         SERVICE,
         &[LIST.to_owned()],
+        false,
         &owned_by(pid('b')),
         Some(NonOwnerRefusal::NotFound),
     )
@@ -322,6 +328,7 @@ fn a_scope_own_holder_creates_an_absent_record_and_claims_no_existing_one() {
             &[],
             SERVICE,
             &[LIST.to_owned()],
+            false,
             &Target {
                 owner,
                 resource: None,
@@ -379,6 +386,7 @@ fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
                 &grant.unnarrowed_names(),
                 SERVICE,
                 &[LIST.to_owned()],
+                false,
                 &owned_by(owner.clone()),
                 Some(NonOwnerRefusal::NotFound),
             )
@@ -396,4 +404,40 @@ fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
     ));
     assert!(judge_pair(&any, &a, &b).is_ok());
     assert!(judge_pair(&any, &b, &b).is_ok());
+}
+
+/// A service whose item declares an exact grant is met only by an entry that
+/// names its capability; `*` never covers it.
+#[test]
+fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
+    let entry = |capability: &str| GrantEntry {
+        capability: capability.to_owned(),
+        scope: Scope::Any,
+        resources: None,
+        conditions: Judged::Met,
+        source: EntrySource::Direct,
+    };
+    let held = |capability: &str| CallerGrant {
+        identity: Some(pid('a')),
+        entries: vec![entry(capability)],
+    };
+    let judge = |grant: &CallerGrant, exact: bool| {
+        judge_grant(
+            &Authorizer::new(),
+            Some(grant),
+            &grant.unnarrowed_names(),
+            SERVICE,
+            &[LIST.to_owned()],
+            exact,
+            &Target::undeclared(),
+            None,
+        )
+    };
+    judge(&held("*"), false).expect("a wildcard meets an ordinary capability");
+    let refused = judge(&held("*"), true).unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+    assert!(refused.to_string().contains(LIST), "{refused}");
+    let narrower = judge(&held("ryeos.execute.service.*"), true).unwrap_err();
+    assert_eq!(narrower.http_status(), StatusCode::FORBIDDEN);
+    judge(&held(LIST), true).expect("the exact entry meets it");
 }

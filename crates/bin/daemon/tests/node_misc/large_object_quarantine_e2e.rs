@@ -161,9 +161,9 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
 async fn import_payload(h: &DaemonHarness) -> Result<Value> {
     let imported = service(
         h,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source": "filesystem", "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
+            "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
             "shape": "file", "storage": "large_content", "maximum_bytes": MAXIMUM_BYTES,
         }),
     )

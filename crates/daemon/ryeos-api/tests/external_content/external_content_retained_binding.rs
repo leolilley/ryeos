@@ -85,7 +85,7 @@ fn fixture_on(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let scopes = vec!["ryeos.execute.service.external-content/import".to_owned()];
+    let scopes = vec!["ryeos.execute.service.external-content/import-retained-binding".to_owned()];
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
@@ -107,7 +107,7 @@ fn fixture_on(
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
         ),
-        "ryeos.execute.service.external-content/import",
+        "ryeos.execute.service.external-content/import-retained-binding",
     );
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();

@@ -201,10 +201,18 @@ pub struct ExternalContentBinding {
     /// still be active, still act for its identity, and that identity must
     /// still hold this capability at the scope the call needed.
     pub authorized_capability: String,
+    /// The identity each record the call acted on belonged to when the gate
+    /// judged it, in the order the service names them (`None` for a record
+    /// held by a key that acts for no identity). The capability is judged
+    /// again at each of them at every later use, so a grant narrowed after
+    /// the bind is seen.
+    pub bound_owners: Vec<Option<String>>,
     pub recorded_at: String,
 }
 
 impl ExternalContentBinding {
+    /// An active binding that names no bound owner; the later re-check then
+    /// judges it as a record no identity holds.
     pub fn active(
         manifest_hash: String,
         manifest_kind: String,
@@ -212,6 +220,28 @@ impl ExternalContentBinding {
         target_node_fingerprint: String,
         authorized_by: String,
         authorized_capability: String,
+    ) -> anyhow::Result<Self> {
+        Self::active_for(
+            manifest_hash,
+            manifest_kind,
+            consumer,
+            target_node_fingerprint,
+            authorized_by,
+            authorized_capability,
+            Vec::new(),
+        )
+    }
+
+    /// An active binding that records the identity of each record the call
+    /// acted on.
+    pub fn active_for(
+        manifest_hash: String,
+        manifest_kind: String,
+        consumer: ExternalContentConsumerAuthority,
+        target_node_fingerprint: String,
+        authorized_by: String,
+        authorized_capability: String,
+        bound_owners: Vec<Option<String>>,
     ) -> anyhow::Result<Self> {
         let recorded_at = lillux::time::iso8601_now();
         let binding_subject_id = Self::derive_binding_subject_id(
@@ -225,6 +255,7 @@ impl ExternalContentBinding {
             ExternalContentBindingState::Active,
             &authorized_by,
             &authorized_capability,
+            &bound_owners,
             &recorded_at,
         )?;
         let value = Self {
@@ -239,6 +270,7 @@ impl ExternalContentBinding {
             state: ExternalContentBindingState::Active,
             authorized_by,
             authorized_capability,
+            bound_owners,
             recorded_at,
         };
         value.validate()?;
@@ -266,6 +298,7 @@ impl ExternalContentBinding {
             value.state,
             &value.authorized_by,
             &value.authorized_capability,
+            &value.bound_owners,
             &value.recorded_at,
         )?;
         value.validate()?;
@@ -314,6 +347,7 @@ impl ExternalContentBinding {
         state: ExternalContentBindingState,
         authorized_by: &str,
         authorized_capability: &str,
+        bound_owners: &[Option<String>],
         recorded_at: &str,
     ) -> anyhow::Result<String> {
         validate_hash("external-content binding subject", binding_subject_id)?;
@@ -326,6 +360,7 @@ impl ExternalContentBinding {
             "state": state,
             "authorized_by": authorized_by,
             "authorized_capability": authorized_capability,
+            "bound_owners": bound_owners,
             "recorded_at": recorded_at,
         }))?;
         Ok(lillux::sha256_hex(canonical.as_bytes()))
@@ -349,6 +384,9 @@ impl ExternalContentBinding {
         )?;
         validate_hash("external-content binding authorizer", &self.authorized_by)?;
         validate_capability(&self.authorized_capability)?;
+        for owner in self.bound_owners.iter().flatten() {
+            owner.parse::<crate::principal_id::PrincipalId>()?;
+        }
         super::parse_canonical_timestamp(&self.recorded_at)?;
         let expected_subject = Self::derive_binding_subject_id(
             &self.manifest_hash,
@@ -364,6 +402,7 @@ impl ExternalContentBinding {
             self.state,
             &self.authorized_by,
             &self.authorized_capability,
+            &self.bound_owners,
             &self.recorded_at,
         )?;
         if self.binding_id != expected_binding {
