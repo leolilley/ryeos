@@ -297,7 +297,6 @@ fn select_products_verified(
     ResolvedExternalProductSelections,
     BTreeMap<String, ryeos_state::external_content::products::publication::VerifiedProductWitness>,
 )> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     validate_selection_batch(selectors)?;
     let canonical =
         ryeos_engine::canonical_ref::CanonicalRef::parse(&resolution.root.resolved_ref)?;
@@ -334,13 +333,29 @@ fn select_products_verified(
     let mut proofs = BTreeMap::new();
     let mut witnesses = BTreeMap::new();
     for selector in selectors {
+        // The witness is read under the key it names as its owner; whether
+        // this caller may use it was judged at the gate against that record.
         let witness = super::product_qualification::with_state_guard(&authority, |guard| {
+            let owner = super::retained_product::witness_owner(
+                state,
+                &authority,
+                guard,
+                limits,
+                &selector.witness_hash,
+            )?
+            .ok_or_else(|| {
+                crate::handler_error::typed_refusal(
+                    "product_witness_absent",
+                    404,
+                    "the witness names no published product on this node",
+                )
+            })?;
             super::product_receipt::load_product_source(
                 state,
                 &authority,
                 guard,
                 limits,
-                &context.fingerprint,
+                &owner,
                 &selector.witness_hash,
                 &selector.witness_source,
                 super::product_receipt::ProductSourceVerification::Fresh,
@@ -499,10 +514,8 @@ fn select_verified_product(
     >,
 ) -> anyhow::Result<ResolvedExternalProductSelection> {
     selector.validate()?;
-    if witness.attestation_hash != selector.witness_hash
-        || witness.evidence.owner_principal != context.fingerprint
-    {
-        bail!("verified product does not match selected witness and owner");
+    if witness.attestation_hash != selector.witness_hash {
+        bail!("verified product does not match the selected witness");
     }
     let consumer_source = product_consumer_source(resolution, subject)?;
     let canonical =
@@ -665,7 +678,7 @@ fn admit_selected_qualification(
             authority,
             guard,
             limits,
-            &context.fingerprint,
+            &product.evidence.owner_principal,
             hash,
         )
     })?;
@@ -966,24 +979,41 @@ pub async fn compose_selected_products(
     prepared: PreparedProductImports,
 ) -> anyhow::Result<ComposeRetainedProductsResponse> {
     request.validate()?;
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
     if prepared.request_digest
         != lillux::sha256_hex(lillux::canonical_json(&serde_json::to_value(&request)?)?.as_bytes())
     {
         bail!("product composition changed after its exact batch was prepared");
     }
     let subject = request.subject_resolution_authority();
+    let selected = resolved_external_product_selections(resolution)?
+        .context("composed product selection disappeared")?;
+    // One identity's products are composed per call: every selected witness
+    // names the same owner, whose key the recovered selections are checked
+    // against.
+    let mut owners = selected
+        .iter()
+        .map(|(_, selection)| selection.owner_principal.as_str());
+    let product_owner = owners
+        .next()
+        .context("composed product selection holds no product")?;
+    if owners.any(|owner| owner != product_owner) {
+        return Err(crate::handler_error::typed_refusal(
+            "product_owners_differ",
+            422,
+            "the selected products belong to more than one identity; compose one identity's products at a time",
+        )
+        .into());
+    }
+    let product_owner = product_owner.to_owned();
     verify_recovered_selections(
         &state,
         resolution,
         &subject,
-        &context.fingerprint,
+        &product_owner,
         &request.selections,
     )?;
     let selected_digest =
         ryeos_engine::external_content::pre_external_realization_consumer_digest(resolution)?;
-    let selected = resolved_external_product_selections(resolution)?
-        .context("composed product selection disappeared")?;
     if selected != prepared.selections || resolution.root.resolved_ref != request.consumer_ref {
         bail!("product batch lost its exact prepared consumer selection");
     }
@@ -1004,6 +1034,7 @@ pub async fn compose_selected_products(
             resolution,
             &subject,
             imported,
+            &product_owner,
         )
         .await?;
         bindings.push(ProductCompositionBinding {

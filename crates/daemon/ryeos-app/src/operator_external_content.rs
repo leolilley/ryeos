@@ -1196,8 +1196,13 @@ pub(super) async fn bind_selected_product_resolution(
     resolution: &ryeos_engine::resolution::ResolutionOutput,
     subject: &ryeos_engine::contracts::SubjectResolutionAuthority,
     imported: ImportResponse,
+    product_owner: &str,
 ) -> anyhow::Result<BindResponse> {
-    let acting = crate::operator_authority::require_admitted_operator(&state, &context)?;
+    let acting = acting_key(&context)?;
+    let product_owner = identity_of_key(
+        &state,
+        product_owner.strip_prefix("fp:").unwrap_or(product_owner),
+    )?;
     let request = BindPublicationRequest {
         staging_id: imported.staging_id,
         request_digest: imported.request_digest,
@@ -1208,7 +1213,7 @@ pub(super) async fn bind_selected_product_resolution(
         state,
         acting,
         binding_capability::COMPOSE,
-        Vec::new(),
+        vec![product_owner],
         resolution,
         subject,
         request,

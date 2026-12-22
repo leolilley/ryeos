@@ -276,6 +276,24 @@ fn a_records_service_names_each_record_kind_and_field() {
 }
 
 #[test]
+fn a_records_field_may_name_each_element_of_one_list() {
+    let field = |path: &str| {
+        extract_service_owner(&item(
+            json!({"records": [{"record_kind": "product_witness", "request_field": path}]}),
+            Some("not_found"),
+        ))
+    };
+    assert!(field("selections.*.witness_hash").is_ok());
+    for refused in ["*.witness_hash", "selections.*", "a.*.b.*.c", "a.**.b"] {
+        assert_eq!(
+            field(refused).unwrap_err().code(),
+            "service_owner_records_invalid",
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn a_records_declaration_that_is_not_the_whole_form_is_refused_typed() {
     let entry = json!({"record_kind": "project", "request_field": "project_identity"});
     let code = |owner: Value, refusal: Option<&str>| {

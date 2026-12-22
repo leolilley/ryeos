@@ -441,3 +441,23 @@ fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
     assert_eq!(narrower.http_status(), StatusCode::FORBIDDEN);
     judge(&held(LIST), true).expect("the exact entry meets it");
 }
+
+/// A request path with a `*` segment names the field of every list element,
+/// so a call naming several records is judged at each.
+#[test]
+fn a_star_segment_names_the_field_of_each_list_element() {
+    let params = serde_json::json!({
+        "selections": [{"witness_hash": "a"}, {"witness_hash": "b"}, {"other": "c"}],
+        "consumer_ref": "x",
+    });
+    assert_eq!(
+        fields_at(&params, "selections.*.witness_hash"),
+        vec![&serde_json::json!("a"), &serde_json::json!("b")]
+    );
+    assert!(fields_at(&params, "consumer_ref.*.witness_hash").is_empty());
+    assert_eq!(
+        fields_at(&params, "consumer_ref"),
+        vec![&serde_json::json!("x")]
+    );
+    assert!(fields_at(&params, "missing.*.field").is_empty());
+}

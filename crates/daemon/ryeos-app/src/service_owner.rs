@@ -245,6 +245,17 @@ fn is_field_path(path: &str) -> bool {
     })
 }
 
+/// A field path in which one segment may be `*`: the field of every element
+/// of the list found there, each element naming its own record.
+fn is_each_path(path: &str) -> bool {
+    path.split('.').filter(|segment| *segment == "*").count() <= 1
+        && path
+            .split('.')
+            .all(|segment| segment == "*" || is_field_path(segment))
+        && !path.starts_with('*')
+        && !path.ends_with('*')
+}
+
 /// The `request_field` declaration: one field name, or a non-empty list of
 /// names (each distinct); the flag says it was a list.
 fn request_fields(
@@ -309,7 +320,7 @@ fn records_form(
             ServiceOwnerRefusal::RecordsInvalid("an entry has no `record_kind`".to_owned())
         })?;
         let field = match entry.get("request_field") {
-            Some(Value::String(value)) if is_field_path(value) => value.clone(),
+            Some(Value::String(value)) if is_each_path(value) => value.clone(),
             _ => {
                 return Err(ServiceOwnerRefusal::RecordsInvalid(
                     "an entry's `request_field` must be one field path".to_owned(),

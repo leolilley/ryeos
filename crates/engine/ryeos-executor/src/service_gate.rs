@@ -47,6 +47,25 @@ fn field_at<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
     (!current.is_null()).then_some(current)
 }
 
+/// Every request value at `path`, which may carry one `*` segment standing for
+/// each element of the list found there. Empty when any step is absent, null
+/// or not a list where one is needed.
+fn fields_at<'a>(params: &'a Value, path: &str) -> Vec<&'a Value> {
+    let mut found = vec![params];
+    for segment in path.split('.') {
+        found = found
+            .into_iter()
+            .flat_map(|value| match (segment, value) {
+                ("*", Value::Array(items)) => items.iter().collect::<Vec<_>>(),
+                ("*", _) => Vec::new(),
+                (name, value) => value.get(name).into_iter().collect(),
+            })
+            .collect();
+    }
+    found.retain(|value| !value.is_null());
+    found
+}
+
 /// The record id a request field carries: a non-empty string or an integer.
 fn record_id(path: &str, value: &Value) -> Result<String, DispatchError> {
     match value {
@@ -239,26 +258,31 @@ fn records_acts(
     };
     let mut targets = Vec::with_capacity(records.len());
     for (kind, path) in records {
-        let value = field_at(params, path).ok_or_else(|| {
-            refusal_400(
+        let values = fields_at(params, path);
+        if values.is_empty() {
+            return Err(refusal_400(
                 "request_field_missing",
                 format!("the request must name a record in `{path}`"),
-            )
-        })?;
-        let id = record_id(path, value)?;
-        let resolve = state
-            .extensions
-            .get::<OwnerResolvers>()
-            .and_then(|resolvers| resolvers.get(kind))
-            .ok_or_else(|| unavailable(format!("no owner resolver for record kind `{kind}`")))?;
-        let owner = match resolve(state, &id) {
-            Ok(record) => found_owner(record, WhenRecordAbsent::Hidden, || Owner::NoneDeclared),
-            Err(cause) => Owner::Unresolved { cause },
-        };
-        targets.push(Target {
-            owner,
-            resource: Some(id),
-        });
+            ));
+        }
+        for value in values {
+            let id = record_id(path, value)?;
+            let resolve = state
+                .extensions
+                .get::<OwnerResolvers>()
+                .and_then(|resolvers| resolvers.get(kind))
+                .ok_or_else(|| {
+                    unavailable(format!("no owner resolver for record kind `{kind}`"))
+                })?;
+            let owner = match resolve(state, &id) {
+                Ok(record) => found_owner(record, WhenRecordAbsent::Hidden, || Owner::NoneDeclared),
+                Err(cause) => Owner::Unresolved { cause },
+            };
+            targets.push(Target {
+                owner,
+                resource: Some(id),
+            });
+        }
     }
     let mut targets = targets.into_iter();
     let target = targets.next().expect("records is never empty");

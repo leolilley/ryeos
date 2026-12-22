@@ -5414,7 +5414,7 @@ pub(in crate::operator_external_content) fn verify_loaded_qualification_against_
         state,
         authority,
         limits,
-        &context.fingerprint,
+        &product.evidence.owner_principal,
         proof,
         recheck_product.then_some(product),
     )
