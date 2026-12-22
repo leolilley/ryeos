@@ -180,11 +180,13 @@ fn a_worker_returning_in_time_exits_75_and_one_holding_the_store_exits_70_naming
     for pass in 1..=PASSES {
         let (output, root) = run_child("return");
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let marker =
+            lifecycle_marker::read(&ryeos_engine::roots::RuntimeRoot::new(root.clone()).state());
         discard(&root);
         assert_eq!(
             output.status.code(),
             Some(75),
-            "pass {pass}: a worker that returned inside the budget must end the daemon with 75: {:?}\n{stderr}",
+            "pass {pass}: a worker that returned inside the budget must end the daemon with 75: {:?}\n{stderr}\nmarker: {marker:?}",
             output.status
         );
 
