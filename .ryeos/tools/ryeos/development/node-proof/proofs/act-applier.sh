@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:21:47Z:0c1773cefad1de83625ac7d39ee62aef7fe0e16dd6edaca293cc697c35ba6bf1:ed25519.DQ+0JdoNxB7I2Jgbpy0rxW5467OkAhKSS+aMtkfrZxqM91ZDM+SgfRyqwJNk0jvBdciE0qBp3XgPEnNBXu+WDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:25:55Z:f0048d1f01a6e0e4c10736cbc06dba38713ef3011227bec08449abd3f51c35fb:ed25519.yVxkaN36NoNdWw6L7jBpudzbEKQWZKaz78DtlchZ2G0ozszrnm7mCQPuCr9DncIputTM24wpLOlZHJV58v52AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -91,7 +91,8 @@ refused() {
 }
 
 # authorize NAME: grant NAME's key one read on the stopped node, through the
-# offline authorize-client operation.
+# identity service run standalone. That path writes no authority-log entry
+# yet, so the grant is not counted in the head checks below.
 authorize() {
     make_key "$1"
     op authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
@@ -174,7 +175,7 @@ for part in "${saved[@]}"; do
     { rm -rf "$app_root/$part" && cp -a "$backup/$part" "$app_root/$part"; } 2>/dev/null \
         || { sudo -n rm -rf "$app_root/$part" && sudo -n cp -a "$backup/$part" "$app_root/$part"; }
 done
-note "restored the authority log and role files from the copy taken before the act"
+note "restored the authority log and role files from the copy taken before the act: the rollback the client must catch (a whole-volume restore is not proven here; the capacity issuance refuses it)"
 start_node || { note "FAIL the restored node did not start: $(tail -c 600 "$work/start.log")"; exit 1; }
 report="$(check)"
 note "check after the restore: $report"
