@@ -87,6 +87,25 @@ fn lock_shared_file_until(
     }
 }
 
+/// True when the exclusive `flock` on `file` was won without blocking, false when another open
+/// file description holds it. An interrupted call is retried; any other error is returned.
+/// The lock is released when the last descriptor of the open file description closes.
+#[cfg(unix)]
+pub fn try_lock_exclusive_nonblocking(file: &impl std::os::fd::AsRawFd) -> std::io::Result<bool> {
+    loop {
+        // SAFETY: `flock` takes a descriptor that `file` keeps open for the call, and no pointer.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        match error.kind() {
+            std::io::ErrorKind::Interrupted => continue,
+            std::io::ErrorKind::WouldBlock => return Ok(false),
+            _ => return Err(error),
+        }
+    }
+}
+
 /// A long-lived advisory `flock` held through a descriptor that every
 /// direct-attachment fork child closes before its pre-exec hold.
 ///
@@ -120,18 +139,7 @@ impl ForkClosedLockFile {
 
     /// True when the exclusive lock was won without blocking.
     pub fn try_lock_exclusive(&self) -> std::io::Result<bool> {
-        use std::os::fd::AsRawFd;
-        loop {
-            if unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                return Ok(true);
-            }
-            let error = std::io::Error::last_os_error();
-            match error.kind() {
-                std::io::ErrorKind::Interrupted => continue,
-                std::io::ErrorKind::WouldBlock => return Ok(false),
-                _ => return Err(error),
-            }
-        }
+        try_lock_exclusive_nonblocking(&self.file)
     }
 
     /// The shared lock, bounded by the caller's existing deadline.
@@ -1137,6 +1145,19 @@ pub(crate) fn linux_flock_holder_pid(_file: &fs::File) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_second_descriptor_loses_the_nonblocking_exclusive_lock_until_the_first_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lease");
+        let first = std::fs::File::create(&path).unwrap();
+        let second = std::fs::File::open(&path).unwrap();
+        assert!(super::try_lock_exclusive_nonblocking(&first).unwrap());
+        assert!(!super::try_lock_exclusive_nonblocking(&second).unwrap());
+        drop(first);
+        assert!(super::try_lock_exclusive_nonblocking(&second).unwrap());
+    }
+
     use super::*;
 
     // Host close controls only: no native admission or account settlement proof.

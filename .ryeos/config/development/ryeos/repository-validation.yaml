@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T08:43:37Z:fc7d559f01a4c6c7826307d2aacb20221e3dd8b17383ce29b35ecf99e60ac250:ed25519.yWXPK7KdKr1/SuV+l6dAy6IG5Vf4sOUpsKYQmKCO2fgffyxhoPv/BY1trE+pm5AHuUmFJRdRhNdbAQYFwsxfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:41:57Z:16f8394093d747cf7db506d74a3c0cc1b642800f83b7bcd2e2c5797e37b74ce9:ed25519.8wE1Ha2/o87nyO0A1gX7OBNMfq2lsVJ//7ax1zSzxfM6e7si9vD1Mw8+N9IPOkHPhSUFSoJJURVt1ocUeGVGDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -440,7 +440,6 @@
           "crates/engine/ryeos-external-execution/src/qualification_fixture.rs": 1,
           "crates/engine/ryeos-runtime/src/daemon_rpc.rs": 1,
           "crates/host-adapters/lillux-oci-hook/src/main.rs": 1,
-          "crates/state/ryeos-state/src/state_db.rs": 1,
           "crates/tools/browser-tools/src/browser.rs": 5,
           "crates/tools/structured-session/src/configuration_absence.rs": 1,
           "crates/tools/structured-session/src/main.rs": 4
