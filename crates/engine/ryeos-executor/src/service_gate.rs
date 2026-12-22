@@ -48,22 +48,23 @@ fn field_at<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
 }
 
 /// Every request value at `path`, which may carry one `*` segment standing for
-/// each element of the list found there. Empty when any step is absent, null
-/// or not a list where one is needed.
-fn fields_at<'a>(params: &'a Value, path: &str) -> Vec<&'a Value> {
+/// each element of the list found there. `None` when any step is absent or
+/// null on any branch, or a `*` meets something that is not a list, so a list
+/// element that lacks the field is never skipped.
+fn fields_at<'a>(params: &'a Value, path: &str) -> Option<Vec<&'a Value>> {
     let mut found = vec![params];
     for segment in path.split('.') {
-        found = found
-            .into_iter()
-            .flat_map(|value| match (segment, value) {
-                ("*", Value::Array(items)) => items.iter().collect::<Vec<_>>(),
-                ("*", _) => Vec::new(),
-                (name, value) => value.get(name).into_iter().collect(),
-            })
-            .collect();
+        let mut next = Vec::with_capacity(found.len());
+        for value in found {
+            if segment == "*" {
+                next.extend(value.as_array()?.iter());
+            } else {
+                next.push(value.get(segment).filter(|value| !value.is_null())?);
+            }
+        }
+        found = next;
     }
-    found.retain(|value| !value.is_null());
-    found
+    Some(found)
 }
 
 /// The record id a request field carries: a non-empty string or an integer.
@@ -258,7 +259,7 @@ fn records_acts(
     };
     let mut targets = Vec::with_capacity(records.len());
     for (kind, path) in records {
-        let values = fields_at(params, path);
+        let values = fields_at(params, path).unwrap_or_default();
         if values.is_empty() {
             return Err(refusal_400(
                 "request_field_missing",

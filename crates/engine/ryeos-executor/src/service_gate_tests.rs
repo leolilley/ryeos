@@ -443,21 +443,29 @@ fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
 }
 
 /// A request path with a `*` segment names the field of every list element,
-/// so a call naming several records is judged at each.
+/// so a call naming several records is judged at each; an element that lacks
+/// the field refuses the whole path rather than being skipped.
 #[test]
 fn a_star_segment_names_the_field_of_each_list_element() {
     let params = serde_json::json!({
-        "selections": [{"witness_hash": "a"}, {"witness_hash": "b"}, {"other": "c"}],
+        "selections": [{"witness_hash": "a"}, {"witness_hash": "b"}],
         "consumer_ref": "x",
     });
     assert_eq!(
         fields_at(&params, "selections.*.witness_hash"),
-        vec![&serde_json::json!("a"), &serde_json::json!("b")]
+        Some(vec![&serde_json::json!("a"), &serde_json::json!("b")])
     );
-    assert!(fields_at(&params, "consumer_ref.*.witness_hash").is_empty());
     assert_eq!(
         fields_at(&params, "consumer_ref"),
-        vec![&serde_json::json!("x")]
+        Some(vec![&serde_json::json!("x")])
     );
-    assert!(fields_at(&params, "missing.*.field").is_empty());
+    assert_eq!(fields_at(&params, "consumer_ref.*.witness_hash"), None);
+    assert_eq!(fields_at(&params, "missing.*.field"), None);
+    for broken in [
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"other": "c"}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"witness_hash": null}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, "text"]}),
+    ] {
+        assert_eq!(fields_at(&broken, "selections.*.witness_hash"), None);
+    }
 }
