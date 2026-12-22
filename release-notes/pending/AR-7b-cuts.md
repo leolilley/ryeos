@@ -10,7 +10,7 @@ Operator steps:
 
 ### kind-schema core/service
 
-The service kind schema changes three ways in this release: a service item declares `owner` (the record kind and request field its capability is judged against) and the class and gap-list readers are gone (AR-7b); a service item that carries a field its contract does not declare is refused at load; and `exact_grant: true` marks a service only an exactly-named grant entry meets (AR-13, see "Exact-grant services"). Check: AR-7b's owner should confirm the operator wording.
+The service kind schema changes three ways in this release: a service item declares `owner` (the record kind and request field its capability is judged against) and the class and gap-list readers are gone (AR-7b); a service item that carries a field its contract does not declare is refused at load; and `exact_grant: true` marks a service only an exactly-named grant entry meets (AR-13, see "Exact-grant services").
 
 Detector: D3b
 Operator steps:
