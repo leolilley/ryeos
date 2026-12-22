@@ -35,6 +35,7 @@ pub mod nofollow;
 pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
+pub mod process_probe;
 mod procfs;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
