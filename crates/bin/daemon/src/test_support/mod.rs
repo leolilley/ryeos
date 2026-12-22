@@ -58,6 +58,7 @@ pub mod live_session;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
+mod respawn_retry;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
 
@@ -2061,6 +2062,11 @@ impl DaemonHarness {
     /// automatically at startup and picks up any orphaned threads.
     ///
     /// **No ``** is passed — state is already initialized.
+    ///
+    /// The tweak may add arguments and set or remove environment variables, and must not call
+    /// `env_clear` or change the arguments the harness gave: a start that loses its port to another
+    /// process is repeated once on `:0` with the tweak's additions replayed (see `respawn_retry`),
+    /// and a tweak that cannot be replayed exactly turns that retry off.
     pub async fn respawn_with<F: FnOnce(&mut Command)>(&mut self, tweak: F) -> anyhow::Result<()> {
         self.stop_live_daemon_before_respawn().await?;
         // A restarted node keeps the same configured endpoint while that port
@@ -2078,23 +2084,59 @@ impl DaemonHarness {
         let _ = std::fs::remove_file(&daemon_json);
 
         let mut cmd = self.respawn_command(bind)?;
+        let as_built = respawn_retry::Shape::of(&cmd);
         cmd.stdout(Stdio::null())
             .stderr(daemon_stderr_stdio(&stderr_log_path)?)
             .kill_on_drop(true);
 
         tweak(&mut cmd);
+        let tweak_added = respawn_retry::Tweak::between(&as_built, &respawn_retry::Shape::of(&cmd));
 
         let startup_deadline = daemon_startup_deadline()?;
         self.child = cmd.spawn()?;
 
-        wait_for_daemon_discovery(
+        let mut stderr_log_path = stderr_log_path;
+        if let Err(first) = wait_for_daemon_discovery(
             &mut self.child,
             &daemon_json,
             &stderr_log_path,
             "respawned daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        {
+            // Lost the port between the probe and the daemon's own bind: one more start on `:0`.
+            let log = std::fs::read_to_string(&stderr_log_path).unwrap_or_default();
+            let (Some(retry_bind), Some(tweak_added)) =
+                (respawn_retry::retry_bind(bind, &log), tweak_added)
+            else {
+                return Err(first);
+            };
+            let harness_id = next_harness_id();
+            stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
+            let _ = std::fs::remove_file(&daemon_json);
+            let mut retry = self.respawn_command(retry_bind)?;
+            retry
+                .stdout(Stdio::null())
+                .stderr(daemon_stderr_stdio(&stderr_log_path)?)
+                .kill_on_drop(true);
+            tweak_added.replay(&mut retry);
+            let startup_deadline = daemon_startup_deadline()?;
+            self.child = retry.spawn()?;
+            if let Err(second) = wait_for_daemon_discovery(
+                &mut self.child,
+                &daemon_json,
+                &stderr_log_path,
+                "respawned daemon (second attempt)",
+                startup_deadline,
+            )
+            .await
+            {
+                return Err(respawn_retry::both_failed(
+                    bind, &first, retry_bind, &second,
+                ));
+            }
+        }
         self.bind = read_actual_bind(&daemon_json)?;
         Self::note_moved_endpoint(bind_before, self.bind);
 
