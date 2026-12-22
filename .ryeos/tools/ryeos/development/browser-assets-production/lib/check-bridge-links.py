@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T13:24:17Z:3c12f6cd02bb08905b080dcbd0183fefc692a0ce730b6e8389c89df2b2ed8941:ed25519.SECCgekA5CwgaXF57vS/0fk1nmCFbdK8T9M+SMORAk8jejJRwfWVnpX2MbWooj8H2YA1LP2xBh+zVX5Yp058Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:34:15Z:4e5c95da7c8855eb4ea6c2dd7bc2cf34b03dbf5bc95863a7518bd433e98cfc12:ed25519.qnQMd+oIOz+vsLkpgsaOmQBECDTks4yTYh7SXEoHPGGbigadjq+NMa76qmg+eVpnAQim38qYG2dMv7l/RpoBCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -7,8 +7,9 @@
 
 Loads the real `rune_bridge.js` (default: the committed browser package) in
 Node under a small DOM stand-in and drives its exported `syncA11y` with link
-items and text-run links. A hostile target must leave no `href` and no
-`target` on a mirror link and no anchor on a text run (plain text), and a press
+items and text-run links. A hostile target (also one with outer white space
+before it) must leave no `href` and no `target` on a mirror link (found by its key, and an
+anchor) and no anchor on a text run (its text stays plain text), and a press
 on the mirror link sends nothing to Rust: there is nothing to follow and
 nothing to run. A run that carries an action but no target is an inert `#`
 link whose press reaches Rust (`a11y_link`) with the browser's navigation
@@ -98,6 +99,10 @@ const HOSTILE = [
     'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,<p>x', 'vbscript:msgbox(1)',
     '//evil.example', '/\\evil.example', '/\t/evil.example', '/\n/evil.example', '/\r/evil.example',
     '\u0000/path', '/path\u007f', 42, ['/path'],
+    // Outer white space is trimmed first, and the trimmed target is then checked like any other: a
+    // bridge that trimmed and skipped the check would let these through.
+    ' javascript:alert(1)', '\tjavascript:alert(1)', ' JaVaScRiPt:alert(1)', ' data:text/html,<p>x',
+    ' vbscript:msgbox(1)', ' //evil.example', '\n//evil.example', ' /\\evil.example',
 ];
 // No target at all: a mirror link has nothing to follow; a run that carries an action stays an
 // inert link.
@@ -118,16 +123,21 @@ function hold(page) {
 function mirrorLink(page, target) {
     const { sent, h } = hold(page);
     bridge.syncA11y(h, JSON.stringify([{ k: 'link', p: '0.1', r: [0, 0, 10, 10], t: 'go', h: target }]));
-    const el = [...h.a11yNodes.values()][0];
+    // The element is found by the key the bridge keeps it under (tag and path), and must be an anchor.
+    const el = h.a11yNodes.get('a:0.1');
+    if (!el) throw new Error(`no node under a:0.1; the bridge holds ${show([...h.a11yNodes.keys()])}`);
+    if (el.tagName !== 'A') throw new Error(`the link item is a ${el.tagName}, not an anchor`);
     return { el, sent, click: () => el.click() };
 }
 
 function runLink(page, target) {
     const { sent, h } = hold(page);
     bridge.syncA11y(h, JSON.stringify([{ k: 'text', p: '0.2', r: [0, 0, 10, 10], t: 'go', u: [{ t: 'go', h: target, p: '0.2', i: 3 }] }]));
-    const el = [...h.a11yNodes.values()][0];
-    const a = el?.children.find(c => c.tagName === 'A');
-    return { a, sent, click: () => a.click() };
+    const el = h.a11yNodes.get('p:0.2');
+    if (!el) throw new Error(`no node under p:0.2; the bridge holds ${show([...h.a11yNodes.keys()])}`);
+    const a = el.children.find(c => c.tagName === 'A');
+    const plain = el.nodes.some(n => n.nodeType === 3 && n.textContent === 'go');
+    return { a, plain, sent, click: () => a.click() };
 }
 
 function expectLinks(page, target, want) {
@@ -141,6 +151,7 @@ function expectLinks(page, target, want) {
         if (href !== null) failures.push(`link ${where}: href set to ${show(href)}`);
         if (item.el.getAttribute('target')) failures.push(`link ${where}: target set`);
         if (item.sent.length) failures.push(`link ${where}: a press reached Rust ${show(item.sent)}`);
+        if (item.el.textContent !== 'go') failures.push(`link ${where}: a refused link lost its text: ${show(item.el.textContent)}`);
     } else {
         if (href !== want.href) failures.push(`link ${where}: href ${show(href)}, wanted ${show(want.href)}`);
         const tab = want.web && !page ? '_blank' : null;
@@ -156,6 +167,7 @@ function expectLinks(page, target, want) {
     try { run = runLink(page, target); } catch (e) { failures.push(`run ${where}: threw ${e}`); return; }
     if (want.run === 'plain') {
         if (run.a) failures.push(`run ${where}: an anchor for a refused target`);
+        if (!run.plain) failures.push(`run ${where}: a refused link's text is not left as plain text`);
         return;
     }
     if (!run.a) { failures.push(`run ${where}: no anchor`); return; }
