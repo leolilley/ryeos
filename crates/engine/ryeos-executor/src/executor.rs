@@ -1119,7 +1119,10 @@ pub async fn execute_service_verified(
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
     let needed =
         crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
-    let proof = crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, &acts)?;
+    let exact = ryeos_app::service_registry::extract_exact_grant(&verified.resolved.metadata.extra)
+        .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    let proof =
+        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, exact, &acts)?;
     // A word a record declares is read only now, once the caller has passed
     // for that record, and what it adds is judged by the same check.
     let (proof, effective_caps, declared_at) = match crate::service_gate::declared_for(
@@ -1131,7 +1134,7 @@ pub async fn execute_service_verified(
         &needed,
     )? {
         Some((more, declared_at)) => (
-            crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, &acts)?,
+            crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, exact, &acts)?,
             more,
             declared_at,
         ),

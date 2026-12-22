@@ -152,6 +152,7 @@ fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof
         &grant.unnarrowed_names(),
         &line.path.service_ref,
         &needed,
+        false,
         &owned_by(owner),
         Some(NonOwnerRefusal::NotFound),
     )
@@ -277,6 +278,7 @@ fn an_unowned_chain_is_not_reached_at_scope_own() {
         &held.unnarrowed_names(),
         &line.path.service_ref,
         &needed,
+        false,
         &Target {
             owner: Owner::NoneDeclared,
             resource: Some("T-1".to_owned()),
@@ -310,6 +312,7 @@ fn judged_route(
             &grant.unnarrowed_names(),
             &route.service_ref,
             needed,
+            false,
             &owned_by(owner),
             Some(NonOwnerRefusal::NotFound),
         )
