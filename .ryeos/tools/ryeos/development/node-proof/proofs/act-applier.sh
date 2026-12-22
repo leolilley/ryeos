@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T17:36:24Z:d2d24f2082e309c89d15cf4de060ec1e2a3089b7728ababaa1abc2bc08b5194a:ed25519.T82S+Pq9EVKLIzMRnZRfdIShFb030bwfQcYTtaaJmyWiHRCyrg+e4W4wfUek3zhx9Z52tUeyCwST73BJigCsBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T18:25:58Z:4ba596e8c8197a31f066cdad04db05563c8d52d49c76301e838b88bad77b0aab:ed25519.dMmvVxOUbqchmoG2fhg4SRUaLTlPRA4hsAsxfzS/tb/Ne8ovJiFCQrHGxUl3d+tMQxNQS17XBmkjKEQysBPACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
 # One place applies every act, on a real node:
-#   1. a stopped-node role edit by file: a role file edited by hand stops the
-#      next start, naming the file; the edit signed with `ryeos node
+#   1. a stopped-node role edit by file: a role file written by hand under
+#      the node's roles directory stops the next start, naming the file; the edit signed with `ryeos node
 #      sign-edit` by a key whose grant lacks the role-change capability stops
 #      it again; signed by the operator, the node starts and its authority
 #      log holds exactly one more entry for the edit;
@@ -42,7 +42,7 @@ trap 'rm -rf "$work" 2>/dev/null || sudo -n rm -rf "$work" 2>/dev/null || true' 
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
 
-role_rel=".ryeos/node/roles/mcp-server.yaml"
+role_rel=".ryeos/node/roles/proof-editors.yaml"
 role_file="$app_root/$role_rel"
 pin="$work/pin.json"
 
@@ -74,7 +74,7 @@ refused() {
     fi
     local said
     said="$(cat "$work/start.log"; find "$node_work" -name '*.log' -newer "$work/edited" -exec tail -n 200 {} + 2>/dev/null || true)"
-    if grep -q "mcp-server.yaml" <<<"$said"; then
+    if grep -q "proof-editors.yaml" <<<"$said"; then
         pass "$step: the start is refused, naming $role_rel"
     else
         fail_check "$step: the start is refused but does not name $role_rel: $(tail -c 600 "$work/start.log")"
@@ -96,24 +96,14 @@ before="$(pinned)"
 note "pinned head before the edits: $before"
 stop_node || { note "FAIL the node did not stop"; exit 1; }
 authorize other || { note "FAIL authorizing the non-holder: $(tail -c 400 "$work/other.grant.err")"; exit 1; }
-python3 -I - "$role_file" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-marker = "expiry_required: false\n"
-if text.count(marker) != 1:
-    sys.exit("the role file has no single expiry line to edit before")
-text = text.replace(marker, (
-    "  - name: ryeos.execute.service.node/status\n"
-    "    scope: own\n"
-    "    conditions:\n"
-    "      - fact: custody\n"
-    "        accepted: [file, hardware_store, node_volume_file]\n"
-) + marker)
-open(path, "w").write(text)
-PY
+mkdir -p "$(dirname "$role_file")"
+printf '%s\n' \
+    "capabilities:" \
+    "  - name: ryeos.execute.service.trust/list" \
+    "    scope: any" \
+    "expiry_required: true" >"$role_file"
 touch "$work/edited"
-note "edited $role_rel by hand (one capability added)"
+note "wrote $role_rel by hand (one capability)"
 refused "unsigned edit"
 if op node sign-edit "$role_file" --app-root "$app_root" --key "$work/other.pem" --json \
     >"$work/sign-other.json" 2>"$work/sign-other.err"; then
