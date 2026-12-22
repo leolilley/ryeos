@@ -783,6 +783,7 @@ mod tests {
             created_at: "2026-09-19T00:00:00Z".into(),
             message: None,
             source: "external-export-test".into(),
+            restored_from: None,
         };
         (cas.store_object(&snapshot.to_value()).unwrap(), snapshot)
     }
@@ -1319,6 +1320,7 @@ mod tests {
             created_at: "2026-11-30T00:00:00Z".into(),
             message: None,
             source: "external-export-test".into(),
+            restored_from: None,
         }
         .to_value();
         validate_imported_object(&superseded).unwrap();

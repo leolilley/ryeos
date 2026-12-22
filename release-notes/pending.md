@@ -11,6 +11,14 @@ A signed item line now carries a signature over a domain-framed payload (the kin
 Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
 Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
 
+## Product reads and captures are judged by the identity that produced the thread
+
+`external-content/product` and `external-content/capture-product` no longer require the operator. A capture is judged at the owner of the producer thread its request names; a read names the key that produced the thread (`producing_key`, `fp:` and 64 lowercase hex digits, required, with no fallback to the caller's key) and is judged at the identity that key acts for, so a published product stays readable after its thread is collected and a second key of the same identity reads what the first captured. The caller needs `ryeos.execute.service.external-content/product` or `.../capture-product`: at scope own for its own identity's products, at scope any for every identity's. A caller outside its scope is answered as a product or thread that does not exist. A product whose producing key has been retired is reached only at scope any. The product coordinate names the thread's producing key; who may read or capture it is judged by the identity that key acts for. Products already published are found unchanged: the coordinate format has not moved. A client of `external-content/product` adds `producing_key`, which the capture response and the published witness name as the coordinate's owner.
+
+## Runtime snapshot operations are judged by the identity that started them
+
+The services that read or act on one retained provider operation by its id (`external-content/bootstrap-runtime-source-operation`, `observe-bootstrap-runtime-source`, `terminate-bootstrap-runtime-source`, `bootstrap-runtime-source-termination`, `runtime-snapshot`, `observe-runtime-snapshot-readiness`, `continue-runtime-snapshot-create`, `create-runtime-snapshot-qualification` (the snapshot it names), `runtime-snapshot-qualification`, `observe-`, `terminate-` and `verify-runtime-snapshot-qualification`, and `runtime-snapshot-qualification-termination`) no longer require the operator. Each is judged by the one gate at the identity its stored starting key acts for: a caller holding the capability at scope own reaches the operations any of its own identity's keys started, and a scope-any holder reaches all of them. Another identity's operation, an id that is not a digest and an id that names nothing are all answered as an operation that does not exist. An operation started by a key its identity has since retired is reached only at scope any. Stored operation records are unchanged.
+
 ## A worker execution item declares how its threads take an interrupt, a follow-up and a decline
 
 Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
@@ -414,7 +422,7 @@ is checked against what the node already knows of the key
 (`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
 is refused. `ryeos policy-apply membership` is refused with
 `node_policy_section_unknown`. A remote node or remote principal claim states
-no custody, so a token for such a key names a role whose entries ask for none.
+custody the same way (see `remote admit` states where the claiming key is held).
 
 A grant or role entry can require `fact: host_enforces_tool_limits`: met only
 when the node's running host class enforces what a member's tool needs (an
@@ -500,6 +508,14 @@ documentation and the activation guides does.
 
 A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
 
+## An import or capture over an entry or depth limit answers a typed code
+
+An import or capture of a tree with more entries, or more directory levels, than the declared limit answers `external_content_entry_limit_exceeded` or `external_content_depth_limit_exceeded` (400, fixed text) in place of an untyped internal error. The limit and where the walk stopped go to the node log. A script that matched the old wording matches the code instead. The secure directory walk in Lillux refuses with a typed `DirectoryLimitExceeded` naming the limit and its value.
+
+Detector: none: an answer code; no stored record changes
+Operator steps:
+- None.
+
 ## A chain replay page stops after its item's scan bound
 
 `events/chain_replay` now reads at most `limits.max_scanned_events` of the chain's events for one page, kept or not, a bound its signed item must declare (core declares 4096); a service item that lacks a limit its handler reads, or declares one no handler reads, is refused when the node starts (`service_limit_missing`, `service_limit_unknown`). A page the bound stops answers `truncated: "scan_bound"` with `next_cursor` at the last event read, so a page may be empty and still carry a cursor; a page the replay byte budget stops answers `truncated: "byte_budget"`. A client pages on while `next_cursor` is set.
@@ -528,13 +544,53 @@ Operator steps:
 
 Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
 
+## Bundle-release services are judged by their capability alone
+
+The bundle-release services (bootstrap, status, submit, the build, capture, qualify and finalize steps, calibration, measurement and the catalog publish) no longer ask whether the caller is the node's operator or its local configured operator: each is judged at the gate by the capability its item names, at scope any. A key that holds one of these capabilities now runs the service, including a remote key; before, the handler refused every key but the operator's.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
+
 ## Having the node's key sign needs the node-signature capability
 
-A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the calling key is the node's own key. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
+A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the node's own key calls directly; a request another node forwards under a delegation from the node's key needs the capability among the names that delegation lends. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
 
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
+
+## A delegation's tombstone is revoked by its delegator's identity or at scope any
+
+`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A caller holding the service's capability at scope any revokes any delegation; otherwise the caller's key must act for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused).
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds the capability at scope any.
+
+## Head reconcile and worker-result pulls judge the requesting identity
+
+`remote/reconcile-project-head` no longer checks for the configured operator: the requesting key's identity must own the local project head it reconciles. `remote/pull-worker-result` compares the delegator's identity with the local head's owner through the same key-to-identity rule instead of a separate speaks-for lookup, so any active key of the owning identity passes and a retired key is refused.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's own keys act for the identity that owns the operator's projects.
+
+## Remote-worker workflows belong to the key that starts them; remote run and execute judge named items at the caller's identity
+
+`remote-worker-workflows/start`, `resume` and `query` no longer check for the configured operator. A workflow belongs to the key that starts it; any active key of that key's identity may resume or query it, and another identity's key gets the not-found answer. `remote/run` and `remote/execute` judge each named item's execute capability by the caller's whole grant at a new thread the caller owns, so a scope-own entry passes where a scope-any one did before.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: workflows the operator started stay the operator's.
+
+## `remote admit` states where the claiming key is held
+
+`ryeos remote admit` now states custody in the claim it signs, so a token whose role asks where the holder's key is held (the full role does) can be claimed on a remote. As the node, the claim states where the node finds its own key: a key file on its own volume, stated to the remote as `file`, since a stated `node_volume_file` names the remote's own volume and is never accepted there. With `--as-principal`, the claim states what `--custody file|hardware_store` names, with no default. The remote judges the statement by its usual custody rule: missing is refused `grant_custody_missing`, one that contradicts what the remote knows of the key `grant_custody_conflict`, and an accepted one is recorded on the grant.
+
+Detector: none: a claim field the remote already reads; no stored record changes
+Operator steps:
+- An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
 ## Cuts
 
@@ -1681,8 +1737,20 @@ Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
 
+Stopped-node grant changes are authority acts. `node.authorize-client`, `node.authorization.revoke` and `node.reset.authorization` write their files together with one authority log entry per act: `grant_issue`, one `grant_withdraw` for each grant a revocation withdraws (its tombstone, then the grant file's removal), and `authorization_reset` for the whole new grant directory. Each act's new files are staged under the authority log's `pending/` directory before its entry is appended, so a crash leaves one answer: the next offline pass, before it applies any request, finishes an act whose entry was logged and drops one whose entry was not, and applies nothing (`AuthorityActTorn`) when the files hold neither the act's before nor its after. A revocation rerun that finds a grant already withdrawn writes nothing. The daemon settles a staged act the same way at start, before it serves. An act's entry carries the envelope window the log's signed head already states, so offline revoke and reset work on a node whose policy generation does not load; trimming the authority log waits for a policy that loads. A grant directory that holds anything but regular files is refused by the reset (`authority_act_tree_not_flat`).
+
+Detector: none: no stored record changes shape; the log gains entries
+Operator steps:
+- None.
+
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.

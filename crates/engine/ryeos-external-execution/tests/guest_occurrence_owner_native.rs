@@ -258,6 +258,7 @@ fn run(
             parent_hashes: Vec::new(),
             created_at: "2026-09-27T00:00:00Z".into(),
             source: "native-guest-occurrence-test".into(),
+            restored_from: None,
         }
         .to_value(),
     )?;

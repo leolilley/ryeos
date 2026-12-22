@@ -35,6 +35,20 @@ impl TypedNodePolicy for AuthorityLogPolicy {
 }
 
 impl AuthorityLogPolicy {
+    /// Read the section from the node's signed policy generation on a
+    /// stopped node.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> anyhow::Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        Self::from_value(&body)
+    }
+
     pub fn from_value(body: &Value) -> anyhow::Result<Self> {
         let policy: Self =
             serde_json::from_value(body.clone()).context("parse the authority log policy")?;
