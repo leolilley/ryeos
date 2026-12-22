@@ -353,3 +353,47 @@ fn a_scope_own_holder_creates_an_absent_record_and_claims_no_existing_one() {
         Owner::NoneDeclared
     );
 }
+
+/// An item that names two records is judged at each: a scope own holder is
+/// admitted only when it owns both, and a scope any holder is admitted for
+/// any pair.
+#[test]
+fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
+    let (a, b) = (pid('a'), pid('b'));
+    let own = holding_own(a.clone());
+    let any = CallerGrant {
+        identity: Some(a.clone()),
+        entries: vec![GrantEntry {
+            capability: LIST.to_owned(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    let judge_pair = |grant: &CallerGrant, project: &PrincipalId, stage: &PrincipalId| {
+        [project, stage].into_iter().try_for_each(|owner| {
+            judge_grant(
+                &Authorizer::new(),
+                Some(grant),
+                &grant.unnarrowed_names(),
+                SERVICE,
+                &[LIST.to_owned()],
+                &owned_by(owner.clone()),
+                Some(NonOwnerRefusal::NotFound),
+            )
+            .map(|_| ())
+        })
+    };
+    assert!(judge_pair(&own, &a, &a).is_ok());
+    assert!(matches!(
+        judge_pair(&own, &a, &b),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(matches!(
+        judge_pair(&own, &b, &a),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(judge_pair(&any, &a, &b).is_ok());
+    assert!(judge_pair(&any, &b, &b).is_ok());
+}

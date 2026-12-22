@@ -23,6 +23,18 @@ pub fn check_service_owner(
                 "service_owner_kind_unresolvable: {service_ref}: the item names record kind `{record_kind}` but no owner resolver is registered for it"
             ))
         }
+        Ok(ryeos_app::service_owner::ServiceOwner::Records { records, .. }) => {
+            let known: Vec<_> = ryeos_api::owner_resolvers::registry().kinds().collect();
+            match records
+                .iter()
+                .find(|(kind, _)| !known.contains(&kind.as_str()))
+            {
+                Some((kind, _)) => Err(format!(
+                    "service_owner_kind_unresolvable: {service_ref}: the item names record kind `{kind}` but no owner resolver is registered for it"
+                )),
+                None => Ok(()),
+            }
+        }
         Ok(_) => Ok(()),
     }
 }
