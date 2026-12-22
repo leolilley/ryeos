@@ -411,8 +411,9 @@ impl CompiledDispatchInvoker {
             ryeos_app::live_project_path::LiveProjectPathRefusal::BadPath(message) => {
                 RouteDispatchError::BadRequest(message)
             }
-            ryeos_app::live_project_path::LiveProjectPathRefusal::ConfinedWalkFault(message) => {
-                RouteDispatchError::Internal(message)
+            refusal
+            @ ryeos_app::live_project_path::LiveProjectPathRefusal::ConfinedWalkFault(_) => {
+                RouteDispatchError::Internal(refusal.to_string())
             }
             other => RouteDispatchError::Forbidden(other.to_string()),
         })?;

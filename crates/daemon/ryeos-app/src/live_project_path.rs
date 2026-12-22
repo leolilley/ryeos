@@ -47,7 +47,10 @@ pub enum LiveProjectPathRefusal {
     /// A part of a confined path could not be read for a reason that is the
     /// node's, not the caller's (an unreadable folder, a failed stat). It is
     /// a fault of the node, answered as one, and never as a grant refusal.
-    #[error("{0}")]
+    ///
+    /// The carried text is the detail for the node's log; callers are shown
+    /// only the fixed text below.
+    #[error("live_path_walk_failed: the node could not read the project path")]
     ConfinedWalkFault(String),
 }
 
@@ -288,18 +291,22 @@ pub fn admit_confined_live_workspace(
 /// outside the workspace, a missing part or one that is not a folder is a bad
 /// path naming the part, and anything else is a fault of the node.
 fn classify_unopened_part(part: &Path) -> LiveProjectPathRefusal {
-    use LiveProjectPathRefusal::{BadPath, ConfinedWalkFault, OutsideConfinedWorkspace};
+    fn fault(detail: String) -> LiveProjectPathRefusal {
+        tracing::error!(detail = %detail, "confined project path walk failed on the node side");
+        LiveProjectPathRefusal::ConfinedWalkFault(detail)
+    }
+    use LiveProjectPathRefusal::{BadPath, OutsideConfinedWorkspace};
     match std::fs::symlink_metadata(part) {
         Ok(meta) if meta.file_type().is_symlink() => OutsideConfinedWorkspace,
         Ok(meta) if !meta.is_dir() => BadPath(format!("'{}' is not a folder", part.display())),
-        Ok(_) => ConfinedWalkFault(format!(
+        Ok(_) => fault(format!(
             "'{}' could not be opened as a folder",
             part.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             BadPath(format!("'{}' does not exist", part.display()))
         }
-        Err(error) => ConfinedWalkFault(format!("'{}' could not be read: {error}", part.display())),
+        Err(error) => fault(format!("'{}' could not be read: {error}", part.display())),
     }
 }
 
