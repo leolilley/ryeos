@@ -319,9 +319,19 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .authoritative_project_generation(&parent_thread.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or_else(|| HandlerError::Internal("parent authoritative history is missing".into()))?;
-    let project_authority = parent_thread.project_authority.clone().ok_or_else(|| {
+    let parent_authority = parent_thread.project_authority.clone().ok_or_else(|| {
         HandlerError::Internal("parent thread has no sealed project authority".into())
     })?;
+    // A branch from an earlier version holds the parent's authority pinned at
+    // that version, so the branch's recorded base and its authority agree. A
+    // parent that is not a pinned generation cannot be pinned again.
+    let project_authority = match &restore_point {
+        Some(point) => parent_authority.repinned_at(&point.base).ok_or_else(|| {
+            tracing::info!("branch parent is not a pinned generation");
+            refusal::BRANCH_ANCHOR_UNAVAILABLE.into_error()
+        })?,
+        None => parent_authority,
+    };
     let branch_thread = NewThreadRecord {
         thread_id: child_thread_id.clone(),
         chain_root_id: req.parent_event_ref.chain_root_id.clone(),
