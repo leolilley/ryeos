@@ -2086,7 +2086,7 @@ rows:
     request_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     staging_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:internal
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2097,7 +2097,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:internal
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2263,7 +2263,6 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: ''
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2485,14 +2484,14 @@ rows:
     witness_source:
       kind: local_capture
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:internal
+    g02_exact: refuse:operator_key_required
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: refuse:operator_key_required
+    g05_second_key: refuse:operator_key_required
+    g06_remote_principal: refuse:operator_key_required
+    g07_remote_node: refuse:operator_rejects_remote_node
+    g08_class: refuse:operator_key_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2506,9 +2505,9 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'the handler still asks for the operator key until the product import judges the stage holder at the gate; once it does, every shape past the check reaches the same typed answer'
+  changes_with: AR-15
 - kind: service
   id: external-content/import-retained-result
   gap: none
@@ -2521,7 +2520,7 @@ rows:
     storage: content
     thread_id: answer-table
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:product_producer_root_missing
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2532,7 +2531,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:product_producer_root_missing
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -4217,6 +4216,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: models/set-routing
   gap: none
@@ -4246,6 +4247,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
+  why: ''
+  changes_with: ''
   not_reached: the handler's signature check on the sent file (models_set_routing.rs) stops every shape that holds the capability at `model_routing_unsigned`, an answer a caller can act on (not a defect); the table cannot sign a file for a caller, so model_routing_e2e carries the signer, stale-hash, size and capability refusals
 - kind: service
   id: node/doctor
