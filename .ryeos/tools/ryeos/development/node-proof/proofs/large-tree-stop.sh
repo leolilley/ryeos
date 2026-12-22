@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T08:43:00Z:bb5764df78e7785006f66233acd4a60bfc763b8188095675f9d94bee09dc8122:ed25519.gRm1UhufkcWIcqDnzbUeAIERhR4HggGbMJJCoDr7j6YdypmiFVJ2cVNnhw065NnclYu/gGIhcd/e0Qlu7h5dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:19:15Z:f8cb2c7dd2f565c6525863bdcd73f3e3cbbc66525749f09e7ee141f39e23debc:ed25519.1YOPa3F4bM7yeco3Scovnb8jY+k8rSmIe+Ty3aKoN4/qZERWhfOY2YZEC7GKXpofMG+OvNWBynPmzjG5wFhkBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -109,6 +109,13 @@ print(json.dumps(result) if result is not None else "no last_stop in doctor outp
 PY
 }
 
+# The node's own log, trimmed to the lines that name a failure, for a refusal
+# whose answer says only that the log has the cause.
+node_log_tail() {
+    run logs --app-root "$app_root" 2>&1 | grep -i -E 'error|warn|refus|external|bind|panic' | tail -n 25 | cut -c1-600 \
+        | sed 's/^/    node log: /' | tee -a "$transcript" >&2 || true
+}
+
 # first_value FILE KEY: the first string value of KEY anywhere in the JSON.
 first_value() {
     python3 -I - "$1" "$2" <<'PY'
@@ -196,6 +203,7 @@ run --project "$project" external-content bind "$staging_id" "$request_digest" "
     tool:largetree/hold pinned_project "$snapshot_hash" >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
 if ((rc != 0)); then
     note "FAIL the bind of the imported tree to the tool answered rc $rc"
+    node_log_tail
     tail -c 1200 "$work/bind.json" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
     tail -c 1200 "$work/bind.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
     exit 1
