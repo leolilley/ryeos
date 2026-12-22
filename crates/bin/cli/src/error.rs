@@ -115,6 +115,21 @@ pub enum CliError {
     /// declare it runs before a node exists.
     #[error("command item {item} needs a node, and none exists here")]
     CommandNeedsNode { item: String },
+
+    /// A command item names a handler setting that handler needs, and the
+    /// signed item does not carry it.
+    #[error("command item {item} has no `{setting}` setting, which its handler needs")]
+    CommandItemSettingMissing { item: String, setting: String },
+
+    /// A command item's handler settings do not read as that handler's
+    /// settings.
+    #[error("command item {item} has settings its handler cannot use: {reason}")]
+    CommandItemSettingInvalid { item: String, reason: String },
+
+    /// Two or more items of the installed package carry one name; each is
+    /// refused, naming every file.
+    #[error("command item {item} is given by more than one installed file: {}", files.join(", "))]
+    CommandItemNameDuplicate { item: String, files: Vec<String> },
 }
 
 /// A refusal that names its cause by a stable machine code, so a program
@@ -287,6 +302,9 @@ impl CliError {
             Self::ResultFetchLost { .. } => "result_fetch_lost",
             Self::CommandItemUnverified { .. } => "command_item_unverified",
             Self::CommandNeedsNode { .. } => "command_needs_node",
+            Self::CommandItemSettingMissing { .. } => "command_item_setting_missing",
+            Self::CommandItemSettingInvalid { .. } => "command_item_setting_invalid",
+            Self::CommandItemNameDuplicate { .. } => "command_item_name_duplicate",
         }
     }
 
@@ -348,6 +366,17 @@ impl CliError {
             Self::CommandNeedsNode { .. } => (
                 "COMMAND REFUSED",
                 "create a node with `ryeos init`, then retry".to_string(),
+            ),
+            Self::CommandItemNameDuplicate { .. } => (
+                "COMMAND REFUSED",
+                "reinstall ryeos so no two bundles ship a command item of one name, then retry"
+                    .to_string(),
+            ),
+            Self::CommandItemSettingMissing { .. } | Self::CommandItemSettingInvalid { .. } => (
+                "COMMAND REFUSED",
+                "reinstall ryeos so its command items carry the settings their handlers read, \
+                 then retry"
+                    .to_string(),
             ),
         };
         let mut diagnostic =
@@ -696,6 +725,18 @@ mod tests {
                 reason: "r".into(),
             },
             CliError::CommandNeedsNode { item: "i".into() },
+            CliError::CommandItemSettingMissing {
+                item: "i".into(),
+                setting: "s".into(),
+            },
+            CliError::CommandItemSettingInvalid {
+                item: "i".into(),
+                reason: "r".into(),
+            },
+            CliError::CommandItemNameDuplicate {
+                item: "i".into(),
+                files: vec!["a".into(), "b".into()],
+            },
             CliError::Refused(refused),
         ];
         for sample in &samples {
@@ -703,7 +744,10 @@ mod tests {
                 CliError::Refused(_)
                 | CliError::ResultFetchLost { .. }
                 | CliError::CommandItemUnverified { .. }
-                | CliError::CommandNeedsNode { .. } => true,
+                | CliError::CommandNeedsNode { .. }
+                | CliError::CommandItemSettingMissing { .. }
+                | CliError::CommandItemSettingInvalid { .. }
+                | CliError::CommandItemNameDuplicate { .. } => true,
                 CliError::Config(_)
                 | CliError::Dispatch(_)
                 | CliError::Transport(_)

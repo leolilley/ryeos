@@ -13,6 +13,7 @@ use anyhow::{Context as _, bail};
 use serde_json::Value;
 
 pub mod generation;
+pub mod host_setup_rules;
 pub mod sections;
 
 /// Exact source identity supplied to a registered policy compiler.
@@ -118,6 +119,7 @@ impl NodePolicyTable {
             Box::new(sections::sealed_vault_names::SealedVaultNamesPolicySection),
             Box::new(sections::thread_attachments::ThreadAttachmentsPolicySection),
             Box::new(sections::thread_history::ThreadHistoryPolicySection),
+            Box::new(sections::trace::TracePolicySection),
             Box::new(sections::ui_browser_sessions::UiBrowserSessionPolicySection),
             Box::new(sections::ui_inspection::UiInspectionPolicySection),
             Box::new(sections::read_disclosure::ReadDisclosurePolicySection),

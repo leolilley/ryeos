@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:3c861d07cb09d3c2ce6d3c3bd0cafb2a79e53b2fa132771748416396d4fdaba3:ed25519.s3W2ny+GOnKgssnI+EerNJk23hoQcPO9NYp9qSStvsVQktPhQFteizWmcyWp+9aHh+ZQDTeARB6WDmCMvhG+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:34:29Z:7e048a785568d20aef5975fb9046fb7df3eec6d647c9c89f20c3dfd5dfc3630e:ed25519.GcILNOd7blf+RNDPSnGJvdZ9+Y5o+tcnz09cHn+fPsbOpnAUOyNrTXgwXYjC7RClsTCopAwnRxf4tOru6npxDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -101,7 +101,7 @@ if [[ -d /dev/shm ]]; then
     ephemeral="$(mktemp -d /dev/shm/ih14-ephemeral.XXXXXX)"
     note "(b) ephemeral root: $ephemeral on $(stat -f -c %T "$ephemeral")"
     rc=0
-    timeout 300 "$ryeos" init --non-interactive --app-root "$ephemeral/node" \
+    timeout 300 "$ryeos" init --non-interactive --confirm-plan --app-root "$ephemeral/node" \
         --source "$repo/bundles" --trust-file "$repo/bundles/.ryeos/PUBLISHER_TRUST.toml" \
         --substrate-image-digest "sha256:$(sha256sum -- "$ryeos" | awk '{print $1}')" \
         --substrate-protocol 1 --node-profile member --host-class hosted \

@@ -127,7 +127,7 @@ COPY --from=builder /build/bundles/ryeos-ui  /opt/ryeos/ryeos-ui
 COPY --from=builder /build/bundles/codex     /opt/ryeos/codex
 COPY --from=builder /build/bundles/opencode  /opt/ryeos/opencode
 
-# Entrypoint runs ryeos init --non-interactive every boot (idempotent) then starts daemon.
+# Entrypoint runs ryeos init --non-interactive --confirm-plan every boot (idempotent) then starts daemon.
 # /data/app persists across redeploys.
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
