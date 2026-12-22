@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:f86bab16d0ff7993f258247fac9d5f79116ab22c9d291c859b383075e1cadd39:ed25519./uk/Vw1hrH6uaawfGgOtDARjsFKhorF+RCruxg+cQlvTdUWKlZSPyNmJcLFLZeon8WbBlzjpABrEebrGZPOhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:14:31Z:a9928744faa143d7ce740dcf337d5ff27936cbe4181ed10cd53949d9327c5a43:ed25519.kF0IadhowQwPF7dEobkDDr8va/DGVSCL3EnKsgciqjWRxRqTEH1865/fpUXy6V/gYNt1SxS5RAC0hpOzObIHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -19,6 +19,9 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: hosted
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

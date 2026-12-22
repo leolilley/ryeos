@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:27a1caec14a0fa2270ad481356b63f79b284d1ca7d94ff68e2a2eb99df9d9be9:ed25519.BN7LLHIjq4zX0f6jY3O7T1oLWHoZGx8FcP3ep+VlVeXsv4OzUpNQStNrjPZH68K1evfvXJQnzJOiQfzv0z+aDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:14:31Z:82da60ec7551871ac23c74f205a2640f54efe204e4f692f4ea43719ca16384ce:ed25519.CANrjgC2R8H0qoV9mcOHo0lCHXUmLiimHU3O27bZpxkal4OkWLtPpCW3MEyHwcrjtAZnPmuXbjnEnkeN3/CdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -14,6 +14,9 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: local
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

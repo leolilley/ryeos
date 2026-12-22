@@ -68,10 +68,12 @@ mod completion_chain;
 mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
+mod profile_defaults;
 mod rollback;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
+pub use profile_defaults::profile_host_class;
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;

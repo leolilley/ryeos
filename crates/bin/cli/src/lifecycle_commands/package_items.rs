@@ -74,6 +74,8 @@ pub(super) fn item_settings<T: serde::de::DeserializeOwned>(
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct InitSettings {
+    /// The profile a first initialization takes when the command names none.
+    pub(super) profile: String,
     pub(super) bundle_source: BundleSourceRule,
 }
 
@@ -136,25 +138,75 @@ fn run_init_item(
     tail: &[String],
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
-    let InitSettings { bundle_source } = item_settings(command, &["bundle_source"])?;
+    let settings: InitSettings = item_settings(command, &["profile", "bundle_source"])?;
+    ryeos_node_runtime::node_policy::generation::validate_init_profile_name(&settings.profile)
+        .map_err(|error| CliError::CommandItemSettingInvalid {
+            item: command.name.clone(),
+            reason: format!("profile: {error:#}"),
+        })?;
     let executable = std::env::current_exe()?;
-    let source = bundle_source.resolve(&executable).map_err(|reason| {
-        CliError::CommandItemSettingInvalid {
+    let source = settings
+        .bundle_source
+        .resolve(&executable)
+        .map_err(|reason| CliError::CommandItemSettingInvalid {
             item: command.name.clone(),
             reason,
-        }
-    })?;
+        })?;
     crate::client_key::require_operator_key(&default_app_root())?;
-    let mut argv = tail.to_vec();
-    // A tree the rule names that is not there is left to `init` to report,
-    // which it does only when it would install from it.
-    if !names_flag(tail, "--source") && source.is_dir() {
-        argv.splice(0..0, ["--source".to_owned(), source.display().to_string()]);
-    }
+    let argv = init_argv(tail, &settings, &source, &|app_root| {
+        crate::package_dispatch::node_presence(app_root, &crate::package_dispatch::FsReads)
+            .map(|presence| presence == crate::package_dispatch::NodePresence::Present)
+            .unwrap_or(true)
+    })
+    .map_err(map_local_err_with(
+        "fix the cause it names, then run `ryeos init` again",
+    ))?;
     on_current_runtime(run_init_command(&argv, console)).map_err(map_local_err_with(
         "fix the cause it names, then run `ryeos init` again",
     ))?;
     Ok(serde_json::Value::Null)
+}
+
+/// `init`'s arguments with what the item supplies added where the command
+/// names nothing: the bundle tree its rule finds (when it is there; a tree
+/// that is not is left to `init` to report, which it does only when it would
+/// install from it), and, for a first initialization only (no node at the
+/// app root, which `node_present` answers), the item's profile and the host
+/// class that profile names. Arguments that do not parse are passed on
+/// unchanged, for `init` to refuse or to show its help.
+pub(super) fn init_argv(
+    tail: &[String],
+    settings: &InitSettings,
+    source: &Path,
+    node_present: &dyn Fn(&Path) -> bool,
+) -> anyhow::Result<Vec<String>> {
+    let Ok(args) = InitArgs::try_parse_from(tail) else {
+        return Ok(tail.to_vec());
+    };
+    let mut added: Vec<String> = Vec::new();
+    let source = match &args.source {
+        Some(named) => named.clone(),
+        None => {
+            if source.is_dir() {
+                added.extend(["--source".to_owned(), source.display().to_string()]);
+            }
+            source.to_path_buf()
+        }
+    };
+    let app_root = args.app_root.clone().unwrap_or_else(default_app_root);
+    if args.node_profile.is_none() && !node_present(&app_root) {
+        added.extend(["--node-profile".to_owned(), settings.profile.clone()]);
+        if args.host_class.is_none() {
+            let class =
+                ryeos_node::init::profile_host_class(&source, &settings.profile, &args.trust_files)
+                    .with_context(|| {
+                        format!("read the host class of node profile {}", settings.profile)
+                    })?;
+            added.extend(["--host-class".to_owned(), class]);
+        }
+    }
+    added.extend(tail.iter().cloned());
+    Ok(added)
 }
 
 fn run_start_item(
@@ -221,3 +273,7 @@ fn run_node_host_setup_item(
     ))?;
     Ok(serde_json::Value::Null)
 }
+
+#[cfg(test)]
+#[path = "package_items_tests.rs"]
+mod tests;

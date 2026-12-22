@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:fc51129339b44b3307640bec1cd087e71f95926420d61f5611a88525e21fdebc:ed25519.YLgC59qXw4prlQsT6iMIUV/53QYjrWw1CpgTHKboNOTPr7mweA07TOzMzC0V5jF4tAzTdNcmD5RkSkL+IsNKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:14:31Z:a4a279eb6e785a6c3d80c0c72e39e68386f3935816abd5793f880554cd3f7c0d:ed25519.zq6MecTEwrHGYc8VCSahg2t8VTsTXmBJElaTbpSQcs0ySfwijqT0axCBagdz8epL2q1IFd3GauAWRxq0vp1xBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -26,6 +26,9 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: hosted
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

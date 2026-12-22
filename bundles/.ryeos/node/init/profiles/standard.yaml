@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:138cdcec7a5d0ccc870a6396198d0740f9a1dc7ff7973e4a437bf9eee8f61ece:ed25519.MCimCm3Qz+1k7qdM1s1SJbtX/sSLuzaO4dEyeRCOn257i1UBZaksMChU2oAilEtMl0ijKxa/Ao8OMri0v9CUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:14:31Z:ba206807084101064a17a33db36dc75a93e25cd18a99e7abbb8e8f2dcd93db0f:ed25519.NV/qRg8WGyiYX8szhqHocgNMnJrGCQwA+GsOyn8zK4g/jmE6rE4w3pq6uFeCdCw0qMx+sxPM9cZ/Z2LFVTJ1DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -23,6 +23,9 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: local
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
