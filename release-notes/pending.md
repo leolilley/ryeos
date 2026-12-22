@@ -1733,7 +1733,13 @@ Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
 
-## A publication is signed by the identity that owns what it covers
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
+
+
 
 A publication of a frozen bundle export is now signed by a key of the identity that froze the export, and the node checks that, not a signer role. `publication/freeze` records the freezing identity beside the export (the first identity to freeze a manifest owns it; another identity freezing the same bytes is refused), `publication/publish` takes the signing key's fingerprint in a new required `signer` field (`fp:` and 64 lowercase hex digits) because the submitter need not be the signer, and `publication/retire` records who retired a publication. The four services are judged by the one gate: a holder at scope own publishes for its own exports and retires its own publications, a holder at scope any does so for anyone's, and another identity's export or publication is answered as one that does not exist. A key the owning identity has retired no longer signs a publication, and a stored publication whose signing key was retired stops being served until its owner signs again. The refusal codes are `publication_signer_not_owner`, `publication_signer_key_not_active`, `publication_root_unknown`, `publication_root_unowned` and `publication_frozen_by_another`; `publication_signer_not_operator` is gone. A retirement reason reads `retired`, `expired` or `version_cut` (was `operator`). The fixed statement now says the owner published it, so records signed before this release no longer match it and are refused; sign them again. `publication/list` now reports `signer_not_owner` where it said `signer_not_operator`.
 
@@ -1741,12 +1747,11 @@ A publication of a frozen bundle export is now signed by a key of the identity t
 
 The publication store version that holds a stored publication with its sealed `owner` and `signer` and a tombstone with `retired_by`. A version 1 stored publication or tombstone is refused when the store is read, never converted.
 
+Detector: D7
 Operator steps:
 1. Stop the node: `ryeos stop --app-root <app>`.
 2. Move the old store aside: `<app>/.ryeos/state/publications/`.
 3. Start the node, freeze each export again with `ryeos publication freeze` and publish it again; a link printed before the change stops verifying, so re-share the new one.
-
-## Publication limits an owner could want different are node policy fields
 
 The publication policy section is now schema 3 and requires `max_stored` (most publications the store holds, live and retired), `retired_report_days` (how long the capability report lists a retired publication) and `clock_skew_secs` (how far a record's creation time may differ from the node's clock); a policy that omits one refuses to load. The fixed 180-day ceiling on `max_lifetime_days` is gone: the policy's own value is the only bound. The 256-publication cap, the 30-day report window and the 300-second clock allowance are the values every shipped profile now carries, and changing one changes the next publish with no rebuild. The per-request read bounds and the frozen-manifest bounds stay in code: a puller with no node policy applies them before it trusts anything, and a reason sits beside each.
 
@@ -1757,10 +1762,3 @@ The `publication` section moved from schema 2 to schema 3 with the three new req
 Detector: D4
 Operator steps:
 - Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); it takes the new section from the node's profile. A node that changed its publication values copies its own into the three new fields afterwards.
-
-
-A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
-
-Detector: none: a new event type and a new read; no stored record changes
-Operator steps:
-- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
