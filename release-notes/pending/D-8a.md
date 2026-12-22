@@ -6,3 +6,13 @@ Detector: a project head or a node policy written before this release is refused
 Operator steps:
 - Capture each project again (`ryeos snapshot create`) after the upgrade.
 - Add `restore_history_walk_limit` and set `schema: 2` in an `object_closure` policy you published yourself, then publish it with the node stopped.
+
+## Cuts
+
+### version crates/state/ryeos-state/src/objects/project_snapshot.rs::ProjectSnapshot::SCHEMA
+
+The project snapshot is schema 7: it adds `restored_from`, the snapshot a restore copied its tree from (null on every other snapshot). A stored head at schema 6 or 5 stays readable as history but is refused for launch, apply, transfer, capture and restore with `project_snapshot_layout_superseded`.
+
+Detector: none: a stored head at the earlier schema is refused typed when it is used, naming the code, so no upgrade step finds it ahead of time
+Operator steps:
+- Capture each project again (`ryeos snapshot create`) after the upgrade; the new snapshot is schema 7 and the project works from it.
