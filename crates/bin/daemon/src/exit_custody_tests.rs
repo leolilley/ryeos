@@ -156,6 +156,12 @@ mod native_startup_probe {
         let (_engine, _node_config, policy, _isolation) =
             bootstrap::load_node_config_two_phase(&config, &provider_environment).unwrap();
         let (mut composition, _attachment) = fixture(root);
+        // The daemon arms its service stop inside its runtime.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _in_runtime = runtime.enter();
         let outcome = composition.prepare_live_native(&config, &identity, &policy);
         match &outcome {
             Ok(_) => eprintln!("PROBE prepare_live_native: ok"),
