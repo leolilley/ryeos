@@ -313,7 +313,11 @@ pub async fn push_project_ai_only(
     // The receiver decides what it admits: read its table, send only the roots
     // of ours it has, and report the rest. Nothing is uploaded when the table
     // cannot be read or when `strict` finds a root to drop.
-    let receiver_table = client.get_sync_table().await?;
+    let max_entries = crate::handlers::service_bounds::item_max_items(
+        state,
+        crate::handlers::sync_table::DESCRIPTOR.service_ref,
+    )?;
+    let receiver_table = client.get_sync_table(max_entries).await?;
     let (send_table, dropped_roots) = ryeos_state::project_sync_receiver::narrow_to_receiver(
         &state.sync_include,
         &receiver_table,

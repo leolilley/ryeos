@@ -163,6 +163,7 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+pub mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;

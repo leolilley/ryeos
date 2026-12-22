@@ -606,9 +606,13 @@ impl RemoteClient {
 
     /// GET /sync-table (authenticated): the remote's sync table, checked as
     /// data from another node (schema, entry bound, every root well formed)
-    /// before it is used. A malformed answer is refused, never read as empty.
-    pub async fn get_sync_table(&self) -> Result<ryeos_state::project_sync::SyncInclude> {
-        const MAX_ENTRIES: usize = 1024;
+    /// before it is used. `max_entries` is the entry bound the sender's own
+    /// `system/sync-table` item declares. A malformed answer is refused, never
+    /// read as empty.
+    pub async fn get_sync_table(
+        &self,
+        max_entries: usize,
+    ) -> Result<ryeos_state::project_sync::SyncInclude> {
         let body = self.signed_get("/sync-table").await?;
         let wire: ryeos_state::project_sync_receiver::SyncTableWire = serde_json::from_value(body)
             .map_err(|error| {
@@ -619,7 +623,7 @@ impl RemoteClient {
                     "the remote's sync table answer is not the expected shape",
                 )
             })?;
-        wire.into_table(MAX_ENTRIES).map_err(|error| {
+        wire.into_table(max_entries).map_err(|error| {
             tracing::warn!(error = %format!("{error:#}"), "remote sync table answer is invalid");
             ryeos_app::handler_error::typed_refusal(
                 "remote_sync_table_malformed",
