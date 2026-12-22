@@ -2165,7 +2165,7 @@ rows:
   id: external-content/capture-product
   gap: none
   today:
-    g01_full: stopped:product_producer_root_missing
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2176,7 +2176,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
     g04_other: stopped:internal
@@ -2189,7 +2189,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: the handler holds no caller check of its own, since the gate judges the thread's owner and the placeholder thread has no producer root on the table's node, so every admitted call stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
+  not_reached: ''
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2348,7 +2348,7 @@ rows:
     root: answer-table
     source: filesystem
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2359,7 +2359,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2372,7 +2372,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content) runs after the parse, and its answer is carried by that check's own gate probe
+  not_reached: ''
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
@@ -2965,7 +2965,7 @@ rows:
   id: external-content/stranded
   gap: none
   today:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -2976,7 +2976,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -7470,6 +7470,34 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
+- kind: service
+  id: ui/bootstrap
+  gap: no-caps
+  today:
+    g01_full: refuse:service_refused/no_browser_session
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: refuse:service_refused/no_browser_session
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: ui/invocations/dispatch
   gap: empty-caps
