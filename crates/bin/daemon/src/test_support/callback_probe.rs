@@ -193,7 +193,7 @@ impl ProbeOutcome {
 
 /// Launch the planted probe tool in `project`, making `callback` (one of
 /// `bundle_events_append`, `bundle_events_read_chain`, `bundle_events_scan`,
-/// `author_item`) with `params`, and parse what it printed. The launch runs
+/// `author_item`, `publish_state_anchor`) with `params`, and parse what it printed. The launch runs
 /// as the harness's signed principal, which is the tool's acting principal.
 pub async fn run_callback(
     harness: &DaemonHarness,
