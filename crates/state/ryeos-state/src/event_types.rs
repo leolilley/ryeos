@@ -108,6 +108,7 @@ event_types! {
     GRAPH_FOREACH_ITERATION = "graph_foreach_iteration";
     GRAPH_FOLLOW_SUSPENDED = "graph_follow_suspended";
     GRAPH_NODE_RETRY = "graph_node_retry";
+    GRAPH_STATE_RECORDED = "graph_state_recorded";
 
     PROVIDER_RETRY = "provider_retry";
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_V1 = "provider_attempt_budget_transition_v1";

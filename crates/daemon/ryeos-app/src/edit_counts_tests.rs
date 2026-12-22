@@ -133,6 +133,7 @@ fn store_snapshot(cas: &lillux::CasStore, files: &[(&str, &[u8])]) -> String {
         created_at: "2026-12-06T00:00:00Z".into(),
         source: "test".into(),
         message: None,
+        restored_from: None,
     };
     cas.store_object(&snapshot.to_value()).unwrap()
 }
