@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T10:22:38Z:ce1173bcd7a60ec9fce61e0aeb390ab86776c6befd3c9ee2d0d5276a26643275:C4M7x5G2gh1LZ8lSo74EIj1aAdPToYnbE/ZqHTWxnP6bfxbX3ygyWxM66crb7oe3f6NKBle5/EMKbUe8DtN9DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T07:42:33Z:8710a3b01165c6a6d5a4823583c225b77b4c2d9513f17acd7863fae9bc8a9902:ed25519.i+dNiwQ5OTa9e5KpKIc5LNEf94MR9XrisO5OSLlHSq+LF3vleEZFOyhI5TGMI/3xCqDjVDcQOrjzlH+7FFWMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
-# Whether a large tree stops the daemon. A project tree of at least 1 GiB of
-# incompressible files is run under an ordinary project tool on node 1, five
-# times by default (NODE_PROOF_RUNS raises it; the count is written). One file
-# is rewritten before each run, so every run takes in and realizes changed
-# content. After each run the daemon's pid and start time are read, the tool's
-# own outcome is read, and `ryeos node doctor`'s journal check supplies the
-# last recorded stop and its cause. A run whose daemon changed is a stop: the
-# proof then waits for the node to answer again, prints the recorded cause,
-# and fails after the last run. A proof that ends green says that no run
-# stopped the daemon, with the count; it says nothing about a different tree.
+# Whether a large bound external-content tree stops the daemon. A tree of at
+# least 1 GiB of incompressible files is placed beneath the node-policy named
+# root `build-support` (the development profile declares it) and imported with
+# `ryeos external-content import ... tree large_content`. A small project tool
+# declares the imported manifest hash as a `mode: pinned` tree mounted in the
+# project; the project is signed, snapshotted, and the staged import is bound
+# to the tool for that snapshot. The tool then runs five times by default
+# (NODE_PROOF_RUNS raises it; the count is written). After each run the
+# daemon's pid and start time are read, what the child saw at the mount (its
+# byte count, and whether the mount is a mount or a copy) is read from the
+# tool's own output, and `ryeos node doctor`'s journal check supplies the last
+# recorded stop and its cause. A run whose daemon changed is a stop: the proof
+# then waits for the node to answer again, prints the recorded cause, and
+# fails after the last run. A proof that ends green says that no run stopped
+# the daemon, with the count; it says nothing about a different tree, and one
+# bound tree is run again, so a green run does not say that each run realized
+# the tree afresh.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS, which the workflow sets, and NODE_PROOF_RUNS (default 5).
@@ -33,9 +40,11 @@ transcript="$logs/large-tree-stop.txt"
 : >"$transcript"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "${root_dir:-/nonexistent}/${tree_name:-none}"' EXIT
 project="$work/project"
-install -d "$project/.ryeos/tools/largetree" "$project/tree"
+install -d "$project/.ryeos/tools/largetree"
+root_dir="$app_root/imports/build-support"
+tree_name="large-tree-proof-$$"
 
 note() { printf '%s\n' "$*" | tee -a "$transcript" >&2; }
 run() { RYEOS_APP_ROOT="$app_root" timeout 900 "$ryeos" "$@"; }
@@ -99,19 +108,71 @@ print(json.dumps(result) if result is not None else "no last_stop in doctor outp
 PY
 }
 
-# The tool is captured the way the sighting's tool was: it runs over an
-# immutable generation of the project, so the daemon realizes the tree for
-# it. The child reports, from its own working directory, the byte count of
-# the tree it was handed and where it ran; the proof reads both per run.
-cat >"$project/.ryeos/tools/largetree/hold.yaml" <<'YAML'
+# first_value FILE KEY: the first string value of KEY anywhere in the JSON.
+first_value() {
+    python3 -I - "$1" "$2" <<'PY'
+import json, sys
+def find(v, key):
+    if isinstance(v, dict):
+        if isinstance(v.get(key), str):
+            return v[key]
+        v = list(v.values())
+    if isinstance(v, list):
+        for inner in v:
+            found = find(inner, key)
+            if found is not None:
+                return found
+    return None
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit(0)
+found = find(doc, sys.argv[2])
+if found is not None:
+    print(found)
+PY
+}
+
+# Sixteen 64 MiB files of random bytes: 1 GiB that nothing can fold together,
+# placed beneath the node's named import root and imported as large content.
+install -d "$root_dir/$tree_name"
+for i in $(seq 1 16); do
+    head -c 67108864 /dev/urandom >"$root_dir/$tree_name/part-$i.bin"
+done
+size="$(du -sb "$root_dir/$tree_name" | cut -f1)"
+((size >= 1073741824)) || { note "FAIL the tree is under 1 GiB"; exit 1; }
+rc=0
+run external-content import build-support "$tree_name" tree large_content 2147483648 >"$work/import.json" 2>"$work/import.err" </dev/null || rc=$?
+staging_id="$(first_value "$work/import.json" staging_id)"
+request_digest="$(first_value "$work/import.json" request_digest)"
+manifest_hash="$(first_value "$work/import.json" manifest_hash)"
+if ((rc != 0)) || [[ -z "$staging_id" || -z "$request_digest" || -z "$manifest_hash" ]]; then
+    note "FAIL the import of the $size-byte tree answered rc $rc without a staging id, request digest and manifest hash"
+    tail -c 1200 "$work/import.json" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
+    tail -c 1200 "$work/import.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
+    exit 1
+fi
+note "imported $size bytes under build-support/$tree_name: manifest $manifest_hash"
+
+# The tool names the imported tree by its manifest hash and reports, from its
+# own working directory, the byte count and the file system of the tree it was
+# handed at its mount.
+cat >"$project/.ryeos/tools/largetree/hold.yaml" <<YAML
 category: largetree
 executor_id: "@subprocess"
 execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 workspace_access: immutable_current_generation
+external_content:
+  - id: large
+    kind: tree
+    mode: pinned
+    digest: $manifest_hash
+    mount_root: project
+    mount: large
 config:
   command: /bin/sh
-  args: ['-c', 'echo "large-tree-held bytes=$(du -sb tree | cut -f1) cwd=$(pwd -P)"']
+  args: ['-c', 'echo "large-tree-held bytes=\$(du -sb large | cut -f1) fs=\$(stat -f -c %T large) cwd=\$(pwd -P)"']
   timeout_secs: 600
 config_schema:
   type: object
@@ -119,21 +180,32 @@ config_schema:
   additionalProperties: false
 YAML
 run sign --project "$project" tool:largetree/hold >&2 || { note "FAIL could not sign the tool"; exit 1; }
-
-# Sixteen 64 MiB files of random bytes: 1 GiB that nothing can fold together.
-for i in $(seq 1 16); do
-    head -c 67108864 /dev/urandom >"$project/tree/part-$i.bin"
-done
-size="$(du -sb "$project/tree" | cut -f1)"
-note "large-tree-stop proof: $runs runs of a $size-byte tree under a tool on node 1 ($bind)"
-((size >= 1073741824)) || { note "FAIL the tree is under 1 GiB"; exit 1; }
+rc=0
+run execute tool:core/snapshot-create --project "$project" --no-operator-vault --no-stream \
+    --input "{\"project_path\":\"$project\",\"message\":\"large tree proof\"}" >"$work/snapshot.json" 2>"$work/snapshot.err" </dev/null || rc=$?
+snapshot_hash="$(first_value "$work/snapshot.json" snapshot_hash)"
+if ((rc != 0)) || [[ -z "$snapshot_hash" ]]; then
+    note "FAIL the project snapshot answered rc $rc without a snapshot hash"
+    tail -c 1200 "$work/snapshot.json" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
+    tail -c 1200 "$work/snapshot.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
+    exit 1
+fi
+rc=0
+run --project "$project" external-content bind "$staging_id" "$request_digest" "$manifest_hash" \
+    tool:largetree/hold pinned_project "$snapshot_hash" >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
+if ((rc != 0)); then
+    note "FAIL the bind of the imported tree to the tool answered rc $rc"
+    tail -c 1200 "$work/bind.json" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
+    tail -c 1200 "$work/bind.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
+    exit 1
+fi
+note "large-tree-stop proof: $runs runs of a $size-byte bound tree under a tool on node 1 ($bind), project snapshot $snapshot_hash"
 
 before="$(daemon_identity)"
 [[ "$before" != "None None" ]] || { note "FAIL the daemon's identity could not be read"; exit 1; }
 stops=0
 unseen=0
 for n in $(seq 1 "$runs"); do
-    head -c 67108864 /dev/urandom >"$project/tree/part-$(( (n % 16) + 1 )).bin"
     rc=0
     run execute tool:largetree/hold --project "$project" >"$work/run.out" 2>"$work/run.err" </dev/null || rc=$?
     # A tool that hold prints is ordinary; any other outcome is shown.
@@ -142,8 +214,9 @@ for n in $(seq 1 "$runs"); do
     held=no
     seen_bytes="$(grep -o 'large-tree-held bytes=[0-9]*' "$work/run.out" | head -1 | sed 's/.*=//' || true)"
     seen_cwd="$(grep -o 'cwd=[^" \\]*' "$work/run.out" | head -1 | sed 's/^cwd=//' || true)"
+    seen_fs="$(grep -o 'fs=[^ ]*' "$work/run.out" | head -1 | sed 's/^fs=//' || true)"
     if [[ -n "$seen_bytes" ]] && ((seen_bytes >= 1073741824)) && [[ -n "$seen_cwd" && "$seen_cwd" != "$project" ]]; then
-        held="yes, the child saw $seen_bytes bytes in $seen_cwd"
+        held="yes, the child saw $seen_bytes bytes in $seen_cwd on a ${seen_fs:-unknown} file system"
     else
         held="NO (bytes='${seen_bytes}' cwd='${seen_cwd}')"
         tail -c 800 "$work/run.out" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
