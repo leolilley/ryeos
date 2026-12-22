@@ -66,6 +66,7 @@ use ryeos_node::{LifecycleController, LifecycleStatus, LocalLifecycleEnv, StopOp
 use crate::error::CliError;
 
 mod host_setup;
+mod host_setup_derive;
 mod init;
 mod package_items;
 mod start;
@@ -9520,34 +9521,20 @@ mod tests {
             "-500",
         ])
         .unwrap();
-        assert_eq!(args.node_memory_bytes, 8 << 30);
-        assert_eq!(args.node_processes, 512);
-        assert_eq!(args.controller_reserve_bytes, 512 << 20);
-        assert_eq!(args.controller_oom_score_adj, -500);
+        assert_eq!(args.node_memory_bytes, Some(8 << 30));
+        assert_eq!(args.node_processes, Some(512));
+        assert_eq!(args.controller_reserve_bytes, Some(512 << 20));
+        assert_eq!(args.controller_oom_score_adj, Some(-500));
     }
 
     #[test]
-    fn host_setup_requires_the_reserve_and_oom_score() {
+    fn host_setup_takes_no_number_as_a_required_flag() {
         use clap::Parser as _;
-        for missing in ["--controller-reserve-bytes", "--controller-oom-score-adj"] {
-            let mut argv = vec![
-                "--confirm",
-                "--node-memory-bytes",
-                "1GiB",
-                "--node-processes",
-                "512",
-                "--controller-reserve-bytes",
-                "128MiB",
-                "--controller-oom-score-adj",
-                "-500",
-            ];
-            let at = argv.iter().position(|arg| *arg == missing).unwrap();
-            argv.drain(at..at + 2);
-            assert!(
-                NodeHostSetupArgs::try_parse_from(argv).is_err(),
-                "{missing}"
-            );
-        }
+        let args = NodeHostSetupArgs::try_parse_from(["--confirm"]).unwrap();
+        assert_eq!(args.node_memory_bytes, None);
+        assert_eq!(args.node_processes, None);
+        assert_eq!(args.controller_reserve_bytes, None);
+        assert_eq!(args.controller_oom_score_adj, None);
     }
 
     /// The administrator step's argv keeps the exact shape the installed
