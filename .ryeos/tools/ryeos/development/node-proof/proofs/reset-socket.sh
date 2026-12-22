@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:19:13Z:13ba2d8e93a362af7fc7d49d4f69709237f8ced0d852eecb300e66d8cee07208:ed25519.cgV9ZOhFR7zrM2QA0V++EpJ3WGtnuMPfH7KCn3r+OpMt3m9QdCr8P8aGFgutJ+hsqiPDcKP1UtH+mHsY3HRyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T20:46:59Z:d223632dda5f7f741d198713853bdd35e383c90b6c85620f2af1f5adc96b9c46:ed25519.BEzatBkdg3gdZ/sWk3elzH8UrzCfs84kB8qXdWSncANf75Tp1En5yzS3YGvTgOpCLPr8/xfpMpTtKVmnYz/CBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -126,10 +126,19 @@ op node offline-operation submit --file "$work/delivery.json" --url "http://$bin
 verdict="$(python3 -I - "$work/http.out" "$work/http.err" <<'PY'
 import json, sys
 text = open(sys.argv[1]).read() + "\n" + open(sys.argv[2]).read()
-start, end = text.find("{"), text.rfind("}")
-try:
-    body = json.loads(text[start:end + 1])
-except Exception:
+decoder, body, at = json.JSONDecoder(), None, 0
+while body is None:
+    at = text.find("{", at)
+    if at < 0:
+        break
+    try:
+        found, _ = decoder.raw_decode(text[at:])
+    except ValueError:
+        found = None
+    if isinstance(found, dict) and "reason" in found:
+        body = found
+    at += 1
+if body is None:
     print("no JSON refusal body")
     sys.exit(0)
 reason, message = body.get("reason"), str(body.get("message", ""))
