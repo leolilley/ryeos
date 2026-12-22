@@ -83,6 +83,13 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .context("product accept task stopped")?
 }
 
+/// The owner a product is accepted for: the key that holds the stage, never
+/// the key that is calling. A scope-any holder accepting another identity's
+/// stage leaves the product that identity's.
+fn accepted_owner(holder: &str) -> String {
+    format!("fp:{holder}")
+}
+
 fn accept_blocking(
     state: &Arc<AppState>,
     authority: &PushAuthority,
@@ -138,7 +145,7 @@ fn accept_blocking(
     let (accepted, product) =
         ryeos_app::operator_external_content::product_receipt::accept_product_for_owner(
             state,
-            &authority.owner_principal,
+            &accepted_owner(&holder),
             &req.origin_admission_hash,
             &req.witness_hash,
             &authority.origin_key,
@@ -309,6 +316,15 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn a_product_is_accepted_for_the_stage_holder_not_the_caller() {
+        let holder = "33".repeat(32);
+        let caller = format!("fp:{}", "22".repeat(32));
+        let owner = accepted_owner(&holder);
+        assert_eq!(owner, format!("fp:{holder}"));
+        assert_ne!(owner, caller);
     }
 
     #[test]
