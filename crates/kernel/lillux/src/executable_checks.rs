@@ -7,7 +7,9 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-/// Open `path` for reading without following a final symbolic link; the descriptor is close-on-exec.
+/// Open `path` for reading, refusing a symbolic link as the LAST component only; a link in a directory
+/// on the way is still followed. The descriptor is close-on-exec. Not a general-purpose open: use it
+/// only where the directories above the file are already verified or pinned (a guard names the callers).
 #[cfg(unix)]
 pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -23,8 +25,9 @@ pub fn has_set_id_bits(mode: u32) -> bool {
     mode & (libc::S_ISUID as u32 | libc::S_ISGID as u32) != 0
 }
 
-/// True when `file` carries the Linux `security.capability` extended attribute. A file without the
-/// attribute, or on a filesystem that has no such attributes, is `false`; any other failure is an error.
+/// True when `file` carries the Linux `security.capability` extended attribute. `false` when the
+/// kernel answers `ENODATA`: the file has no such attribute, or its filesystem keeps no attributes of
+/// that name; any other failure is an error.
 #[cfg(target_os = "linux")]
 pub fn has_file_capabilities(file: &File) -> io::Result<bool> {
     use std::os::fd::AsRawFd as _;

@@ -1,5 +1,4 @@
 use std::io::{self, IsTerminal};
-#[cfg(unix)]
 
 const DEFAULT_TERMINAL_WIDTH: usize = 80;
 
