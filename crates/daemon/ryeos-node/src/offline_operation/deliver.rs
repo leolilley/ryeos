@@ -655,6 +655,140 @@ mod tests {
         fx.signed(body)
     }
 
+    /// What the envelope answers one request, as the refusal's reason, or
+    /// `None` when it passed the checks this table is about: a refusal for
+    /// the request's own shape or the node's facts is not one of them.
+    fn judged(
+        fx: &Fixture,
+        key: &Ed25519SigningKey,
+        grant: String,
+        site: Option<&str>,
+        operation: &str,
+        arrived_local: bool,
+    ) -> Option<(RefusalReason, String)> {
+        let mut body = fx.body();
+        body.operation = operation.to_owned();
+        body.signer_fingerprint = fingerprint(key);
+        body.signer_grant_digest = Some(grant);
+        body.signer_origin_site_id = site.map(str::to_owned);
+        let request = SignedRequest::sign(body, key).unwrap();
+        match accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            arrived_local,
+        ) {
+            Err(DeliveryError::Refused(refusal)) => Some((refusal.reason, refusal.detail)),
+            _ => None,
+        }
+    }
+
+    /// Every offline operation, judged by its exact capability alone: the
+    /// capability is a named entry, a wildcard and the full role do not meet
+    /// it, and an operation that must be asked for on the node's own machine
+    /// carries that condition on its entry, so the same capability granted
+    /// without the condition works from a remote site.
+    #[test]
+    fn every_offline_operation_is_judged_by_its_exact_capability_and_its_arrival_condition() {
+        let fx = fixture();
+        for spec in crate::offline_operation::table::operations() {
+            let scope = spec.scope();
+
+            // No entry naming it: refused, naming the capability.
+            let other = lillux::crypto::generate_signing_key();
+            let other_scope = crate::offline_operation::table::operations()
+                .iter()
+                .map(|candidate| candidate.scope())
+                .find(|candidate| *candidate != scope)
+                .unwrap();
+            let grant = fx.grant(&other, &[other_scope.as_str()], WildcardPolicy::Reject);
+            let (reason, detail) = judged(&fx, &other, grant, Some(SITE), spec.id, false)
+                .unwrap_or_else(|| panic!("{}: a key with no entry for it was admitted", spec.id));
+            assert_eq!(reason, RefusalReason::ScopeNotGranted, "{}", spec.id);
+            assert!(detail.contains(&scope), "{}: {detail}", spec.id);
+
+            // A wildcard on the machine meets no exact entry.
+            let wildcard = lillux::crypto::generate_signing_key();
+            reconcile_authorized_key_toml_scopes(
+                &authorized_keys_dir(fx.path()),
+                &fingerprint(&wildcard),
+                &base64::engine::general_purpose::STANDARD
+                    .encode(wildcard.public_key().raw_bytes()),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "local wildcard",
+                    &["*".to_owned()],
+                ),
+                "2026-01-01T00:00:00Z",
+                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &fx.node,
+                WildcardPolicy::AllowBootstrap,
+                false,
+                None,
+                true,
+            )
+            .unwrap();
+            let digest = lillux::sha256_hex(
+                &std::fs::read(
+                    authorized_keys_dir(fx.path()).join(format!("{}.toml", fingerprint(&wildcard))),
+                )
+                .unwrap(),
+            );
+            let (reason, _) = judged(&fx, &wildcard, digest, None, spec.id, true)
+                .unwrap_or_else(|| panic!("{}: a wildcard holder was admitted", spec.id));
+            assert_eq!(reason, RefusalReason::ScopeNotGranted, "{}", spec.id);
+
+            // The node's genesis entry for it: the arrival condition is
+            // there exactly when the operation asks for it.
+            let operator_digest = fx.body().signer_grant_digest.unwrap();
+            let over_http = judged(
+                &fx,
+                &fx.operator,
+                operator_digest.clone(),
+                None,
+                spec.id,
+                false,
+            );
+            let on_machine = judged(&fx, &fx.operator, operator_digest, None, spec.id, true);
+            assert_eq!(
+                matches!(over_http, Some((RefusalReason::ConditionUnmet, _))),
+                spec.local_socket_only,
+                "{}: {over_http:?}",
+                spec.id
+            );
+            assert!(
+                !matches!(
+                    on_machine,
+                    Some((
+                        RefusalReason::ConditionUnmet | RefusalReason::ScopeNotGranted,
+                        _
+                    ))
+                ),
+                "{}: {on_machine:?}",
+                spec.id
+            );
+
+            // The same capability granted as an exact entry without the
+            // condition works from a remote site.
+            let remote = lillux::crypto::generate_signing_key();
+            let grant = fx.grant(&remote, &[scope.as_str()], WildcardPolicy::Reject);
+            let remote_result = judged(&fx, &remote, grant, Some(SITE), spec.id, false);
+            assert!(
+                !matches!(
+                    remote_result,
+                    Some((
+                        RefusalReason::ConditionUnmet | RefusalReason::ScopeNotGranted,
+                        _
+                    ))
+                ),
+                "{}: {remote_result:?}",
+                spec.id
+            );
+        }
+    }
+
     #[test]
     fn a_genesis_grant_signs_a_machine_only_operation_only_for_a_local_arrival() {
         let fx = fixture();
