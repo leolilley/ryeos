@@ -4012,6 +4012,17 @@ pub async fn execute_command(
                     "worker contact failed: {error:#}; local worker cleanup is {cleanup_state}, but durable fencing failed: {cleanup_error}"
                 );
             }
+            // The contact error carries the worker process's own stderr tail.
+            // It can quote upstream text, so it goes to the operator-only
+            // daemon log, once, and into no event or answer.
+            tracing::warn!(
+                thread_id = %placement_thread_id,
+                command_sequence = record.command_sequence,
+                worker_boot_epoch,
+                cleanup_state = ?cleanup_state,
+                contact_error = %crate::diagnostic_tail::tail_of(&format!("{error:#}")),
+                "worker contact failed before its command settled"
+            );
             append_command_fact_once(
                 state,
                 &session,

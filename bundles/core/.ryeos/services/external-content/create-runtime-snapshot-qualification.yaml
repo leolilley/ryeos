@@ -1,13 +1,15 @@
-# ryeos:signed:2026-12-18T16:24:44Z:c6ce694a9b28aa7f2825462eea6efb79b60b1608a45ce5fcae6b78767a3d9167:ed25519.PybDteQ1KCBQpjK24Knhkfn7Wvg5CkJ5uw93vJn9C/PvA1kmtn3OfH9wpCyr4NpxSJgvq7sYXfbXpFlkPIV9Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:6a4458d13b97e66e4ebefa58447384ff9d081fb1609acd04f519647654591f9c:ed25519.eCEQcNbupK6Mgp7Jcn4mkQynybK0BVy0I63RQLB39OGsV2t5pqaGbjs3tLy1Ci6Ofn59Wmubt6KT29kQaiQfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.create-runtime-snapshot-qualification
 owner:
-  none: true
+  record_kind: snapshot_operation
+  request_field: snapshot_operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/create-runtime-snapshot-qualification"]
 schema:
   qualification_binding_id: string
   snapshot_operation_id: string
-description: Create one restored qualification Sandbox from an exact ready snapshot under the current signed qualification binding; admitted operator only
-# Requires the admitted or local configured operator; no principal is served.
+description: Create one restored qualification Sandbox from an exact ready snapshot under the current signed qualification binding
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

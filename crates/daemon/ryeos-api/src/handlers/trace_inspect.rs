@@ -151,6 +151,10 @@ pub async fn handle(
         _ => unreachable!("validated above"),
     };
 
+    let byte_budget = state
+        .events
+        .shared_replay_budget()
+        .map_err(|unset| unset.refusal())?;
     let result = state
         .events
         .replay(&EventReplayParams {
@@ -159,6 +163,7 @@ pub async fn handle(
             after_chain_seq: req.after_chain_seq,
             limit: req.limit,
             event_types: None,
+            byte_budget,
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
