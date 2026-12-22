@@ -1,12 +1,14 @@
 //! The rules a profile declares for the four numbers `node host setup`
 //! hands the host service, and the numbers they give on one machine.
 //!
-//! Each rule is one of four forms: `share_of_memory` and
+//! Each rule is one of five forms: `share_of_memory` and
 //! `share_of_process_limit` (a fraction of what the machine is measured to
-//! have), `bytes` (a stated byte count) and `value` (a stated number, for
-//! the score). A missing rule is refused `profile_host_setup_rule_missing`
-//! naming the field, and a form outside these four
-//! `profile_host_setup_rule_unknown`.
+//! have), `share_of_node_memory` (a fraction of the node memory ceiling the
+//! `node_memory` rule or its flag gives; for `controller_reserve` only),
+//! `bytes` (a stated byte count) and `value` (a stated number, for the
+//! score). A missing rule is refused `profile_host_setup_rule_missing`
+//! naming the field, and a form outside these, or one its field does not
+//! take, `profile_host_setup_rule_unknown`.
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
@@ -22,8 +24,19 @@ pub const FIELDS: [&str; 4] = [
 /// One rule, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
-    ShareOfMemory { numerator: u64, denominator: u64 },
-    ShareOfProcessLimit { numerator: u64, denominator: u64 },
+    ShareOfMemory {
+        numerator: u64,
+        denominator: u64,
+    },
+    ShareOfProcessLimit {
+        numerator: u64,
+        denominator: u64,
+    },
+    /// A share of the node memory ceiling, as derived or flagged.
+    ShareOfNodeMemory {
+        numerator: u64,
+        denominator: u64,
+    },
     Bytes(u64),
     Value(i64),
 }
@@ -46,6 +59,9 @@ pub enum Derivation {
         field: &'static str,
         measured: Option<u64>,
     },
+    /// The profile's rule for the field, a share of the node memory
+    /// ceiling `ceiling` (itself from its own rule or flag).
+    OfNodeMemory { field: &'static str, ceiling: u64 },
     /// A flag the command named.
     Flag,
 }
@@ -164,7 +180,7 @@ fn read_rule(field: &str, rule: &Value) -> Result<Rule> {
     let unknown = || {
         anyhow!(
             "profile_host_setup_rule_unknown: the `{field}` rule is not one of share_of_memory, \
-             share_of_process_limit, bytes or value"
+             share_of_process_limit, share_of_node_memory, bytes or value"
         )
     };
     let map = rule
@@ -201,6 +217,19 @@ fn read_rule(field: &str, rule: &Value) -> Result<Rule> {
         "share_of_process_limit" => {
             let (numerator, denominator) = share(value)?;
             Rule::ShareOfProcessLimit {
+                numerator,
+                denominator,
+            }
+        }
+        "share_of_node_memory" => {
+            if field != "controller_reserve" {
+                bail!(
+                    "profile_host_setup_rule_unknown: the `{field}` rule is share_of_node_memory, \
+                     which only controller_reserve takes"
+                );
+            }
+            let (numerator, denominator) = share(value)?;
+            Rule::ShareOfNodeMemory {
                 numerator,
                 denominator,
             }
@@ -242,6 +271,10 @@ fn apply(field: &'static str, rule: &Rule, facts: &dyn MachineFacts) -> Result<(
                 },
             )
         }
+        Rule::ShareOfNodeMemory { .. } => bail!(
+            "profile_host_setup_rule_unknown: the `{field}` rule is share_of_node_memory, which \
+             only controller_reserve takes"
+        ),
         Rule::Bytes(bytes) => (
             i128::from(bytes),
             Derivation::Rule {
@@ -279,7 +312,26 @@ pub fn derive(
     };
     let (memory, memory_from) = pick(0, overrides.node_memory_bytes.map(i128::from))?;
     let (processes, processes_from) = pick(1, overrides.node_processes.map(i128::from))?;
-    let (reserve, reserve_from) = pick(2, overrides.controller_reserve_bytes.map(i128::from))?;
+    // The reserve may be a share of the ceiling just derived (or flagged).
+    let (reserve, reserve_from) = match (overrides.controller_reserve_bytes, &rules[2]) {
+        (
+            None,
+            Rule::ShareOfNodeMemory {
+                numerator,
+                denominator,
+            },
+        ) => {
+            let ceiling: u64 = fit(FIELDS[0], memory)?;
+            (
+                i128::from(ceiling) * i128::from(*numerator) / i128::from(*denominator),
+                Derivation::OfNodeMemory {
+                    field: FIELDS[2],
+                    ceiling,
+                },
+            )
+        }
+        (flag, _) => pick(2, flag.map(i128::from))?,
+    };
     let (score, score_from) = pick(3, overrides.controller_oom_score_adj.map(i128::from))?;
     Ok(DerivedHostSetup {
         node_memory_bytes: (fit(FIELDS[0], memory)?, memory_from),

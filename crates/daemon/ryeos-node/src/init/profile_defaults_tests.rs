@@ -132,3 +132,69 @@ fn a_host_class_rule_with_an_unknown_or_missing_key_is_refused_typed() {
     );
     assert!(error.contains("profile_host_class_rule_unknown"), "{error}");
 }
+
+/// The verified host setup rules of shipped profile `name`, under the trust
+/// a fresh init of the repository's tree pins.
+fn shipped_setup_rules(name: &str) -> [ryeos_node_runtime::node_policy::host_setup_rules::Rule; 4] {
+    let mut publishers = vec![(
+        decode_official_publisher_pubkey().unwrap(),
+        "ryeos-official".to_owned(),
+    )];
+    for trust_file in shipped_trust() {
+        publishers.push(read_trust_file(&trust_file).unwrap());
+    }
+    let trust = bootstrap_trust_store(None, &publishers).unwrap();
+    let profile =
+        load_trusted_init_node_profile(&workspace().join("bundles"), name, &trust).unwrap();
+    ryeos_node_runtime::node_policy::host_setup_rules::read_rules(
+        profile.host_setup.as_ref().unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn every_shipped_profile_keeps_one_eighth_of_the_node_ceiling_for_the_daemon() {
+    use ryeos_node_runtime::node_policy::host_setup_rules::{
+        Derivation, MachineFacts, Overrides, Rule, derive,
+    };
+    struct Planted;
+    impl MachineFacts for Planted {
+        fn memory_bytes(&self) -> Result<u64> {
+            Ok(24 << 30)
+        }
+        fn process_limit(&self) -> Result<u64> {
+            Ok(6000)
+        }
+    }
+    let dir = workspace().join("bundles/.ryeos/node/init/profiles");
+    let mut names = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names.len(), 16, "{names:?}");
+    for name in names {
+        let rules = shipped_setup_rules(&name);
+        assert_eq!(
+            rules[2],
+            Rule::ShareOfNodeMemory {
+                numerator: 1,
+                denominator: 8
+            },
+            "{name}"
+        );
+        let derived = derive(&rules, &Planted, Overrides::default()).unwrap();
+        let ceiling = derived.node_memory_bytes.0;
+        assert_eq!(derived.controller_reserve_bytes.0, ceiling / 8, "{name}");
+        assert_eq!(
+            derived.controller_reserve_bytes.1,
+            Derivation::OfNodeMemory {
+                field: "controller_reserve",
+                ceiling
+            },
+            "{name}"
+        );
+    }
+}
