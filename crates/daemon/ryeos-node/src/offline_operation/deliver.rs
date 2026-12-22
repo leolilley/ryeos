@@ -556,7 +556,13 @@ mod tests {
                 schema: REQUEST_SCHEMA.to_owned(),
                 node_fingerprint: self.node.fingerprint().to_owned(),
                 signer_fingerprint: fingerprint(&self.operator),
-                signer_grant_digest: None,
+                signer_grant_digest: Some(lillux::sha256_hex(
+                    &std::fs::read(
+                        authorized_keys_dir(self.path())
+                            .join(format!("{}.toml", fingerprint(&self.operator))),
+                    )
+                    .unwrap(),
+                )),
                 signer_origin_site_id: None,
                 operation: "node.allow-restart".to_owned(),
                 arguments: json!({}),
@@ -754,6 +760,12 @@ mod tests {
         let mut body = fx.body();
         body.operation = operation.id.to_owned();
         body.signer_fingerprint = fingerprint(&key);
+        body.signer_grant_digest = Some(lillux::sha256_hex(
+            &std::fs::read(
+                authorized_keys_dir(fx.path()).join(format!("{}.toml", fingerprint(&key))),
+            )
+            .unwrap(),
+        ));
         let request = SignedRequest::sign(body, &key).unwrap();
         let result = accept(
             fx.path(),
@@ -1131,14 +1143,13 @@ mod tests {
 
     #[test]
     fn the_grant_error_codes_are_closed_identifiers() {
-        for code in [GRANT_ERROR_CODE_GRANT_UNVERIFIABLE] {
-            assert!(
-                !code.is_empty()
-                    && code.bytes().all(|byte| byte.is_ascii_lowercase()
-                        || byte.is_ascii_digit()
-                        || byte == b'_'),
-                "{code}"
-            );
-        }
+        let code = GRANT_ERROR_CODE_GRANT_UNVERIFIABLE;
+        assert!(
+            !code.is_empty()
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'),
+            "{code}"
+        );
     }
 }

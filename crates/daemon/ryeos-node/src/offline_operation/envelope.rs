@@ -262,7 +262,7 @@ impl Envelope<'_> {
             .map_err(|e| Refusal::new(RefusalReason::BadSignature, format!("{e:#}")))?;
         let Some(signed_under) = &body.signer_grant_digest else {
             return refuse(
-                RefusalReason::GrantMissing,
+                RefusalReason::Malformed,
                 format!(
                     "{}: the request names no grant digest; sign it again with this build",
                     super::contract::GRANT_MISSING

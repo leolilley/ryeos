@@ -86,7 +86,6 @@ pub struct ReadRequest {}
 fn refusal_error(refusal: Refusal) -> HandlerError {
     let status = match refusal.reason {
         RefusalReason::Malformed
-        | RefusalReason::GrantMissing
         | RefusalReason::InvalidArguments
         | RefusalReason::InvalidInputs
         | RefusalReason::InvalidLifetime

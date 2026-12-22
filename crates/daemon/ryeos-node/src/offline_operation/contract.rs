@@ -377,8 +377,6 @@ pub enum RefusalReason {
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
-    /// The request names no grant digest.
-    GrantMissing,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -422,7 +420,6 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
-            Self::GrantMissing => "grant_missing",
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
@@ -562,7 +559,7 @@ mod tests {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: "a".repeat(64),
             signer_fingerprint: "b".repeat(64),
-            signer_grant_digest: None,
+            signer_grant_digest: Some("c".repeat(64)),
             signer_origin_site_id: None,
             operation: "node.allow-restart".to_owned(),
             arguments: serde_json::json!({}),
@@ -593,12 +590,28 @@ mod tests {
     }
 
     #[test]
-    fn grant_digest_and_origin_come_together() {
-        let mut half = body();
-        half.signer_grant_digest = Some("c".repeat(64));
-        assert!(half.validate_shape().is_err());
-        half.signer_origin_site_id = Some("site:origin".to_owned());
-        half.validate_shape().unwrap();
+    fn every_request_names_its_grant_and_the_origin_site_is_optional() {
+        // A grant digest and no site: a request signed on the node's own
+        // machine.
+        body().validate_shape().unwrap();
+        // The same with the site the grant is bound to.
+        let mut remote = body();
+        remote.signer_origin_site_id = Some("site:origin".to_owned());
+        remote.validate_shape().unwrap();
+        // No grant digest is refused with its code and cure, with or without
+        // a site.
+        for site in [None, Some("site:origin".to_owned())] {
+            let mut missing = body();
+            missing.signer_grant_digest = None;
+            missing.signer_origin_site_id = site;
+            let error = missing.validate_shape().unwrap_err().to_string();
+            assert!(error.starts_with(GRANT_MISSING), "{error}");
+            assert!(error.contains("sign the request again"), "{error}");
+        }
+        // A digest that is not a digest is refused.
+        let mut bad = body();
+        bad.signer_grant_digest = Some("not-a-digest".to_owned());
+        assert!(bad.validate_shape().is_err());
     }
 
     #[test]

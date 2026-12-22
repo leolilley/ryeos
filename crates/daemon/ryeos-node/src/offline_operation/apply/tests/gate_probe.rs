@@ -99,9 +99,8 @@ fn signer_case(case: &str) -> String {
     let operation = "node.allow-restart";
     let request = match case {
         "local_operator" => fx.sign(fx.restart_body()),
-        "local_operator_naming_a_grant" => {
+        "local_operator_naming_an_origin_site" => {
             let mut body = fx.restart_body();
-            body.signer_grant_digest = Some("a".repeat(64));
             body.signer_origin_site_id = Some(SITE.to_owned());
             fx.sign(body)
         }
@@ -142,7 +141,7 @@ fn signer_case(case: &str) -> String {
 fn the_envelopes_signer_admission_answers_as_the_gate_table_records() {
     let cases = [
         "local_operator",
-        "local_operator_naming_a_grant",
+        "local_operator_naming_an_origin_site",
         "remote_principal_exact_scope",
         "remote_principal_other_origin",
         "remote_principal_other_grant",
@@ -158,10 +157,9 @@ fn the_envelopes_signer_admission_answers_as_the_gate_table_records() {
 }
 
 /// A handler's test that the node's operator signed the request it applies.
-fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey, grant_digest: Option<String>) -> String {
+fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey) -> String {
     let mut body = fx.restart_body();
     body.signer_fingerprint = fingerprint(signer);
-    body.signer_grant_digest = grant_digest;
     let signed = SignedRequest::sign(body.clone(), signer).unwrap();
     let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
     let inputs = crate::offline_operation::table::VerifiedInputs::new(BTreeMap::new());
@@ -200,17 +198,9 @@ fn the_operator_signed_test_answers_as_the_gate_table_records() {
     let live = BTreeMap::from([
         (
             "local_operator".to_owned(),
-            operator_case(&fx, &fx.operator, None),
+            operator_case(&fx, &fx.operator),
         ),
-        (
-            "local_operator_naming_a_grant".to_owned(),
-            operator_case(&fx, &fx.operator, Some("a".repeat(64))),
-        ),
-        ("other_key".to_owned(), operator_case(&fx, &other, None)),
-        (
-            "other_key_naming_a_grant".to_owned(),
-            operator_case(&fx, &other, Some("a".repeat(64))),
-        ),
+        ("other_key".to_owned(), operator_case(&fx, &other)),
     ]);
     assert_recorded(OPERATOR_AUTHORIZED, live);
 }
