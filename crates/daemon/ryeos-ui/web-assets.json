@@ -42,6 +42,10 @@
         "/ui/assets/rune_service_worker.js",
         "/ui/assets/rune_gpu_hot.js",
         "/ui/assets/rune_window_inline0.js",
+        "/ui/assets/rune_image_from_url.js",
+        "/ui/assets/rune_text_web.js",
+        "/ui/assets/rune_text_fonts_platform_text.js",
+        "/ui/assets/rune_text_raster_browser_platform.js",
         "/ui/assets/ryeos_rune_bg.wasm",
         "/ui/assets/Inter-Regular.ttf",
         "/ui/assets/Inter-Medium.ttf",
@@ -118,6 +122,38 @@
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
       "sha256": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_image_from_url.js",
+      "filename": "rune_image_from_url.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_web.js",
+      "filename": "rune_text_web.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_fonts_platform_text.js",
+      "filename": "rune_text_fonts_platform_text.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_raster_browser_platform.js",
+      "filename": "rune_text_raster_browser_platform.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {
