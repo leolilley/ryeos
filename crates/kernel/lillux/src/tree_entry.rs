@@ -195,6 +195,32 @@ pub mod test_support {
         unsafe { libc::umask(mask as libc::mode_t) as u32 }
     }
 
+    /// True when the close-on-exec flag is set on `descriptor`.
+    pub fn is_close_on_exec(descriptor: &impl std::os::fd::AsRawFd) -> std::io::Result<bool> {
+        // SAFETY: F_GETFD only observes the descriptor `descriptor` keeps open for the call.
+        let flags = unsafe { libc::fcntl(descriptor.as_raw_fd(), libc::F_GETFD) };
+        if flags < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(flags & libc::FD_CLOEXEC != 0)
+        }
+    }
+
+    /// Duplicate `descriptor` onto the lowest free descriptor at or above `minimum`, close-on-exec.
+    /// The caller owns the returned descriptor.
+    pub fn duplicate_close_on_exec_at_or_above(
+        descriptor: std::os::fd::RawFd,
+        minimum: i32,
+    ) -> std::io::Result<std::os::fd::RawFd> {
+        // SAFETY: F_DUPFD_CLOEXEC takes only integers.
+        let duplicate = unsafe { libc::fcntl(descriptor, libc::F_DUPFD_CLOEXEC, minimum) };
+        if duplicate < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(duplicate)
+        }
+    }
+
     /// Create a named pipe at `path`.
     pub fn make_fifo(path: &Path) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt as _;
