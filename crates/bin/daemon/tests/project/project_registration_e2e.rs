@@ -120,6 +120,10 @@ impl StoppedNode {
         self.try_apply("node.project.unregister", arguments)
     }
 
+    fn move_checkout(&self, arguments: Value) -> anyhow::Result<Value> {
+        self.try_apply("node.project.move", arguments)
+    }
+
     fn registrations(&self) -> Vec<LoadedRegistration> {
         load_registrations(self.path(), self.identity.verifying_key())
             .expect("registrations load and verify")
@@ -340,4 +344,47 @@ fn a_record_edited_after_signing_is_refused_when_loaded() {
     // A stray file beside the records is refused too.
     std::fs::write(&file, b"not a record").unwrap();
     assert!(load_registrations(node.path(), node.identity.verifying_key()).is_err());
+}
+
+#[test]
+fn a_moved_folder_keeps_its_registration_id_and_a_second_checkout_keeps_its_own() {
+    let node = StoppedNode::new();
+    let work = tempfile::tempdir().unwrap();
+    let first = checkout(work.path(), "a-first", Some("demo"));
+    let other = checkout(work.path(), "c-other", Some("demo"));
+    let registered = node.register(json!({ "path": text(&first) })).unwrap();
+    let id = registered["checkout_id"].clone();
+    node.register(json!({ "path": text(&other) })).unwrap();
+
+    // The folder is moved on disk, then the registration is told.
+    let moved_to = work.path().join("b-moved");
+    std::fs::rename(&first, &moved_to).unwrap();
+    let moved_to = moved_to.canonicalize().unwrap();
+    let moved = node
+        .move_checkout(json!({ "path": text(&first), "to": text(&moved_to) }))
+        .unwrap();
+    assert_eq!(moved["changed"], json!(true));
+    assert_eq!(moved["checkout_id"], id);
+
+    let loaded = node.registrations();
+    let checkouts = &loaded[0].registration.checkouts;
+    assert_eq!(checkouts.len(), 2);
+    let kept = checkouts
+        .iter()
+        .find(|checkout| checkout.path == moved_to)
+        .expect("the moved checkout is listed at its new path");
+    assert_eq!(json!(kept.id), id);
+    assert!(checkouts.iter().all(|checkout| checkout.path != first));
+
+    // A move of something never registered, or onto a registered path, is
+    // refused and changes nothing.
+    assert!(
+        node.move_checkout(json!({ "path": "/nowhere/else", "to": text(&moved_to) }))
+            .is_err()
+    );
+    assert!(
+        node.move_checkout(json!({ "path": text(&moved_to), "to": text(&other) }))
+            .is_err()
+    );
+    assert_eq!(node.registrations()[0].registration.checkouts.len(), 2);
 }
