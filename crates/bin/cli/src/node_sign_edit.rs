@@ -58,13 +58,13 @@ pub(crate) fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> 
                 "already_queued": queued.already_queued,
             }))?;
         } else {
-            println!(
+            console.text(&format!(
                 "queued a policy-apply request {} for `{}` ({}) signed by {}; the node applies it at its next start",
                 queued.request_digest,
                 queued.section,
                 queued.file.display(),
                 queued.signer
-            );
+            ))?;
         }
         return Ok(());
     }
