@@ -410,3 +410,56 @@ fn a_non_owner_gets_not_found_whatever_route_it_names() {
         );
     }
 }
+
+#[test]
+fn the_shipped_roles_full_passes_every_route_word_and_the_others_none() {
+    let (me, other) = (pid('a'), pid('b'));
+    for word in ["followup", "interrupt", "none"] {
+        judged_route(&grant(&me, role("full")), &other, Some(word))
+            .unwrap_or_else(|error| panic!("full: {word}: {error:?}"));
+        for name in ["mcp-server", "node-own"] {
+            let refused = judged_route(&grant(&me, role(name)), &me, Some(word)).unwrap_err();
+            assert_eq!(
+                refused.http_status(),
+                StatusCode::FORBIDDEN,
+                "{name}: {word}"
+            );
+        }
+    }
+}
+
+/// The hosted role is not shipped yet. Its planted entries are each act
+/// path's own capability and the three acts, every one at scope own: the
+/// holder acts on its own threads and chains, and another identity's are
+/// not there for it.
+fn hosted() -> Vec<GrantEntry> {
+    let mut names: Vec<String> = lines().into_iter().map(|line| line.path.base).collect();
+    names.push(path("worker-executions/command").base);
+    names.extend([INTERRUPT, FOLLOWUP, DECLINE].map(str::to_owned));
+    names.sort();
+    names.dedup();
+    names.iter().map(|name| entry(name, Scope::Own)).collect()
+}
+
+#[test]
+fn the_planted_hosted_role_acts_on_its_own_threads_only() {
+    let (me, other) = (pid('a'), pid('b'));
+    let holder = grant(&me, hosted());
+    for line in lines() {
+        let what = format!("{} {}", line.path.service_ref, line.params);
+        judged(&line, &holder, &me).unwrap_or_else(|error| panic!("{what}: {error:?}"));
+        let refused = judged(&line, &holder, &other).unwrap_err();
+        assert!(
+            matches!(refused, DispatchError::NotFound),
+            "{what}: {refused:?}"
+        );
+    }
+    for word in ["followup", "interrupt", "none"] {
+        judged_route(&holder, &me, Some(word)).unwrap_or_else(|error| panic!("{word}: {error:?}"));
+        let refused = judged_route(&holder, &other, Some(word)).unwrap_err();
+        assert!(
+            matches!(refused, DispatchError::NotFound),
+            "{word}: {refused:?}"
+        );
+    }
+}
