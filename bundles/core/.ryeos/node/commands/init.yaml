@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:00:59Z:6be8dce17db8aaabc2c8e59b1b4f57cbe1173d4eea5deb6d0be7c51388eee7b0:ed25519.xrgPpyuXcTdmSfsHY6quvXnElLUPIm8svm1/iVMN4EufkZ9qqoiyK3IoQ7BGW5laApRQCsF/4ePeYGaOI/u2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:07:39Z:cb3ee8b23feaac0ecec90bfcc0020652694bdc7dd40c93d0913c59be99dfe416:ed25519.7elTRbcHnv3RP0c0sXmAclev7KM696DEPKS5U2X6ocKo1Efw8bIbDPiElF8caViRlHX5eJpmeOTzj55/YOanCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [init]
 description: Initialize ryeos with an interactive first-contact ceremony
 help:
@@ -13,4 +13,5 @@ dispatch:
   no_node_tokens:
     - []
   settings:
-    bundle_source: beside_binary
+    bundle_source:
+      beside_binary: share/ryeos
