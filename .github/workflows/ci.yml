@@ -272,6 +272,9 @@ jobs:
     name: Static repository policy
     needs: [reuse]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 15
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -683,6 +686,18 @@ jobs:
           python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py self-test
           python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-environment-check.py check
 
+      # A merge gate whose static policy or lint job is red can never be green: the branch is fixed
+      # and gated again. Stop the run so the jobs not yet started do not start and the running
+      # ones end. Only this job and the other lint job may cancel a run; a red anywhere else
+      # stops nothing, so a builder still sees every failing test of a run.
+      - name: Stop the run, which cannot be green
+        if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "::error::this job failed, so this merge gate cannot be green; stopping the run"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
     needs: [reuse, classify]
@@ -745,6 +760,9 @@ jobs:
     name: Rust formatting, lint, and dependency policy
     needs: [reuse]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
@@ -813,6 +831,18 @@ jobs:
 
   # The browser renderer half of the Rust lint: its own job so the two halves run in parallel and
   # neither reaches the time limit under runner load.
+
+      # A merge gate whose static policy or lint job is red can never be green: the branch is fixed
+      # and gated again. Stop the run so the jobs not yet started do not start and the running
+      # ones end. Only this job and the other lint job may cancel a run; a red anywhere else
+      # stops nothing, so a builder still sees every failing test of a run.
+      - name: Stop the run, which cannot be green
+        if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "::error::this job failed, so this merge gate cannot be green; stopping the run"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
   browser-policy:
     name: Browser renderer lint and tests
     needs: [reuse, classify]
