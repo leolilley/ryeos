@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T12:20:19Z:9c73b550497b601bfe416d7b56b7c3029d464f660b188ccfdd4913d102b4dceb:ed25519.V9Xk3T5ms8fQ1alxEWytPCX2jpbYmsRX1Xj3KegFcntqHEzkKdfxmsAWuaZ3duEsip7yA+rZQZ0mXM/v/p/qAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:22:37Z:ede144f212e08ab9a67c0caf31d978e1126ce04af5839f1de93b1c6d9706f8a6:ed25519./mQNAJUT8f0yoeUa2/IR3k33uZJ/E3ZOdNoXFgiAt3Xlb6OHXEhQXTEVWNwvo2smYEERzojTWXrp0FJQWo5uBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -12,8 +12,8 @@
 #   - it has any trigger but workflow_dispatch (pull_request_target is named);
 #   - its text contains `secrets.` or `secrets: inherit`, or names `id-token`;
 #   - the workflow holds any permission but `contents: read`, or a job holds
-#     any but `contents: read` and `actions: read` (to read the CI build a
-#     dispatch names);
+#     any but `contents: read`, except that the job `node-proof`, which
+#     downloads the CI build a dispatch names, may also hold `actions: read`;
 #   - a job calls a reusable workflow (`uses:` at job level);
 #   - a run step contains `git push`, `gh release`, `gh workflow run` or
 #     `publish-`;
@@ -52,6 +52,11 @@ def triggers(doc):
     if isinstance(value, dict):
         return [str(key) for key in value]
     return []
+
+
+# The one job that reads another run's artifact, so the one job that may hold
+# `actions: read`.
+DOWNLOADING_JOB = "node-proof"
 
 
 def permission_faults(where, permissions, allowed=({"contents": "read"},)):
@@ -107,7 +112,11 @@ def faults(text):
             found += permission_faults(
                 where,
                 job["permissions"],
-                allowed=({"contents": "read"}, {"contents": "read", "actions": "read"}),
+                allowed=(
+                    ({"contents": "read"}, {"contents": "read", "actions": "read"})
+                    if job_name == DOWNLOADING_JOB
+                    else ({"contents": "read"},)
+                ),
             )
         if "uses" in job:
             found.append(f"{where}: calls a reusable workflow (job-level uses)")
