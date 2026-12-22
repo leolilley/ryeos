@@ -239,6 +239,19 @@ pub struct ThreadChainResult {
 /// sealed acts, or, when the read failed, the kind's continuation, no follow-up,
 /// and the failure as the row's error, so one unreadable thread never fails
 /// the list.
+/// The row's error when its sealed acts cannot be read. The cause goes to the
+/// log, never into the row, where a path or an internal chain could be
+/// disclosed.
+const SEALED_ACTS_UNREADABLE: &str = "sealed_acts_unreadable";
+
+/// A row's error from its terminal summary and its unreadable seal: both stay.
+fn combine_row_errors(terminal: Option<String>, acts: Option<String>) -> Option<String> {
+    match (terminal, acts) {
+        (Some(terminal), Some(acts)) => Some(format!("{terminal}; {acts}")),
+        (terminal, acts) => terminal.or(acts),
+    }
+}
+
 fn list_row_facts(
     continues: bool,
     read: Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)>,
@@ -255,9 +268,10 @@ fn list_row_facts(
                 supports_operator_followup: false,
             },
             None,
-            Some(format!(
-                "the thread's sealed acts could not be read: {error:#}"
-            )),
+            {
+                tracing::warn!(error = %format!("{error:#}"), "a thread's sealed acts could not be read");
+                Some(SEALED_ACTS_UNREADABLE.to_string())
+            },
         ),
     }
 }
@@ -6965,11 +6979,12 @@ impl ThreadLifecycleService {
                 let current_node = current_graph_nodes
                     .remove(&item.thread_id)
                     .map(|(node, step)| CurrentNode { node, step });
-                let error = acts_error.or_else(|| {
-                    terminal_error_previews
-                        .remove(&item.thread_id)
-                        .and_then(|raw| terminal_error_summary(&raw))
-                });
+                // Both causes stay: a failed thread's terminal summary and an
+                // unreadable seal.
+                let terminal = terminal_error_previews
+                    .remove(&item.thread_id)
+                    .and_then(|raw| terminal_error_summary(&raw));
+                let error = combine_row_errors(terminal, acts_error);
                 ThreadListView {
                     item,
                     execution,
@@ -10836,13 +10851,21 @@ mod tests {
             .collect();
         assert!(rows[0].0.supports_operator_followup && rows[0].2.is_none() && rows[0].1.is_some());
         assert!(!rows[1].0.supports_operator_followup && rows[1].1.is_none());
-        assert!(
-            rows[1]
-                .2
-                .as_deref()
-                .unwrap()
-                .contains("sealed acts could not be read")
+        assert_eq!(
+            rows[1].2.as_deref(),
+            Some("sealed_acts_unreadable"),
+            "the row names a fixed text, never the cause"
         );
+        assert_eq!(
+            combine_row_errors(Some("Error: compile graph".into()), rows[1].2.clone()).as_deref(),
+            Some("Error: compile graph; sealed_acts_unreadable"),
+            "a failed thread keeps its terminal summary beside the seal failure"
+        );
+        assert_eq!(
+            combine_row_errors(Some("x".into()), None).as_deref(),
+            Some("x")
+        );
+        assert_eq!(combine_row_errors(None, None), None);
         assert!(!rows[2].0.supports_operator_followup && rows[2].2.is_none());
     }
 
