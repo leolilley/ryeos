@@ -217,7 +217,11 @@ fn store_publication(
         &fingerprint(owner_key),
         record,
         signature,
-        90,
+        ryeos_engine::trust::PublishLimits {
+            max_lifetime_days: 90,
+            max_stored: 256,
+            clock_skew_secs: 300,
+        },
         lillux::time::unix_secs_now(),
     )
     .unwrap()
