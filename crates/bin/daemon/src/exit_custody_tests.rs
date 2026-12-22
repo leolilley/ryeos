@@ -108,7 +108,7 @@ fn a_worker_holding_the_store_ends_the_daemon_with_exit_70_naming_it() {
 #[cfg(feature = "test-support")]
 mod native_startup_probe {
     use super::*;
-    use crate::test_support::fast_fixture::{
+    use ryeosd::test_support::fast_fixture::{
         FastFixtureProfile, populate_initialized_state_with_profile, seal_initialized_state,
     };
 
