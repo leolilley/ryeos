@@ -39,7 +39,7 @@ pub(super) fn import_with_verified<T>(
     // The new stage is the acting key's. Whether this call may import this
     // witness was judged at the gate, against the identity the witness's own
     // coordinate names.
-    let operator = acting_key(&context)?;
+    let acting = acting_key(&context)?;
     validate_request(&request)?;
     let policy = state
         .node_policy
@@ -102,7 +102,7 @@ pub(super) fn import_with_verified<T>(
             "source": "retained_product",
             "request": request,
             "coordinate_id": exact.coordinate_id,
-            "operator": operator,
+            "operator": acting,
             "node": state.identity.fingerprint(),
             "limits": policy.limits,
             "closure_policy": closure_policy,
@@ -122,7 +122,7 @@ pub(super) fn import_with_verified<T>(
     let stage = begin_fresh_stage(
         &authority,
         &guard,
-        &operator,
+        &acting,
         &key,
         &exact.evidence.manifest_hash,
         &closure.large_object_hashes,
@@ -214,7 +214,7 @@ pub(super) fn validate_import_bounds(
 fn begin_fresh_stage(
     authority: &ryeos_state::PinnedStateAuthority,
     guard: &ryeos_state::CasMutationGuard,
-    operator: &str,
+    acting: &str,
     key: &ryeos_state::DurableCasPublicationKey,
     manifest_hash: &str,
     large_object_hashes: &std::collections::BTreeSet<String>,
@@ -223,7 +223,7 @@ fn begin_fresh_stage(
     // may be presented for separate consumer grants, each with its own stage.
     let mut stage = authority
         .require_recovery()?
-        .begin_durable_cas_upload_admitted(guard, operator, "external-content-import", key, None)?;
+        .begin_durable_cas_upload_admitted(guard, acting, "external-content-import", key, None)?;
     for hash in large_object_hashes {
         stage.protect_large_object_hash(guard, hash)?;
     }

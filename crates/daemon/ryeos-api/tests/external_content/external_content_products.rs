@@ -523,6 +523,48 @@ async fn testimony_is_not_a_new_import_grant_under_stricter_current_policy() {
     assert!(import(&fixture, &fixture.witness_hash, 5).await.is_err());
 }
 
+/// A product another identity's key owns is imported into a stage the caller
+/// holds, under the witness's own owner: the service gate decides whether the
+/// caller's scope reaches that owner, and the handler never reads the product
+/// under the caller's key.
+#[tokio::test]
+async fn another_identitys_product_imports_into_the_callers_own_stage() {
+    let fixture = fixture(false, 4096, true);
+    let mut other = fixture.context.clone();
+    other.fingerprint = format!("fp:{}", "d".repeat(64));
+    let imported = external_content_import::handle(
+        ImportRequest::RetainedProduct(RetainedProductImportRequest {
+            witness_hash: fixture.witness_hash.clone(),
+            witness_source:
+                ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
+            maximum_bytes: 11,
+        }),
+        other,
+        Arc::clone(&fixture.state),
+    )
+    .await
+    .unwrap();
+    let staging_id = imported["staging_id"].as_str().unwrap();
+    let authority = fixture.state.state_store.pinned_state_authority().unwrap();
+    let holder = authority
+        .require_recovery()
+        .unwrap()
+        .durable_cas_upload_owner(staging_id)
+        .unwrap();
+    assert_eq!(
+        holder,
+        Some("d".repeat(64)),
+        "the new stage is the caller's"
+    );
+    // A hash that names no published product is a typed refusal, not a read
+    // under the caller's key.
+    let absent = import(&fixture, &"c".repeat(64), 11).await.unwrap_err();
+    assert!(
+        format!("{absent:#}").contains("product_witness_absent"),
+        "{absent:#}"
+    );
+}
+
 #[tokio::test]
 async fn product_services_refuse_unadmitted_operator_contexts() {
     let fixture = fixture(false, 4096, true);
@@ -558,6 +600,12 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
                 || qualification_error.contains("forwarding proof"),
             "{qualification_error}"
         );
+        // Compose and import no longer ask who the caller is: the service
+        // gate judges the capability at the witness's owner. A call whose
+        // context is not verified is still refused by the handler itself.
+        if context.verified {
+            continue;
+        }
         let composition = external_content_products::compose(
             ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest {
                 consumer_ref: "config:test/environment".to_owned(),
@@ -1152,8 +1200,19 @@ async fn exact_import_refuses_unpublished_wrong_owner_and_wrong_node_witnesses()
             cas.store_object(&wrong_node.to_value()).unwrap(),
         )
     };
-    let wrong_owner = import(&fixture, &wrong_owner_hash, 11).await.unwrap_err();
-    assert!(format!("{wrong_owner:#}").contains("not owned"));
+    // The witness names another owner, but its coordinate is not that
+    // owner's current publication, so the import refuses it.
+    assert!(import(&fixture, &wrong_owner_hash, 11).await.is_err());
+    // The gate and the loader read the owner from the same place: the
+    // witness's own signed attestation, never the request.
+    let key_of = |hash: &str| {
+        ryeos_app::operator_external_content::product_witness_key(&fixture.state, hash).unwrap()
+    };
+    assert_eq!(
+        key_of(&wrong_owner_hash),
+        Some(format!("fp:{}", "f".repeat(64)))
+    );
+    assert_eq!(key_of(&"e".repeat(64)), None);
     let wrong_node = import(&fixture, &wrong_node_hash, 11).await.unwrap_err();
     assert!(format!("{wrong_node:#}").contains("signature"));
 }
