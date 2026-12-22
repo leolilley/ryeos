@@ -124,7 +124,7 @@ async fn publish(
     record: &PublicationRecord,
     key: &Ed25519SigningKey,
 ) -> (u16, Value) {
-    let signature = record.sign_operator(key).expect("sign");
+    let signature = record.sign_as_owner(key).expect("sign");
     service(
         h,
         "service:publication/publish",
