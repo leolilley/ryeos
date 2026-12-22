@@ -7032,6 +7032,7 @@ formats:
     /// nothing, and removing the bundle removes the line.
     #[test]
     fn installed_recording_depths_list_only_verified_installed_declarations() {
+        crate::skip_without_live_bundles!();
         let workspace = crate::test_support::workspace_root();
         let strip = |text: &str| -> String {
             text.lines()

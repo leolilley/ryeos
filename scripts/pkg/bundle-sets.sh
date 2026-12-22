@@ -288,12 +288,16 @@ ryeos_node_init_generation_matches() {
 #                 on; `fail` fails it.
 #
 # A pair a host refuses only because it cannot provide the enforced sandbox
-# (`enforced_lane_admission_refused`) is reported by name and never counted
-# as initialised; any other refusal fails. Returns 1 when any pair failed or
+# (`enforced_lane_admission_refused` at admission, or `init_host_check_refused`
+# when the host's user-namespace probe fails first) is reported by name and
+# never counted as initialised; any other refusal fails. With `host_refusal_mode`
+# `fail` a host refusal fails too, for a host that must provide the sandbox (CI's
+# prepared runner); the default `allow` is for a release host that may not.
+# Returns 1 when any pair failed or
 # none initialised.
 ryeos_init_every_profile() {
   local ryeos_bin="$1" source_dir="$2" work="$3" substrate_digest="$4"
-  local trust_file="$5" missing_mode="$6"
+  local trust_file="$5" missing_mode="$6" host_refusal_mode="${7:-allow}"
   local profile_dir="$source_dir/.ryeos/node/init/profiles"
   local pairs profile host_class bundles bundle missing label app_root log
   local passed=0 host_refused=0 skipped=0 failed=0 n=0
@@ -301,6 +305,10 @@ ryeos_init_every_profile() {
   [[ -z "$trust_file" ]] || trust_args=(--trust-file "$trust_file")
   [[ "$missing_mode" == skip || "$missing_mode" == fail ]] || {
     printf 'ryeos_init_every_profile: missing_mode must be skip or fail\n' >&2
+    return 2
+  }
+  [[ "$host_refusal_mode" == allow || "$host_refusal_mode" == fail ]] || {
+    printf 'ryeos_init_every_profile: host_refusal_mode must be allow or fail\n' >&2
     return 2
   }
   pairs="$(python3 -I - "$profile_dir" <<'PY'
@@ -355,7 +363,7 @@ PY
       printf 'FAIL %s: refused at the durable-root gate\n' "$label" >&2
       sed 's/^/    /' "$log" >&2
       failed=$((failed + 1))
-    elif grep -q 'enforced_lane_admission_refused' "$log"; then
+    elif grep -Eq '(enforced_lane_admission_refused|init_host_check_refused):' "$log"; then
       printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"
       host_refused=$((host_refused + 1))
     else
@@ -368,6 +376,10 @@ PY
   printf 'profiles x host classes: %d; initialised %d; sandbox refused by host %d; skipped %d; failed %d\n' \
     "$n" "$passed" "$host_refused" "$skipped" "$failed"
   ((failed == 0)) || return 1
+  if [[ "$host_refusal_mode" == fail ]] && ((host_refused > 0)); then
+    printf 'this host refused %d pair(s) for want of the enforced sandbox; a prepared host must provide it\n' "$host_refused" >&2
+    return 1
+  fi
   ((passed > 0)) || {
     printf 'no profile was initialised\n' >&2
     return 1

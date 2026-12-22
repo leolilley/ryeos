@@ -1,15 +1,17 @@
-# ryeos:signed:2026-12-18T16:24:45Z:9f501cf2aa2e8f7240fd8fff7fbf95508cf4f5d152ea9d657470191de1f492e9:ed25519.Xl72GTs4Djc96SFuYHfyyOiqweWRQy9emL/WSD67gNgURqnmrJJ+v6CR0rAuzqtrC1Qpw/e70jcG4pVbmJ1ZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:11:40Z:6cce623e4419df3b0fc02deba8197e9c41c5abb392de6e8b63f3a6e81399ad75:ed25519.M567I742FaZ6ipPVknE6IN1Q+nqkhFotcCGxSkldPmYnfJp6JLwYCEy3dAz0YaWvWfqsbDURd+fhsg52NxTlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product
 owner:
-  none: true
+  record_kind: producing_key
+  request_field: producing_key
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/product"]
 schema:
+  producing_key: string
   chain_root_id: string
   thread_id: string
   recipe_binding: string
   product_name: string
-description: Read the exact durable node-authenticated product capture without consulting live workspace or thread history; exact admitted operator owner only
-# Operator-only: the handler requires the admitted (or local configured) operator.
+description: Read the exact durable node-authenticated product capture named by its producing key, without consulting live workspace or thread history; judged at the identity that key acts for
 disclosure: {}
