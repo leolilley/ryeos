@@ -34,6 +34,9 @@ use ryeos_runtime::model_target::{
 };
 
 const BODY_LIMIT: &str = "max_body_bytes";
+
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[BODY_LIMIT];
 const PROVIDER_CONFIG_DIR: &str = "ryeos-runtime/model-providers";
 const DEFAULT_TIER: &str = "general";
 const TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("model-routing");

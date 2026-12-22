@@ -22,7 +22,7 @@ use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_capabilities,
 };
 use lillux::crypto::Ed25519SigningKey;
-use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
+use ryeos_node_runtime::grant_body::GrantCapability;
 use serde_json::{Value, json};
 
 const ROUTING: &str = "models/routing";

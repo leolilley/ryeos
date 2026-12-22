@@ -215,6 +215,10 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
     ),
+    (
+        models_set_routing::DESCRIPTOR.service_ref,
+        models_set_routing::LIMITS,
+    ),
 ];
 
 /// The limits the handler of `service_ref` reads from its signed item.
