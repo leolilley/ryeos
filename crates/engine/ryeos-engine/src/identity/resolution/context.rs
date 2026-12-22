@@ -634,9 +634,7 @@ fn read_and_verify_item(
             .map_err(|e| {
                 let record_revoked = matches!(
                     &e,
-                    crate::error::EngineError::Trust(
-                        crate::trust::TrustError::PrincipalKeyRevoked { .. }
-                    )
+                    crate::error::EngineError::Trust(trust) if trust.is_signer_standing()
                 );
                 ResolutionError::IntegrityFailure {
                     item_ref: ref_.to_string(),

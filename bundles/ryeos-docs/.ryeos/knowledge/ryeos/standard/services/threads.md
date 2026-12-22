@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:03Z:59d2921d6cf55b039022fb6dddaa39bb2350908b8761068ac472400c646930b3:ed25519.WrQds6pG2VivdPgPVwiNlXpp1025HRGM28KVyzYNvEZmFzg6lWb4Zqy9KA9yB3K1YVnhPnL8t8ype5xx2+dRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T09:27:10Z:0ebe6a356ead5c99c7466d2fb5389714a19d67407451253001ebeba8a31194a3:ed25519.iqIgoNWKs1RvNBdu/HMPXqYMgDYnaLBS0DmOWiMNW3dfzrpLCadKzSprDCTxh71IbVq6iBy6QvB4yvBKKLT4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, threads, lifecycle]
@@ -11,6 +11,21 @@ description: Thread query service reference.
 Invariant: thread query services expose persisted execution state without directly controlling subprocesses.
 
 Services: `threads/children`, `threads/chain`, `threads/list` and `threads/get`, all shipped by the core bundle so the core `/threads` routes work on a core-only node. Thread cancellation is route-backed by a core service descriptor because the public HTTP cancellation route is a daemon control-plane surface.
+
+A thread has one title, stored as its `title` facet. A launch that states a
+title (the caller's, a schedule's, or one taken from the first line of its
+input) keeps it; a fresh root launch with none is titled from its item ref, the
+last segment of the ref (`directive:team/plans/weekly_review` is titled
+`weekly_review`), so every launch path stores one. A stated title or a rename is
+trimmed, 1 to 160 characters, with no control characters; a default title is
+cut to 80 characters on a character boundary with a single `…` when something
+was cut. A chained-resume successor keeps its lineage's title and is not
+defaulted. `threads/get` returns the title (disclosed with the free-text
+fields). `threads/set_facet` with the key `title` renames a thread: it is judged
+like any other facet change, by the caller's capability and scope over the
+thread, so a caller whose scope does not reach the thread gets not found and a
+caller without the capability is refused. The old title stays in the thread's
+events.
 
 Normal child lineage is projected from `upstream_thread_id` and runtime spawn
 events. Trace branches are different: `trace.branch` deliberately creates a
