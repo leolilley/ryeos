@@ -302,6 +302,43 @@ if [[ -e "$verify_app_root" ]]; then
     exit 2
 fi
 
+# A confirmed fresh init that names no profile takes the one the signed init
+# item names, under the official key, with that profile's policy generation.
+init_item="$stage/core/.ryeos/node/commands/init.yaml"
+item_profile="$(python3 -I - "$init_item" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]).read())
+print(doc["dispatch"]["settings"]["profile"])
+PY
+)" || {
+    ryeos_term_fail "the staged init item names no profile"
+    exit 2
+}
+ryeos_term_update "verifying the init item's profile" "$item_profile"
+default_app_root="$verify_tmp/verify-default"
+default_log="$verify_tmp/verify-default.log"
+if "$ryeos_bin" init \
+    --non-interactive \
+    --confirm-plan \
+    --app-root "$default_app_root" \
+    --source "$stage" \
+    "${init_trust_args[@]+"${init_trust_args[@]}"}" \
+    --substrate-image-digest "$verification_substrate_digest" \
+    --substrate-protocol "$verification_substrate_protocol" >"$default_log" 2>&1; then
+    ryeos_node_init_generation_matches \
+        "$stage/.ryeos/node/init/profiles/$item_profile.yaml" "$default_app_root" >&2 || {
+        ryeos_term_fail "a fresh init with no profile did not take the init item's $item_profile"
+        exit 2
+    }
+elif grep -q 'enforced_lane_admission_refused' "$default_log"; then
+    ryeos_term_update "this host cannot provide the enforced sandbox" "$item_profile not counted"
+else
+    sed 's/^/    /' "$default_log" >&2
+    ryeos_term_fail "a confirmed fresh init with no profile failed"
+    exit 2
+fi
+rm -rf "$default_app_root" "$default_log"
+
 # Every shipped profile under every host class it declares inits from the
 # staged tree on the compiled-in official pin, with the policy generation the
 # profile names. A host that cannot provide an enforced sandbox is reported,
