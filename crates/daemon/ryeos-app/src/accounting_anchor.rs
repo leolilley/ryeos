@@ -604,7 +604,10 @@ mod tests {
         // A dangling link: the old open saw `NotFound` through it and would have created the target.
         symlink(&elsewhere, anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
         assert!(AccountingAnchor::open_or_init(&anchor_dir, SITE, EPOCH).is_err());
-        assert!(!elsewhere.exists(), "the anchor was created through the link");
+        assert!(
+            !elsewhere.exists(),
+            "the anchor was created through the link"
+        );
         // A link to a real, valid anchor is refused as well.
         std::fs::remove_file(anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
         let real = dir.path().join("real");

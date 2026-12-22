@@ -1863,13 +1863,23 @@ pub(super) mod tests {
         let at = cache_root.join(".complete").join(&hash);
         symlink(&real, &at).unwrap();
         let error = cache.read_marker(&hash).unwrap_err();
-        assert!(error.to_string().starts_with("expected a regular cache file"), "{error:#}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("expected a regular cache file"),
+            "{error:#}"
+        );
         fs::remove_file(&at).unwrap();
 
         // A directory in its place.
         fs::create_dir(&at).unwrap();
         let error = cache.read_marker(&hash).unwrap_err();
-        assert!(error.to_string().starts_with("expected a regular cache file"), "{error:#}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("expected a regular cache file"),
+            "{error:#}"
+        );
         fs::remove_dir(&at).unwrap();
 
         // A link at the `.complete` directory, to a directory that holds a valid marker.
