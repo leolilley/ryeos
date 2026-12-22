@@ -1837,6 +1837,8 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
                 Some(found) if found == u64::from(RYEOS_UI_CONFIG_VERSION) - 1 => {
                     keyed_by_project_key(raw)?
                 }
+                // A config that was never written reads as the default.
+                None if raw.is_null() => RyeosConfigFile::default(),
                 _ => serde_yaml::from_value(raw)?,
             };
         // A stored theme that is not `system` or a theme ref (the earlier
@@ -1877,8 +1879,8 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
                 );
                 RecentFile::default()
             }
-            None => RecentFile::default(),
-            Some(_) => serde_yaml::from_value(raw)?,
+            None if raw.is_null() => RecentFile::default(),
+            _ => serde_yaml::from_value(raw)?,
         };
         ensure_version("recent.yaml", recent.version, RECENT_VERSION)?;
         Ok(recent)
@@ -2032,7 +2034,7 @@ fn read_projects(store: &PrincipalStore) -> Result<ProjectsFile> {
         .and_then(serde_yaml::Value::as_u64)
         .map(|version| version as u32);
     let projects: ProjectsFile = match version {
-        None => ProjectsFile::default(),
+        None if raw.is_null() => ProjectsFile::default(),
         Some(found) if found < PROJECTS_VERSION => {
             let dropped = raw
                 .get("projects")
@@ -2046,7 +2048,7 @@ fn read_projects(store: &PrincipalStore) -> Result<ProjectsFile> {
             );
             ProjectsFile::default()
         }
-        Some(_) => serde_yaml::from_value(raw)?,
+        _ => serde_yaml::from_value(raw)?,
     };
     ensure_version("projects.yaml", projects.version, PROJECTS_VERSION)?;
     Ok(projects)
