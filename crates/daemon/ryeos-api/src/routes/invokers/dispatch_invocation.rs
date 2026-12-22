@@ -372,10 +372,51 @@ impl CompiledDispatchInvoker {
             }
             _ => None,
         };
+        // The directory the launch is built on comes from an admission made
+        // before anything reads the path: a fixed route principal's confined
+        // workspace, or, for a caller, the registration admission every other
+        // live launch goes through.
+        let admitted = match confinement {
+            Some(confinement) => ryeos_app::live_project_path::admit_confined_live_workspace(
+                &confinement.workspace,
+                &project_path,
+            ),
+            None => {
+                // A caller reaches every owner's checkouts only when it holds
+                // the item's execute capability at scope any.
+                let every_owner = self
+                    .item_ref
+                    .split_once(':')
+                    .is_some_and(|(kind, subject)| {
+                        check_caller(
+                            &ctx.state.authorizer,
+                            live_grant.as_ref(),
+                            &principal_scopes,
+                            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+                                &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+                            ),
+                            &ryeos_runtime::grant_check::Target::undeclared(),
+                        )
+                        .is_ok()
+                    });
+                ryeos_app::live_project_path::admit_live_project_path(
+                    &ctx.state,
+                    &principal_id,
+                    every_owner,
+                    &project_path,
+                )
+            }
+        }
+        .map_err(|refusal| match refusal {
+            ryeos_app::live_project_path::LiveProjectPathRefusal::BadPath(message) => {
+                RouteDispatchError::BadRequest(message)
+            }
+            other => RouteDispatchError::Forbidden(other.to_string()),
+        })?;
         let project_ctx = ryeos_executor::execution::project_source::resolve_project_context(
             &ctx.state,
             &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-            &project_path,
+            admitted.canonical(),
             &principal_id,
             &format!("dispatch-{}", ryeos_app::thread_lifecycle::new_thread_id()),
             None,
@@ -445,7 +486,7 @@ impl CompiledDispatchInvoker {
             )?;
         }
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_ctx.effective_path.clone(),
+            admitted,
             project_ctx.request_engine.clone(),
             resolved_authority.project,
         )

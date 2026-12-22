@@ -2622,7 +2622,7 @@ mod tests {
             ),
         };
         ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path,
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&project_path).unwrap(),
             engine,
             authority,
         )

@@ -2227,9 +2227,10 @@ impl SealedRootExecutionRequest {
             runtime_ref: Some(capsule.runtime_ref.clone()),
             // The adopting node records its own directory: the source's
             // device, inode and boot say nothing about this host.
-            live_root_identity: crate::launch_metadata::ResumeContext::live_root_identity_for(
-                &rebind.target_project_authority,
-            )?,
+            live_root_identity:
+                crate::launch_metadata::ResumeContext::live_root_identity_by_reopening(
+                    &rebind.target_project_authority,
+                )?,
         };
         target_resume.authoritative_project_identity()?;
 

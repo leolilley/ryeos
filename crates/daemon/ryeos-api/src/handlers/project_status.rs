@@ -28,7 +28,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         &ctx,
         std::path::Path::new(&req.project_path),
     )?
-    .into_parts().0;
+    .into_parts()
+    .0;
     let canonical_project_path = canonical
         .to_str()
         .ok_or_else(|| {

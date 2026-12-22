@@ -5897,7 +5897,8 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
-    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+    let live_root_identity =
+        ResumeContext::live_root_identity_for(&project_authority, &params.provenance)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -10444,7 +10445,8 @@ pub fn readmit_resumed_live_project(
 ) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_resumed_live_admission(state, resume, project_root).map(|(_, identity)| identity)
+            readmit_resumed_live_admission(state, resume, project_root)
+                .map(|(_, identity)| identity)
         }
         _ => Ok(ResumeRootIdentity::NotApplicable),
     }
@@ -12480,9 +12482,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let mut resume = resume_record(ProjectContext::LocalPath { path }, None);
         // A context that sealed no input rebuilds exactly the root it was given.
         let unchanged = reattach_resumed_workspace_input(provenance.clone(), &resume).unwrap();
@@ -12509,9 +12514,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-mint-control",
             path,
@@ -12589,9 +12597,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-first-mint",
             path,

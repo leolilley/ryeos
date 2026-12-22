@@ -631,6 +631,7 @@ pub fn resolve_execution_contract(
     policy: &ExecutionPolicy,
     project_source: &ProjectSource,
     project_ctx: &project_source::ResolvedProjectContext,
+    live_admission: Option<&ryeos_app::live_project_path::AdmittedLiveProject>,
     workspace_lifeline: Option<Arc<ryeos_app::temp_dir_guard::TempDirGuard>>,
     state_root: Option<PathBuf>,
     acting_principal: &str,
@@ -642,6 +643,7 @@ pub fn resolve_execution_contract(
         policy,
         project_source,
         project_ctx,
+        live_admission,
         workspace_lifeline,
         state_root,
         acting_principal,
@@ -660,6 +662,7 @@ pub fn resolve_execution_contract_with_posture(
     policy: &ExecutionPolicy,
     project_source: &ProjectSource,
     project_ctx: &project_source::ResolvedProjectContext,
+    live_admission: Option<&ryeos_app::live_project_path::AdmittedLiveProject>,
     workspace_lifeline: Option<Arc<ryeos_app::temp_dir_guard::TempDirGuard>>,
     state_root: Option<PathBuf>,
     acting_principal: &str,
@@ -800,7 +803,11 @@ pub fn resolve_execution_contract_with_posture(
         match project_source {
             ProjectSource::LiveFs => {
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    project_ctx.effective_path.clone(),
+                    live_admission
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("a live project launch holds no admission of its path")
+                        })?
+                        .try_clone()?,
                     project_ctx.request_engine.clone(),
                     authority.clone(),
                 )?
@@ -1675,7 +1682,9 @@ fn live_project_path_response(
 ) -> (StatusCode, Value) {
     use ryeos_app::live_project_path::LiveProjectPathRefusal as Refusal;
     let status = match refusal {
-        Refusal::NotRegisteredToCaller | Refusal::NodeInternal(_) => StatusCode::FORBIDDEN,
+        Refusal::NotRegisteredToCaller
+        | Refusal::NodeInternal(_)
+        | Refusal::OutsideConfinedWorkspace => StatusCode::FORBIDDEN,
         Refusal::BadPath(_) => StatusCode::BAD_REQUEST,
     };
     (status, json!({ "error": refusal.to_string() }))
@@ -2026,6 +2035,9 @@ async fn admit_execution_with_publication(
     // re-runs canonical_project_ref defensively, but we still need
     // a PathBuf here to feed it.
     //
+    // The admission of a live project path, kept so the launch is built on
+    // the directory it opened.
+    let mut live_admission: Option<ryeos_app::live_project_path::AdmittedLiveProject> = None;
     let project_path = match &request.project_path {
         Some(p) => {
             let path = std::path::PathBuf::from(p);
@@ -2076,7 +2088,11 @@ async fn admit_execution_with_publication(
                         every_owner,
                         &path,
                     ) {
-                        Ok(admitted) => admitted.into_parts().0,
+                        Ok(admitted) => {
+                            let canonical = admitted.canonical().to_path_buf();
+                            live_admission = Some(admitted);
+                            canonical
+                        }
                         Err(refusal) => return Ok(live_project_path_response(&refusal).into()),
                     }
                 } else {
@@ -2258,6 +2274,7 @@ async fn admit_execution_with_publication(
         &request.execution_policy,
         &project_source,
         &project_ctx,
+        live_admission.as_ref(),
         no_project_lifeline.clone(),
         state_root.clone(),
         &caller_principal_id,
@@ -2289,6 +2306,7 @@ async fn admit_execution_with_publication(
             &request.execution_policy,
             &project_source,
             &project_ctx,
+            live_admission.as_ref(),
             no_project_lifeline.clone(),
             state_root.clone(),
             &caller_principal_id,

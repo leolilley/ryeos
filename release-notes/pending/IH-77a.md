@@ -1,0 +1,3 @@
+## A live launch is built on the directory its path admission opened
+
+A launch on a live project path now records the identity of the directory the admission opened, and runs on it, so a directory swapped in at the path between the check and the launch no longer becomes the project the run is recorded against. A resumed run re-admits its root and is built on the re-admitted directory. The launch route and the streaming gateway route now admit a live `project_path` before reading it, as the execute route does: a path no registration of the caller holds is refused with the same answer. A route that runs inside a workspace its own route declares refuses a project path that reaches the workspace through a link or a `..`, answering `live_path_outside_workspace`.
