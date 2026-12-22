@@ -239,6 +239,33 @@ pub mod test_support {
         })
     }
 
+    /// Set only the modification time of `path` to `seconds` and `nanoseconds`, leaving the access time as it is.
+    pub fn set_modification_time(
+        path: &Path,
+        seconds: i64,
+        nanoseconds: i64,
+    ) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let times = [
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_OMIT,
+            },
+            libc::timespec {
+                tv_sec: seconds as libc::time_t,
+                tv_nsec: nanoseconds as _,
+            },
+        ];
+        // SAFETY: a valid NUL-terminated path and a two-element timespec array.
+        if unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
     /// Create a named pipe at `path`.
     pub fn make_fifo(path: &Path) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt as _;

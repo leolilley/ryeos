@@ -286,4 +286,24 @@ mod tests {
             child.wait().unwrap();
         }
     }
+
+    #[test]
+    fn user_ids_match_the_proc_status_of_this_process() {
+        let (real, effective) = (super::real_user_id(), super::effective_user_id());
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let ids: Vec<u32> = status
+                .lines()
+                .find(|line| line.starts_with("Uid:"))
+                .unwrap()
+                .split_whitespace()
+                .skip(1)
+                .map(|value| value.parse().unwrap())
+                .collect();
+            assert_eq!((real, effective), (ids[0], ids[1]));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (real, effective);
+    }
 }

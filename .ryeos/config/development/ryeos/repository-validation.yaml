@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:43:39Z:893b7914d0360de7ccfc345d5916b039ecc8e4036e23fa8d8545b72305293488:ed25519.KpGY5WjVKirAH9+0zyexF07y0R/NTpiMEOBAlhavVjNCPtvVVabM3Q9g2i9UHLBfPeb5M/GURnx9FEGutiQRBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:06:01Z:25bc3467dfbf128fce1848ebc21401c5228db89f3c883d68b3fe21fddf47e9b0:ed25519.HfcJPpq/muSs0Vso9iGr5JX+unzr/aMaY2ZRP1fGwKiAIsH5WjHrGTJvcOHw+h33yg2YoU7g+ZlEPa+5H4OiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -427,12 +427,7 @@
         ],
         "regex": true,
         "ignore_case": false,
-        "ceilings": {
-          "crates/bin/cli/src/tty/capabilities.rs": 2,
-          "crates/engine/ryeos-engine/src/registry/binary_resolver.rs": 8,
-          "crates/engine/ryeos-executor/src/augmentations/compose_context_positions.rs": 2,
-          "crates/engine/ryeos-executor/src/execution/launch.rs": 5
-        }
+        "ceilings": {}
       }
     ],
     "host-capability-ownership": [

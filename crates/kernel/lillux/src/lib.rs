@@ -9,6 +9,7 @@ pub mod descriptor_seals;
 pub mod digest;
 pub mod environment;
 pub mod exec;
+pub mod executable_checks;
 #[cfg(unix)]
 pub mod fatal_signal;
 pub mod guest_account;
