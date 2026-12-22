@@ -29,6 +29,7 @@ pub mod command_service;
 pub mod credential_backup;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
+pub mod diagnostic_tail;
 pub mod edit_counts;
 pub mod effective_program_preparation;
 pub mod enclosure_proof;
