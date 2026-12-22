@@ -1,6 +1,6 @@
-// The boot service judges each ref as `items/effective` does and adds no
-// item-read check of its own. A caller with no standing on a project it names
-// is refused the whole call, and no item of that project is in an answer.
+// The boot service reads each listed ref for the session's own seat: through
+// the project the seat was sealed to, or the node's items when it was sealed
+// to none. The request names no project, and a request that does is refused.
 
 use std::sync::Arc;
 
@@ -49,24 +49,6 @@ async fn a_call_with_no_browser_session_is_refused_before_any_ref_is_read() {
 }
 
 #[tokio::test]
-async fn a_key_with_no_standing_on_a_project_is_refused_the_whole_call() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
-    let folder = tempfile::TempDir::new().unwrap();
-    let project_path = folder.path().canonicalize().unwrap().display().to_string();
-    let ctx = session_context(&state, STRANGER);
-    let error = ryeos_ui::handlers::ui_bootstrap::handle(
-        json!({ "project_path": project_path }),
-        ctx,
-        Arc::new(state),
-    )
-    .await
-    .expect_err("a project the caller has no standing on refuses the whole call");
-    let text = format!("{error:#}");
-    assert!(!text.contains("config:ryeos/ui/"), "{text}");
-    assert!(!text.contains(&project_path), "{text}");
-}
-
-#[tokio::test]
 async fn the_answer_holds_one_entry_for_each_installed_ref_and_no_marker_for_an_absent_one() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
@@ -84,4 +66,132 @@ async fn the_answer_holds_one_entry_for_each_installed_ref_and_no_marker_for_an_
     for key in items.keys() {
         assert!(listed.contains(&key.as_str()), "{key} is not a listed ref");
     }
+}
+
+const OVERRIDDEN: &str = "config:ryeos/ui/themes";
+
+/// The node's own item for the ref, with its description replaced, signed by
+/// the established development key the node trusts.
+fn project_override_of_the_themes_config() -> String {
+    let root = ryeos_engine::test_support::workspace_root();
+    let shipped =
+        std::fs::read_to_string(root.join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/themes.yaml"))
+            .expect("the shipped themes config");
+    let body: String = shipped
+        .lines()
+        .skip_while(|line| line.starts_with("# ryeos:signed:"))
+        .map(|line| {
+            if line.starts_with("description:") {
+                "description: A project's own themes.".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let key = lillux::crypto::load_signing_key(&root.join(".dev-keys/PUBLISHER_DEV.pem"))
+        .expect("established development publisher key");
+    lillux::signature::sign_content(&body, &key, "#", None)
+}
+
+/// A browser session minted for the operator's key, sealed to `project` (or to
+/// no project), and the handler context its cookie carries.
+async fn operator_session(
+    state: &ryeos_app::state::AppState,
+    project: Option<&std::path::Path>,
+) -> HandlerContext {
+    let operator = test_state::operator_launch_context(state);
+    let principal = operator.fingerprint.clone();
+    let minted = ryeos_ui::handlers::ui_launch_mint::handle(
+        ryeos_ui::handlers::ui_launch_mint::Request {
+            ui_binding_contract_revision: ryeos_ui::UI_BINDING_CONTRACT_REVISION.into(),
+            root_ref: "config:ryeos/ui/presentation".into(),
+            project_path: project.map(|path| path.display().to_string()),
+            user_principal_id: Some(principal),
+            scopes: None,
+        },
+        operator,
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect("mint the shell session");
+    let session_id = minted["session_id"].as_str().expect("session id");
+    assert_eq!(
+        get_ui_state(state)
+            .unwrap()
+            .browser_sessions
+            .consume_launch_token(minted["token"].as_str().expect("launch token")),
+        Some(session_id.to_string())
+    );
+    test_state::session_handler_context(session_id, vec!["ui.read".into()])
+}
+
+#[tokio::test]
+async fn a_session_reads_the_item_of_the_project_its_seat_was_sealed_to() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let projects = tempfile::tempdir().unwrap();
+    let checkout = projects.path().join("mine");
+    std::fs::create_dir(&checkout).unwrap();
+    test_state::register_operator_checkout(&state, &checkout, "mine");
+    let item = checkout.join(".ryeos/config/ryeos/ui/themes.yaml");
+    std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+    std::fs::write(&item, project_override_of_the_themes_config()).unwrap();
+
+    let state_arc = Arc::new(state.clone());
+    let ask = |ctx: HandlerContext| {
+        let state = state_arc.clone();
+        async move {
+            ryeos_ui::handlers::ui_bootstrap::handle(json!({}), ctx, state)
+                .await
+                .expect("the boot answer")
+        }
+    };
+    // Identity A's session is sealed to its registered project, which
+    // overrides a listed ref.
+    let sealed = ask(operator_session(&state, Some(&checkout)).await).await;
+    // Identity B has no project; a session of A's sealed to none is the same.
+    let other_identity = ask(session_context(&state, STRANGER)).await;
+    let sealed_to_none = ask(operator_session(&state, None).await).await;
+
+    let mine = &sealed["items"][OVERRIDDEN];
+    let node = &other_identity["items"][OVERRIDDEN];
+    assert!(
+        mine.is_object() && node.is_object(),
+        "{sealed} {other_identity}"
+    );
+    assert!(
+        mine["composed_value"]
+            .to_string()
+            .contains("A project's own themes."),
+        "the project's own item is what its seat reads: {mine}"
+    );
+    assert!(
+        !node["composed_value"]
+            .to_string()
+            .contains("A project's own themes."),
+        "another identity reads the node's item: {node}"
+    );
+    assert_eq!(
+        node, &sealed_to_none["items"][OVERRIDDEN],
+        "a session sealed to no project reads the node's item"
+    );
+}
+
+#[tokio::test]
+async fn a_request_that_names_a_project_is_refused_not_ignored() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ctx = session_context(&state, STRANGER);
+    let error = ryeos_ui::handlers::ui_bootstrap::handle(
+        json!({ "project_path": "/tmp/anywhere" }),
+        ctx,
+        Arc::new(state),
+    )
+    .await
+    .expect_err("the request has no project field");
+    assert!(
+        format!("{error:#}").contains("invalid request"),
+        "{error:#}"
+    );
 }
