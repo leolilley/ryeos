@@ -565,6 +565,67 @@ async fn another_identitys_product_imports_into_the_callers_own_stage() {
     );
 }
 
+/// The owner the service gate judges a call that names a real, published
+/// witness against: the identity of the key that owns the witness's
+/// coordinate, never the caller's. Importing the witness under another key
+/// moves nothing: the witness keeps its owner, and the new stage is the
+/// importer's.
+#[tokio::test]
+async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
+    use ryeos_app::owner_resolvers::RecordOwner;
+    let fixture = fixture(false, 4096, true);
+    let key = ryeos_app::operator_external_content::product_witness_key(
+        &fixture.state,
+        &fixture.witness_hash,
+    )
+    .unwrap()
+    .expect("a published witness names the key that owns its coordinate");
+    let trust = &fixture.state.engine.trust_store;
+    let witness_owner = trust.owner_for(&key).unwrap().principal;
+    let resolve = ryeos_api::owner_resolvers::registry()
+        .get("product_witness")
+        .expect("product witnesses have a resolver");
+    assert_eq!(
+        resolve(&fixture.state, &fixture.witness_hash),
+        Ok(RecordOwner::Owned(witness_owner.clone())),
+    );
+    // A scope-own caller whose key acts for another identity is judged
+    // against this owner and is turned away.
+    let stranger = trust
+        .owner_for(&format!("fp:{}", "d".repeat(64)))
+        .unwrap()
+        .principal;
+    assert_ne!(stranger, witness_owner);
+    // The stranger imports the real witness into its own stage; the witness
+    // is still the original owner's.
+    let mut other = fixture.context.clone();
+    other.fingerprint = format!("fp:{}", "d".repeat(64));
+    external_content_import::handle(
+        ImportRequest::RetainedProduct(RetainedProductImportRequest {
+            witness_hash: fixture.witness_hash.clone(),
+            witness_source:
+                ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
+            maximum_bytes: 11,
+        }),
+        other,
+        Arc::clone(&fixture.state),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ryeos_app::operator_external_content::product_witness_key(
+            &fixture.state,
+            &fixture.witness_hash
+        )
+        .unwrap(),
+        Some(key),
+    );
+    assert_eq!(
+        resolve(&fixture.state, &fixture.witness_hash),
+        Ok(RecordOwner::Owned(witness_owner)),
+    );
+}
+
 #[tokio::test]
 async fn product_services_refuse_unadmitted_operator_contexts() {
     let fixture = fixture(false, 4096, true);
