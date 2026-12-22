@@ -195,3 +195,47 @@ async fn a_request_that_names_a_project_is_refused_not_ignored() {
         "{error:#}"
     );
 }
+
+/// The answer a caller who is not the node's operator receives: the result
+/// shaped by the shipped service item's own disclosure, as the executor does
+/// for every service answer.
+fn shaped_for_a_principal(answer: serde_json::Value) -> serde_json::Value {
+    use ryeos_node_runtime::disclosure::{DisclosureClass, ServiceDisclosure, shape_result};
+    let root = ryeos_engine::test_support::workspace_root();
+    let text =
+        std::fs::read_to_string(root.join("bundles/ryeos-ui/.ryeos/services/ui/bootstrap.yaml"))
+            .expect("the shipped service item");
+    let item: serde_json::Value = serde_yaml::from_str(&text).expect("the service item parses");
+    let disclosure = ServiceDisclosure::parse(&item["disclosure"]).expect("its disclosure parses");
+    shape_result(
+        DisclosureClass::Principal,
+        Some(&disclosure),
+        answer,
+        disclosure.bounds(),
+    )
+    .expect("the boot answer fits its declared bounds")
+}
+
+#[tokio::test]
+async fn a_non_operator_seat_still_receives_the_item_bodies_it_boots_from() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let ctx = session_context(&state, STRANGER);
+    let answer = ryeos_ui::handlers::ui_bootstrap::handle(json!({}), ctx, Arc::new(state))
+        .await
+        .unwrap();
+    let held = answer["items"].as_object().expect("an items map");
+    assert!(!held.is_empty(), "{answer}");
+    let shaped = shaped_for_a_principal(answer.clone());
+    for (item_ref, item) in held {
+        if item.get("unavailable").is_some() {
+            continue;
+        }
+        let kept = &shaped["items"][item_ref];
+        assert_eq!(
+            kept["composed_value"], item["composed_value"],
+            "{item_ref}: a principal receives the body it boots from"
+        );
+        assert_eq!(kept["canonical_ref"], item["canonical_ref"], "{item_ref}");
+    }
+}
