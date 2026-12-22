@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 43;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -608,6 +608,14 @@ pub struct ResumeContext {
     /// continuation copies it from its source unchanged.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub live_root_identity: Option<lillux::DirectoryIdentity>,
+    /// The workspace a fixed route confined the launch to, when its live root
+    /// was admitted through the confined walk below that workspace instead of
+    /// a registration. Present only for a live project. Resume admits the
+    /// root the same way against this workspace, and never falls back to a
+    /// registration. A continuation and a spawned child copy it from the run
+    /// they continue or belong to.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub confined_workspace: Option<PathBuf>,
 }
 
 impl ResumeContext {
@@ -888,6 +896,9 @@ impl ResumeContext {
                         "projectless execution authority cannot carry a live root identity"
                     );
                 }
+                if self.confined_workspace.is_some() {
+                    anyhow::bail!("projectless execution authority cannot be confined to a workspace");
+                }
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!(
                         "projectless execution authority cannot carry a project snapshot"
@@ -943,6 +954,9 @@ impl ResumeContext {
                 }
                 if self.live_root_identity.is_some() {
                     anyhow::bail!("pinned project authority cannot carry a live root identity");
+                }
+                if self.confined_workspace.is_some() {
+                    anyhow::bail!("pinned project authority cannot be confined to a workspace");
                 }
                 Ok((display_path.clone(), Some(snapshot_hash.clone())))
             }
