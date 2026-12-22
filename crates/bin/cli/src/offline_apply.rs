@@ -19,7 +19,7 @@ use ryeos_app::execution_history_reset::{
     ExecutionHistoryScratchRepairReport, SchedulerHistoryResetParticipant,
 };
 use ryeos_node::offline_operation::{
-    ImageSeed, LocalApplied, LocalDraft, OfflineHost, TypedReport, apply_local,
+    ImageSeed, LocalApplied, LocalDraft, OfflineHost, TypedReport, apply_local_judged,
 };
 use serde_json::Value;
 
@@ -112,7 +112,31 @@ impl CliHost {
         inputs: BTreeMap<String, Vec<u8>>,
         expected_result: BTreeMap<String, String>,
     ) -> Result<LocalApplied> {
-        apply_local(
+        self.apply_signed_judged(
+            app_root,
+            signer,
+            operation,
+            arguments,
+            inputs,
+            expected_result,
+            &mut || Ok(()),
+        )
+    }
+
+    /// As `apply_signed`, running `after_judged` once the node has judged the
+    /// request ready and before it applies it. A refused request never runs it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_signed_judged(
+        &self,
+        app_root: &Path,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        operation: &str,
+        arguments: Value,
+        inputs: BTreeMap<String, Vec<u8>>,
+        expected_result: BTreeMap<String, String>,
+        after_judged: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<LocalApplied> {
+        apply_local_judged(
             app_root,
             self,
             signer,
@@ -122,6 +146,8 @@ impl CliHost {
                 inputs,
                 expected_result,
             },
+            &ryeos_node::offline_operation::ApplyOptions::default(),
+            after_judged,
         )
         .with_context(|| format!("offline operation {operation}"))
     }

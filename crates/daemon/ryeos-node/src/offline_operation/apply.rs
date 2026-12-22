@@ -1505,6 +1505,22 @@ pub fn apply_local_with_options(
     draft: LocalDraft,
     options: &ApplyOptions,
 ) -> Result<LocalApplied> {
+    apply_local_judged(app_root, host, operator, draft, options, &mut || Ok(()))
+}
+
+/// As `apply_local_with_options`, with a step between the node's judgement and
+/// the application. `after_judged` runs once the node has judged the request
+/// ready and before anything is applied, under the same state lock: a refused
+/// request never reaches it, and an error from it stops the operation before
+/// it changes the node.
+pub fn apply_local_judged(
+    app_root: &Path,
+    host: &dyn OfflineHost,
+    operator: &Ed25519SigningKey,
+    draft: LocalDraft,
+    options: &ApplyOptions,
+    after_judged: &mut dyn FnMut() -> Result<()>,
+) -> Result<LocalApplied> {
     validate_table().context("the compiled operation table is invalid")?;
     let spec = lookup(&draft.operation)
         .with_context(|| format!("this build has no offline operation `{}`", draft.operation))?;
@@ -1610,6 +1626,7 @@ pub fn apply_local_with_options(
         }
         Verdict::Wait => anyhow::bail!("the ledger head moved while the request was built"),
     }
+    after_judged()?;
     match applier.attempt(
         &state,
         &candidate,
