@@ -205,6 +205,36 @@ pub const RESTORE_HISTORY_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
     message: "the project's history is longer than this node's restore walk limit",
 };
 
+/// A branch whose anchor cannot be used as a branch point: another owner's,
+/// absent, in another project or chain. One code for all of them, so the
+/// answer says nothing about which.
+pub const BRANCH_ANCHOR_UNAVAILABLE: CallerRefusal = CallerRefusal {
+    code: "branch_anchor_unavailable",
+    class: RefusalClass::Caller,
+    message: "the anchor cannot be used as a branch point",
+};
+
+/// A branch whose anchor's thread recorded no project snapshot at its launch.
+pub const BRANCH_ANCHOR_NO_BASE: CallerRefusal = CallerRefusal {
+    code: "branch_anchor_no_base",
+    class: RefusalClass::Conflict,
+    message: "the anchor's thread recorded no project snapshot at its launch, so there is no point to branch from",
+};
+
+/// A branch whose base is not in the project head's history.
+pub const BRANCH_BASE_NOT_IN_HISTORY: CallerRefusal = CallerRefusal {
+    code: "branch_base_not_in_history",
+    class: RefusalClass::Conflict,
+    message: "the anchor's launch snapshot is not in the project's history",
+};
+
+/// A branch by a key that may not advance the project's head.
+pub const BRANCH_NOT_PROJECT_OWNER: CallerRefusal = CallerRefusal {
+    code: "branch_not_project_owner",
+    class: RefusalClass::Caller,
+    message: "only a key that acts for the project's owner may branch from a point in its history",
+};
+
 /// A restore by a key that does not act for the project's owner.
 pub const RESTORE_NOT_OWNER: CallerRefusal = CallerRefusal {
     code: "restore_not_owner",
@@ -261,6 +291,10 @@ pub const ALL: &[CallerRefusal] = &[
     RESTORE_HISTORY_INCOMPLETE,
     RESTORE_HISTORY_LIMIT_EXCEEDED,
     RESTORE_NOT_OWNER,
+    BRANCH_ANCHOR_UNAVAILABLE,
+    BRANCH_ANCHOR_NO_BASE,
+    BRANCH_BASE_NOT_IN_HISTORY,
+    BRANCH_NOT_PROJECT_OWNER,
     PROJECT_HEAD_CONFLICT,
     PROJECT_SNAPSHOT_LAYOUT_SUPERSEDED,
     EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
