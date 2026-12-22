@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:25:55Z:f0048d1f01a6e0e4c10736cbc06dba38713ef3011227bec08449abd3f51c35fb:ed25519.yVxkaN36NoNdWw6L7jBpudzbEKQWZKaz78DtlchZ2G0ozszrnm7mCQPuCr9DncIputTM24wpLOlZHJV58v52AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:59:09Z:db19d506c0d6196972ec04b6008d1f1ab73eaf1cd9d05ba420ece22e3af8b651:ed25519.j+DRW0j2NhzxflnKN8fUDbMAgmViOhvr8IyAB2k0/Iu+OxT/UXVZFNPGJWJNL+u3B7lFrY0PvMBN+NFRh39hAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -62,7 +62,7 @@ check() {
     op node authority-log check --app-root "$app_root" --pin-file "$pin" --json 2>"$work/check.err" || true
 }
 field() { python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1"; }
-pinned() { check | field 'd["detail"].get("pinned", d["detail"].get("seq"))'; }
+pinned() { check | field '(d.get("detail") or {}).get("pinned", (d.get("detail") or {}).get("seq", "unread: " + str(d.get("code"))))' || echo unread; }
 
 # The supervised daemon's own log: a refused start is told there, by each
 # restart the supervisor makes.
@@ -101,11 +101,12 @@ authorize() {
 }
 
 # 1. The stopped-node role edit.
-note "pinned head before the stop: $(pinned)"
+# The check reads the log through the running node, so the head is pinned
+# before the stop; the standalone grant below adds no entry to it.
+before="$(pinned)"
+note "pinned head before the stop and the edit: $before"
 stop_node || { note "FAIL the node did not stop"; exit 1; }
 authorize other || { note "FAIL authorizing the non-holder: $(tail -c 400 "$work/other.grant.err")"; exit 1; }
-before="$(pinned)"
-note "pinned head after the non-holder's grant, before the edit: $before"
 mkdir -p "$(dirname "$role_file")"
 printf '%s\n' \
     "capabilities:" \
