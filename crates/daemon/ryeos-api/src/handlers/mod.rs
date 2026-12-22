@@ -105,6 +105,7 @@ pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
+pub mod project_restore;
 pub mod project_snapshot_status;
 pub mod project_status;
 pub mod publication;
@@ -262,6 +263,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
+    project_restore::DESCRIPTOR,
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
