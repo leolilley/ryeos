@@ -61,6 +61,8 @@ struct ResolvedLaunch {
     parent_thread_id: Option<String>,
     depth: u32,
     hard_limits: Value,
+    /// The signed runtime item's bound on a recorded step state.
+    step_state_max_bytes: u64,
     scheduled_fire: Option<ryeos_engine::contracts::ScheduledFireContext>,
     callback: Option<EnvelopeCallback>,
     target_digest: Option<String>,
@@ -219,7 +221,8 @@ fn main() -> anyhow::Result<()> {
         callback,
         checkpoint,
     )
-    .with_cancel_flag(cancel_flag);
+    .with_cancel_flag(cancel_flag)
+    .with_step_state_bound(resolved.step_state_max_bytes);
 
     let graph_result = match rt.block_on(w.execute_recoverable(params, resolved.graph_run_id)) {
         Ok(result) => result,
@@ -276,18 +279,36 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The launch's runtime data is exactly the walker's own limits, with the
+/// one required bound; anything else, or its absence, refuses the launch.
+fn step_state_max_bytes_from(
+    runtime_data: &std::collections::BTreeMap<String, Value>,
+) -> anyhow::Result<u64> {
+    let limits = runtime_data
+        .get("walker_limits")
+        .filter(|_| runtime_data.len() == 1)
+        .and_then(Value::as_object)
+        .filter(|limits| limits.len() == 1)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "graph launch runtime_data must be exactly `walker_limits.step_state_max_bytes`; received keys: {:?}",
+                runtime_data.keys().collect::<Vec<_>>()
+            )
+        })?;
+    let bound = limits
+        .get("step_state_max_bytes")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("walker_limits.step_state_max_bytes is required"))?;
+    ryeos_runtime::validate_step_state_max_bytes(bound).map_err(anyhow::Error::msg)
+}
+
 fn resolve_from_envelope(stdin_data: &[u8], cli: &Cli) -> anyhow::Result<ResolvedLaunch> {
     let envelope: ryeos_runtime::envelope::LaunchEnvelope =
         serde_json::from_slice(stdin_data).map_err(|e| anyhow::anyhow!("invalid envelope: {e}"))?;
     envelope
         .validate_wire()
         .map_err(|reason| anyhow::anyhow!("{reason}"))?;
-    if !envelope.runtime_data.is_empty() {
-        anyhow::bail!(
-            "graph launch runtime_data must be empty; received keys: {:?}",
-            envelope.runtime_data.keys().collect::<Vec<_>>()
-        );
-    }
+    let step_state_max_bytes = step_state_max_bytes_from(&envelope.runtime_data)?;
 
     let target_digest = envelope.resolution().root.raw_content_digest.clone();
     let resolution = envelope.resolution().clone();
@@ -308,6 +329,7 @@ fn resolve_from_envelope(stdin_data: &[u8], cli: &Cli) -> anyhow::Result<Resolve
         parent_thread_id: envelope.request.parent_thread_id.clone(),
         depth: envelope.request.depth,
         hard_limits: serde_json::to_value(&envelope.policy.hard_limits).unwrap_or(json!({})),
+        step_state_max_bytes,
         scheduled_fire: envelope.request.scheduled_fire.clone(),
         callback: Some(envelope.callback),
         target_digest: Some(target_digest),
