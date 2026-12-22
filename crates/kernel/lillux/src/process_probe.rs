@@ -198,6 +198,11 @@ pub fn pidfd_has_exited(pidfd: std::os::fd::BorrowedFd<'_>) -> io::Result<bool> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn planted_red_test() {
+        assert_eq!(std::process::id(), 0);
+    }
+
     use super::*;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
