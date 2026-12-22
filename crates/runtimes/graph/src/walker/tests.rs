@@ -2784,7 +2784,7 @@ impl RecordingMockClient {
         client
     }
 
-    fn recorded_events(&self) -> Vec<(String, String, Value)> {
+    pub(super) fn recorded_events(&self) -> Vec<(String, String, Value)> {
         self.events.lock().unwrap().clone()
     }
 

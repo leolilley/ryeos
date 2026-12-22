@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T18:32:25Z:0413bfcec872cf2a720e4722cad16b24c7c527e9c17922b46123e5f0d1c732cb:ed25519.FD0W+8qdItWRVD5Iww91l0LrB6c8fMlrN1pPT/t8DfFpwN4OMRr5sKcCPgWlGH/YCQDVtwHyOtSUW0bAIcJaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T10:32:42Z:43edd32837a49c250f2f120a04bd91833dc77f72f204b4bd241ee00ec137c6e8:ed25519.XluJpjIZ4z5M6Z36MXUYkt2TUNCi9CF3tKgQyUJpzphRzVEKj/PAXzyvLDPfBk1tyeerwo6hLbH8nEvfUN7lCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -26,7 +26,7 @@
 #      person vouched for: alice is pinned as a project author for the
 #      person's project `own:ih25-project`, and two tools there are signed by
 #      her. While she stands, bob launches both. After bob revokes her, both
-#      launches are refused as a revoked key's item the record does not vouch for. A third record adds a
+#      launches are refused with the code principal_key_revoked. A third record adds a
 #      vouch event for one tool's exact digest: that tool launches again and
 #      the other is still refused.
 #
@@ -237,7 +237,7 @@ project_tool() { # TOOL
     local rc=0
     RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/bob.pem" timeout 300 "$ryeos" execute "tool:ih25/$1" \
         --project "$work/project" --no-stream </dev/null >"$work/tool.out" 2>"$work/tool.err" || rc=$?
-    if ((rc == 0)); then printf 'ok'; else printf 'refused: %s %s' "$(tail -c 300 "$work/tool.err" | tr '\n' ' ')" "$(head -c 200 "$work/tool.out" | tr '\n' ' ')"; fi
+    if ((rc == 0)); then printf 'ok'; else printf 'refused: %s %s' "$(tail -c 700 "$work/tool.err" | tr '\n' ' ')" "$(head -c 200 "$work/tool.out" | tr '\n' ' ')"; fi
 }
 
 # 1. The two-key record pinned.
@@ -279,16 +279,17 @@ stopped_step "revoking record pinned" pin_record record2 pin
 trust_list="$(as_key operator trust/list '{}')"
 note "trust list after the revoke: ${trust_list:0:1200}"
 python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
-    && pass "2. trust list shows the owner holding bob" \
-    || fail_check "2. trust list does not show the owner holding bob"
+    && pass "2. trust list shows bob current and alice only as revoked" \
+    || fail_check "2. trust list does not show bob current and alice as revoked"
 import json, sys
 principal, alice, bob, text = sys.argv[1:5]
 owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+# Alice is also a pinned signer, so the registry holds an active entry of
+# her own under the same principal id: the list still shows her only as
+# revoked, never as a current key.
 keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
-# Alice's own pin as a project author is a registry entry for her solo
-# principal, which the list also shows: her standing is judged by the
-# refusals below, not by this list.
-sys.exit(0 if len(owners) == 1 and bob in keys else 1)
+revoked = {k.removeprefix("fp:") for o in owners for k in o.get("revoked_keys", [])}
+sys.exit(0 if len(owners) == 1 and bob in keys and alice not in keys and alice in revoked else 1)
 PY
 alice_call="$(as_key alice threads/list '{}')"
 case "$alice_call" in
@@ -299,7 +300,7 @@ expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/g
 
 for tool in vouched unvouched; do
     got="$(project_tool "$tool")"
-    [[ "$got" == refused:* && "$got" == *"the record does not vouch for this item"* ]] \
+    [[ "$got" == refused:* && "$got" == *"\"code\":\"principal_key_revoked\""* ]] \
         && pass "2. after the revoke the $tool tool alice signed is refused: ${got:0:200}" \
         || fail_check "2. the $tool tool after the revoke: ${got:0:600}"
 done
@@ -310,7 +311,7 @@ got="$(project_tool vouched)"
 [[ "$got" == ok ]] && pass "4. the vouched tool launches again after the vouch" \
     || fail_check "4. the vouched tool after the vouch: ${got:0:600}"
 got="$(project_tool unvouched)"
-[[ "$got" == refused:* && "$got" == *"the record does not vouch for this item"* ]] \
+[[ "$got" == refused:* && "$got" == *"\"code\":\"principal_key_revoked\""* ]] \
     && pass "4. the tool not vouched for is still refused: ${got:0:200}" \
     || fail_check "4. the unvouched tool after the vouch: ${got:0:600}"
 

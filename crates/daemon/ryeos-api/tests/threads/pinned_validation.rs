@@ -90,6 +90,7 @@ async fn current_head_validation_uses_pinned_authority_without_invoking_or_publi
         message: None,
         created_at: lillux::time::iso8601_now(),
         source: "test".to_owned(),
+        restored_from: None,
     };
     let head = cas.store_object(&snapshot.to_value()).unwrap();
     state
