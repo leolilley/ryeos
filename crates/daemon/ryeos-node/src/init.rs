@@ -68,10 +68,14 @@ mod completion_chain;
 mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
+mod profile_defaults;
 mod rollback;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
+pub use profile_defaults::{
+    ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
+};
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -1464,7 +1468,9 @@ fn run_init_under_lock_on_storage(
         selected_generation,
     ) {
         (None, None) => {
-            bail!("node initialization requires an explicit publisher-signed --node-profile")
+            bail!(
+                "init_node_profile_missing: node initialization requires an explicit publisher-signed --node-profile"
+            )
         }
         (None, Some(selected)) if opts.replace_node_policy_generation => Some(
             ryeos_node_runtime::node_policy::generation::prepare_schema_cut_carrying_operator_policy(
@@ -2970,6 +2976,22 @@ fn verify_init_completion_checking_capacity(
         capacity_account: document.body.capacity_account,
         offline_limits: document.body.offline_limits,
     }))
+}
+
+/// The substrate identity the node's sealed completion vouches for: the
+/// completion's integrity is proven and the recorded identity is the one it
+/// seals, but whether the live policy generation, registrations or capacity
+/// still match it is not asked. Replacing one policy member reads the host
+/// class here when the member is a hand edit, which the
+/// generation loader refuses until the replacement publishes it signed.
+pub fn sealed_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
+    let sealed =
+        read_sealed_completion(app_root)?.context("node has no initialization completion")?;
+    let substrate_identity = load_substrate_identity_record(app_root)?;
+    if substrate_identity.digest()? != sealed.document.body.substrate_identity_digest {
+        bail!("substrate identity differs from the signed init completion record");
+    }
+    Ok(substrate_identity)
 }
 
 /// Refuse, by name and with its cure, a completion record of a shape this
@@ -8923,3 +8945,6 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
+#[cfg(test)]
+#[path = "init/profile_missing_tests.rs"]
+mod profile_missing_tests;

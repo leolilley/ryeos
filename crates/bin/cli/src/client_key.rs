@@ -122,9 +122,6 @@ pub fn load_operator_signing_key(
 }
 
 #[cfg(test)]
-mod gate_probe_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};

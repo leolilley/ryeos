@@ -31,6 +31,10 @@ while IFS= read -r bundle; do
     printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ryeos/manifest.yaml"
     write_trust_doc "$source_dir/$bundle/PUBLISHER_TRUST.toml"
 done < <(ryeos_release_archive_bundle_names)
+# The init item names the profile a fresh init takes when none is named.
+mkdir -p "$source_dir/core/.ryeos/node/commands"
+printf '%s\n' 'dispatch:' '  settings:' '    profile: standard' \
+    > "$source_dir/core/.ryeos/node/commands/init.yaml"
 mkdir -p "$source_dir/.ryeos/node/init/profiles"
 while IFS= read -r node_init_profile; do
     {
@@ -68,9 +72,11 @@ node_profile=""
 host_class=""
 substrate_digest=""
 substrate_protocol=""
+confirm_plan=0
 while (( $# > 0 )); do
     case "$1" in
         --non-interactive) shift ;;
+        --confirm-plan) confirm_plan=1; shift ;;
         --app-root) app_root="${2:-}"; shift 2 ;;
         --source) source_dir="${2:-}"; shift 2 ;;
         --node-profile) node_profile="${2:-}"; shift 2 ;;
@@ -86,6 +92,17 @@ done
 [[ "$substrate_protocol" == 1 ]]
 # The real gate refuses an app root outside the verification root's storage.
 [[ "$app_root" == "${FAKE_RYEOS_VERIFY_ROOT:?}"/*/* ]]
+# A first init that does not confirm its plan is refused before it writes.
+if (( confirm_plan == 0 )); then
+    printf 'unconfirmed\n' >> "${FAKE_RYEOS_CALLS:?}"
+    exit 2
+fi
+# The init item names the profile when the command does not; with no host
+# service the profile's class is hosted.
+if [[ -z "$node_profile" && -f "$source_dir/core/.ryeos/node/commands/init.yaml" ]]; then
+    node_profile="$(sed -n 's/^    profile: //p' "$source_dir/core/.ryeos/node/commands/init.yaml")"
+    host_class=hosted
+fi
 mkdir -p "$app_root"
 if [[ -z "$node_profile" ]]; then
     printf 'none\n' >> "${FAKE_RYEOS_CALLS:?}"
@@ -148,10 +165,12 @@ for run in one two; do
         --ryeos-bin "$fake_ryeos" >/dev/null
     # Every verification app root was removed from the verification root.
     [[ -z "$(find "$verify_root" -mindepth 1 -print -quit)" ]]
-    # The absent-profile refusal, then every shipped profile under each host
+    # The unconfirmed-plan refusal, the init item's profile, then every shipped profile under each host
     # class it declares.
     {
-        printf 'none\n'
+        printf 'unconfirmed\n'
+        # The init item's profile, taken with no --node-profile.
+        printf 'standard hosted\n'
         # In profile file-name order, as the loop reads them.
         ryeos_node_init_profile_file_names | LC_ALL=C sort | sed 's/\.yaml$//' \
             | while IFS= read -r name; do

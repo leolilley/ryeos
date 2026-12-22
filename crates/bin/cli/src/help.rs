@@ -269,8 +269,16 @@ pub(crate) fn resolve_selected_command_help(
 }
 
 /// Immediate shell-native reference used by `ryeos --help` and `ryeos -h`.
-/// It deliberately avoids loading installed node state.
-pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
+/// It deliberately avoids loading installed node state; the commands that
+/// resolve from the installed package come from its verified items.
+pub fn print_quick_help(
+    console: &crate::tty::Console,
+    help: &crate::help_source::HelpCommands,
+) -> std::io::Result<()> {
+    console.document(&build_quick_help(help))
+}
+
+fn build_quick_help(help: &crate::help_source::HelpCommands) -> crate::tty::Document {
     let mut document = crate::tty::Document::titled("RYEOS HELP");
     document.sections.push(
         crate::tty::Section::named("usage")
@@ -291,11 +299,87 @@ pub fn print_quick_help(console: &crate::tty::Console) -> std::io::Result<()> {
             crate::tty::Row::key_value(descriptor.tokens.join(" "), descriptor.summary)
         })
         .collect();
+    lifecycle.rows.splice(0..0, package_rows(help));
     document.sections.push(lifecycle);
+    if let Some(section) = refused_section(help) {
+        document.sections.push(section);
+    }
+    if help.source == crate::help_source::HelpSource::BuiltinOnly {
+        document
+            .hints
+            .push(crate::tty::Hint::new(crate::help_source::NO_INSTALL_NOTE));
+    }
     document.hints.push(crate::tty::Hint::new(
         "Run `ryeos help` for interactive search or `ryeos help --plain` for deterministic text.",
     ));
-    console.document(&document)
+    document
+}
+
+/// The installed package's verified items that resolve from it, in token
+/// order: what runs for them is the item, so help shows the item.
+pub(crate) fn package_commands(
+    help: &crate::help_source::HelpCommands,
+) -> Vec<&ryeos_runtime::CommandDef> {
+    let mut commands = help
+        .commands
+        .iter()
+        .filter(|command| crate::package_dispatch::resolves_from_package(command))
+        .collect::<Vec<_>>();
+    commands.sort_by(|left, right| left.tokens.cmp(&right.tokens));
+    commands
+}
+
+/// Whether help lists the command `tokens` name from the installed package,
+/// as a verified item or a refused one, rather than from a node or the
+/// install's other commands.
+pub(crate) fn names_package_command(
+    help: &crate::help_source::HelpCommands,
+    tokens: &[String],
+) -> bool {
+    package_commands(help).iter().any(|command| {
+        command.tokens == tokens || command.aliases.iter().any(|alias| alias.tokens == tokens)
+    }) || help
+        .refused
+        .iter()
+        .any(|item| item.tokens.iter().any(|spelling| spelling == tokens))
+}
+
+fn package_rows(help: &crate::help_source::HelpCommands) -> Vec<crate::tty::Row> {
+    package_commands(help)
+        .into_iter()
+        .map(|command| crate::tty::Row::key_value(command.tokens.join(" "), &command.description))
+        .collect()
+}
+
+/// One line per refused item: its name and the code running it gives.
+pub(crate) fn refused_lines(help: &crate::help_source::HelpCommands) -> Vec<(String, String)> {
+    help.refused
+        .iter()
+        .map(|item| {
+            (
+                item.name.clone(),
+                format!("refused: {}", crate::package_dispatch::refusal(item).code()),
+            )
+        })
+        .collect()
+}
+
+fn refused_section(help: &crate::help_source::HelpCommands) -> Option<crate::tty::Section> {
+    let lines = refused_lines(help);
+    (!lines.is_empty()).then(|| {
+        let mut section = crate::tty::Section::named("refused items");
+        section.rows = lines
+            .into_iter()
+            .map(|(name, code)| crate::tty::Row::key_value(name, code))
+            .collect();
+        section
+    })
+}
+
+/// Help for one command item, read from the item alone.
+pub(crate) fn item_help(command: &ryeos_runtime::CommandDef) -> crate::tty::Document {
+    build_installed_command_help(&command.tokens, std::slice::from_ref(command), None)
+        .expect("an item answers to its own tokens")
 }
 
 /// A node the operator selected explicitly (`--app-root`, or a readable
@@ -334,15 +418,9 @@ fn build_top_level_help(
     ));
     document.sections.push(usage);
     let mut lifecycle = crate::tty::Section::named("lifecycle");
-    lifecycle.rows = vec![
-        crate::tty::Row::key_value("init", "Bootstrap local node state and packaged bundles"),
-        crate::tty::Row::key_value("start", "Bring the local node runtime online"),
-        crate::tty::Row::key_value("stop", "Gracefully stop the local node runtime"),
+    lifecycle.rows = package_rows(help);
+    lifecycle.rows.extend([
         crate::tty::Row::key_value("node status", "Show local node lifecycle status"),
-        crate::tty::Row::key_value(
-            "node host setup",
-            "Provision one administrator-owned local hosted-worker service",
-        ),
         crate::tty::Row::key_value(
             "node host retire",
             "Retire a stopped node's host service, or every orphaned one",
@@ -371,8 +449,11 @@ fn build_top_level_help(
             "node reset accounting-ledger",
             "Remove an older-format accounting ledger and its anchor under a signed record",
         ),
-    ];
+    ]);
     document.sections.push(lifecycle);
+    if let Some(section) = refused_section(help) {
+        document.sections.push(section);
+    }
     document.sections.push(
         crate::tty::Section::named("universal escape hatch")
             .row(
@@ -410,7 +491,14 @@ fn build_top_level_help(
         }
     });
     let from_node = node_rows.is_some();
-    let discovered = node_rows.unwrap_or_else(|| help_rows(&help.commands));
+    let discovered = node_rows
+        .unwrap_or_else(|| help_rows(&help.commands))
+        .into_iter()
+        .filter(|row| {
+            let tokens = row.tokens.split(' ').map(str::to_owned).collect::<Vec<_>>();
+            !names_package_command(help, &tokens)
+        })
+        .collect::<Vec<_>>();
 
     if !discovered.is_empty() {
         let mut offline_cmds: Vec<(&str, &str)> = Vec::new();
@@ -587,6 +675,34 @@ pub(crate) fn build_command_help(
     help: &crate::help_source::HelpCommands,
     node: Option<SelectedNode<'_>>,
 ) -> crate::tty::Document {
+    // A command that resolves from the installed package runs that item, so
+    // its help is that item's, whichever node is selected; a refused one
+    // shows only its refusal.
+    if let Some(command) = package_commands(help).into_iter().find(|command| {
+        command.tokens == command_tokens
+            || command
+                .aliases
+                .iter()
+                .any(|alias| alias.tokens == command_tokens)
+    }) {
+        return build_installed_command_help(command_tokens, std::slice::from_ref(command), None)
+            .unwrap_or_else(|| item_help(command));
+    }
+    if let Some(item) = help.refused.iter().find(|item| {
+        item.tokens
+            .iter()
+            .any(|spelling| spelling == command_tokens)
+    }) {
+        let mut document =
+            crate::tty::Document::titled(format!("ryeos {}", command_tokens.join(" ")));
+        document
+            .sections
+            .push(crate::tty::Section::named("refused").row(
+                item.name.clone(),
+                crate::package_dispatch::refusal(item).code(),
+            ));
+        return document;
+    }
     let is_lifecycle = crate::lifecycle_commands::local_command_descriptors()
         .iter()
         .any(|descriptor| {
@@ -794,12 +910,33 @@ fn build_installed_command_help(
             .sections
             .push(crate::tty::Section::named("execute").row("item", execute_ref));
     }
+    let item_help = command_descriptor.command.help.as_ref();
     let mut usage = crate::tty::Section::named("usage");
-    usage.rows.push(crate::tty::Row::text(installed_usage_line(
-        &command_descriptor,
-        item.as_ref(),
-    )));
+    usage.rows.push(crate::tty::Row::text(
+        match item_help.and_then(|help| help.usage.as_deref()) {
+            Some(usage) => usage.to_string(),
+            None => installed_usage_line(&command_descriptor, item.as_ref()),
+        },
+    ));
     document.sections.push(usage);
+    if let Some(help) = item_help
+        && !help.options.is_empty()
+    {
+        let mut section = crate::tty::Section::named("options");
+        section.rows = help
+            .options
+            .iter()
+            .map(|option| crate::tty::Row::key_value(&option.flag, &option.summary))
+            .collect();
+        document.sections.push(section);
+    }
+    if let Some(help) = item_help
+        && !help.examples.is_empty()
+    {
+        let mut section = crate::tty::Section::named("examples");
+        section.rows = help.examples.iter().map(crate::tty::Row::text).collect();
+        document.sections.push(section);
+    }
 
     // Control flags, rendered from the command's declared `control_flags`
     // (data-driven — no hardcoded flag list). Value flags (method/args) show a
@@ -1012,11 +1149,6 @@ fn resolve_effective_help(
 fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Document {
     let command = command_tokens.join(" ");
     let (title, description, usage) = match command.as_str() {
-        "init" => (
-            "ryeos init",
-            "Run interactive first-contact onboarding, or bootstrap non-interactively",
-            "ryeos init [--non-interactive | --json] [--bind <ADDR>] [--uds-path <PATH>] [--node-profile <NAME> --host-class <NAME>] [--trust-file <FILE>]... [OPTIONS]",
-        ),
         #[cfg(feature = "model-provider-setup")]
         "setup" => (
             "ryeos setup",
@@ -1027,11 +1159,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos node status",
             "Show local node lifecycle status",
             "ryeos node status [--json] [--app-root <DIR>]",
-        ),
-        "node host setup" => (
-            "ryeos node host setup",
-            "Provision one administrator-owned local hosted-worker service",
-            "ryeos node host setup --confirm --node-memory-bytes <SIZE> --node-processes <N> --controller-reserve-bytes <SIZE> --controller-oom-score-adj <SCORE> [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
         ),
         "node host retire" => (
             "ryeos node host retire",
@@ -1102,16 +1229,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos node host-access list",
             "List host_access grants; with --project, report each as current or stale",
             "ryeos node host-access list [--project <DIR>] [--json] [--app-root <DIR>]",
-        ),
-        "start" => (
-            "ryeos start",
-            "Bring the local node runtime online",
-            "ryeos start [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>]",
-        ),
-        "stop" => (
-            "ryeos stop",
-            "Gracefully stop the local node runtime",
-            "ryeos stop [--force] [--app-root <DIR>]",
         ),
         "execute" => (
             "ryeos execute",
@@ -1188,30 +1305,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
     document.sections.push(usage_section);
 
     let rows: &[(&str, &str)] = match command.as_str() {
-        "init" => &[
-            (
-                "--non-interactive",
-                "Run initialization without onboarding prompts",
-            ),
-            ("--json", "Emit the structured non-interactive report"),
-            (
-                "--source <DIR>",
-                "Bundle source directory (default: <prefix>/share/ryeos beside the running binary)",
-            ),
-            (
-                "--trust-file <FILE>",
-                "Additional publisher trust document (repeatable)",
-            ),
-            (
-                "--node-profile <NAME>",
-                "Publisher-signed source-root init profile (required on fresh nodes)",
-            ),
-            (
-                "--host-class <NAME>",
-                "Kind of host the node runs on (for example local or hosted), one the profile declares; required with --node-profile. `local` enforces the sandbox and init refuses if the host cannot prove it; `local_unconfined` is the explicit opt-out that runs jobs as the daemon user",
-            ),
-            ("--app-root <DIR>", "Application root"),
-        ],
         #[cfg(feature = "model-provider-setup")]
         "setup" => &[("--app-root <DIR>", "Application root")],
         "external-content product publish" => &[
@@ -1255,34 +1348,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
                 "Confirm the observed account without asking (needed without a terminal)",
             ),
             ("--json", "Emit the final result as JSON"),
-        ],
-        "node host setup" => &[
-            (
-                "--confirm",
-                "Confirm provisioning the administrator-owned host association",
-            ),
-            (
-                "--node-memory-bytes <SIZE>",
-                "Required: memory ceiling for the node and its worker scopes, in bytes or with a unit (8GiB, 512MiB, 2GB)",
-            ),
-            (
-                "--node-processes <N>",
-                "Required: task ceiling for the node and its worker scopes",
-            ),
-            (
-                "--controller-reserve-bytes <SIZE>",
-                "Required: memory kept for the daemon inside the ceiling; no job gets more than the ceiling less this",
-            ),
-            (
-                "--controller-oom-score-adj <SCORE>",
-                "Required: the daemon's oom_score_adj, -999 to -1 (recipes use -500); jobs can lower themselves no further",
-            ),
-            ("--app-root <DIR>", "Existing initialized application root"),
-            ("--bind <ADDR>", "TCP endpoint persisted before supervision"),
-            (
-                "--uds-path <PATH>",
-                "Local lifecycle endpoint persisted before supervision",
-            ),
         ],
         "node host retire" => &[
             (
@@ -1352,8 +1417,6 @@ mod tests {
             "no local help available for 'setup'"
         };
         assert_eq!(setup.title.as_deref(), Some(expected));
-        let init = build_lifecycle_command_help(&["init".to_owned()]);
-        assert_eq!(init.title.as_deref(), Some("ryeos init"));
     }
 
     #[test]
@@ -1370,18 +1433,6 @@ mod tests {
         }
         let apply = build_lifecycle_command_help(&["node".to_owned(), "policy-apply".to_owned()]);
         assert_eq!(apply.title.as_deref(), Some("ryeos node policy-apply"));
-    }
-
-    #[test]
-    fn host_setup_help_lists_its_required_ceilings() {
-        let tokens = ["node", "host", "setup"].map(str::to_owned);
-        let rendered = format!("{:?}", build_lifecycle_command_help(&tokens));
-        for flag in ["--node-memory-bytes <SIZE>", "--node-processes <N>"] {
-            assert!(
-                rendered.matches(flag).count() >= 2,
-                "host setup help must show {flag} in its usage and its options: {rendered}"
-            );
-        }
     }
 
     use ryeos_app::node_config::NodeConfigSnapshot;
@@ -1452,22 +1503,6 @@ mod tests {
         assert!(item.is_offline_dispatch());
         assert_eq!(item.schema.get("project").unwrap(), "string?");
         assert_eq!(usage_tail(&command, Some(&item)), " <remote>");
-    }
-
-    #[test]
-    fn host_setup_help_is_available_without_installed_descriptors() {
-        let document = build_lifecycle_command_help(&[
-            "node".to_owned(),
-            "host".to_owned(),
-            "setup".to_owned(),
-        ]);
-        assert_eq!(document.title.as_deref(), Some("ryeos node host setup"));
-        assert!(document.sections.iter().any(|section| {
-            section
-                .rows
-                .iter()
-                .any(|row| row.key.as_deref() == Some("--confirm"))
-        }));
     }
 
     #[test]
@@ -1642,3 +1677,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "help_package_tests.rs"]
+mod package_tests;

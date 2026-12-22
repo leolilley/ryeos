@@ -352,10 +352,15 @@ impl Applier<'_> {
                         if let Change::Tree(tree) = change {
                             change_json["tree"] =
                                 Value::String(tree.to_string_lossy().into_owned());
+                            // Each file the directory holds once published,
+                            // so a head can state a directory file by file.
+                            let members = tree_members(&self.app_root.join(tree))?
+                                .context("the built directory exists")?;
+                            change_json["members"] = serde_json::to_value(members)?;
                         }
-                        change_json
+                        Ok(change_json)
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>>>()?,
             ),
         );
         refuse_role_directory_trees(&planned)?;
@@ -533,12 +538,27 @@ fn relative_target(target: &Path) -> Result<PathBuf> {
 /// file is refused (`authority_act_tree_not_flat`) rather than named
 /// without its content.
 pub fn tree_digest(path: &Path) -> Result<Option<String>> {
+    Ok(tree_members(path)?.map(|members| {
+        let mut lines: Vec<String> = members
+            .iter()
+            .map(|(name, digest)| format!("file:{name}:{digest}"))
+            .collect();
+        // The order of the whole lines, which is not always the names' order.
+        lines.sort();
+        lillux::cas::sha256_hex(lines.join("\n").as_bytes())
+    }))
+}
+
+/// Each file of a flat directory by name, with the digest of its bytes;
+/// none when it does not exist. An entry that is not a regular file is
+/// refused as [`tree_digest`] refuses it.
+pub fn tree_members(path: &Path) -> Result<Option<std::collections::BTreeMap<String, String>>> {
     let read = match std::fs::read_dir(path) {
         Ok(read) => read,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
     };
-    let mut lines = Vec::new();
+    let mut members = std::collections::BTreeMap::new();
     for item in read {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();
@@ -549,10 +569,9 @@ pub fn tree_digest(path: &Path) -> Result<Option<String>> {
             );
         }
         let digest = file_digest(&item.path())?.unwrap_or_default();
-        lines.push(format!("file:{name}:{digest}"));
+        members.insert(name, digest);
     }
-    lines.sort();
-    Ok(Some(lillux::cas::sha256_hex(lines.join("\n").as_bytes())))
+    Ok(Some(members))
 }
 
 /// The digest of a file's bytes, or none when it does not exist.
