@@ -500,6 +500,14 @@ documentation and the activation guides does.
 
 A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
 
+## An import or capture over an entry or depth limit answers a typed code
+
+An import or capture of a tree with more entries, or more directory levels, than the declared limit answers `external_content_entry_limit_exceeded` or `external_content_depth_limit_exceeded` (400, fixed text) in place of an untyped internal error. The limit and where the walk stopped go to the node log. A script that matched the old wording matches the code instead. The secure directory walk in Lillux refuses with a typed `DirectoryLimitExceeded` naming the limit and its value.
+
+Detector: none: an answer code; no stored record changes
+Operator steps:
+- None.
+
 ## A chain replay page stops after its item's scan bound
 
 `events/chain_replay` now reads at most `limits.max_scanned_events` of the chain's events for one page, kept or not, a bound its signed item must declare (core declares 4096); a service item that lacks a limit its handler reads, or declares one no handler reads, is refused when the node starts (`service_limit_missing`, `service_limit_unknown`). A page the bound stops answers `truncated: "scan_bound"` with `next_cursor` at the last event read, so a page may be empty and still carry a cursor; a page the replay byte budget stops answers `truncated: "byte_budget"`. A client pages on while `next_cursor` is set.
@@ -1741,3 +1749,9 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.

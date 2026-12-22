@@ -102,8 +102,9 @@ fn local_inference_depth_admits_the_runtime_archive_and_refuses_one_level_more()
         .expect("a tree as deep as the runtime archive is admitted");
     let error = capture_chain(max_depth, max_depth)
         .expect_err("a directory at the declared depth is refused");
-    assert!(
-        format!("{error:#}").contains("directory levels"),
+    assert_eq!(
+        ryeos_state::caller_refusal::CallerRefusal::in_chain(&error),
+        Some(&ryeos_state::caller_refusal::EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED),
         "got {error:#}"
     );
     assert!(
@@ -126,8 +127,9 @@ fn local_inference_entry_limit_admits_the_runtime_archive_and_refuses_one_over()
         .expect("a tree with the archive's entry count is admitted");
     let error = capture_planted(1, max_entries, max_depth, max_entries)
         .expect_err("a tree one entry over the declared limit is refused");
-    assert!(
-        format!("{error:#}").contains("entry count"),
+    assert_eq!(
+        ryeos_state::caller_refusal::CallerRefusal::in_chain(&error),
+        Some(&ryeos_state::caller_refusal::EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED),
         "got {error:#}"
     );
 }

@@ -226,6 +226,20 @@ pub const PROJECT_SNAPSHOT_LAYOUT_SUPERSEDED: CallerRefusal = CallerRefusal {
     message: "a snapshot in the project's history is in a layout this node no longer reads; capture the project again",
 };
 
+/// A tree to import or capture has more entries than the node's limit.
+pub const EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
+    code: "external_content_entry_limit_exceeded",
+    class: RefusalClass::Caller,
+    message: "the tree has more entries than the node's external-content entry limit allows",
+};
+
+/// A tree to import or capture is deeper than the node's limit.
+pub const EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
+    code: "external_content_depth_limit_exceeded",
+    class: RefusalClass::Caller,
+    message: "the tree has more directory levels than the node's external-content depth limit allows",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -249,6 +263,8 @@ pub const ALL: &[CallerRefusal] = &[
     RESTORE_NOT_OWNER,
     PROJECT_HEAD_CONFLICT,
     PROJECT_SNAPSHOT_LAYOUT_SUPERSEDED,
+    EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
+    EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
 ];
 
 #[cfg(test)]
