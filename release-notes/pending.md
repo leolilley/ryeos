@@ -11,6 +11,14 @@ A signed item line now carries a signature over a domain-framed payload (the kin
 Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
 Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
 
+## Product reads and captures are judged by the identity that produced the thread
+
+`external-content/product` and `external-content/capture-product` no longer require the operator. A capture is judged at the owner of the producer thread its request names; a read names the key that produced the thread (`producing_key`, `fp:` and 64 lowercase hex digits, required, with no fallback to the caller's key) and is judged at the identity that key acts for, so a published product stays readable after its thread is collected and a second key of the same identity reads what the first captured. The caller needs `ryeos.execute.service.external-content/product` or `.../capture-product`: at scope own for its own identity's products, at scope any for every identity's. A caller outside its scope is answered as a product or thread that does not exist. A product whose producing key has been retired is reached only at scope any. The product coordinate names the thread's producing key; who may read or capture it is judged by the identity that key acts for. Products already published are found unchanged: the coordinate format has not moved. A client of `external-content/product` adds `producing_key`, which the capture response and the published witness name as the coordinate's owner.
+
+## Runtime snapshot operations are judged by the identity that started them
+
+The services that read or act on one retained provider operation by its id (`external-content/bootstrap-runtime-source-operation`, `observe-bootstrap-runtime-source`, `terminate-bootstrap-runtime-source`, `bootstrap-runtime-source-termination`, `runtime-snapshot`, `observe-runtime-snapshot-readiness`, `continue-runtime-snapshot-create`, `create-runtime-snapshot-qualification` (the snapshot it names), `runtime-snapshot-qualification`, `observe-`, `terminate-` and `verify-runtime-snapshot-qualification`, and `runtime-snapshot-qualification-termination`) no longer require the operator. Each is judged by the one gate at the identity its stored starting key acts for: a caller holding the capability at scope own reaches the operations any of its own identity's keys started, and a scope-any holder reaches all of them. Another identity's operation, an id that is not a digest and an id that names nothing are all answered as an operation that does not exist. An operation started by a key its identity has since retired is reached only at scope any. Stored operation records are unchanged.
+
 ## A worker execution item declares how its threads take an interrupt, a follow-up and a decline
 
 Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
@@ -563,7 +571,7 @@ Operator steps:
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 
-`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A caller holding the service's capability at scope any revokes any delegation; otherwise the caller's key must act for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused).
+`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A direct local caller holding the service's capability at scope any revokes any delegation; any other caller, a remote or forwarded one included, must use a key that acts for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused). A caller that is neither is refused `not_the_delegator` (403).
 
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
@@ -592,6 +600,14 @@ Operator steps:
 Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
+
+## A graph run's state is readable at each step
+
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
 ## Cuts
 
@@ -1749,9 +1765,3 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
-
-A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
-
-Detector: none: a new event type and a new read; no stored record changes
-Operator steps:
-- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.

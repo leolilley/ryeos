@@ -218,9 +218,16 @@ fn canonical_body<T: Serialize>(body: &T) -> Result<String> {
     Ok(lillux::canonical_json(&serde_json::to_value(body)?)?)
 }
 
-fn write_signed<T: Serialize>(path: &Path, node_key: &Ed25519SigningKey, body: T) -> Result<()> {
+fn signed_bytes<T: Serialize>(node_key: &Ed25519SigningKey, body: T) -> Result<Vec<u8>> {
     let signature = encode_signature(&node_key.sign(canonical_body(&body)?.as_bytes()));
-    let bytes = serde_json::to_vec_pretty(&SignedDocument { body, signature })?;
+    Ok(serde_json::to_vec_pretty(&SignedDocument {
+        body,
+        signature,
+    })?)
+}
+
+fn write_signed<T: Serialize>(path: &Path, node_key: &Ed25519SigningKey, body: T) -> Result<()> {
+    let bytes = signed_bytes(node_key, body)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
@@ -397,6 +404,24 @@ pub fn write_acceptances(
     accepted: &[AcceptedSection],
     request_digest: &str,
 ) -> Result<Vec<ShippedAcceptance>> {
+    let (accepting, bytes) = signed_acceptances(app_root, node_key, accepted, request_digest)?;
+    let path = acceptances_path(app_root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    lillux::atomic_write(&path, &bytes)
+        .map_err(|error| anyhow::anyhow!("write {}: {error}", path.display()))?;
+    Ok(accepting)
+}
+
+/// What [`write_acceptances`] would write, without writing it: the
+/// acceptances and the node-signed record's bytes, for the act applier.
+pub fn signed_acceptances(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    accepted: &[AcceptedSection],
+    request_digest: &str,
+) -> Result<(Vec<ShippedAcceptance>, Vec<u8>)> {
     let verifying = node_key.public_key();
     let recorded: BTreeSet<String> =
         read_not_reapplied_at(&not_reapplied_path(app_root), &verifying)?
@@ -429,8 +454,7 @@ pub fn write_acceptances(
         accepted: by_section.into_values().collect(),
     };
     validate_acceptances(&record)?;
-    write_signed(&acceptances_path(app_root), node_key, record)?;
-    Ok(accepting)
+    Ok((accepting, signed_bytes(node_key, record)?))
 }
 
 /// The arguments of the signed accept-shipped request: the sections and the
