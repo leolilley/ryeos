@@ -83,7 +83,7 @@ fn the_items_revised_handler_admits_the_checkout_path_before_using_it() {
         .find("admit_handler_live_path(")
         .expect("items/revised admits the path it is given");
     let first_use = handler
-        .find("project_root(admitted")
+        .find("project_root(&work_state, admitted")
         .expect("items/revised reads the checkout only from the admitted path");
     assert!(
         admit < first_use,
@@ -269,5 +269,48 @@ fn the_operator_key_comparison_has_one_home_in_the_workspace() {
     assert!(
         authority.matches("operator.is_key(").count() >= 2,
         "require_local_configured_operator and is_operator_key both use is_key"
+    );
+}
+
+#[test]
+fn every_revision_head_and_cursor_is_named_through_the_registry_resolver() {
+    // A head or cursor keyed by a path built on the spot would drift from the
+    // registration's identity and checkout id: no producer or reader builds
+    // heads with the path-keyed default, and none names a checkout by its
+    // canonical path.
+    for file in [
+        "crates/daemon/ryeos-api/src/handlers/items_revised.rs",
+        "crates/daemon/ryeos-api/src/handlers/revisions.rs",
+        "crates/daemon/ryeos-app/src/item_revised.rs",
+        "crates/daemon/ryeos-app/src/runtime_item_author_service.rs",
+        "crates/bin/daemon/src/uds/server.rs",
+    ] {
+        let text = production(file);
+        for forbidden in [
+            "PathKeys",
+            "project_key(",
+            "HeadKey::unregistered",
+            "fs::canonicalize",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{file} names a checkout for the revision heads by `{forbidden}`; use the registry resolver"
+            );
+        }
+        for constructor in ["RevisionHeads::for_reader(", "RevisionHeads::for_writer("] {
+            for (at, _) in text.match_indices(constructor) {
+                let statement_end = text[at..].find(';').map_or(text.len(), |end| at + end);
+                let statement = &text[at..statement_end];
+                assert!(
+                    statement.contains("with_keys("),
+                    "{file}: `{constructor}` is not followed by `.with_keys(` in the same statement"
+                );
+            }
+        }
+    }
+    let registry = production("crates/daemon/ryeos-app/src/project_registry.rs");
+    assert!(
+        registry.contains("HeadKey::registered(identity, id)"),
+        "the resolver no longer names a registered checkout by identity and checkout id"
     );
 }

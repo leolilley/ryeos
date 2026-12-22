@@ -976,6 +976,12 @@ pub async fn handle_projects_open(
                     &state,
                     &compiled_binding,
                 )?;
+                // The identity the node's registry holds for this root, which
+                // the journal row names the project by in place of the path.
+                let registered = ryeos_app::live_project_path::registered_identity_for_checkout(
+                    &state,
+                    std::path::Path::new(&root),
+                );
                 let published = state.state_store.with_exact_seat_action_if_mixed_cut(&checked.seat(), &checked.cut(), || {
                 ui.browser_sessions.reconcile_presentation_mount_frontier(
                     &session.session_id, &producer.presentation_id, &membership.root_coordinate,
@@ -1021,6 +1027,10 @@ pub async fn handle_projects_open(
                                     principal: session.principal_id.as_str(),
                                     local_id: &project.local_id,
                                     root: &root,
+                                    project: registered
+                                        .as_ref()
+                                        .map(ToString::to_string)
+                                        .as_deref(),
                                     session_id: &session.session_id,
                                     presentation_id: &producer.presentation_id,
                                     requesting_attachment_id: &origin
