@@ -27,6 +27,8 @@ pub(crate) struct Acts {
     /// a grant narrowed to one record's resource id does not reach another's.
     pub more: Vec<Target>,
     pub non_owner: Option<NonOwnerRefusal>,
+    /// Whether the request named the record the owner block declares.
+    pub record_named: bool,
 }
 
 fn refusal_400(code: &str, message: String) -> DispatchError {
@@ -111,6 +113,7 @@ pub(crate) fn target_of(
                 target: Target::undeclared(),
                 more: Vec::new(),
                 non_owner: None,
+                record_named: false,
             });
         }
         ServiceOwner::Collection { .. } => {
@@ -118,6 +121,7 @@ pub(crate) fn target_of(
                 target: Target::reachable(),
                 more: Vec::new(),
                 non_owner: None,
+                record_named: false,
             });
         }
         ServiceOwner::Record {
@@ -162,6 +166,7 @@ pub(crate) fn target_of(
             },
             more: Vec::new(),
             non_owner: Some(non_owner),
+            record_named: false,
         });
     }
     let resolve = state
@@ -181,6 +186,7 @@ pub(crate) fn target_of(
                     },
                     more: Vec::new(),
                     non_owner: Some(non_owner),
+                    record_named: true,
                 });
             }
         };
@@ -202,7 +208,64 @@ pub(crate) fn target_of(
         target,
         more: targets.collect(),
         non_owner: Some(non_owner),
+        record_named: true,
     })
+}
+
+/// The capabilities the gate requires of this request: the item's own, and
+/// the one its `capability_by_value` clause adds for the request's value. A
+/// clause the node cannot read is the node's refusal (503).
+pub(crate) fn required_for(
+    verified: &ryeos_engine::contracts::VerifiedItem,
+    params: &Value,
+    acts: &Acts,
+    service_ref: &str,
+    required_caps: &[String],
+) -> Result<Vec<String>, DispatchError> {
+    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|refusal| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause: format!("{}: {refusal}", refusal.code()),
+    })?;
+    needed_under(clause.as_ref(), params, acts.record_named, required_caps)
+}
+
+/// [`required_for`] once the clause is read. A value the clause refuses is
+/// answered 400 naming the field, never the value.
+fn needed_under(
+    clause: Option<&ryeos_app::service_capability_clause::CapabilityByValue>,
+    params: &Value,
+    record_named: bool,
+    required_caps: &[String],
+) -> Result<Vec<String>, DispatchError> {
+    use ryeos_app::service_capability_clause::{Applies, Requires};
+    let mut needed = required_caps.to_vec();
+    let Some(clause) = clause else {
+        return Ok(needed);
+    };
+    if clause.applies == Applies::RecordNamed && !record_named {
+        return Ok(needed);
+    }
+    match clause.requires(field_at(params, &clause.request_field)) {
+        Requires::Nothing => {}
+        Requires::Capability(capability) => {
+            if !needed.contains(capability) {
+                needed.push(capability.clone());
+            }
+        }
+        Requires::Refused => {
+            return Err(refusal_400(
+                "request_value_not_admitted",
+                format!(
+                    "the value of request field `{}` is not one this service admits",
+                    clause.request_field
+                ),
+            ));
+        }
+    }
+    Ok(needed)
 }
 
 /// Judge the context's caller for a service requiring `needed`.
@@ -270,3 +333,7 @@ fn judge_grant(
 #[cfg(test)]
 #[path = "service_gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service_gate_act_tests.rs"]
+mod act_tests;

@@ -1,0 +1,300 @@
+//! What a service item says about a capability a request value adds.
+//!
+//! A signed service item may declare `capability_by_value`, beside its
+//! `required_caps`:
+//!
+//! ```yaml
+//! capability_by_value:
+//!   request_field: command_type      # a dotted path of named fields
+//!   applies: always                  # always | record_named
+//!   cases:
+//!     - {value: interrupt, adds: <capability>}
+//!     - {value: cancel, adds: nothing}
+//!   other_value: refused             # refused | nothing | <capability>
+//!   absent: refused                  # refused | nothing | <capability>
+//! ```
+//!
+//! The gate reads the request's value at `request_field` and requires the
+//! capability its case adds, together with the item's own, at the same
+//! target. A value is a string or a boolean; `nothing` adds no capability,
+//! and `refused` refuses the request. `applies: record_named` reads the
+//! clause only when the request names the record the owner block declares,
+//! so a request that creates one needs the item's own capability only; it is
+//! declared only beside an owner that names one record and creates it when
+//! the request names none.
+//!
+//! Every field is required: nothing is defaulted, and a malformed clause is
+//! refused, typed.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::service_owner::{ServiceOwner, WhenAbsent};
+
+/// What a case, or a value no case names, asks of the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Requires {
+    /// The item's own capabilities only.
+    Nothing,
+    /// The item's own capabilities and this one.
+    Capability(String),
+    /// The request is refused.
+    Refused,
+}
+
+/// When the clause is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Applies {
+    Always,
+    /// Only when the request names the record the owner block declares.
+    RecordNamed,
+}
+
+/// The value of one case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaseValue {
+    Text(String),
+    Flag(bool),
+}
+
+impl CaseValue {
+    fn matches(&self, value: &Value) -> bool {
+        match (self, value) {
+            (Self::Text(text), Value::String(found)) => text == found,
+            (Self::Flag(flag), Value::Bool(found)) => flag == found,
+            _ => false,
+        }
+    }
+}
+
+/// A service item's `capability_by_value` clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityByValue {
+    pub request_field: String,
+    pub applies: Applies,
+    /// Each value with what it requires; never `Refused`.
+    pub cases: Vec<(CaseValue, Requires)>,
+    pub other_value: Requires,
+    pub absent: Requires,
+}
+
+impl CapabilityByValue {
+    /// What a request whose value at `request_field` is `value` requires.
+    pub fn requires(&self, value: Option<&Value>) -> &Requires {
+        let Some(value) = value.filter(|value| !value.is_null()) else {
+            return &self.absent;
+        };
+        self.cases
+            .iter()
+            .find(|(case, _)| case.matches(value))
+            .map_or(&self.other_value, |(_, requires)| requires)
+    }
+}
+
+/// Why a service item's `capability_by_value` clause is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClauseRefusal {
+    /// Not a mapping, an unknown key, or a value of the wrong type.
+    Invalid(String),
+    FieldInvalid,
+    CasesEmpty,
+    ValueInvalid,
+    ValueDuplicate,
+    CapabilityInvalid(String),
+    /// `applies`, `other_value` or `absent` is not declared.
+    WordMissing(&'static str),
+    /// `applies` is not a known word, or `record_named` is declared beside
+    /// an owner that does not name one record created when absent.
+    AppliesInvalid,
+}
+
+impl ClauseRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "service_capability_clause_invalid",
+            Self::FieldInvalid => "service_capability_clause_field_invalid",
+            Self::CasesEmpty => "service_capability_clause_cases_empty",
+            Self::ValueInvalid => "service_capability_clause_value_invalid",
+            Self::ValueDuplicate => "service_capability_clause_value_duplicate",
+            Self::CapabilityInvalid(_) => "service_capability_clause_capability_invalid",
+            Self::WordMissing(_) => "service_capability_clause_word_missing",
+            Self::AppliesInvalid => "service_capability_clause_applies_invalid",
+        }
+    }
+}
+
+impl std::fmt::Display for ClauseRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(why) => {
+                write!(f, "service field 'capability_by_value' is invalid: {why}")
+            }
+            Self::FieldInvalid => write!(
+                f,
+                "`capability_by_value.request_field` must be a dotted path of named fields"
+            ),
+            Self::CasesEmpty => {
+                write!(f, "`capability_by_value.cases` must list at least one case")
+            }
+            Self::ValueInvalid => write!(
+                f,
+                "each case of `capability_by_value` must carry a `value` that is a string or a boolean"
+            ),
+            Self::ValueDuplicate => {
+                write!(
+                    f,
+                    "`capability_by_value.cases` names one value more than once"
+                )
+            }
+            Self::CapabilityInvalid(found) => write!(
+                f,
+                "`capability_by_value` names `{found}`, which is neither a capability nor `nothing`"
+            ),
+            Self::WordMissing(key) => {
+                write!(f, "`capability_by_value` must declare `{key}`")
+            }
+            Self::AppliesInvalid => write!(
+                f,
+                "`capability_by_value.applies` must be `always`, or `record_named` beside an owner \
+                 that names one record and creates it when the request names none"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ClauseRefusal {}
+
+const CLAUSE_KEYS: &[&str] = &["request_field", "applies", "cases", "other_value", "absent"];
+const CASE_KEYS: &[&str] = &["value", "adds"];
+
+fn capability(text: &str) -> Result<String, ClauseRefusal> {
+    ryeos_runtime::authorizer::Capability::parse(text)
+        .map(|_| text.to_owned())
+        .map_err(|_| ClauseRefusal::CapabilityInvalid(text.to_owned()))
+}
+
+/// A case's `adds`: `nothing` or a capability.
+fn adds(value: Option<&Value>) -> Result<Requires, ClauseRefusal> {
+    match value {
+        Some(Value::String(text)) if text == "nothing" => Ok(Requires::Nothing),
+        Some(Value::String(text)) => capability(text).map(Requires::Capability),
+        Some(_) => Err(ClauseRefusal::Invalid("`adds` must be a string".to_owned())),
+        None => Err(ClauseRefusal::Invalid(
+            "each case must declare `adds`".to_owned(),
+        )),
+    }
+}
+
+/// `other_value` or `absent`: `refused`, `nothing` or a capability.
+fn word(
+    map: &serde_json::Map<String, Value>,
+    key: &'static str,
+) -> Result<Requires, ClauseRefusal> {
+    match map.get(key) {
+        None => Err(ClauseRefusal::WordMissing(key)),
+        Some(Value::String(text)) if text == "refused" => Ok(Requires::Refused),
+        Some(value) => adds(Some(value)),
+    }
+}
+
+fn applies(map: &serde_json::Map<String, Value>) -> Result<Applies, ClauseRefusal> {
+    match map.get("applies") {
+        None => Err(ClauseRefusal::WordMissing("applies")),
+        Some(Value::String(text)) if text == "always" => Ok(Applies::Always),
+        Some(Value::String(text)) if text == "record_named" => Ok(Applies::RecordNamed),
+        Some(_) => Err(ClauseRefusal::AppliesInvalid),
+    }
+}
+
+fn case(value: &Value) -> Result<(CaseValue, Requires), ClauseRefusal> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| ClauseRefusal::Invalid("each case must be a mapping".to_owned()))?;
+    if let Some(key) = map.keys().find(|key| !CASE_KEYS.contains(&key.as_str())) {
+        return Err(ClauseRefusal::Invalid(format!("unknown case key `{key}`")));
+    }
+    let value = match map.get("value") {
+        Some(Value::String(text)) if !text.is_empty() => CaseValue::Text(text.clone()),
+        Some(Value::Bool(flag)) => CaseValue::Flag(*flag),
+        _ => return Err(ClauseRefusal::ValueInvalid),
+    };
+    Ok((value, adds(map.get("adds"))?))
+}
+
+/// The item's clause, or `None` when it declares none.
+pub fn extract_capability_by_value(
+    metadata_extra: &HashMap<String, Value>,
+) -> Result<Option<CapabilityByValue>, ClauseRefusal> {
+    let Some(value) = metadata_extra.get("capability_by_value") else {
+        return Ok(None);
+    };
+    let map = value
+        .as_object()
+        .ok_or_else(|| ClauseRefusal::Invalid("must be a mapping".to_owned()))?;
+    if let Some(key) = map.keys().find(|key| !CLAUSE_KEYS.contains(&key.as_str())) {
+        return Err(ClauseRefusal::Invalid(format!("unknown key `{key}`")));
+    }
+    let request_field = match map.get("request_field") {
+        Some(Value::String(path)) if crate::service_owner::is_field_path(path) => path.clone(),
+        _ => return Err(ClauseRefusal::FieldInvalid),
+    };
+    let applies = applies(map)?;
+    let items = match map.get("cases") {
+        Some(Value::Array(items)) if !items.is_empty() => items,
+        Some(Value::Array(_)) | None => return Err(ClauseRefusal::CasesEmpty),
+        Some(_) => return Err(ClauseRefusal::Invalid("`cases` must be a list".to_owned())),
+    };
+    let mut cases: Vec<(CaseValue, Requires)> = Vec::with_capacity(items.len());
+    for item in items {
+        let (value, requires) = case(item)?;
+        if cases.iter().any(|(seen, _)| *seen == value) {
+            return Err(ClauseRefusal::ValueDuplicate);
+        }
+        cases.push((value, requires));
+    }
+    Ok(Some(CapabilityByValue {
+        request_field,
+        applies,
+        cases,
+        other_value: word(map, "other_value")?,
+        absent: word(map, "absent")?,
+    }))
+}
+
+/// Refuses `applies: record_named` beside an owner where it could never be
+/// true or never false: only an owner naming one record, created when the
+/// request names none, has a request that names it and one that does not.
+pub fn check_applies(
+    clause: &CapabilityByValue,
+    owner: &ServiceOwner,
+) -> Result<(), ClauseRefusal> {
+    match (clause.applies, owner) {
+        (Applies::Always, _) => Ok(()),
+        (
+            Applies::RecordNamed,
+            ServiceOwner::Record {
+                when_absent: Some(WhenAbsent::Creates),
+                ..
+            },
+        ) => Ok(()),
+        (Applies::RecordNamed, _) => Err(ClauseRefusal::AppliesInvalid),
+    }
+}
+
+/// The item's clause, checked against its owner: what service admission and
+/// the start-up catalog check both run.
+pub fn admitted_capability_by_value(
+    metadata_extra: &HashMap<String, Value>,
+    owner: &ServiceOwner,
+) -> Result<Option<CapabilityByValue>, ClauseRefusal> {
+    let clause = extract_capability_by_value(metadata_extra)?;
+    if let Some(clause) = &clause {
+        check_applies(clause, owner)?;
+    }
+    Ok(clause)
+}
+
+#[cfg(test)]
+#[path = "service_capability_clause_tests.rs"]
+mod tests;

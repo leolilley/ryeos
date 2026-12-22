@@ -171,6 +171,22 @@ fn owned_session(
     // timing do not turn owner rows into an accidental multi-tenant boundary.
     ryeos_app::operator_authority::require_admitted_operator(state, ctx)
         .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+    let session = chain_session(state, chain_root_id)?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
+    Ok(session)
+}
+
+/// The hosted session of chain `chain_root_id`: the chain's current
+/// placement and its session record. It judges nothing: a service whose item
+/// names the chain as its owner record is judged by the gate before its
+/// handler loads the session here.
+fn chain_session(
+    state: &AppState,
+    chain_root_id: &str,
+) -> Result<ryeos_app::state_store::DedicatedSessionRecord, HandlerError> {
     let placement_thread_id = state
         .state_store
         .current_chain_placement_thread_id(chain_root_id)
@@ -186,10 +202,6 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
-    )?;
     Ok(session)
 }
 
@@ -6272,10 +6284,10 @@ async fn command_observation(
 
 async fn command(
     req: CommandRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
     if req.route_id.is_empty()
         || req.route_id.len() > 256
         || req.route_id.chars().any(char::is_control)
@@ -7149,7 +7161,7 @@ async fn resolve_approval(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let initial_session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let initial_session = chain_session(&state, &req.chain_root_id)?;
     let placement_thread_id = initial_session.placement_thread_id.clone();
     let _delivery_guard = approval_delivery_lock(&placement_thread_id)
         .lock_owned()
@@ -7166,7 +7178,7 @@ async fn resolve_approval(
     )
     .await
     .map_err(internal)?;
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
     if session.placement_thread_id != placement_thread_id {
         return Err(HandlerError::BadRequest(
             "hosted execution placement changed while approval delivery was reserved".into(),

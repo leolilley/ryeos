@@ -24,6 +24,23 @@ fn thread(state: &AppState, thread_id: &str) -> Result<RecordOwner, String> {
     Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
 }
 
+/// A chain, named by its root thread id: the owner of its current
+/// placement, as its hosted session is owned (the placement's stamp, through
+/// the chain root's). A chain with no placement names no record; one whose
+/// placement carries no stamp is owned by no identity.
+fn chain(state: &AppState, chain_root_id: &str) -> Result<RecordOwner, String> {
+    let Some(placement_thread_id) = state
+        .state_store
+        .current_chain_placement_thread_id(chain_root_id)
+        .map_err(internal)?
+    else {
+        return Ok(RecordOwner::Absent);
+    };
+    let owner = ryeos_app::record_owner::stamped_owner(state, chain_root_id, &placement_thread_id)
+        .map_err(internal)?;
+    Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
+}
+
 /// A key named by the request: the identity it acts for. A key that acts for
 /// no identity (retired, revoked, or in conflicting records) is owned by
 /// nobody, so only a scope-any entry reaches what it produced; a value that is
@@ -180,6 +197,7 @@ pub fn registry() -> OwnerResolvers {
             "bootstrap_termination",
             bootstrap_termination as ResolveOwner,
         ),
+        ("chain", chain as ResolveOwner),
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
@@ -241,6 +259,7 @@ mod tests {
         let mut expected = vec![
             "bootstrap_operation",
             "bootstrap_termination",
+            "chain",
             "command",
             "producing_key",
             "project",
