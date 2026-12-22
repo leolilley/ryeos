@@ -226,19 +226,76 @@ fn chain(
     anchor_base: Option<&str>,
     anchor_project: LogicalProject,
 ) -> (PersistedEventRecord, PersistedEventRecord) {
+    chain_under(w, tag, anchor_base, anchor_project, Parent::Pinned)
+}
+
+/// How the parent thread holds the project.
+#[derive(Clone, Copy)]
+enum Parent {
+    /// Pinned at the head, keeping its result.
+    Pinned,
+    /// Pinned at the head, publishing its result as the project's next head.
+    PinnedAdvancing,
+    /// A live checkout of the project.
+    Live,
+}
+
+fn chain_under(
+    w: &World,
+    tag: &str,
+    anchor_base: Option<&str>,
+    anchor_project: LogicalProject,
+    parent_kind: Parent,
+) -> (PersistedEventRecord, PersistedEventRecord) {
     let store = &w.state.state_store;
     let parent = format!("T-parent-{tag}");
+    let head = &w.snapshots[2];
+    let (parent_authority, parent_base, parent_root) = match parent_kind {
+        Parent::Pinned => (
+            authority(head, LogicalProject::Stated(w.identity.clone())),
+            Some(head.as_str()),
+            None,
+        ),
+        Parent::PinnedAdvancing => (
+            ExecutionProjectAuthority::pinned(
+                "d".repeat(64),
+                None,
+                head.clone(),
+                PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead {
+                        head_ref: "refs/projects/demo".to_owned(),
+                        expected_hash: head.clone(),
+                    },
+                },
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+            .with_signer_project(LogicalProject::Stated(w.identity.clone()))
+            .unwrap(),
+            Some(head.as_str()),
+            None,
+        ),
+        Parent::Live => (
+            ExecutionProjectAuthority::live(
+                w.live_root.clone(),
+                "local:fixture".to_owned(),
+                LiveProjectAccess::ReadOnly,
+                LiveFilesystemConfinement::standard_fixed_parents(),
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+            .with_signer_project(LogicalProject::Stated(w.identity.clone()))
+            .unwrap(),
+            None,
+            Some(w.live_root.clone()),
+        ),
+    };
+    let mut parent_record = record(&parent, &parent, &w.key, parent_base, parent_authority);
+    parent_record.project_root = parent_root;
     let parent_events = store
-        .create_root_thread_with_events(
-            &record(
-                &parent,
-                &parent,
-                &w.key,
-                Some(&w.snapshots[2]),
-                authority(&w.snapshots[2], LogicalProject::Stated(w.identity.clone())),
-            ),
-            Vec::new(),
-        )
+        .create_root_thread_with_events(&parent_record, Vec::new())
         .unwrap();
     let anchor = format!("T-anchor-{tag}");
     let live = anchor_base.is_none()
@@ -418,7 +475,10 @@ async fn every_unusable_anchor_gets_the_same_answer() {
         .await
         .unwrap_err();
         assert_eq!(code(&error), "branch_anchor_unavailable");
-        answers.push(format!("{error:#}"));
+        answers.push(format!(
+            "{:?} {error:#}",
+            CallerRefusal::in_chain(&error).unwrap()
+        ));
     }
     // An anchor thread with no record: the milestone of a real chain, named
     // under a thread id that does not exist.
@@ -429,7 +489,10 @@ async fn every_unusable_anchor_gets_the_same_answer() {
         .await
         .unwrap_err();
     assert_eq!(code(&error), "branch_anchor_unavailable");
-    answers.push(format!("{error:#}"));
+    answers.push(format!(
+        "{:?} {error:#}",
+        CallerRefusal::in_chain(&error).unwrap()
+    ));
     // A thread of another chain, named under this chain's id.
     let (_other_parent, other_milestone) = chain(&w, "elsewhere", Some(&first), stated(&w));
     let mut other_chain = event_ref(&other_milestone);
@@ -438,7 +501,10 @@ async fn every_unusable_anchor_gets_the_same_answer() {
         .await
         .unwrap_err();
     assert_eq!(code(&error), "branch_anchor_unavailable");
-    answers.push(format!("{error:#}"));
+    answers.push(format!(
+        "{:?} {error:#}",
+        CallerRefusal::in_chain(&error).unwrap()
+    ));
     assert!(
         answers.windows(2).all(|pair| pair[0] == pair[1]),
         "the answers differ: {answers:#?}"
@@ -521,4 +587,52 @@ async fn two_projectless_threads_branch_with_no_link() {
     .await
     .unwrap();
     assert_eq!(edge_of(&answer)["payload"]["restore_link"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_branch_from_an_old_base_never_inherits_head_publishing() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let w = world(state);
+    let first = w.snapshots[0].clone();
+    let (parent, milestone) =
+        chain_under(&w, "adv", Some(&first), stated(&w), Parent::PinnedAdvancing);
+    branch(&w, &w.key, &parent, &event_ref(&milestone), "T-child-adv")
+        .await
+        .unwrap();
+    let child = w
+        .state
+        .state_store
+        .get_thread("T-child-adv")
+        .unwrap()
+        .unwrap();
+    let ExecutionProjectAuthority::PinnedGeneration { realization, .. } =
+        child.project_authority.expect("a sealed project authority")
+    else {
+        panic!("the branch is a pinned generation");
+    };
+    assert_eq!(
+        realization,
+        PinnedProjectRealization::Cow {
+            terminal_publication: PinnedTerminalPublication::RetainResult
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_live_parent_cannot_branch_from_an_earlier_version() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let w = world(state);
+    let first = w.snapshots[0].clone();
+    let (parent, milestone) = chain_under(&w, "live", Some(&first), stated(&w), Parent::Live);
+    let error = branch(&w, &w.key, &parent, &event_ref(&milestone), "T-child-live")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), "branch_anchor_unavailable");
+    assert!(
+        w.state
+            .state_store
+            .get_thread("T-child-live")
+            .unwrap()
+            .is_none()
+    );
 }

@@ -4,6 +4,8 @@
 
 A pinned generation without a stated project, or two live trees in different folders, is refused with `branch_anchor_unavailable` rather than branched from the parent's current project.
 
+A branch from an earlier version keeps its result and never publishes it as the project's next head, even when the parent was set to; the earlier version's work would otherwise replace the snapshots made since. A parent that is a live checkout or has no project cannot branch from an earlier version and is refused with `branch_anchor_unavailable`.
+
 Detector: a branch from an anchor thread that recorded no launch snapshot is refused with `branch_anchor_no_base`
 Operator steps:
 - Re-run any thread that you still want to branch from and that was launched before this release recorded its launch snapshot; it cannot be used as an anchor until then.
