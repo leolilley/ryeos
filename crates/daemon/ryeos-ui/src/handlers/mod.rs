@@ -5,6 +5,7 @@ use ryeos_api::registry::ServiceDescriptor;
 pub mod own_records;
 pub mod signed_item_topology;
 pub mod ui_attention;
+pub mod ui_bootstrap;
 pub mod ui_coverage_wording;
 pub mod ui_dimension;
 pub mod ui_field;
@@ -41,6 +42,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     ui_launch::DESCRIPTOR,
     ui_launch_mint::DESCRIPTOR,
     ui_session_current::DESCRIPTOR,
+    ui_bootstrap::DESCRIPTOR,
     ui_session_end::DESCRIPTOR,
     ui_sessions_admin::LIST_DESCRIPTOR,
     ui_sessions_admin::REVOKE_DESCRIPTOR,
