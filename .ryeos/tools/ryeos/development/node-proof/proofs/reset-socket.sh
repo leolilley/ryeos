@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:17:42Z:75e9b61a664bd8ef83f717ae024e38cf1605b5ccf153c95ac3037b75fc9074c2:ed25519.KAi6DFzIYKwchBFdbbQzHJA4OLV9JdaZPfxt4TP4Am3uIBiSM4NXldvF/OsEyMbr969Gb5/D+KTTTwPI4oMjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:19:13Z:13ba2d8e93a362af7fc7d49d4f69709237f8ced0d852eecb300e66d8cee07208:ed25519.cgV9ZOhFR7zrM2QA0V++EpJ3WGtnuMPfH7KCn3r+OpMt3m9QdCr8P8aGFgutJ+hsqiPDcKP1UtH+mHsY3HRyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -35,6 +35,9 @@ failed=0
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
 
 operation="node.reset.authorization"
 node_work="${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}"
@@ -86,19 +89,34 @@ request_digest=""
 # result {"effect":"follows this receipt"} (the ReceiptThenEffect arm of
 # apply.rs): it carries no outcome on success, and a receipt alone does not
 # show the swap happened. The effect's own witness is the authorized-key
-# directory: after the reset it holds exactly the one grant the swap writes
-# for the first holder, and the swap's staging directory is gone.
-keys_dirs=()
-while IFS= read -r dir; do keys_dirs+=("$dir"); done \
-    < <(find "$(cd "$app_root/.." && pwd)" -type d -name authorized_keys 2>/dev/null)
-if ((${#keys_dirs[@]} != 1)); then
-    note "FAIL wanted one authorized_keys directory under the node's volume, found ${#keys_dirs[@]}"
+# directory: before it holds at least two grants (one is planted when the node
+# starts with fewer); after it holds only the first holder's grant, named by
+# that key's fingerprint, and the swap's staging directory is gone.
+keys_dir="$app_root/.ryeos/node/auth/authorized_keys"
+[[ -d "$keys_dir" ]] || { note "FAIL no authorized-key directory at $keys_dir"; exit 1; }
+grant_names() { find "$1" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort; }
+signer="$(python3 -I - "$work/delivery.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["request"]["body"]["signer_fingerprint"])
+PY
+)"
+[[ -f "$keys_dir/$signer.toml" ]] || { note "FAIL the signer $signer holds no grant file"; exit 1; }
+
+# The reset must have something to discard: plant a second grant with the real
+# verb when the node holds only one.
+if (($(grant_names "$keys_dir" | wc -l) < 2)); then
+    make_key planted
+    op authorize-client --custody file --public-key "$(public_key_b64 planted)" \
+        --scopes "ryeos.execute.service.trust/list" --label "reset-socket-planted" \
+        >"$work/planted.json" 2>"$work/planted.err" \
+        || { note "FAIL planting a second grant: $(tail -c 400 "$work/planted.err")"; exit 1; }
+fi
+before="$(grant_names "$keys_dir")"
+if (($(printf '%s\n' "$before" | wc -l) < 2)); then
+    note "FAIL the reset needs at least two grants to discard, found: $before"
     exit 1
 fi
-keys_dir="${keys_dirs[0]}"
-grants_in() { find "$1" -mindepth 1 -maxdepth 1 -type f | wc -l; }
-grants_before="$(grants_in "$keys_dir")"
-note "grants before the reset: $grants_before"
+note "grants before the reset: $(printf '%s ' $before)"
 
 # 2. Over HTTP: refused by the node with the condition's own reason, and
 # nothing is queued.
@@ -160,13 +178,14 @@ print("yes" if item and item.get("operation") == "node.reset.authorization"
       and not item.get("code") and item.get("outcome") != "refused" else "no")
 PY
 )"
-    grants_after="$(grants_in "$keys_dir")"
+    after_names="$(grant_names "$keys_dir")"
     staged="$(find "$(dirname "$keys_dir")" -maxdepth 1 -name '.authorized_keys.offline-reset*' | wc -l)"
     if [[ -n "$request_digest" && -z "$queued" && "$applied" == yes \
-        && "$grants_after" == 1 && "$staged" == 0 ]]; then
-        note "PASS the node applied the reset at its next start: receipt $receipt, nothing queued, grants $grants_before -> $grants_after, no staging left"
+        && "$after_names" == "$signer.toml" && "$staged" == 0 ]]; then
+        note "grants after the reset: $after_names"
+        note "PASS the node applied the reset at its next start: receipt $receipt, nothing queued, only the first holder's grant $signer.toml left, no staging left"
     else
-        note "FAIL after the restart wanted a receipt for $request_digest with no code, nothing queued, one grant and no staging left; got receipt=${receipt:-none} queued=${queued:-none} grants=$grants_after staging=$staged"
+        note "FAIL after the restart wanted a receipt for $request_digest with no code, nothing queued, only the first holder's grant ($signer.toml) and no staging left; got receipt=${receipt:-none} queued=${queued:-none} grants=$(printf '%s ' $after_names) staging=$staged"
         failed=1
     fi
 else
