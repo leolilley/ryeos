@@ -4,11 +4,11 @@
 use super::*;
 
 #[derive(Parser, Debug)]
+// Help comes from the command item, so clap renders none of its own.
 #[command(
     name = "ryeos node host setup",
-    about = "Provision one explicit administrator-owned hosted-worker service",
-    long_about = "Creates the supported local host association for this existing node and account. It records the selected account, durable app-root identity, installed daemon image and Lillux process-scope delegation in administrator-owned host configuration, then leaves the service down. With the five --publisher-* flags it also declares the node's constrained bundle publisher, checked first as this account against the applied bundle_publication section, and installs it as a second supervised service beside the node, both or neither. It never reads worker input or node policy as root. This is a one-time host operation; normal ryeos start/stop/status remain unprivileged afterwards.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
 pub(super) struct NodeHostSetupArgs {
     /// Existing app root (defaults to the normal local node).

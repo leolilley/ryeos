@@ -5,11 +5,8 @@ use super::*;
 // ── ryeos stop ──────────────────────────────────────────────────────
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "ryeos stop",
-    about = "Gracefully stop the local node runtime",
-    no_binary_name = true
-)]
+// Help comes from the command item, so clap renders none of its own.
+#[command(name = "ryeos stop", no_binary_name = true, disable_help_flag = true)]
 pub(super) struct StopArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]

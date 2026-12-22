@@ -70,7 +70,8 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
     if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
         let command_tokens = &rest[..help_idx];
         return Some(if command_tokens.is_empty() {
-            crate::help::print_quick_help(console).map_err(CliError::from)
+            crate::help::print_quick_help(console, &crate::help_source::load_help_commands())
+                .map_err(CliError::from)
         } else {
             crate::help::print_command_help(
                 console,

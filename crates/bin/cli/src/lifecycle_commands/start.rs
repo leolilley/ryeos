@@ -3,11 +3,8 @@
 use super::*;
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "ryeos start",
-    about = "Bring the local node runtime online",
-    no_binary_name = true
-)]
+// Help comes from the command item, so clap renders none of its own.
+#[command(name = "ryeos start", no_binary_name = true, disable_help_flag = true)]
 pub(super) struct StartArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]

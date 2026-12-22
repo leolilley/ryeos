@@ -105,7 +105,7 @@ pub fn on_current_runtime<F: std::future::Future>(future: F) -> F::Output {
 }
 
 /// The refusal for a refused item a command names.
-fn refusal(item: &crate::help_source::RefusedCommand) -> CliError {
+pub(crate) fn refusal(item: &crate::help_source::RefusedCommand) -> CliError {
     if item.duplicate_of.is_empty() {
         CliError::CommandItemUnverified {
             item: item.name.clone(),
@@ -196,13 +196,23 @@ fn run_handler(
             });
         }
     }
+    // Help for the command is its item's own, never the handler's parser's,
+    // and reads no node file.
+    if tail
+        .iter()
+        .take_while(|token| *token != "--")
+        .any(|token| token == "--help" || token == "-h")
+    {
+        console.document(&crate::help::item_help(command))?;
+        return Ok(Value::Null);
+    }
     // Every package handler acts on a node's files: the one operator-key
     // check for them, made here before any of them runs.
     crate::client_key::require_operator_key(&crate::lifecycle_commands::default_app_root())?;
     (known.run)(command, tail, console)
 }
 
-fn resolves_from_package(command: &CommandDef) -> bool {
+pub(crate) fn resolves_from_package(command: &CommandDef) -> bool {
     matches!(
         command.dispatch,
         CommandDispatch::LocalHandler {

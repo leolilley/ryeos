@@ -102,25 +102,10 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         summary: "Print the local node public identity",
         category: "lifecycle",
     },
-    LocalCommandDescriptor {
-        tokens: &["init"],
-        summary: "Initialize ryeos with an interactive first-contact ceremony",
-        category: "lifecycle",
-    },
     #[cfg(feature = "model-provider-setup")]
     LocalCommandDescriptor {
         tokens: &["setup"],
         summary: "Configure a verified model provider and default model",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["start"],
-        summary: "Bring the local node runtime online",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["stop"],
-        summary: "Gracefully stop the local node runtime",
         category: "lifecycle",
     },
     LocalCommandDescriptor {
@@ -425,11 +410,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["node", "bundle-set", "update"],
         summary: "Install an exact published bundle set while the node is stopped",
         category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "host", "setup"],
-        summary: "Provision one administrator-owned local hosted-worker service",
-        category: "lifecycle",
     },
     LocalCommandDescriptor {
         tokens: &["node", "host", "retire"],

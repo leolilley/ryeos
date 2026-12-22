@@ -583,6 +583,8 @@ Operator steps:
 
 `ryeos node host setup` no longer requires its four numbers. Each one not given is derived from the node profile's `host_setup` rules over the machine (a share of the measured memory or process limit, or a stated value), and the command shows where each number came from. The four flags remain as overrides.
 
+The help for these four comes from their items: `ryeos --help`, `ryeos help` and `ryeos <command> --help` show each item's description, usage, options and examples, and nothing else keeps a copy. An item that does not verify, or shares its name with another, is listed by its name and refusal code only. With no install, help lists the built-in commands and says that these four come from the installed package.
+
 ## Cuts
 
 ### clean-cut
@@ -1325,7 +1327,7 @@ Operator steps:
 
 ### bundle-resign core
 
-The core bundle is re-signed by eight changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by nine changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
@@ -1335,6 +1337,7 @@ The core bundle is re-signed by eight changes in this release. Installing the re
 - Roles: core gains the `role` kind (`kind-schema core/role`), and the `node` kind no longer treats `node/roles/` as node config (`kind-schema core/node`). See those entries.
 - The full role: core ships `node/roles/full.yaml`, a role item holding every capability (`*`) at scope any for a key not held in a browser's non-extractable store (custody `file`, `hardware_store` or `node_volume_file`). It is data: an owner may replace the wildcard with a list. No grant names it yet, so no node's answers change.
 - The node's own role: core ships `node/roles/node-own.yaml`, a role item for the node's own key holding the acts the node makes on itself that the capability check judges: today only `ryeos.execute.service.maintenance/gc` at scope any, the capability the shipped node policies give the node's own maintenance schedule, for a key held on the node's own volume (custody `node_volume_file`). The node's calls to peers (judged by each peer's grant to this node) and its signatures over receipts and records (not capability acts) are not in it. It is data: an owner may replace the list. No grant names it yet, so no node's answers change.
+- Command help options: a command item's `help` gains `options`, a list of `{flag, summary}` entries (each flag `--` then a name, listed once, no other field), and the `init`, `start`, `stop` and `node host setup` items are re-signed with theirs, corrected usage lines and examples. A `ryeos` of an earlier build refuses these items as unknown fields, so the CLI and the bundle tree move together, as the re-init in "Upgrading an installed node from rc.1" already does.
 - Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Detector: D3b

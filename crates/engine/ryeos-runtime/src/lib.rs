@@ -57,7 +57,7 @@ pub use cognition::{
 pub use command::{
     CommandAliasDef, CommandArgumentArity, CommandArgumentDef, CommandArgumentForm,
     CommandArgumentKind, CommandArgumentSlot, CommandAvailability, CommandControlFlag, CommandDef,
-    CommandDispatch, CommandHelpDef, CommandOrigin, CommandParameterBinding,
+    CommandDispatch, CommandHelpDef, CommandHelpOptionDef, CommandOrigin, CommandParameterBinding,
     CommandParameterBindingMode, CommandProjectDefault, CommandProjectPolicy,
     CommandProjectResolution, CommandProvenance, CommandRegistrationClaim,
     CommandRegistrationClaimPattern, CommandRegistrationPolicy, CommandRegistrationRule,

@@ -38,6 +38,9 @@ pub enum HelpSource {
 #[derive(Debug, Clone)]
 pub struct HelpCommands {
     pub commands: Vec<CommandDef>,
+    /// The install's items that did not verify, or share a name: help names
+    /// each with its refusal and shows none of its text.
+    pub refused: Vec<RefusedCommand>,
     pub source: HelpSource,
 }
 
@@ -45,6 +48,7 @@ impl HelpCommands {
     fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
         }
     }
@@ -97,7 +101,9 @@ impl PackageCommands {
 }
 
 /// Line shown when no install supplies bundle commands.
-pub const NO_INSTALL_NOTE: &str = "Bundle commands are listed when the CLI is installed.";
+pub const NO_INSTALL_NOTE: &str = "Bundle commands, init, start, stop and node host setup among \
+                                   them, come from the installed package and are listed when the \
+                                   CLI is installed.";
 
 /// The node help is explicitly pointed at, if any: the value of `--app-root`
 /// in `args`, else `RYEOS_APP_ROOT` when set and its directory is readable.
@@ -172,6 +178,7 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
     }
     HelpCommands {
         commands: package.verified,
+        refused: package.refused,
         source: package.source,
     }
 }
