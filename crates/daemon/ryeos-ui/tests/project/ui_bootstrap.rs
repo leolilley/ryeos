@@ -227,10 +227,12 @@ async fn a_non_operator_seat_still_receives_the_item_bodies_it_boots_from() {
     let held = answer["items"].as_object().expect("an items map");
     assert!(!held.is_empty(), "{answer}");
     let shaped = shaped_for_a_principal(answer.clone());
+    let mut compared = 0;
     for (item_ref, item) in held {
         if item.get("unavailable").is_some() {
             continue;
         }
+        compared += 1;
         let kept = &shaped["items"][item_ref];
         assert_eq!(
             kept["composed_value"], item["composed_value"],
@@ -238,4 +240,5 @@ async fn a_non_operator_seat_still_receives_the_item_bodies_it_boots_from() {
         );
         assert_eq!(kept["canonical_ref"], item["canonical_ref"], "{item_ref}");
     }
+    assert!(compared > 0, "no item body was compared: {answer}");
 }
