@@ -169,11 +169,12 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let record = record(&frozen, 0x11, 3600);
     let id = record.id.clone();
 
-    // Only the operator's signature publishes: another key's is refused.
+    // Only a key of the identity that owns the bundle publishes: another
+    // identity's key is refused before its signature is read.
     let (status, refused) = publish(&h, &record, &fixture.authoring).await;
     assert_eq!(status, 403, "{refused:#}");
     assert!(
-        refused.to_string().contains("publication_bad_signature"),
+        refused.to_string().contains("publication_signer_not_owner"),
         "{refused:#}"
     );
     // A past not_after and one beyond the node's maximum are refused.
