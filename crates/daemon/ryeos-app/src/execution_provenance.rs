@@ -80,6 +80,10 @@ pub enum ExecutionProvenance {
         /// recorded root identity is read from it, never from a second open of
         /// the path.
         admitted_directory: Arc<lillux::PinnedDirectory>,
+        /// The workspace a fixed route confined this launch to, when the
+        /// launch was admitted through the confined walk rather than a
+        /// registration. Resume admits the same way against it.
+        confined_workspace: Option<PathBuf>,
         /// Directory used for resolution and execution.
         project_path: PathBuf,
         /// Canonical live project that supplied the execution.
@@ -144,6 +148,8 @@ pub enum ExecutionProvenance {
         /// parent's workspace and holds the very directory its admission
         /// opened.
         admitted_directory: Arc<lillux::PinnedDirectory>,
+        /// The parent's confined workspace, inherited.
+        confined_workspace: Option<PathBuf>,
         project_path: PathBuf,
         original_project_path: PathBuf,
         workspace_lifeline: Option<Arc<TempDirGuard>>,
@@ -333,6 +339,7 @@ impl ExecutionProvenance {
         let provenance = Self::RootLiveProject {
             request_engine,
             admitted_directory: Arc::new(directory),
+            confined_workspace: None,
             original_project_path: project_path.clone(),
             project_path,
             workspace_lifeline: None,
@@ -357,6 +364,34 @@ impl ExecutionProvenance {
                 admitted_directory, ..
             } => Ok(Some(lillux::DirectoryIdentity::of(admitted_directory)?)),
             _ => Ok(None),
+        }
+    }
+
+    /// Record that this launch was admitted through the confined walk
+    /// below `workspace`, so a resume admits it the same way. Only a root
+    /// live launch can be confined.
+    pub fn with_confined_workspace(mut self, workspace: PathBuf) -> anyhow::Result<Self> {
+        match &mut self {
+            Self::RootLiveProject {
+                confined_workspace, ..
+            } => {
+                *confined_workspace = Some(workspace);
+                Ok(self)
+            }
+            _ => anyhow::bail!("only a root live launch can be confined to a workspace"),
+        }
+    }
+
+    /// The workspace a fixed route confined this launch to, if any.
+    pub fn confined_workspace(&self) -> Option<&Path> {
+        match self {
+            Self::RootLiveProject {
+                confined_workspace, ..
+            }
+            | Self::ChildLiveProject {
+                confined_workspace, ..
+            } => confined_workspace.as_deref(),
+            _ => None,
         }
     }
 
@@ -895,6 +930,7 @@ impl ExecutionProvenance {
             Self::RootLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -905,6 +941,7 @@ impl ExecutionProvenance {
             } => Self::RootLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -916,6 +953,7 @@ impl ExecutionProvenance {
             Self::ChildLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -926,6 +964,7 @@ impl ExecutionProvenance {
             } => Self::ChildLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1309,6 +1348,7 @@ impl ExecutionProvenance {
             Self::RootLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1320,6 +1360,7 @@ impl ExecutionProvenance {
             | Self::ChildLiveProject {
                 request_engine,
                 admitted_directory,
+                confined_workspace,
                 project_path,
                 original_project_path,
                 workspace_lifeline,
@@ -1330,6 +1371,7 @@ impl ExecutionProvenance {
             } => Self::ChildLiveProject {
                 request_engine: request_engine.clone(),
                 admitted_directory: admitted_directory.clone(),
+                confined_workspace: confined_workspace.clone(),
                 project_path: project_path.clone(),
                 original_project_path: original_project_path.clone(),
                 workspace_lifeline: workspace_lifeline.clone(),
