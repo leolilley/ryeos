@@ -11,8 +11,13 @@ use zeroize::Zeroizing;
 
 mod configuration_absence;
 #[cfg(test)]
+mod opencode_double_tests;
+#[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod schema_set_tests;
 mod workload_client_broker;
+mod workspace_field_check;
 
 const WIRE_PROTOCOL: &str = "ryeos.structured-session";
 const WIRE_VERSION: u32 = 2;
@@ -1472,9 +1477,17 @@ fn load_profile_schemas(
             identities.insert(schema.clone());
         }
     }
+    // The HTTP transport validates a route's body and the server's readiness
+    // answer against schemas the profile names beside the route's own pair.
+    if let Some(http) = &profile.http_sse {
+        identities.insert(http.readiness_schema.clone());
+    }
     for route in &profile.routes {
         identities.insert(route.request_schema.clone());
         identities.insert(route.response_schema.clone());
+        if let Some(body) = &route.http_body_schema {
+            identities.insert(body.clone());
+        }
     }
     for notification in &profile.notifications {
         identities.insert(notification.schema.clone());
@@ -3253,6 +3266,7 @@ impl StructuredWorkload {
             .as_ref()
             .map(|requirement| requirement.runtime_recipe.cwd.clone())
             .unwrap_or_else(|| workspace.to_owned());
+        workspace_field_check::refuse_forbidden_workspace_fields(&profile, &schemas)?;
         // Inspect the actual local startup and route filesystem before the
         // workload can bootstrap or select a thread configuration loader.
         configuration_absence::require_absent(
