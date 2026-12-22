@@ -130,13 +130,6 @@ fn fixture_on(
             "entry_count":1, "total_bytes":11,
         }))
         .unwrap();
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        operator.fingerprint(),
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )
-    .unwrap()
-    .unwrap();
     let binding = ExternalContentBinding::active(
         manifest.clone(),
         kind.to_owned(),
@@ -147,7 +140,7 @@ fn fixture_on(
         .unwrap(),
         state.identity.fingerprint().to_owned(),
         operator.fingerprint().to_owned(),
-        grant.source_file_hash,
+        "ryeos.execute.service.external-content/import-retained-binding".to_owned(),
     )
     .unwrap();
     let binding_hash = cas.store_object(&binding.to_value().unwrap()).unwrap();
@@ -244,7 +237,10 @@ fn fixture_bundle_engine(
             "dev publisher",
         ),
         trusted_signer(publisher.verifying_key().clone(), "f05 fixture publisher"),
-    ]);
+    ])
+    // A node registry with no recorded succession: every key owns its own
+    // solo principal.
+    .with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let ui = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
@@ -866,7 +862,10 @@ async fn binding_reuse_refuses_stale_grant_and_byte_overclaims() {
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests("changed grant", &context.scopes),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "changed grant",
+            &["ryeos.execute.service.external-content/other".to_owned()],
+        ),
         "2026-09-07T00:00:01Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -876,7 +875,7 @@ async fn binding_reuse_refuses_stale_grant_and_byte_overclaims() {
     let error = external_content_import::handle(request(&hash, 11), context, state)
         .await
         .unwrap_err();
-    assert!(format!("{error:#}").contains("grant changed"));
+    assert!(format!("{error:#}").contains("no longer holds"));
 }
 
 #[tokio::test]
