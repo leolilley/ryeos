@@ -80,3 +80,34 @@ fn the_shipped_node_own_role_holds_only_the_node_acts_on_itself() {
     assert!(!role.expiry_required);
     assert!(role.limits.is_empty());
 }
+
+/// The two model-routing capabilities are held by `full` through its wildcard,
+/// which no role file names one by one, and by no other shipped role.
+#[test]
+fn the_routing_capabilities_belong_to_the_full_role_and_to_no_other_shipped_role() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let routing = [
+        "ryeos.execute.service.models/routing",
+        "ryeos.execute.service.models/set-routing",
+    ];
+    let full = Role::read_live(&state.engine, "full", state.identity.fingerprint())
+        .expect("the shipped full role loads");
+    assert!(
+        full.capabilities
+            .iter()
+            .any(|capability| capability.name == "*" && capability.scope == GrantScope::Any),
+        "full holds every capability through its wildcard"
+    );
+    for other in ["node-own", "mcp-server"] {
+        let role = Role::read_live(&state.engine, other, state.identity.fingerprint())
+            .unwrap_or_else(|error| panic!("the shipped {other} role loads: {error:#}"));
+        for capability in &role.capabilities {
+            assert!(
+                capability.name != "*" && !routing.contains(&capability.name.as_str()),
+                "{other} must not hold {}",
+                capability.name
+            );
+        }
+    }
+}
