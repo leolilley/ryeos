@@ -1100,7 +1100,21 @@ pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_bod
         ),
     ]
     .into_iter()
-    .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
+    .chain(
+        ryeos_node::init::genesis::first_holder_offline_capabilities()
+            .into_iter()
+            // The fixture's requests are made over HTTP, not on the operator
+            // socket: it holds each exact-grant service by its name alone.
+            .filter(|capability| {
+                !ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+                    .contains(&capability.name.as_str())
+            }),
+    )
+    .chain(
+        ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+            .iter()
+            .map(|name| ryeos_node_runtime::grant_body::GrantCapability::any(*name)),
+    )
     .collect()
 }
 
@@ -1150,10 +1164,20 @@ pub fn write_authorized_key_with_scopes(
     signer_sk: &Ed25519SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
-    let capabilities = scopes
+    let mut capabilities = scopes
         .iter()
         .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
         .collect::<Vec<_>>();
+    // A wildcard never meets an exact-grant service: a key holding `*` here
+    // is the operator, who holds each by its exact name (no condition: the
+    // fixture's requests are not made on the operator socket).
+    if scopes.contains(&"*") {
+        capabilities.extend(
+            ryeos_node::init::genesis::EXACT_LOCAL_SERVICE_CAPABILITIES
+                .iter()
+                .map(|name| ryeos_node_runtime::grant_body::GrantCapability::any(*name)),
+        );
+    }
     write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
 }
 

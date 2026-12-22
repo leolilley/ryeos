@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:39Z:a2eacab5c1b1b43e60f68bcd06a2f12c1fa9b552567e7ba6ea008365e2a9f30d:ed25519.znAl/xqH8o+F/jTG1uCDpoK72QSf/adgHQ3pzNl3KfDuxjIRoj9dzY39ga1U0twMaefaff9eEdAQnqmpsuZxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T19:15:37Z:eae9b449b7bb7c18a524ef2a9790c4a3ec0305a43bd1e7ab08c69c65e61ad624:ed25519.cve2nWo4Xx2jLCui+4ZJBD0gEFcGX9Yr25SfTH4dgURrc8iXDqzQv6COtafYE1VPbuW55dXjPdOGOMfa6EC/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -62,6 +62,9 @@ composed_value_contract:
       type: single
       prim: sequence
       elements: { type: single, prim: string }
+    # True: the capability is met only by a grant entry that names it
+    # exactly; a wildcard entry never covers it.
+    exact_grant: { type: single, prim: boolean }
     description: { type: single, prim: string }
     record_thread: { type: single, prim: boolean }
     # Both are required of every service item. They are declared optional here
@@ -167,6 +170,9 @@ metadata:
     required_caps:
       from: path_string_seq
       key: required_caps
+    exact_grant:
+      from: path_value
+      key: exact_grant
     description:
       from: path
       key: description
