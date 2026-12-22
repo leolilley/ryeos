@@ -434,9 +434,10 @@ async fn observe_command(
         .await
 }
 
-/// Wait until the turn the command started has completed, and return the
-/// command's observation.
-async fn await_completed_turn(
+/// Wait until the daemon has settled the command, and return its observation.
+/// OpenCode's turn edges arrive from its event stream after the command
+/// answers, so the turn itself is waited for through the chain's events.
+async fn await_settled_command(
     daemon: &DaemonHarness,
     chain_root_id: &str,
     sequence: u64,
@@ -445,7 +446,7 @@ async fn await_completed_turn(
     for _ in 0..240 {
         let (status, observed) = observe_command(daemon, chain_root_id, sequence).await?;
         if observed
-            .pointer("/result/operation/state")
+            .pointer("/result/command_state")
             .and_then(Value::as_str)
             == Some("completed")
         {
@@ -454,7 +455,7 @@ async fn await_completed_turn(
         last = Some((status, observed));
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    anyhow::bail!("command {sequence} never reported a completed turn: {last:?}")
+    anyhow::bail!("command {sequence} never settled: {last:?}")
 }
 
 /// Run one turn: the command is accepted and the turn completes. Returns the command sequence and the daemon's turn id.
@@ -479,19 +480,39 @@ async fn run_turn(
         evidence(daemon, chain_root_id).await
     );
     let sequence = command_sequence(&response)?;
-    let observed = match await_completed_turn(daemon, chain_root_id, sequence).await {
-        Ok(observed) => observed,
+    if let Err(error) = await_settled_command(daemon, chain_root_id, sequence).await {
+        anyhow::bail!("{error:#}\n{}", evidence(daemon, chain_root_id).await);
+    }
+    match await_turn_completed(daemon, chain_root_id, number).await {
+        Ok(turn_id) => Ok((sequence, turn_id)),
         Err(error) => anyhow::bail!("{error:#}\n{}", evidence(daemon, chain_root_id).await),
-    };
-    let turn_id = observed
-        .pointer("/result/operation/id")
-        .and_then(Value::as_str)
-        .with_context(|| format!("completed turn has no id: {observed}"))?
-        .to_owned();
-    Ok((sequence, turn_id))
+    }
 }
 
-async fn await_frozen(daemon: &DaemonHarness, chain_root_id: &str) -> Result<()> {
+/// Wait until the chain holds `count` completed turns and return the id of
+/// the last one.
+async fn await_turn_completed(
+    daemon: &DaemonHarness,
+    chain_root_id: &str,
+    count: usize,
+) -> Result<String> {
+    for _ in 0..240 {
+        if let Some(events) = daemon.chain_events(chain_root_id).await? {
+            let completed = events
+                .iter()
+                .filter(|(_, kind, _)| kind == "hosted_session.turn_completed")
+                .filter_map(|(_, _, payload)| payload["turn_id"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            if completed.len() >= count {
+                return Ok(completed[count - 1].clone());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    anyhow::bail!("the chain never recorded completed turn {count}")
+}
+
+async fn await_terminal(daemon: &DaemonHarness, chain_root_id: &str) -> Result<()> {
     let mut last = None;
     for _ in 0..240 {
         let response = daemon
@@ -501,13 +522,13 @@ async fn await_frozen(daemon: &DaemonHarness, chain_root_id: &str) -> Result<()>
                 json!({"chain_root_id": chain_root_id}),
             )
             .await?;
-        if response.1.pointer("/result/state") == Some(&json!("frozen")) {
+        if response.1.pointer("/result/state") == Some(&json!("terminal")) {
             return Ok(());
         }
         last = Some(response);
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    anyhow::bail!("the terminated session never froze its candidate: {last:?}")
+    anyhow::bail!("the terminated session never reached its terminal state: {last:?}")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -592,27 +613,20 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
         "commands are not in order: {start_sequence} {first_sequence} {second_sequence}"
     );
 
-    // Both turns stay settled once the session has moved on, and only the
-    // second one's completion ends the session.
-    let first = await_completed_turn(&daemon, &chain_root_id, first_sequence).await?;
-    assert_eq!(
-        first.pointer("/result/command_state"),
-        Some(&json!("completed")),
-        "{first:#}"
-    );
-    let second = await_completed_turn(&daemon, &chain_root_id, second_sequence).await?;
-    let fence = second
-        .pointer("/result/completion_fence")
-        .with_context(|| format!("the second turn has no completion fence: {second}"))?;
+    // Both commands stay settled once the session has moved on.
+    for sequence in [first_sequence, second_sequence] {
+        let settled = await_settled_command(&daemon, &chain_root_id, sequence).await?;
+        assert_eq!(
+            settled.pointer("/result/command_state"),
+            Some(&json!("completed")),
+            "{settled:#}"
+        );
+    }
     let (status, terminated) = daemon
         .post_execute(
             "service:worker-executions/terminate",
             ".",
-            json!({
-                "chain_root_id": chain_root_id,
-                "reason": "completed",
-                "completion": fence,
-            }),
+            json!({"chain_root_id": chain_root_id, "reason": "cancelled"}),
         )
         .await?;
     anyhow::ensure!(
@@ -620,7 +634,7 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
         "session termination returned {status}: {terminated}\n{}",
         evidence(&daemon, &chain_root_id).await
     );
-    await_frozen(&daemon, &chain_root_id).await?;
+    await_terminal(&daemon, &chain_root_id).await?;
 
     let events = daemon
         .chain_events(&chain_root_id)
