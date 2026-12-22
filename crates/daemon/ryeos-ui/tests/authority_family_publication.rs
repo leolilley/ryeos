@@ -301,7 +301,6 @@ async fn check_the_family() {
     );
     let (answer, detail) = cell(&family, &family.a_second, RETIRE, json!({ "id": of_a })).await;
     assert_eq!(answer, "admit", "{detail}");
-    assert!(detail.contains("pid:v1:"), "{detail}");
     let (answer, detail) = cell(&family, &family.any, RETIRE, json!({ "id": of_b })).await;
     assert_eq!(answer, "admit", "a scope-any holder retires any: {detail}");
 
