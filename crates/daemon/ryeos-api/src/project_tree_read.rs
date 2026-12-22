@@ -118,14 +118,11 @@ pub fn list_directory(
     let mut truncated = false;
     let mut cursor = Bound::Included(prefix.clone());
     let mut seen_any = false;
-    loop {
-        let Some((key, file_hash)) = tree
-            .files
-            .range::<String, _>((cursor.clone(), Bound::Unbounded))
-            .next()
-        else {
-            break;
-        };
+    while let Some((key, file_hash)) = tree
+        .files
+        .range::<String, _>((cursor.clone(), Bound::Unbounded))
+        .next()
+    {
         let Some(rest) = key.strip_prefix(&prefix) else {
             break;
         };
