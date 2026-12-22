@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-21T19:15:37Z:2e15fbefe3622dcd1f4913a01d1e61206236040f7e498aa5a8ef2e27031c0b09:ed25519.4550vcRMEi3Ir7IFgo45XsyXFxFT8LBWrmSFHNyvf7yBO0DhFceTyVXAEV8do6kdMANqWZ2rtir57PkvIjd8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:40:02Z:b45eb23eb7f50ab15a9333518810ea087521947deef3f6077f9f38dadaedafc4:ed25519.NRI1TWTDXpV6+Y+1W3X6un7qtUBZeFLj5z4dAXSnbFX+UpyvZD7PCPSZEXsDq6smEGhPiZp71y/M8v2Me3WGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.capture-product
 owner:
-  none: true
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/capture-product"]
 exact_grant: true
@@ -11,6 +13,5 @@ schema:
   thread_id: string
   recipe_binding: string
   product_name: string
-description: Capture one named product from an exact successful retained producer using its admitted recipe; exact admitted operator owner only
-# Operator-only: the handler requires the admitted (or local configured) operator.
+description: Capture one named product from an exact successful retained producer using its admitted recipe; judged at the owner of the producer thread
 disclosure: {}
