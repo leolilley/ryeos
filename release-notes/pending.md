@@ -562,7 +562,7 @@ Operator steps:
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 
-`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A caller holding the service's capability at scope any revokes any delegation; otherwise the caller's key must act for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused).
+`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A direct local caller holding the service's capability at scope any revokes any delegation; any other caller, a remote or forwarded one included, must use a key that acts for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused). A caller that is neither is refused `not_the_delegator` (403).
 
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
@@ -591,6 +591,14 @@ Operator steps:
 Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
+
+## A graph run's state is readable at each step
+
+A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
+
+Detector: none: a new event type and a new read; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
 ## Cuts
 
@@ -1748,9 +1756,3 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
-
-A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
-
-Detector: none: a new event type and a new read; no stored record changes
-Operator steps:
-- Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.

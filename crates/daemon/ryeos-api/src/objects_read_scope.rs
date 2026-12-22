@@ -168,7 +168,7 @@ pub fn resolve_scope(
         ReadRoot::BundleExport { bundle_name } => resolve_bundle_export(bundle_name, ctx, state)?,
         ReadRoot::Placement { placement_id } => resolve_placement(placement_id, ctx, state)?,
         ReadRoot::AdmittedSubject { subject_hash } => {
-            resolve_admitted_subject(subject_hash, ctx, state)?
+            resolve_subject_as_admitted(subject_hash, ctx, state)?
         }
         ReadRoot::CatalogPublication { catalog_namespace } => {
             resolve_catalog_publication(catalog_namespace, ctx, state)?
@@ -345,7 +345,7 @@ fn resolve_catalog_publication(
     Ok(ResolvedRoot::objects(vec![head.target_hash]))
 }
 
-fn resolve_admitted_subject(
+fn resolve_subject_as_admitted(
     subject_hash: &str,
     ctx: &HandlerContext,
     state: &AppState,
