@@ -221,6 +221,24 @@ pub mod test_support {
         }
     }
 
+    /// A pipe whose two ends are close-on-exec and non-blocking: `(read end, write end)`.
+    pub fn nonblocking_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
+        use std::os::fd::FromRawFd as _;
+        let mut descriptors = [-1; 2];
+        // SAFETY: `pipe2` fills the two-element array it is given.
+        if unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: both descriptors are fresh and owned by nothing else.
+        Ok(unsafe {
+            (
+                std::fs::File::from_raw_fd(descriptors[0]),
+                std::fs::File::from_raw_fd(descriptors[1]),
+            )
+        })
+    }
+
     /// Create a named pipe at `path`.
     pub fn make_fifo(path: &Path) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt as _;

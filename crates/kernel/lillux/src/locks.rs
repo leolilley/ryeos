@@ -106,6 +106,21 @@ pub fn try_lock_exclusive_nonblocking(file: &impl std::os::fd::AsRawFd) -> std::
     }
 }
 
+/// Take the exclusive `flock` on `file`, blocking until it is won. An interrupted call is retried.
+#[cfg(unix)]
+pub fn lock_exclusive_blocking(file: &impl std::os::fd::AsRawFd) -> std::io::Result<()> {
+    loop {
+        // SAFETY: `flock` takes a descriptor that `file` keeps open for the call, and no pointer.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 /// Release the `flock` held on `file`'s open file description, so another description can take it
 /// before this one closes. Releasing a lock the description does not hold succeeds.
 #[cfg(unix)]

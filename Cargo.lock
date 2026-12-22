@@ -3461,7 +3461,6 @@ name = "ryeos-lillux-oci-hook"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "lillux",
  "ryeos-node",
  "serde",
@@ -3637,7 +3636,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "libc",
  "lillux",
  "regex",
  "rmp-serde",

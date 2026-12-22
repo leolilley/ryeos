@@ -23,6 +23,20 @@ pub fn process_group_of(pid: i32) -> io::Result<Option<i32>> {
     }
 }
 
+/// The calling process's effective user id.
+#[cfg(unix)]
+pub fn effective_user_id() -> u32 {
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// The calling process's real user id.
+#[cfg(unix)]
+pub fn real_user_id() -> u32 {
+    // SAFETY: `getuid` takes no arguments and cannot fail.
+    unsafe { libc::getuid() }
+}
+
 /// The calling process's own process group.
 pub fn own_process_group() -> i64 {
     // SAFETY: `getpgid(0)` reads kernel state and takes no pointers.
