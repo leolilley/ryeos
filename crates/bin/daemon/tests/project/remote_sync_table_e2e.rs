@@ -1,0 +1,146 @@
+//! A push reads the receiving node's sync table first.
+//!
+//! ORIGIN installs a bundle whose manifest declares a sync root that HOSTED,
+//! the receiver, has no bundle for. A push from ORIGIN drops that root and
+//! reports it, a strict push is refused before anything is uploaded, and a
+//! `sync_include` block inside the project tree changes nothing.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use common::fast_fixture::user_signing_key;
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_node::offline_operation::BareHost;
+use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
+use serde_json::{Value, json};
+
+use crate::remote_pair::{HOSTED_REMOTE, Pair, start_pair_for_push};
+
+const PROJECT_NAME: &str = "sync-table-project";
+const ORIGIN_ROOT: &str = ".ryeos/origin-demo";
+
+/// A checkout that declares its name, holds a file under the root only ORIGIN
+/// has, and carries a `sync_include` block of its own that must change nothing.
+fn checkout() -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let ai = dir.path().join(".ryeos");
+    std::fs::create_dir_all(ai.join("origin-demo"))?;
+    std::fs::write(
+        ai.join("manifest.yaml"),
+        format!(
+            "name: {PROJECT_NAME}\nsync_include:\n  - root: .ryeos/project-claimed\n    shape: directory\n"
+        ),
+    )?;
+    std::fs::write(
+        ai.join("origin-demo/note.md"),
+        "only the origin takes this\n",
+    )?;
+    std::fs::create_dir_all(ai.join("project-claimed"))?;
+    std::fs::write(
+        ai.join("project-claimed/note.md"),
+        "a project cannot add roots\n",
+    )?;
+    Ok(dir)
+}
+
+/// Register `project` as the operator's live checkout on ORIGIN, which stops
+/// and restarts the daemon.
+async fn register(pair: &mut Pair, operator: &Ed25519SigningKey, project: &Path) -> Result<()> {
+    pair.origin.kill_daemon().await?;
+    apply_local(
+        &pair.origin.state_path,
+        &BareHost,
+        operator,
+        LocalDraft {
+            operation: "node.project.register".to_owned(),
+            arguments: json!({ "path": project.canonicalize()?.to_str().context("utf-8 path")? }),
+            inputs: std::collections::BTreeMap::new(),
+            expected_result: std::collections::BTreeMap::new(),
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("register the project: {error:#}"))?;
+    pair.origin.respawn_with(|_| {}).await
+}
+
+async fn push(
+    pair: &Pair,
+    operator: &Ed25519SigningKey,
+    project: &Path,
+    strict: bool,
+) -> Result<(u16, Value)> {
+    let (status, body) = pair
+        .origin_service(
+            operator,
+            "service:remote/push",
+            json!({
+                "remote": HOSTED_REMOTE,
+                "project": project.canonicalize()?,
+                "strict": strict,
+            }),
+        )
+        .await?;
+    Ok((status.as_u16(), body))
+}
+
+fn left_out(body: &Value) -> Vec<(String, String)> {
+    body["result"]["left_out"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|entry| {
+                    (
+                        entry["path"].as_str().unwrap_or_default().to_owned(),
+                        entry["reason"].as_str().unwrap_or_default().to_owned(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_drops_the_roots_the_receiver_lacks_and_reports_them() -> Result<()> {
+    let mut pair = start_pair_for_push(&[ORIGIN_ROOT]).await?;
+    let operator = user_signing_key();
+    let project = checkout()?;
+    register(&mut pair, &operator, project.path()).await?;
+
+    // Strict first: refused, naming the root, with nothing uploaded.
+    let (status, body) = push(&pair, &operator, project.path(), true).await?;
+    ensure!(status >= 400, "a strict push was accepted: {status} {body}");
+    ensure!(
+        body.to_string().contains("remote_sync_root_missing")
+            && body.to_string().contains(ORIGIN_ROOT),
+        "the strict refusal names the code and the root: {body}"
+    );
+
+    // The same push, not strict: the root is dropped and reported, and the
+    // receiver held none of the push's blobs before it, so the strict push
+    // uploaded nothing.
+    let (status, body) = push(&pair, &operator, project.path(), false).await?;
+    ensure!(
+        (200..300).contains(&status),
+        "the push the receiver can take: {status} {body}"
+    );
+    assert!(
+        left_out(&body).contains(&(ORIGIN_ROOT.to_owned(), "receiver_lacks_root".to_owned())),
+        "the dropped root is reported: {body}"
+    );
+    assert_eq!(
+        body["result"]["blobs_skipped"],
+        json!(0),
+        "nothing was uploaded by the strict push: {body}"
+    );
+
+    // The project's own sync_include block adds no root: what it names is
+    // reported as outside the table.
+    assert!(
+        left_out(&body).iter().any(|(path, reason)| {
+            path.starts_with(".ryeos/project-claimed") && reason == "not_in_sync_include"
+        }),
+        "a root the project claims is not in the table: {body}"
+    );
+    Ok(())
+}

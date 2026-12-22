@@ -194,6 +194,35 @@ pub async fn start_pair_admitting(
     u1_hosted_scopes: &[&str],
     admit_origin: bool,
 ) -> Result<Pair> {
+    start_pair_configured(bound_project, u1_hosted_scopes, admit_origin, &[], false).await
+}
+
+/// The ordinary pair for a push from ORIGIN: ORIGIN's installed bundles also
+/// declare `origin_sync_roots` in their sync table (HOSTED has none of them),
+/// ORIGIN's remote carries the receiver's ingest rules so a push is allowed,
+/// and U1 holds the push grants on HOSTED.
+pub async fn start_pair_for_push(origin_sync_roots: &[&str]) -> Result<Pair> {
+    start_pair_configured(
+        None,
+        &[
+            "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.system/push-head",
+            "ryeos.execute.service.system/sync-table",
+        ],
+        true,
+        origin_sync_roots,
+        true,
+    )
+    .await
+}
+
+async fn start_pair_configured(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+    origin_sync_roots: &[&str],
+    push_ready: bool,
+) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let u2 = u2_key();
@@ -236,6 +265,15 @@ pub async fn start_pair_admitting(
                 &[&added_key()],
             )
             .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            if !origin_sync_roots.is_empty() {
+                common::fast_fixture::register_fixture_bundle_with_sync_roots(
+                    state_path,
+                    "origin-sync-demo",
+                    fixture,
+                    origin_sync_roots,
+                    |_| Ok(()),
+                )?;
+            }
             Ok(())
         },
         |_| {},
@@ -297,7 +335,7 @@ pub async fn start_pair_admitting(
             signing_key: format!("ed25519:{public}"),
             site_id: hosted_fixture.site_id(),
             vault_fingerprint: "sha256:delegation-e2e-vault".to_owned(),
-            ingest_ignore: None,
+            ingest_ignore: push_ready.then(|| ryeos_app::ignore::IgnoreConfig { patterns: vec![] }),
             project_bindings,
         },
         ryeos_api::remote::config::PinSource::DescriptorWithoutContact,

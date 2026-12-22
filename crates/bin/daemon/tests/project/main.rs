@@ -23,4 +23,5 @@ mod external_content_project_binding;
 mod objects_read_scope_e2e;
 mod project_apply_published_e2e;
 mod project_registration_e2e;
+mod remote_sync_table_e2e;
 mod snapshot_launch_identity_e2e;
