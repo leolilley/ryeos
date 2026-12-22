@@ -154,3 +154,38 @@ async fn a_push_drops_the_roots_the_receiver_lacks_and_reports_them() -> Result<
     );
     Ok(())
 }
+
+/// A sender that read the receiver's table before a bundle was uninstalled
+/// still sends the root the table has since lost. The receiver judges the push
+/// against its table as it stands, refuses it at `push-head` with the typed
+/// code, names the path, and publishes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_the_table_has_since_lost_is_refused_at_push_head_naming_it() -> Result<()> {
+    let pair = start_pair_for_push(&[ORIGIN_ROOT]).await?;
+    let project = checkout()?;
+    let live = project.path().canonicalize()?;
+    let live = live.to_str().context("utf-8 path")?;
+
+    // The captured tree holds the root the receiver's table lacks.
+    let stale = crate::project_push::capture_ai_only_snapshot(project.path(), None)?;
+    let Err(error) = crate::project_push::push_snapshot(&pair.hosted, live, &stale).await else {
+        anyhow::bail!("a root outside the receiver's table was accepted");
+    };
+    let text = format!("{error:#}");
+    ensure!(
+        text.contains("project_root_not_in_sync_table"),
+        "the refusal carries the typed code: {text}"
+    );
+    ensure!(
+        text.contains(".ryeos/origin-demo/note.md"),
+        "the refusal names the path: {text}"
+    );
+
+    // Nothing was published: the receiver still has no head for the project,
+    // so a snapshot without the lost root is accepted as the first push.
+    std::fs::remove_dir_all(project.path().join(".ryeos/origin-demo"))?;
+    std::fs::remove_dir_all(project.path().join(".ryeos/project-claimed"))?;
+    let kept = crate::project_push::capture_ai_only_snapshot(project.path(), None)?;
+    crate::project_push::push_snapshot(&pair.hosted, live, &kept).await?;
+    Ok(())
+}
