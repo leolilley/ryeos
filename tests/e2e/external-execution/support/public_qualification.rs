@@ -4,10 +4,74 @@
 //! settled root. Every value comes from the daemon's answers to those
 //! services; nothing here signs or hashes on the test's behalf.
 
+// Only the ordinary lane's `production_service` is used without the handoff
+// test support; the rest serves the lanes that build with it.
+#![cfg_attr(
+    not(all(unix, feature = "handoff-test-support")),
+    allow(dead_code, unused_imports)
+)]
+
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 
+use crate::common::{self, fast_fixture::FastFixture};
 use crate::host_backed_qualification::QualificationEndpoint;
+use std::path::Path;
+
+/// Admit one more import root in the node's signed external-content import
+/// policy, before the daemon starts. `known_roots` are the roots the fixture
+/// already carries; any other ambient root is refused.
+pub fn admit_import_root(
+    state: &Path,
+    keys: &FastFixture,
+    root_id: &str,
+    input_root: &Path,
+    known_roots: &[&str],
+) -> Result<()> {
+    use ryeos_node_runtime::node_policy::sections::external_content::{
+        ExternalContentImportPolicyRecord, ExternalContentImportRoot,
+    };
+
+    ensure!(input_root.is_absolute(), "import root must be absolute");
+    let root =
+        lillux::PinnedDirectory::open(input_root)?.context("exact import input root absent")?;
+    let root_identity = root.identity()?;
+    let path = state.join(".ryeos/node/policies/external_content.yaml");
+    let source = std::fs::read_to_string(&path)?;
+    let mut policy: ExternalContentImportPolicyRecord =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&source))?;
+    ensure!(
+        policy
+            .roots
+            .keys()
+            .all(|id| known_roots.contains(&id.as_str())),
+        "fixture has unrelated ambient import roots"
+    );
+    ensure!(
+        policy.limits.max_file_bytes >= 268_435_456 && policy.limits.max_total_bytes >= 268_435_456,
+        "current import policy cannot admit the bounded input"
+    );
+    policy.roots.insert(
+        root_id.into(),
+        ExternalContentImportRoot {
+            path: input_root.to_path_buf(),
+            root_identity,
+            in_place: None,
+        },
+    );
+    policy.validate()?;
+    std::fs::write(
+        path,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&policy)?,
+            &keys.node,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    Ok(())
+}
 
 /// One public service call, its result body returned.
 pub async fn production_service(
@@ -187,6 +251,7 @@ pub fn proposed_result(
     )
 }
 
+#[cfg(all(unix, feature = "handoff-test-support"))]
 /// Publish the qualification from a settled verifier root, and read the
 /// attestation the daemon stored for it.
 pub async fn publish_qualification(

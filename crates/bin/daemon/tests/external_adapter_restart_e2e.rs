@@ -11,6 +11,7 @@ use ryeosd::test_support as common;
 
 mod host_backed_qualification;
 
+#[cfg(all(unix, feature = "handoff-test-support"))]
 use host_backed_qualification::QualificationEndpoint;
 
 #[path = "../../../../tests/e2e/external-execution/support/signed_bundle.rs"]
@@ -914,53 +915,13 @@ fn admit_independent_verifier_input_root(
     keys: &common::fast_fixture::FastFixture,
     input_root: &Path,
 ) -> anyhow::Result<()> {
-    use anyhow::{Context as _, ensure};
-    use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-    };
-
-    ensure!(
-        input_root.is_absolute(),
-        "verifier input root must be absolute"
-    );
-    let root = lillux::PinnedDirectory::open(input_root)?
-        .context("exact independent verifier input root absent")?;
-    let root_identity = root.identity()?;
-    let path = state.join(".ryeos/node/policies/external_content.yaml");
-    let source = std::fs::read_to_string(&path)?;
-    let mut policy: ExternalContentImportPolicyRecord =
-        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&source))?;
-    ensure!(
-        policy
-            .roots
-            .keys()
-            .all(|id| id == codex_runtime_producer::IMPORT_ROOT),
-        "fixture has unrelated ambient import roots"
-    );
-    ensure!(
-        policy.limits.max_file_bytes >= 268_435_456 && policy.limits.max_total_bytes >= 268_435_456,
-        "current import policy cannot admit the bounded Codex executable"
-    );
-    policy.roots.insert(
-        "independent-verifier-inputs".into(),
-        ExternalContentImportRoot {
-            path: input_root.to_path_buf(),
-            root_identity,
-            in_place: None,
-        },
-    );
-    policy.validate()?;
-    std::fs::write(
-        path,
-        lillux::signature::sign_content_at(
-            &serde_yaml::to_string(&policy)?,
-            &keys.node,
-            "#",
-            None,
-            common::fast_fixture::FAST_FIXTURE_TIME,
-        ),
-    )?;
-    Ok(())
+    public_qualification::admit_import_root(
+        state,
+        keys,
+        "independent-verifier-inputs",
+        input_root,
+        &[codex_runtime_producer::IMPORT_ROOT],
+    )
 }
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
