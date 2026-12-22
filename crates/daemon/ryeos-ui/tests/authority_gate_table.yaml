@@ -618,12 +618,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_bind.rs
-  function: prepare_consumer
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_content_export_qualification_testimony.rs
   function: handle
   term: require_local_configured_operator(
@@ -659,6 +653,18 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
+  function: bindings
+  term: require_local_configured_operator(
+  calls: 1
+  callee: operator_authority::require_local_configured_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
+  function: rebind
+  term: require_local_configured_operator(
+  calls: 1
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_execution_settle_unknown_allocation.rs
   function: <item>
@@ -781,40 +787,10 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_prepared_resolution
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_project_product
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_selected_literal_resolution
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
   function: bind_selected_product_resolution
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: import_filesystem
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content.rs
   function: release
