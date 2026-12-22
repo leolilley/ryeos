@@ -481,7 +481,7 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 
 ## Trace, usage window, record and external-content reads are judged by capability scope
 
-`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The three are exact-grant services: a wildcard entry (`*`) no longer covers them (see "Exact-grant services" below).
+`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged.
 
 ## Project, object and revision services are judged by capability scope
 
@@ -560,6 +560,7 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
 
+
 ## Staged bundles are owned by the identity that staged them
 
 `bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
@@ -575,15 +576,6 @@ A call that has the node's key sign for its caller now needs `ryeos.sign.node.ou
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
-
-
-## Bundle pull and verify, trust show, endorsements and content qualification proofs are judged by their capability
-
-`bundle/pull`, `bundle/verify`, `trust/show`, `endorsements/list` and `endorsements/record`, and the content qualification proof calls, no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its item names. `endorsements/list` is now judged at scope own or any: a holder at scope own reads only the endorsements whose project it speaks for, a holder at scope any reads all of them and the ledger head. `endorsements/record` gives the ledger head to every caller the gate admits. `bundle/pull` still refuses a forwarded request. `bundle/verify` reads host paths the request names, so its item declares `exact_grant: true`: only a grant entry that names `ryeos.execute.service.bundle/verify` meets it, a wildcard does not, and a first holder's entry counts only on the local socket, so a request from a remote principal or a browser session is refused (`condition_unmet`); an operator's full grant on a node made before this release needs the entry added (see "Exact-grant services").
-
-Detector: none: who is admitted changes; no stored record changes
-Operator steps:
-- None: the operator's full grant holds every capability at scope any, and a fresh node's first holder holds `bundle/verify` on the local socket. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let fetch a publication URL or read a signer's record.
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 
@@ -616,10 +608,6 @@ Operator steps:
 Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
-
-## Exact-grant services
-
-`external-content/stranded`, `external-content/import` and `external-content/capture-product` declare `exact_grant: true`: only a grant entry that names the capability exactly meets it, and a wildcard entry (`*` or `ryeos.execute.service.external-content/*`) never does. A grant written at init holds each by an exact entry with the `local_socket` condition, so the operator's own use on the node's machine is unchanged and the same grant on a forwarded request is refused `condition_unmet`. A grant or role that holds the exact name with no condition works remotely. Detector: a `*` holder refused `capability_missing` on one of the three, naming the exact capability. Operator steps: a node initialised before this build has no exact entries; grant each key that needs them the exact capability, or init a new node.
 
 ## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
 
