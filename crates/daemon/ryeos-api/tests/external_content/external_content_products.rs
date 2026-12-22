@@ -854,8 +854,18 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     .await
     .unwrap_err();
     // The bind holds no caller check either: the consumer the node does not
-    // admit stops it, whoever calls.
-    drop(general_bind);
+    // admit stops it, whoever calls. The refusal is the engine's, from
+    // resolving the consumer item, not an authority refusal.
+    assert!(
+        general_bind
+            .downcast_ref::<ryeos_engine::error::EngineError>()
+            .is_some(),
+        "the node's own consumer resolution stops the bind: {general_bind:#}"
+    );
+    assert!(
+        !format!("{general_bind:#}").contains("local_client"),
+        "{general_bind:#}"
+    );
 }
 
 #[test]
