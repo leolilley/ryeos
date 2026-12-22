@@ -73,6 +73,11 @@ pub struct PackageCommands {
     pub verified: Vec<CommandDef>,
     pub refused: Vec<RefusedCommand>,
     pub source: HelpSource,
+    /// The fingerprint of the install's own publisher: the key of
+    /// `<share>/.ryeos/PUBLISHER_TRUST.toml`, not a bundle's own trust file.
+    pub install_publisher: Option<String>,
+    /// Each verified item's signer fingerprint, by item name.
+    pub signers: std::collections::BTreeMap<String, String>,
 }
 
 impl PackageCommands {
@@ -81,6 +86,8 @@ impl PackageCommands {
             verified: Vec::new(),
             refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
+            install_publisher: None,
+            signers: Default::default(),
         }
     }
 }
@@ -181,9 +188,10 @@ pub fn load_installed_package_commands() -> PackageCommands {
 pub fn load_package_commands(share: &Path) -> PackageCommands {
     // The secure walk below follows no symlink, so resolve the path first.
     let share = &std::fs::canonicalize(share).unwrap_or_else(|_| share.to_path_buf());
-    let Some(trust) = install_trust(share) else {
+    let Some((trust, install_publisher)) = install_trust(share) else {
         return PackageCommands::builtin_only();
     };
+    let mut signers = std::collections::BTreeMap::new();
     let mut bundles = match std::fs::read_dir(share) {
         Ok(entries) => entries
             .filter_map(Result::ok)
@@ -213,7 +221,10 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
         };
         for file in files {
             match verified_command(&file, &section_dir, &trust) {
-                Ok(command) => verified.push(command),
+                Ok((command, signer)) => {
+                    signers.insert(command.name.clone(), signer);
+                    verified.push(command)
+                }
                 Err(error) => {
                     let (tokens, resolves_from_package) = unverified_tokens(file.path());
                     refused.push(RefusedCommand {
@@ -230,6 +241,8 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
         verified,
         refused,
         source: HelpSource::Installed(share.to_path_buf()),
+        install_publisher,
+        signers,
     }
 }
 
@@ -286,25 +299,21 @@ fn unverified_tokens(file: &Path) -> (Vec<Vec<String>>, bool) {
 
 /// Trust built only from the install's own publisher trust files. `None`
 /// when the install ships none, since nothing could then be verified.
-fn install_trust(share: &Path) -> Option<ryeos_engine::trust::TrustStore> {
+fn install_trust(share: &Path) -> Option<(ryeos_engine::trust::TrustStore, Option<String>)> {
     let mut signers: Vec<ryeos_engine::trust::TrustedSigner> = Vec::new();
-    let mut add = |path: &Path| {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let Ok(doc) = ryeos_engine::trust::PublisherTrustDoc::parse(&text) else {
-            return;
-        };
-        let Ok(verifying_key) = doc.decode_verifying_key() else {
-            return;
-        };
+    let mut add = |path: &Path| -> Option<String> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let doc = ryeos_engine::trust::PublisherTrustDoc::parse(&text).ok()?;
+        let verifying_key = doc.decode_verifying_key().ok()?;
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&verifying_key);
         signers.push(ryeos_engine::trust::TrustedSigner {
             fingerprint: doc.fingerprint,
             verifying_key,
             label: Some(doc.owner),
         });
+        Some(fingerprint)
     };
-    add(&share
+    let install_publisher = add(&share
         .join(ryeos_engine::AI_DIR)
         .join("PUBLISHER_TRUST.toml"));
     if let Ok(entries) = std::fs::read_dir(share) {
@@ -325,14 +334,17 @@ fn install_trust(share: &Path) -> Option<ryeos_engine::trust::TrustStore> {
     if signers.is_empty() {
         return None;
     }
-    Some(ryeos_engine::trust::TrustStore::from_signers(signers))
+    Some((
+        ryeos_engine::trust::TrustStore::from_signers(signers),
+        install_publisher,
+    ))
 }
 
 fn verified_command(
     file: &lillux::PinnedRegularFile,
     section_dir: &Path,
     trust: &ryeos_engine::trust::TrustStore,
-) -> anyhow::Result<CommandDef> {
+) -> anyhow::Result<(CommandDef, String)> {
     let verified = verify_and_parse_in_space(
         file,
         section_dir,
@@ -346,7 +358,7 @@ fn verified_command(
     let mut command: CommandDef = serde_json::from_value(verified.body().clone())?;
     command.name = verified.context().id.clone();
     command.source_file = verified.path().to_path_buf();
-    Ok(command)
+    Ok((command, verified.signer_fingerprint().to_owned()))
 }
 
 #[cfg(test)]

@@ -87,10 +87,11 @@ pub fn node_presence(app_root: &Path, reads: &dyn PackageReads) -> Result<NodePr
 pub struct BootstrapHandler {
     pub name: &'static str,
     pub run: fn(&CommandDef, &[String], &crate::tty::Console) -> Result<Value, CliError>,
-    /// The core bundle's own item file the handler runs for, when it runs
-    /// for no other: an item elsewhere in the install that names the handler
-    /// is refused.
-    pub core_item: Option<&'static str>,
+    /// Whether the handler runs only for an item signed by the install's
+    /// own publisher (the key of `<share>/.ryeos/PUBLISHER_TRUST.toml`): an
+    /// item that verifies only under a bundle's own trust file and names the
+    /// handler is refused.
+    pub install_publisher_only: bool,
 }
 
 /// The handlers that run from the installed package.
@@ -152,6 +153,7 @@ fn package_registry(
 fn run_handler(
     command: &CommandDef,
     tail: &[String],
+    package: &PackageCommands,
     handlers: &[BootstrapHandler],
     console: &crate::tty::Console,
 ) -> Result<Value, CliError> {
@@ -163,22 +165,21 @@ fn run_handler(
             item: command.name.clone(),
         });
     };
-    if let Some(file) = known.core_item {
-        let expected = Path::new("core")
-            .join(ryeos_engine::AI_DIR)
-            .join("node/commands")
-            .join(file);
-        if !command.source_file.ends_with(&expected) {
+    if known.install_publisher_only {
+        let signer = package.signers.get(&command.name);
+        if package.install_publisher.is_none() || signer != package.install_publisher.as_ref() {
             return Err(CliError::CommandItemUnverified {
                 item: command.name.clone(),
                 reason: format!(
-                    "the handler {} runs only for the core bundle's own item {}",
-                    known.name,
-                    expected.display()
+                    "the handler {} runs only for an item signed by the install's own publisher",
+                    known.name
                 ),
             });
         }
     }
+    // Every package handler acts on a node's files: the one operator-key
+    // check for them, made here before any of them runs.
+    crate::client_key::require_operator_key(&crate::lifecycle_commands::default_app_root())?;
     (known.run)(command, tail, console)
 }
 
@@ -220,6 +221,7 @@ pub fn run_without_node(
     run_handler(
         &matched.command,
         &rest[matched.consumed..],
+        package,
         handlers,
         console,
     )
@@ -258,6 +260,7 @@ pub fn run_package_resolved(
     run_handler(
         &matched.command,
         &rest[matched.consumed..],
+        package,
         handlers,
         console,
     )
