@@ -72,6 +72,10 @@ fn durable_event_by_ref(
             "event refs require positive chain_seq and thread_seq".to_string(),
         ));
     }
+    let byte_budget = state
+        .events
+        .shared_replay_budget()
+        .map_err(|unset| unset.refusal())?;
     let result = state
         .events
         .replay(&EventReplayParams {
@@ -80,6 +84,7 @@ fn durable_event_by_ref(
             after_chain_seq: Some(expected.chain_seq - 1),
             limit: 1,
             event_types: None,
+            byte_budget,
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
     let Some(event) = result.events.into_iter().next() else {
