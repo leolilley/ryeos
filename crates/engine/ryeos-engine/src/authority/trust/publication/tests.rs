@@ -874,3 +874,33 @@ fn the_first_freeze_owns_a_manifest_and_another_identity_cannot_take_it() {
         Err(PublicationRefusal::RootUnknown)
     );
 }
+
+#[test]
+fn a_root_carrying_the_other_forms_field_is_refused_at_parse() {
+    use serde_json::json;
+    // The gate reads the root's fields from the request and the handler reads
+    // the parsed root: a root of one form carrying a field of the other must
+    // not parse, so the two never judge different roots.
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "chain_root_id": "T-1"}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64),
+               "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "head_digest": "e".repeat(64)}),
+    ] {
+        assert!(
+            serde_json::from_value::<PublicationRoot>(root.clone()).is_err(),
+            "{root}"
+        );
+    }
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64)}),
+    ] {
+        serde_json::from_value::<PublicationRoot>(root).unwrap();
+    }
+    // The same holds inside a whole record.
+    let node = Node::new();
+    let mut value = serde_json::to_value(node.record('1', NOW + DAY)).unwrap();
+    value["root"]["chain_root_id"] = json!("T-1");
+    assert!(serde_json::from_value::<PublicationRecord>(value).is_err());
+}

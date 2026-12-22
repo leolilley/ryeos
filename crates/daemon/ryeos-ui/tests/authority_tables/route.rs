@@ -44,6 +44,11 @@ pub fn request_body(service_id: &str, parameters: Value, origin: Option<&str>) -
 /// A directive thread of `owner`, recorded through the state store's test
 /// path (no runtime behind it).
 pub fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
+    plant_thread_in_chain(state, thread_id, thread_id, owner);
+}
+
+/// A directive thread of `owner` inside the chain rooted at `chain_root_id`.
+pub fn plant_thread_in_chain(state: &AppState, thread_id: &str, chain_root_id: &str, owner: &str) {
     use ryeos_state::objects::{
         CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
         CapturedThreadHistoryPolicy, EnvironmentAuthority, ExecutionProjectAuthority,
@@ -66,7 +71,7 @@ pub fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
         .state_store
         .create_thread_for_test(&ryeos_app::state_store::NewThreadRecord {
             thread_id: thread_id.to_owned(),
-            chain_root_id: thread_id.to_owned(),
+            chain_root_id: chain_root_id.to_owned(),
             kind: "directive".to_owned(),
             item_ref: "directive:answer-table/item".to_owned(),
             executor_ref: "native:answer-table".to_owned(),

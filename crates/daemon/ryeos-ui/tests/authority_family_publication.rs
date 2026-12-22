@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
-use route::{api_state, call, plant_thread, request_body};
+use route::{api_state, call, plant_thread, plant_thread_in_chain, request_body};
 use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const PUBLISH: &str = "publication/publish";
@@ -37,6 +37,7 @@ const DAY: u64 = 86_400;
 const EXPORT_OF_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const RUN_OF_A: &str = "T-run-of-a";
 const RUN_OF_B: &str = "T-run-of-b";
+const CHILD_OF_A: &str = "T-child-of-a";
 const EXPORT_OF_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// Stack for the test's threads: a debug build's handler futures overflow
@@ -133,6 +134,12 @@ fn plant() -> Family {
     // The runs the publications below cover: each stamped with its owner.
     plant_thread(&state, RUN_OF_A, &format!("fp:{}", fingerprint(&a)));
     plant_thread(&state, RUN_OF_B, &format!("fp:{}", fingerprint(&b)));
+    plant_thread_in_chain(
+        &state,
+        CHILD_OF_A,
+        RUN_OF_A,
+        &format!("fp:{}", fingerprint(&a)),
+    );
     let trust = base.with_pinned_record_for_tests(
         ryeos_engine::trust::principal_pin_with_events_for_tests(
             &a,
@@ -326,18 +333,33 @@ async fn check_the_family() {
             "each of A's keys reaches A's run: {answer} {detail}"
         );
     }
+    // B naming A's run, a run that does not exist and a child thread that is
+    // no chain root get one and the same answer, code and body, so the answer
+    // shows nothing about which of them exist.
+    let not_owned = cell(
+        &family,
+        &family.b,
+        PUBLISH,
+        run_params(&family, 'c', RUN_OF_A, &family.b),
+    )
+    .await;
     assert_eq!(
-        cell(
+        not_owned.0, "stopped:not_found",
+        "B naming A's run is answered as one that does not exist"
+    );
+    for run in ["T-run-unheld", CHILD_OF_A] {
+        let answer = cell(
             &family,
             &family.b,
             PUBLISH,
-            run_params(&family, 'c', RUN_OF_A, &family.b),
+            run_params(&family, 'c', run, &family.b),
         )
-        .await
-        .0,
-        "stopped:not_found",
-        "B naming A's run is answered as one that does not exist",
-    );
+        .await;
+        assert_eq!(
+            answer, not_owned,
+            "{run}: the answer differs from the not-owned one"
+        );
+    }
     let (answer, detail) = cell(
         &family,
         &family.any,
