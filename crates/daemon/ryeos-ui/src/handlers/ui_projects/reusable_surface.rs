@@ -49,7 +49,7 @@ pub(crate) async fn prepare_reusable_surface(
     }
     let store = locked_principal_store(ctx, state).await?;
     if let SurfaceOpenSelection::Composed(composition) = &request.selection {
-        let projects = load_projects(&store, &state)?;
+        let projects = load_projects(&store, state)?;
         let (origin_candidate, origin_project) =
             compile_saved_surface_context(state, session, &composition.origin, &projects)?;
         let mut tabs = Vec::with_capacity(composition.tabs.len());
@@ -114,7 +114,7 @@ pub(crate) async fn prepare_reusable_surface(
     request
         .validate_reusable(&record)
         .map_err(HandlerError::BadRequest)?;
-    let projects = load_projects(&store, &state)?;
+    let projects = load_projects(&store, state)?;
     let (origin_candidate, origin_project) =
         compile_saved_surface_context(state, session, &record.origin, &projects)?;
     let mut tabs = Vec::with_capacity(record.view_sets.len());

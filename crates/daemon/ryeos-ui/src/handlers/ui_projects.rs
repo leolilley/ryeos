@@ -2148,7 +2148,7 @@ pub(crate) fn authorize_launch_project(
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
     let store = crate::seat_store::store_for_key(state, &ctx.fingerprint)?;
-    let registered_project_id = load_projects(&store, &state)?
+    let registered_project_id = load_projects(&store, state)?
         .projects
         .into_iter()
         .find(|project| same_existing_dir(&project.root, requested.to_string_lossy().as_ref()))
@@ -2167,7 +2167,7 @@ pub(crate) async fn lock_launch_project_registration(
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
     let store = crate::seat_store::locked_store_for_key(state, &ctx.fingerprint).await?;
-    let still_registered = load_projects(&store, &state)?
+    let still_registered = load_projects(&store, state)?
         .projects
         .into_iter()
         .any(|project| {
