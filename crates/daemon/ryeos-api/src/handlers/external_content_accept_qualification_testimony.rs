@@ -50,6 +50,9 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // The testimony service still names no owner; it keeps its operator
+    // check until it is converted.
+    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
     let authority = authenticate_push_origin(&state, &ctx)?;
     let testimony = req.attestation()?;
     tokio::task::spawn_blocking(move || {

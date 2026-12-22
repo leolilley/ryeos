@@ -115,6 +115,18 @@ fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
     }
 }
 
+/// A published product witness, read by its hash: the identity the key that
+/// owns its coordinate acts for, for a local capture and a received product
+/// alike. A hash that names no product witness is absent.
+fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::product_witness_key(state, hash)
+        .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
 /// A project, named by its identity `pid:v1:<owner>/<name>`: the identity the
 /// name begins with. A value that is not a project identity names no project.
 fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
@@ -249,6 +261,7 @@ pub fn registry() -> OwnerResolvers {
         ("bundle_stage", bundle_stage as ResolveOwner),
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
+        ("product_witness", product_witness as ResolveOwner),
         ("project", project as ResolveOwner),
         ("project_identity", project_identity as ResolveOwner),
         ("retained_binding", retained_binding as ResolveOwner),

@@ -423,6 +423,19 @@ pub fn upload_stage_key(state: &AppState, staging_id: &str) -> anyhow::Result<Op
         .map(|owner| format!("fp:{owner}")))
 }
 
+/// The key a published product witness names as its owner, as `fp:`+hex, or
+/// `None` when the hash names no product witness. The service gate judges a
+/// call that names the witness against the identity this key acts for.
+pub fn product_witness_key(state: &AppState, witness_hash: &str) -> anyhow::Result<Option<String>> {
+    let authority = state.state_store.pinned_state_authority()?;
+    let guard = authority.acquire_shared_guard()?;
+    let limits = state
+        .node_policy
+        .require::<NodeObjectClosurePolicy>()?
+        .closure_limits()?;
+    retained_product::witness_owner(state, &authority, &guard, limits, witness_hash)
+}
+
 /// The key that authorized a retained binding, as `fp:`+hex, or `None` when
 /// the hash names no binding. The service gate judges a call that names the
 /// binding against the identity this key acts for.

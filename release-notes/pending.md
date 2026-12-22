@@ -623,6 +623,12 @@ Operator steps:
 Detector: none: a change to which services exist and who may call them; no stored record changes.
 Operator steps: a script that called `external-content/import` or `external-content/bind` calls the form it means. Grant the new capabilities (`ryeos.execute.service.external-content/import-filesystem`, `.../import-retained-result`, `.../import-retained-binding`, `.../import-retained-product`, `.../bind-installed`, `.../bind-project-product`, `.../bind-selected`) where `.../import` and `.../bind` were granted; the operator's full grant already holds them.
 
+## Published-product import and push offers are judged by capability scope
+
+`external-content/import-retained-product` no longer requires the operator. It is judged at the identity that owns the named witness's coordinate (for a received product, the key that accepted it on this node), so a holder at scope own imports its own identity's products and a scope-any holder imports anyone's; another identity's witness, and a hash that names no product witness, are answered as a witness that does not exist. The new stage belongs to the calling key. `external-content/product-offer` and `product-accept` no longer require an admitted operator either: an offer without `staging_id` creates a stage for the calling key and is judged at the caller, a continuation or an acceptance is judged at the stage's owner and runs under the key that holds the stage. The request must still arrive from an authenticated origin site (`origin_site_required`); the check that the grant's bound site equals the authenticated site is made where the request is authenticated and no longer repeated in the handler. A node that wants pushes accepted only from certain sites adds an `origin_site` condition to the role entry that grants `product-offer` and `product-accept`. A stage opened before this release by a push is owned in a form this release does not read; offer it again.
+Detector: none: services judged by their grant; a stage in flight is re-offered.
+Operator steps: none: the operator's full grant already holds these capabilities. To restrict pushes by origin, add an `origin_site` condition to the grant entry for `ryeos.execute.service.external-content/product-offer` and `.../product-accept`.
+
 ## Cuts
 
 ### clean-cut

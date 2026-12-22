@@ -36,9 +36,10 @@ pub(super) fn import_with_verified<T>(
         ryeos_state::object_closure::ObjectClosureLimits,
     ) -> anyhow::Result<T>,
 ) -> anyhow::Result<(ImportResponse, T)> {
-    // Exact owned product bytes only. Ambient and general retained-result
-    // import retain their separate local-operator entry boundaries.
-    let operator = crate::operator_authority::require_admitted_operator(&state, &context)?;
+    // The new stage is the acting key's. Whether this call may import this
+    // witness was judged at the gate, against the identity the witness's own
+    // coordinate names.
+    let operator = acting_key(&context)?;
     validate_request(&request)?;
     let policy = state
         .node_policy
@@ -52,12 +53,20 @@ pub(super) fn import_with_verified<T>(
     let guard = authority.acquire_shared_guard()?;
     let cas = authority.cas_store()?;
 
+    let witness_owner = witness_owner(&state, &authority, &guard, limits, &request.witness_hash)?
+        .ok_or_else(|| {
+        crate::handler_error::typed_refusal(
+            "product_witness_absent",
+            404,
+            "the witness names no published product on this node",
+        )
+    })?;
     let exact = super::product_receipt::load_product_source(
         &state,
         &authority,
         &guard,
         limits,
-        &context.fingerprint,
+        &witness_owner,
         &request.witness_hash,
         &request.witness_source,
         super::product_receipt::ProductSourceVerification::Fresh,
@@ -255,7 +264,7 @@ pub(super) fn load_current_product(
     let evidence = ProductCaptureEvidence::from_attestation(&attestation)?;
     let coordinate = ProductCaptureCoordinate::from_evidence(&evidence)?;
     if coordinate.owner_principal != owner_principal {
-        bail!("retained product witness is not owned by the configured operator");
+        bail!("retained product witness is not owned by the key it was loaded for");
     }
     let current = found(
         lookup_product_witness_guarded(
@@ -268,9 +277,46 @@ pub(super) fn load_current_product(
         "retained product capture is not currently published",
     )?;
     if current.attestation_hash != witness_hash {
-        bail!("retained product witness is not the exact current published capture");
+        return Err(crate::handler_error::typed_refusal(
+            "product_witness_changed",
+            409,
+            "the published capture is no longer the exact witness the request named",
+        )
+        .into());
     }
     Ok(current)
+}
+
+/// The key a stored product witness names as its coordinate's owner, read
+/// from the witness's own attestation (verified under the node's signature),
+/// or `None` when the hash names no product witness. The gate judges a call
+/// that names the witness against the identity this key acts for, and the
+/// loader is handed this same key, so a request field never chooses whose
+/// product is read.
+pub(super) fn witness_owner(
+    state: &AppState,
+    authority: &ryeos_state::PinnedStateAuthority,
+    guard: &ryeos_state::CasMutationGuard,
+    limits: ryeos_state::object_closure::ObjectClosureLimits,
+    witness_hash: &str,
+) -> anyhow::Result<Option<String>> {
+    if !lillux::valid_hash(witness_hash) {
+        return Ok(None);
+    }
+    let Some(value) = load_product_attestation_value(authority, witness_hash, limits, guard)?
+    else {
+        return Ok(None);
+    };
+    let attestation = ryeos_state::Attestation::from_value(&value)?;
+    attestation
+        .verify_with_key(state.identity.verifying_key())
+        .context("verify product witness node signature")?;
+    let Ok(evidence) = ProductCaptureEvidence::from_attestation(&attestation) else {
+        return Ok(None);
+    };
+    Ok(Some(
+        ProductCaptureCoordinate::from_evidence(&evidence)?.owner_principal,
+    ))
 }
 
 fn validate_request(request: &RetainedProductImportRequest) -> anyhow::Result<()> {

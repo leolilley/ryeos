@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-22T07:19:35Z:141bf92e46c5af39318d5a4aa14f8526b872a7db47e14a137bdf11a73422f63f:ed25519.wd2U61s8noMnHpqRVvY/qMIahXa6kwTDK+ePDr9ovZsqf52JiHkDX3Ei38jFVvM1+b8dp7Wd9vQfRg5dNJ6zBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:15:36Z:103c3513429bdaf37e73ae2ee3e5717f32f2c38fa75a8309ca5605278ec9747d:ed25519.VjnzoAc9wkCfQg0Po0vNRc8qVXxnTCoWcg1NmUn9KO0Ib1fXezynewV/yKV0A2PiTLlgPyJAo19XvMMte9pYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import-retained-product
 owner:
-  none: true
+  record_kind: product_witness
+  request_field: witness_hash
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/import-retained-product"]
 schema:

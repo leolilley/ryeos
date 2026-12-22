@@ -4,7 +4,7 @@
 //! is stored, the offered origin admission is verified exactly as the pull
 //! path verifies a fetched one: against the pinned key of the remote entry
 //! configured for the authenticated origin site. Canonical objects are then
-//! stored under a durable, operator-owned upload stage that protects the
+//! stored under a durable upload stage held by the acting key that protects the
 //! closure and every large-object hash, and the response names what is still
 //! missing so the origin can resume.
 
@@ -97,24 +97,25 @@ pub(crate) fn is_canonical_hash(hash: &str) -> bool {
 /// The authenticated pushing operator and the origin it speaks for. Built
 /// only by [`authenticate_push_origin`]; no field comes from the request.
 pub(crate) struct PushAuthority {
-    /// Principal that owns the upload stage and must own the witness.
+    /// The acting key as `fp:`: the owner a received product is accepted for.
     pub owner_principal: String,
+    /// The acting key's bare fingerprint: the owner of a stage this call
+    /// creates.
+    pub stage_owner: String,
     pub origin_key: lillux::crypto::PublicKey,
     pub expected_issuer: String,
 }
 
-/// Authenticate a push-form caller, in order: admitted operator class, the
-/// operator's current node-signed grant, then the origin resolved solely from
-/// the authenticated origin site through the pinned remotes.
+/// Resolve a push-form caller's origin: the origin site the request was
+/// authenticated for, and its pinned key and issuer from the configured
+/// remotes. That the caller's grant is bound to this site is enforced where
+/// the request is authenticated, not here. Whether the caller may act on a
+/// stage is judged at the gate.
 pub(crate) fn authenticate_push_origin(
     state: &AppState,
     ctx: &HandlerContext,
 ) -> Result<PushAuthority> {
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx)?;
-    let authority = ryeos_app::operator_authority::admitted_operator_authority_for_principal(
-        state,
-        &ctx.fingerprint,
-    )?;
+    let stage_owner = ryeos_app::operator_external_content::acting_key(ctx)?;
     let site_id = ctx.authenticated_origin_site_id.as_deref().ok_or_else(|| {
         typed_refusal(
             "origin_site_required",
@@ -122,21 +123,11 @@ pub(crate) fn authenticate_push_origin(
             "product push requires an authenticated origin site",
         )
     })?;
-    if authority.origin_site_id != site_id {
-        return Err(typed_refusal(
-            "origin_site_mismatch",
-            403,
-            format!(
-                "operator grant is bound to origin site {}, not the authenticated site {site_id}",
-                authority.origin_site_id
-            ),
-        )
-        .into());
-    }
     let remotes = crate::remote::config::load_remotes(&state.config.app_root)?;
     let (origin_key, expected_issuer) = resolve_push_origin(&remotes, site_id)?;
     Ok(PushAuthority {
         owner_principal: ctx.fingerprint.clone(),
+        stage_owner,
         origin_key,
         expected_issuer,
     })
@@ -268,25 +259,25 @@ fn stage_offer(
         .acquire_with_timeout(ryeos_app::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("cannot acquire product offer write permit: {error:#}"))?;
     let recovery = pinned.require_recovery()?;
-    let digest = stage_request_digest(
-        &req.witness_hash,
-        &req.origin_admission_hash,
-        &authority.owner_principal,
-    )?;
+    // A continuation is judged at the stage's owner at the gate and runs
+    // under the key that holds it; a new stage is the acting key's.
+    let holder = match req.staging_id.as_deref() {
+        Some(staging_id) => recovery
+            .durable_cas_upload_owner(staging_id)?
+            .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?,
+        None => authority.stage_owner.clone(),
+    };
+    let digest = stage_request_digest(&req.witness_hash, &req.origin_admission_hash, &holder)?;
     let publication_key = ryeos_state::DurableCasPublicationKey::external_content_import(&digest)?;
     let mut stage = match req.staging_id.as_deref() {
         Some(staging_id) => {
-            let stage = recovery.open_durable_cas_upload_admitted(
-                &guard,
-                staging_id,
-                &authority.owner_principal,
-            )?;
+            let stage = recovery.open_durable_cas_upload_admitted(&guard, staging_id, &holder)?;
             stage.ensure_publication_contract(&publication_key, None)?;
             stage
         }
         None => recovery.begin_durable_cas_upload_admitted(
             &guard,
-            &authority.owner_principal,
+            &holder,
             "product-offer",
             &publication_key,
             None,
@@ -626,6 +617,7 @@ mod tests {
     fn authority_for(signer: &TestSigner) -> PushAuthority {
         PushAuthority {
             owner_principal: format!("fp:{}", "11".repeat(32)),
+            stage_owner: "11".repeat(32),
             origin_key: signer.key(),
             expected_issuer: format!("fp:{}", signer.fingerprint()),
         }
@@ -811,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn push_authentication_refuses_every_non_remote_principal_shape() {
+    fn push_authentication_needs_a_verified_key_and_an_authenticated_origin_site() {
         let root = tempfile::tempdir().unwrap();
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let refusals = [
@@ -821,37 +813,16 @@ mod tests {
                 Some("site:o"),
                 false,
             ),
-            // A local client that is not the configured operator.
-            context(Some(AuthorizedKeyPrincipalClass::LocalClient), None, true),
-            // A node key is never an operator.
-            context(
-                Some(AuthorizedKeyPrincipalClass::RemoteNode),
-                Some("site:o"),
-                true,
-            ),
-            // A remote operator without the source-node forwarding proof.
+            // No authenticated origin site.
             context(
                 Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
                 None,
                 true,
             ),
-            // No class at all.
-            context(None, Some("site:o"), true),
+            context(None, None, true),
         ];
         for refused in &refusals {
             assert!(authenticate_push_origin(&state, refused).is_err());
         }
-        // A node key is never an operator, whatever its message says.
-        assert!(
-            authenticate_push_origin(
-                &state,
-                &context(
-                    Some(AuthorizedKeyPrincipalClass::RemoteNode),
-                    Some("site:o"),
-                    true,
-                ),
-            )
-            .is_err()
-        );
     }
 }
