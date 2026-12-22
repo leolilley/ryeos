@@ -2188,7 +2188,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: ''
+  not_reached: 'the handler holds no caller check of its own: the full grant is refused at the gate (an exact-grant service is not reached through `*`), and every admitted request stops `not_found`, since the gate judges the thread''s owner and the table''s placeholder thread is not the caller''s; the real answers per identity are tested in `authority_family_products`'
 - kind: service
   id: external-content/compose-product
   gap: none
