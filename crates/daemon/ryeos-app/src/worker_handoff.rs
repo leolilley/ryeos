@@ -5306,6 +5306,24 @@ mod tests {
     }
 
     #[test]
+    fn remote_adoption_refuses_a_live_project_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rebind = remote_rebind();
+        rebind.target_project_authority =
+            crate::execution_policy::synthetic_test_live_project_authority(dir.path());
+        rebind.target_project_context = ProjectContext::LocalPath {
+            path: dir.path().to_path_buf(),
+        };
+        let error = rebind.validate_target_project_authority().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires a pinned-COW target project authority"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
     fn remote_resume_rebind_requires_exact_target_project_authority() {
         let source = source_resume();
         let rebind = remote_rebind();

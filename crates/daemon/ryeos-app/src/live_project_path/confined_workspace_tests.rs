@@ -104,7 +104,9 @@ fn a_missing_part_and_a_file_part_are_named_not_called_outside() {
 
 #[test]
 fn a_node_side_walk_fault_is_a_server_error_not_a_forbidden() {
-    let refusal = LiveProjectPathRefusal::ConfinedWalkFault("could not be read".into());
+    let refusal = LiveProjectPathRefusal::ConfinedWalkFault("secret detail /var/x".into());
+    assert!(!refusal.to_string().contains("secret"));
+    assert!(refusal.to_string().starts_with("live_path_walk_failed"));
     assert!(matches!(
         refusal.into_handler_error(),
         crate::handler_error::HandlerError::Internal(_)
