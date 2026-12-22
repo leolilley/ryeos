@@ -1415,6 +1415,18 @@ struct PreflightCommandHelp {
     #[serde(default)]
     #[serde(rename = "examples")]
     _examples: Vec<String>,
+    #[serde(default)]
+    #[serde(rename = "options")]
+    _options: Vec<PreflightCommandHelpOption>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreflightCommandHelpOption {
+    #[serde(rename = "flag")]
+    _flag: String,
+    #[serde(rename = "summary")]
+    _summary: String,
 }
 
 #[derive(Debug, Deserialize)]

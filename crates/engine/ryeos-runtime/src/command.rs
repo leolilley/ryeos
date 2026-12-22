@@ -114,6 +114,52 @@ pub struct CommandHelpDef {
     pub usage: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<String>,
+    /// The flags the command takes, each with what it does, shown as the
+    /// command's options. Each flag starts with `--` and appears once.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "checked_help_options"
+    )]
+    pub options: Vec<CommandHelpOptionDef>,
+}
+
+/// One flag a command's help lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandHelpOptionDef {
+    /// The long flag, such as `--app-root`.
+    pub flag: String,
+    pub summary: String,
+}
+
+fn checked_help_options<'de, D>(deserializer: D) -> Result<Vec<CommandHelpOptionDef>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let options = Vec::<CommandHelpOptionDef>::deserialize(deserializer)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for option in &options {
+        let name = option.flag.strip_prefix("--").unwrap_or_default();
+        if name.is_empty()
+            || name.starts_with('-')
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(serde::de::Error::custom(format!(
+                "help option flag '{}' must be `--` then a flag name",
+                option.flag
+            )));
+        }
+        if !seen.insert(option.flag.as_str()) {
+            return Err(serde::de::Error::custom(format!(
+                "help option flag '{}' is listed twice",
+                option.flag
+            )));
+        }
+    }
+    Ok(options)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -878,6 +924,54 @@ fn insert_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn help_with_options(options: &str) -> Result<CommandHelpDef, serde_yaml::Error> {
+        serde_yaml::from_str(&format!("usage: ryeos demo\noptions:\n{options}"))
+    }
+
+    #[test]
+    fn help_options_take_a_long_flag_once_each_and_no_other_field() {
+        let help = help_with_options(
+            "  - flag: --app-root\n    summary: Application root\n  - flag: --json\n    summary: JSON\n",
+        )
+        .unwrap();
+        assert_eq!(
+            help.options
+                .iter()
+                .map(|option| option.flag.as_str())
+                .collect::<Vec<_>>(),
+            ["--app-root", "--json"]
+        );
+        for (options, says) in [
+            (
+                "  - flag: app-root\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: -a\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --app root\n    summary: x\n",
+                "must be `--` then a flag name",
+            ),
+            (
+                "  - flag: --json\n    summary: x\n  - flag: --json\n    summary: y\n",
+                "is listed twice",
+            ),
+            (
+                "  - flag: --json\n    summary: x\n    value: y\n",
+                "unknown field",
+            ),
+        ] {
+            let error = help_with_options(options).unwrap_err().to_string();
+            assert!(error.contains(says), "{options:?}: {error}");
+        }
+    }
 
     fn command(name: &str, tokens: &[&str]) -> CommandDef {
         CommandDef {

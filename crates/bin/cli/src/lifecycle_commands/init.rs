@@ -5,11 +5,8 @@ use super::*;
 // ── ryeos init ──────────────────────────────────────────────────────
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "ryeos init",
-    about = "Bootstrap user + node keys, discover and install bundles, pin publisher keys",
-    no_binary_name = true
-)]
+// Help comes from the command item, so clap renders none of its own.
+#[command(name = "ryeos init", no_binary_name = true, disable_help_flag = true)]
 pub(super) struct InitArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]

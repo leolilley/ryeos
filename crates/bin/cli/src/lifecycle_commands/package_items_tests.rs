@@ -155,3 +155,97 @@ fn with_and_without_a_host_service_only_the_class_differs() {
         assert_eq!(value_of(&argv, "--host-class").as_deref(), Some("local"));
     }
 }
+
+/// The long flags `handler` parses, from its own argument parser.
+fn parsed_flags(handler: &str) -> std::collections::BTreeSet<String> {
+    use clap::CommandFactory;
+    let command = match handler {
+        "lifecycle_init" => crate::lifecycle_commands::init::InitArgs::command(),
+        "lifecycle_node_host_setup" => {
+            crate::lifecycle_commands::host_setup::NodeHostSetupArgs::command()
+        }
+        "lifecycle_start" => crate::lifecycle_commands::start::StartArgs::command(),
+        "lifecycle_stop" => crate::lifecycle_commands::stop::StopArgs::command(),
+        other => panic!("package handler {other} has no parser named in this test"),
+    };
+    command
+        .get_arguments()
+        .filter_map(|argument| argument.get_long())
+        .map(|long| format!("--{long}"))
+        .collect()
+}
+
+/// The shipped item whose dispatch names `handler`.
+fn shipped_item_for(handler: &str) -> ryeos_runtime::CommandDef {
+    let dir = workspace().join("bundles/core/.ryeos/node/commands");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let Ok(mut command) = serde_yaml::from_str::<ryeos_runtime::CommandDef>(&text) else {
+            continue;
+        };
+        if matches!(&command.dispatch,
+            ryeos_runtime::CommandDispatch::LocalHandler { handler: named, .. } if named == handler)
+        {
+            command.name = path.display().to_string();
+            found.push(command);
+        }
+    }
+    assert_eq!(found.len(), 1, "one shipped item names {handler}");
+    found.remove(0)
+}
+
+#[test]
+fn each_package_items_help_options_are_exactly_the_flags_its_handler_parses() {
+    for handler in PACKAGE_HANDLERS {
+        let item = shipped_item_for(handler.name);
+        let listed = item
+            .help
+            .as_ref()
+            .map(|help| {
+                help.options
+                    .iter()
+                    .map(|option| option.flag.clone())
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+            .unwrap_or_default();
+        let parsed = parsed_flags(handler.name);
+        let undocumented = parsed.difference(&listed).collect::<Vec<_>>();
+        let not_taken = listed.difference(&parsed).collect::<Vec<_>>();
+        assert!(
+            undocumented.is_empty(),
+            "{}: the handler {} parses {undocumented:?}, which the item's help.options leave out",
+            item.name,
+            handler.name
+        );
+        assert!(
+            not_taken.is_empty(),
+            "{}: the item's help.options list {not_taken:?}, which the handler {} does not parse",
+            item.name,
+            handler.name
+        );
+    }
+}
+
+#[test]
+fn no_package_handler_parser_renders_help_of_its_own() {
+    use clap::CommandFactory;
+    for command in [
+        crate::lifecycle_commands::init::InitArgs::command(),
+        crate::lifecycle_commands::host_setup::NodeHostSetupArgs::command(),
+        crate::lifecycle_commands::start::StartArgs::command(),
+        crate::lifecycle_commands::stop::StopArgs::command(),
+    ] {
+        let error = command
+            .clone()
+            .try_get_matches_from(["--help"])
+            .expect_err("--help is not a flag of the handler's parser");
+        assert_ne!(
+            error.kind(),
+            clap::error::ErrorKind::DisplayHelp,
+            "{} renders its own help",
+            command.get_name()
+        );
+    }
+}
