@@ -234,6 +234,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
 - kind: service
   id: bundle-catalog/export-recovery
   gap: none
@@ -7446,6 +7447,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
 - kind: service
   id: trust/list
   gap: none
