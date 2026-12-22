@@ -109,7 +109,8 @@ fn a_worker_holding_the_store_ends_the_daemon_with_exit_70_naming_it() {
 mod native_startup_probe {
     use super::*;
     use ryeosd::test_support::fast_fixture::{
-        FastFixtureProfile, populate_initialized_state_with_profile, seal_initialized_state,
+        FastFixtureProfile, populate_initialized_state_with_profile, register_core_bundle_at_state,
+        seal_initialized_state,
     };
 
     const PROBE_ROOT: &str = "RYEOS_EXIT_CUSTODY_PROBE_ROOT";
@@ -117,9 +118,17 @@ mod native_startup_probe {
         "exit_custody_tests::native_startup_probe::the_daemons_native_startup_runs_in_a_test_child";
 
     fn child(root: &std::path::Path) -> ! {
+        // The node is a copy of the core bundle in a root of its own, as the
+        // daemon harness makes it; the root the parent names only says this
+        // is the child.
+        let _ = root;
+        let (_tmp, root) = ryeosd::test_support::copy_core_to_temp();
+        let root = root.as_path();
         let home = root.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        populate_initialized_state_with_profile(root, &home, FastFixtureProfile::Core).unwrap();
+        let fixture =
+            populate_initialized_state_with_profile(root, &home, FastFixtureProfile::Core).unwrap();
+        register_core_bundle_at_state(root, &fixture).unwrap();
         seal_initialized_state(root).unwrap();
         let config = ryeos_node_runtime::config::Config {
             bind: "127.0.0.1:0".parse().unwrap(),
