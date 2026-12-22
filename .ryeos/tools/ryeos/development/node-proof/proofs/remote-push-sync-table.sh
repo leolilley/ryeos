@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T14:55:22Z:e0d44d5a917ca0596d25c585fe892ddb23785df6461ef4dc563b858df2bfd0ef:ed25519.0Z2yI1n3MVZwEMF1IMTiiceGqmb0Vx4a0rMhqZPRR5Z8+E89LW7xcRkXzDsDEHtsHFTyy6ItQOWO8GLFJr04CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T16:35:43Z:f73600b325c065297eb88ab5655c92c46e29289e888a19aeeeb029734607b208:ed25519.AIP/morgdrHkmjuopAePQ2s6b2uEjC81Km99wokRbW7XD5XLlJT7UvPLEVYeFrgkwLSs9dBZeZg61qcnk4f2CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -11,7 +11,9 @@
 #   claim 1  a push that is not strict goes through, and its result lists the
 #            root's file as left out with the reason receiver_lacks_root.
 #   claim 2  a strict push is refused remote_sync_root_missing, naming the
-#            root, before anything is uploaded.
+#            root, before anything is uploaded; node 2's counts on the push
+#            that follows show it held nothing from it, and a second strict
+#            push is refused again.
 #
 # Reads NODE_PROOF_NODES (at least 2), NODE_PROOF_<n>_BIND,
 # NODE_PROOF_<n>_APP_ROOT, NODE_PROOF_RYEOS and NODE_PROOF_LOGS. Writes its
@@ -157,7 +159,10 @@ if isinstance(doc, dict) and len(doc) == 1:
 }
 
 on_ok "$root1" stop
-on_ok "$root1" bundle install "$bundle" "$bdir"
+# A refusal of the development-signed bundle ends the proof as a failure: the
+# root cannot be declared without it, so nothing below would mean anything.
+on "$root1" bundle install "$bundle" "$bdir"
+((rc == 0)) || die "node 1 refused to install $bundle (exit $rc), so the root is not declared: $(tail -c 1500 "$work/err")"
 on_ok "$root1" start
 wait_ready "$root1"
 note "node 1 installed $bundle, whose sync table root is $root_dir"
@@ -180,7 +185,12 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Claim 1: a push that is not strict goes through and reports the root.
+# Claim 1: a push that is not strict goes through, reports the root, and sends
+# nothing under it. Node 2 is asked about each object before it is uploaded,
+# so its answers are the measure of its copy: two files went up (the manifest
+# and the note, the tree's whole size), none were already there (so the strict
+# push above left nothing on node 2, and no head), and the root's file is not
+# among them.
 # ---------------------------------------------------------------------------
 on "$root1" --project "$project" remote push "$remote"
 if ((rc == 0)); then
@@ -190,8 +200,25 @@ if ((rc == 0)); then
     else
         fail_check "claim 1: the push's left_out does not report the root: ${left_out:0:600}"
     fi
+    entries="$(field tree_entries)"
+    uploaded="$(field blobs_uploaded)"
+    skipped="$(field blobs_skipped)"
+    if [[ "$entries" == 2 && "$uploaded" == 2 && "$skipped" == 0 ]]; then
+        pass "claim 1: node 2 received a tree of $entries files, all $uploaded uploaded and $skipped already held: the root's file was not sent and the strict push left nothing behind"
+    else
+        fail_check "claim 1: tree_entries=$entries blobs_uploaded=$uploaded blobs_skipped=$skipped, want 2, 2 and 0"
+    fi
 else
     fail_check "claim 1: the push exited $rc: $(tail -c 1500 "$work/err")"
+fi
+
+# A second strict push after the root was left out still refuses: nothing
+# about node 2's table changed.
+on "$root1" --project "$project" remote push "$remote" true
+if ((rc != 0)) && grep -q remote_sync_root_missing "$work/out" "$work/err"; then
+    pass "claim 2: a strict push after the push is refused again, so node 2's head is the one the non-strict push made"
+else
+    fail_check "claim 2: the second strict push exited $rc: $(head -c 400 "$work/out") $(tail -c 400 "$work/err")"
 fi
 
 if ((failed)); then
