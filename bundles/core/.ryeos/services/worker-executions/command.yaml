@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:33:38Z:1f5cb3fb2aedbe535eb8aab80813e0746a9579c39d27268bba5ae08db6e01108:ed25519.KxAsXl86Kw51Qh9Gxbhp5OOqejtfesaRyO3epYMs1WDZyuXufI0qrN5Z1wFBYDpvlcWMPCUjtpu4SDQLoiRLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:44:49Z:33f4cd171333a35902ef39d185cc245cc46c57d914418cf19e43ecd2c25ffd2b:ed25519.8giU3FyjpUibwWozrOniKMdfU5U7oL8HW+fi1ySNNK8wFYomnsWuSYTMwlkPmjLTYH/hCkHV32SvB56olsBJBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -10,4 +10,13 @@ required_caps: ["ryeos.execute.service.worker-executions/command"]
 result_retention: digest_only
 schema: {chain_root_id: string, idempotency_key: string, route_id: string, payload: object}
 description: Send one idempotent opaque command through a session worker ledger.
-disclosure: {}
+# The chain's owner sees the command's place and state; the worker's own
+# result is free text.
+disclosure:
+  principal:
+    - "/chain_root_id"
+    - "/placement_thread_id"
+    - "/command_sequence"
+    - "/state"
+  free_text:
+    - "/result"
