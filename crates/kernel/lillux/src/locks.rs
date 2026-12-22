@@ -106,6 +106,18 @@ pub fn try_lock_exclusive_nonblocking(file: &impl std::os::fd::AsRawFd) -> std::
     }
 }
 
+/// Release the `flock` held on `file`'s open file description, so another description can take it
+/// before this one closes. Releasing a lock the description does not hold succeeds.
+#[cfg(unix)]
+pub fn unlock(file: &impl std::os::fd::AsRawFd) -> std::io::Result<()> {
+    // SAFETY: `flock` takes a descriptor that `file` keeps open for the call, and no pointer.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// A long-lived advisory `flock` held through a descriptor that every
 /// direct-attachment fork child closes before its pre-exec hold.
 ///
@@ -1156,6 +1168,21 @@ mod tests {
         assert!(!super::try_lock_exclusive_nonblocking(&second).unwrap());
         drop(first);
         assert!(super::try_lock_exclusive_nonblocking(&second).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unlock_frees_the_lock_while_the_first_descriptor_stays_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lease");
+        let first = std::fs::File::create(&path).unwrap();
+        let second = std::fs::File::open(&path).unwrap();
+        assert!(super::try_lock_exclusive_nonblocking(&first).unwrap());
+        assert!(!super::try_lock_exclusive_nonblocking(&second).unwrap());
+        super::unlock(&first).unwrap();
+        assert!(super::try_lock_exclusive_nonblocking(&second).unwrap());
+        // Releasing a lock this description does not hold is not an error.
+        super::unlock(&first).unwrap();
     }
 
     use super::*;
