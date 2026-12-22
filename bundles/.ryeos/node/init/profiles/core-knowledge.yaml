@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:49:43Z:b6c51b6a0d85c248048afffa83e765988ea62c74274eca57104cbcc860200eb9:ed25519.r8mNFaC70aEsEcNjN4ce5Xnu93sjKl3PtrQFadN5BLjiJDjknttbB8/tpXBJJGBxbRUby40J5FRe82VjNqsuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:32Z:af0bcfb7472f3623bfc58b195ab1faf38b818b57a89579fa7ce44c234aace102:ed25519.YkXJ/hfhGJ+4UPAb2MOpKMJInQBwOzy8liAfdtPTDKL8LgpLGyLWM8N99PC45/duofQ/v1gkBduZcMUmyQk8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -575,6 +575,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

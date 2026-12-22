@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:49:43Z:428fe4fba52672b5a995036bb6fd37388003ee9649f07850b25c8eb1f908a5d1:ed25519.+w/DXUeQE7Y6NBIJx4KdDubDZg2ICwusjlcBOp1HYiaz+bR2NcK2E0Bu1J90JP9ZEox6ByneZeTPlFakPry1AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:32Z:fc447260f36a97af05f8d5835e70a08ebe8cbf1657ab78bfd6230652774b42c3:ed25519.NHzhL+MPO3ScSuSc2DtCrc5whe5g1JO7GXa5jJ77TFFh4kRnYV5RXLgWveeQ2pI2hbfdyW8oxMu+tGHyvkS/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -576,6 +576,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800
