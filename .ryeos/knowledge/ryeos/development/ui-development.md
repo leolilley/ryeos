@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:12Z:1c5ce2197421b0422602adca53844bc07f48a2c377541ad81b6fdcb8f1f7d1a0:ed25519.iI9x4zxocDIPBM4Vis8z+uiLmPwfGa1z/0nnK/1qEcs6cwiCAkF1qi1iIwfZpPDfEm3GM1KRa8qIqkzcdGcHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T14:11:27Z:9f23277c3a763dbb46008596ee1de20cbf32a4c642eef4b85094a29a9603d80d:ed25519.2qFy+/yzm9Agd70WnfiqM2k632tUXFYtUgAcgy8HJLvJYaV/z6Xa5yoBOaWLd9/+TiQ6KZZcuOPokfaJZzq1Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
