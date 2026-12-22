@@ -259,6 +259,25 @@ for refuse_code in enforced_lane_admission_refused init_host_check_refused; do
     grep -q 'host core/hosted: this host cannot provide the enforced sandbox' "$tmp/host-refused.log"
 done
 
+# A host that must provide the sandbox (CI's prepared runner) fails on a host
+# refusal, where a release host only reports it.
+mini_source="$tmp/mini-source"
+mkdir -p "$mini_source/.ryeos/node/init/profiles"
+printf '%s\n' 'policies:' '  isolation:' '    policy:' '      host_classes:' \
+    '        hosted: {}' > "$mini_source/.ryeos/node/init/profiles/only.yaml"
+refusing_ryeos="$tmp/refusing-ryeos"
+printf '#!/usr/bin/env bash\necho "${FAKE_RYEOS_HOST_REFUSE_CODE}: no process scopes" >&2\nexit 1\n' > "$refusing_ryeos"
+chmod +x "$refusing_ryeos"
+for refuse_code in enforced_lane_admission_refused init_host_check_refused; do
+    export FAKE_RYEOS_HOST_REFUSE_CODE="$refuse_code"
+    allow_out="$(ryeos_init_every_profile "$refusing_ryeos" "$mini_source" "$tmp" sha256:00 "" skip allow 2>&1 || true)"
+    fail_out="$(ryeos_init_every_profile "$refusing_ryeos" "$mini_source" "$tmp" sha256:00 "" skip fail 2>&1 || true)"
+    unset FAKE_RYEOS_HOST_REFUSE_CODE
+    grep -q 'sandbox refused by host 1; skipped 0; failed 0' <<<"$allow_out"
+    grep -q 'no profile was initialised' <<<"$allow_out"
+    grep -q 'a prepared host must provide it' <<<"$fail_out"
+done
+
 source_node_init_profile="$source_dir/.ryeos/node/init/profiles/hosted-workflow.yaml"
 mv "$source_node_init_profile" "$tmp/hosted-workflow.yaml"
 if FAKE_RYEOS_CALLS="$tmp/missing-source-profile-calls" \
