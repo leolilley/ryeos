@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:16:55Z:c16c08518e0bd261101ee62845b9a87852aa02c322608eb357c51cc23d15d21c:ed25519.YXivxqJnzTEaSoSCmTJe2LhfZUowHE84kfyKyrkonNary6PCkZ55xEZCffvg5CNvLB8Le5UGOairpGH7hi+nBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:17:42Z:75e9b61a664bd8ef83f717ae024e38cf1605b5ccf153c95ac3037b75fc9074c2:ed25519.KAi6DFzIYKwchBFdbbQzHJA4OLV9JdaZPfxt4TP4Am3uIBiSM4NXldvF/OsEyMbr969Gb5/D+KTTTwPI4oMjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -82,6 +82,24 @@ PY
 # delivery to the node names it.
 request_digest=""
 
+# The receipt of this operation is appended before its effect runs, with the
+# result {"effect":"follows this receipt"} (the ReceiptThenEffect arm of
+# apply.rs): it carries no outcome on success, and a receipt alone does not
+# show the swap happened. The effect's own witness is the authorized-key
+# directory: after the reset it holds exactly the one grant the swap writes
+# for the first holder, and the swap's staging directory is gone.
+keys_dirs=()
+while IFS= read -r dir; do keys_dirs+=("$dir"); done \
+    < <(find "$(cd "$app_root/.." && pwd)" -type d -name authorized_keys 2>/dev/null)
+if ((${#keys_dirs[@]} != 1)); then
+    note "FAIL wanted one authorized_keys directory under the node's volume, found ${#keys_dirs[@]}"
+    exit 1
+fi
+keys_dir="${keys_dirs[0]}"
+grants_in() { find "$1" -mindepth 1 -maxdepth 1 -type f | wc -l; }
+grants_before="$(grants_in "$keys_dir")"
+note "grants before the reset: $grants_before"
+
 # 2. Over HTTP: refused by the node with the condition's own reason, and
 # nothing is queued.
 rc=0
@@ -139,13 +157,16 @@ if "$here/../lib/node-stop.sh" --work "$node_work" >&2 \
 import json, sys
 item = json.loads(sys.argv[1])
 print("yes" if item and item.get("operation") == "node.reset.authorization"
-      and not item.get("code") and item.get("outcome") in (None, "applied") else "no")
+      and not item.get("code") and item.get("outcome") != "refused" else "no")
 PY
 )"
-    if [[ -n "$request_digest" && -z "$queued" && "$applied" == yes ]]; then
-        note "PASS the node applied the reset at its next start: receipt $receipt, nothing queued"
+    grants_after="$(grants_in "$keys_dir")"
+    staged="$(find "$(dirname "$keys_dir")" -maxdepth 1 -name '.authorized_keys.offline-reset*' | wc -l)"
+    if [[ -n "$request_digest" && -z "$queued" && "$applied" == yes \
+        && "$grants_after" == 1 && "$staged" == 0 ]]; then
+        note "PASS the node applied the reset at its next start: receipt $receipt, nothing queued, grants $grants_before -> $grants_after, no staging left"
     else
-        note "FAIL after the restart wanted an applied receipt for $request_digest and nothing queued, got receipt=${receipt:-none} queued=${queued:-none}"
+        note "FAIL after the restart wanted a receipt for $request_digest with no code, nothing queued, one grant and no staging left; got receipt=${receipt:-none} queued=${queued:-none} grants=$grants_after staging=$staged"
         failed=1
     fi
 else
