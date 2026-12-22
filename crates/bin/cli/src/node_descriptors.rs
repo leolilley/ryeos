@@ -229,6 +229,14 @@ mod tests {
             ),
             (
                 "core",
+                "thread-graph-state.yaml",
+                vec!["T-123", "--step", "2"],
+                // The binder keeps a flag's value as text; the service's
+                // declared `integer?` input turns it into a number.
+                serde_json::json!({"thread_id": "T-123", "step": "2"}),
+            ),
+            (
+                "core",
                 "thread-chain.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
