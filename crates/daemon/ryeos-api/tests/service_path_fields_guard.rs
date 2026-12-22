@@ -685,6 +685,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
+        "publication/publish",
+        "signer",
+        "the fingerprint of the key that signed the publication, a canonical `fp:` value checked before use; the verifier requires that key to be active and to resolve to the owner of the content, and the handler only reads its signer record to take the public key, never a path of that key's data",
+    ),
+    (
         "threads/list",
         "facet_key",
         "the name of a facet stamped on a thread, filtering rows the caller's reader already reads; it names no key, path or principal",
