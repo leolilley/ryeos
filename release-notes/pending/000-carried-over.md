@@ -621,16 +621,6 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
-## Revision heads and announce cursors follow a registered project, not its folder's path
-
-The node's signed revision head and its announce cursor of a registered checkout are now named by the project's identity and the checkout id its registration minted (`pid:v1:<owner>/<name>/<id>`), so moving the folder keeps both; `ryeos project move <from> <to>` records the move on a stopped node. A head or cursor stored under a checkout's path before this release is ignored: the revision chains in the checkouts are untouched, the cursor is rebuilt from the chain heads at the next start, and the next recorded change writes a head under the new name. A folder no registration holds is still named by its path and carries no project identity. The `project.attachment_opened` journal row of a registered project names the project by identity and records no path.
-
-## The UI's project list and saved views follow a registered project, not an id of their own
-
-A project in the UI's project list, a recent project, and the project a saved Surface or saved view set names are now the registered checkout (`pid:v1:<owner>/<name>/<checkout id>`), so a folder moved with `ryeos project move` stays the same project in the list, in recents and in what you saved. Adding a folder to the list now needs it registered on the node first and is refused with `project_not_registered` otherwise. The list shows the folder the registration gives; a row no registration holds is not listed.
-
-The UI's old project list, recents, and every saved Surface and saved view set that named a project by the UI's old id are deleted when they are first read; nothing is migrated. To get a project back, register the folder (`ryeos project register <checkout>`), then add it to the list again. Saved views that named a project must be saved again.
-
 ## Cuts
 
 ### clean-cut
@@ -779,11 +769,15 @@ Operator steps: None: the adapter and the daemon ship together in the node archi
 
 A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family is refused `provider_family_unregistered` at resume, and one sealed without `capabilities` fails to decode; both go through the same load check a record does.
 
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
+
 Detector: D3b, D6, D8
 
 Operator steps:
 - If you ship your own provider records, rename `family` to the wire shape (`anthropic_messages` becomes `content_blocks`, `google_generate_content` becomes `generate_content`), add `capabilities` (`seed: false` for `content_blocks` and `generate_content`), and re-sign. The shipped records already carry both.
 - A thread paused under an older snapshot (its sealed provider snapshot names a retired family or has no `capabilities`) is not resumable: reset it or re-launch the directive so a fresh snapshot is sealed.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema core/protocol
 
@@ -1435,15 +1429,6 @@ Operator steps:
 
 Detector: D3b
 
-### kind-schema directive/directive
-
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
-
-Detector: D3b
-Operator steps:
-- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
-- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
-
 ### kind-schema knowledge/knowledge
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
@@ -1800,34 +1785,10 @@ Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
 
-### version crates/daemon/ryeos-app/src/project_registry.rs::PROJECT_REGISTRATION_SCHEMA
+### node-policy section trace.rs
 
-A project registration record (`.ryeos/node/projects/<owner>/<name>.yaml`) is now schema 3: each registered checkout is `{id, path}`, the id minted when the checkout was registered and kept by `ryeos project move`. A schema-2 record (paths only) is refused when the registry is read, naming the file, and is never migrated.
+The size past which the daemon's trace file (`.ryeos/state/trace-events.ndjson`) rotates is now the required `rotate_bytes` field of a new signed node-policy section `trace`, not a 32 MiB constant; the shipped profiles carry 33554432. The size is read once when the node starts, so a later policy generation changes it at the next start. The file opens after the policy loads; the first lines of start-up wait in a bounded buffer (1 MiB, 4096 lines) and are written when it opens, with one line saying how many were dropped if the buffer overflowed.
 
-Detector: none: the registry read refuses a schema-2 record naming its file; no start check is needed
+Detector: D4
 Operator steps:
-- For each file under `.ryeos/node/projects/<owner>/` that is refused as schema 2, delete it with the node stopped, then run `ryeos project register <checkout>` for each checkout it listed (name the project with `--name` when the checkout's manifest names it differently). Each checkout gets a new id, so revision heads and announce cursors stored under its old path are ignored and rebuilt.
-
-### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::PROJECTS_VERSION
-
-The file holding the project list is now version 2. A version-1 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
-
-Detector: none: the first read deletes what carries the old id and logs a warning
-Operator steps:
-- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.
-
-### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::RECENT_VERSION
-
-The file holding recent projects is now version 2. A version-1 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
-
-Detector: none: the first read deletes what carries the old id and logs a warning
-Operator steps:
-- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.
-
-### version crates/daemon/ryeos-ui/src/handlers/ui_projects.rs::RYEOS_UI_CONFIG_VERSION
-
-The file holding the saved Surfaces and saved view sets is now version 7. A version-6 file keyed its projects by an id of the UI's own; it is read as empty (or, for the saved Surfaces and view sets, with every record that names a project dropped) and rewritten as the new version on the next change.
-
-Detector: none: the first read deletes what carries the old id and logs a warning
-Operator steps:
-- Register each folder you want in the list with `ryeos project register <checkout>`, add it to the UI's project list again, and save again any Surface or view set that named a project.
+- A node whose policy generation has no `trace` section refuses to load it. Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); a node initialised or reset on this release's profiles already carries the section. A node that wants a different size sets `rotate_bytes` (at least 1048576) in its policy and restarts.
