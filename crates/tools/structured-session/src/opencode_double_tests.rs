@@ -1,7 +1,7 @@
-//! The shipped OpenCode profile and schemas against the test double the
-//! daemon's OpenCode session test serves, run without isolation. A command
-//! that fails here fails with the bridge's own error text, which the isolated
-//! lane cannot show.
+//! The shipped OpenCode profile and schemas against a test double of the
+//! OpenCode server (`fixtures/opencode/server_double.py`), run without
+//! isolation. A command that fails here fails with the bridge's own error
+//! text, which an isolated run cannot show.
 
 use super::*;
 
