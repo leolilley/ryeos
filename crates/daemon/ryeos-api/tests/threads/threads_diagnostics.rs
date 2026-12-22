@@ -158,6 +158,8 @@ async fn the_reason_is_served_beside_the_thread_and_never_in_its_read() {
     let read = threads_get::handle(
         threads_get::Request {
             thread_id: "T-fail".to_owned(),
+            include: Vec::new(),
+            event_limit: None,
         },
         HandlerContext::new(MEMBER.to_owned(), Vec::new(), true)
             .with_identity(Some(identity(MEMBER))),

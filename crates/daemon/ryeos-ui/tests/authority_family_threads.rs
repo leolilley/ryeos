@@ -564,6 +564,26 @@ fn objects_has_under_a_thread_result_is_judged_at_its_owner() {
     }
 }
 
+/// `value` with the fields that vary per run (`*_at` strings) blanked.
+fn blanked(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, inner)| {
+                    let inner = if key.ends_with("_at") && inner.is_string() {
+                        json!("<time>")
+                    } else {
+                        blanked(inner)
+                    };
+                    (key.clone(), inner)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(blanked).collect()),
+        other => other.clone(),
+    }
+}
+
 /// `threads/get` answers the thread's inspection only when asked for it with
 /// `include: ["inspect"]`, to the callers the gate and the thread's owner
 /// filter admit, and as a thread that does not exist to the rest.
@@ -584,31 +604,22 @@ async fn check_threads_get_inspect() {
         .await
         .expect("answers");
     assert!(status.is_success(), "{status} {plain}");
-    let mut keys: Vec<&str> = plain["result"]
-        .as_object()
-        .expect("the answer is an object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(
-        keys,
-        [
-            "artifacts",
-            "edit_counts",
-            "edit_counts_unavailable",
-            "facets",
-            "result",
-            "result_digest",
-            "thread"
-        ],
-        "the plain answer's fields"
-    );
+    // The plain answer is exactly what `threads/get` answers on next for this
+    // planted thread: `tests/fixtures/threads_get_plain.json` was captured from
+    // next's own output, with the fields that vary per run (`*_at`) blanked.
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/threads_get_plain.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(blanked(&plain["result"]), fixture, "the plain answer");
     let body = request_body("threads/get", get(json!([])), None);
     let (_, empty) = send(&family.api, Some(&family.own_a), None, &body)
         .await
         .expect("answers");
     assert_eq!(plain, empty, "include [] is the plain answer");
+    assert_eq!(
+        blanked(&empty["result"]),
+        fixture,
+        "include [] against the fixture"
+    );
 
     // The owner asks for the inspection and gets it: the thread checked
     // against its signed subject, the coverage rows, the launch facts row,
