@@ -181,6 +181,7 @@ mod tests {
             assert_eq!(
                 kinds,
                 [
+                    "bundle_stage",
                     "command",
                     "fire",
                     "project",
@@ -192,7 +193,13 @@ mod tests {
         } else {
             assert_eq!(
                 kinds,
-                ["command", "project", "remote_worker_workflow", "thread"]
+                [
+                    "bundle_stage",
+                    "command",
+                    "project",
+                    "remote_worker_workflow",
+                    "thread"
+                ]
             );
         }
     }
