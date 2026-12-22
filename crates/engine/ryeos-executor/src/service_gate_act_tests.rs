@@ -28,8 +28,8 @@ fn shipped(path: &str) -> HashMap<String, Value> {
 }
 
 struct Path {
-    service_ref: &'static str,
-    base: &'static str,
+    service_ref: String,
+    base: String,
     clause: CapabilityByValue,
 }
 
@@ -40,11 +40,9 @@ fn path(service: &'static str) -> Path {
         .expect("the item declares its act clause");
     let caps = item["required_caps"].as_array().unwrap();
     assert_eq!(caps.len(), 1, "{service}");
-    let base: &'static str = Box::leak(caps[0].as_str().unwrap().to_owned().into_boxed_str());
-    let service_ref: &'static str = Box::leak(format!("service:{service}").into_boxed_str());
     Path {
-        service_ref,
-        base,
+        service_ref: format!("service:{service}"),
+        base: caps[0].as_str().unwrap().to_owned(),
         clause,
     }
 }
@@ -152,7 +150,7 @@ fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof
         &Authorizer::new(),
         Some(grant),
         &grant.unnarrowed_names(),
-        line.path.service_ref,
+        &line.path.service_ref,
         &needed,
         &owned_by(owner),
         Some(NonOwnerRefusal::NotFound),
@@ -160,7 +158,7 @@ fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof
 }
 
 fn holding(line: &Line, scope: Scope) -> Vec<GrantEntry> {
-    let mut entries = vec![entry(line.path.base, scope.clone())];
+    let mut entries = vec![entry(&line.path.base, scope.clone())];
     entries.extend(line.act.map(|act| entry(act, scope)));
     entries
 }
@@ -183,7 +181,7 @@ fn each_act_line_is_judged_with_its_act_capability_at_the_threads_owner() {
             "{what}: {outside:?}"
         );
         // The service's own capability without the act's: refused, naming it.
-        let base_only = grant(&me, vec![entry(line.path.base, Scope::Any)]);
+        let base_only = grant(&me, vec![entry(&line.path.base, Scope::Any)]);
         match (line.act, judged(&line, &base_only, &me)) {
             (None, Ok(_)) => {}
             (
@@ -233,7 +231,7 @@ fn a_fresh_launch_needs_the_services_own_capability_only() {
         &[line.base.to_owned()],
     )
     .unwrap();
-    assert_eq!(needed, [line.base]);
+    assert_eq!(needed, [line.base.clone()]);
 }
 
 #[test]
@@ -277,7 +275,7 @@ fn an_unowned_chain_is_not_reached_at_scope_own() {
         &Authorizer::new(),
         Some(&held),
         &held.unnarrowed_names(),
-        line.path.service_ref,
+        &line.path.service_ref,
         &needed,
         &Target {
             owner: Owner::NoneDeclared,
