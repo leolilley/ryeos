@@ -15,9 +15,11 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::handler_error::{HandlerError, HandlerResult};
+use crate::handler_error::HandlerError;
+use crate::handler_error::HandlerResult;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::item_revision::{
@@ -164,15 +166,19 @@ pub async fn list(
     ctx.require_verified()?;
     let limit = req.limit.unwrap_or(DEFAULT_LIST_LIMIT);
     if limit == 0 || limit > MAX_LIST_LIMIT {
-        return Err(HandlerError::BadRequest(format!(
-            "revisions_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"
-        )));
+        return Err(typed_refusal(
+            "revisions_limit_out_of_range",
+            400,
+            format!("revisions_limit_out_of_range: limit must be between 1 and {MAX_LIST_LIMIT}"),
+        ));
     }
     let offset = match req.cursor.as_deref() {
         None => 0,
         Some(cursor) => cursor.parse::<usize>().map_err(|_| {
-            HandlerError::BadRequest(
-                "revisions_cursor_invalid: the cursor is not one this service issued".to_owned(),
+            typed_refusal(
+                "revisions_cursor_invalid",
+                400,
+                "revisions_cursor_invalid: the cursor is not one this service issued",
             )
         })?,
     };
@@ -207,10 +213,14 @@ pub async fn get(
     ctx.require_verified()?;
     let may_inspect_unverified = super::records::holds_unverified_cap(&ctx, &state);
     if req.include_unverified && !may_inspect_unverified {
-        return Err(HandlerError::Forbidden(format!(
-            "records_unverified_requires_capability: reading an unverified record needs {}",
-            super::records::INCLUDE_UNVERIFIED_CAP
-        )));
+        return Err(typed_refusal(
+            "records_unverified_requires_capability",
+            403,
+            format!(
+                "records_unverified_requires_capability: reading an unverified record needs {}",
+                super::records::INCLUDE_UNVERIFIED_CAP
+            ),
+        ));
     }
     let project_root = admit_project_root(&state, &ctx, &req.project_path)?;
     blocking(move || {

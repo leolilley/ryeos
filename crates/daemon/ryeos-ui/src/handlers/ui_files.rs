@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::handler_error::HandlerError;
+use ryeos_app::handler_error::{HandlerError, typed_refusal};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
@@ -39,7 +39,11 @@ const MAX_TREE_WORK: usize = 131_072;
 const MAX_TREE_DEPTH: usize = 12;
 
 fn no_project_bound() -> HandlerError {
-    HandlerError::Forbidden("no_project_bound: no project is bound to this invocation".to_owned())
+    typed_refusal(
+        "no_project_bound",
+        403,
+        "no_project_bound: no project is bound to this invocation",
+    )
 }
 
 fn resolve_allowed_root(

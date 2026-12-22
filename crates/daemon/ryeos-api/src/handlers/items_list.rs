@@ -367,9 +367,10 @@ fn project_scope(
                 Some(sealed)
             }
             (_, Some(_)) => {
-                return Err(HandlerError::Forbidden(
-                    "no_project_bound: this seat reads only the project it was opened on"
-                        .to_owned(),
+                return Err(typed_refusal(
+                    "no_project_bound",
+                    403,
+                    "no_project_bound: this seat reads only the project it was opened on",
                 ));
             }
             (_, None) => None,
@@ -413,8 +414,10 @@ fn admit_project(
             }
         })
         .ok_or_else(|| {
-            HandlerError::Forbidden(
-                "no_project_bound: no checkout of this project is admitted to this key".to_owned(),
+            typed_refusal(
+                "no_project_bound",
+                403,
+                "no_project_bound: no checkout of this project is admitted to this key",
             )
         })?;
     let logical = ryeos_app::project_registry::live_logical_project(
@@ -691,9 +694,10 @@ fn encode_position(kind: &str, canonical_ref: &str) -> String {
 
 fn decode_position(position: &str) -> HandlerResult<(String, String)> {
     let invalid = || {
-        HandlerError::BadRequest(
-            "items_list_cursor_invalid: not a cursor for this read; start again without a cursor"
-                .to_owned(),
+        typed_refusal(
+            "items_list_cursor_invalid",
+            400,
+            "items_list_cursor_invalid: not a cursor for this read; start again without a cursor",
         )
     };
     let (kind, canonical_ref): (String, String) =
@@ -768,7 +772,7 @@ mod tests {
         ] {
             let error = decode_position(junk).unwrap_err();
             assert!(
-                matches!(&error, HandlerError::BadRequest(text) if text.starts_with("items_list_cursor_invalid")),
+                matches!(&error, HandlerError::Structured { code, status: 400, .. } if code == "items_list_cursor_invalid"),
                 "{junk}: {error:?}"
             );
         }

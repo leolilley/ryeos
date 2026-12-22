@@ -54,6 +54,7 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::engine::{EffectiveItem, EffectiveItemDiagnostic, EffectiveItemRequest};
@@ -458,20 +459,26 @@ fn map_engine_error(e: EngineError) -> HandlerError {
             expected,
             found,
             canonical_ref,
-        } => HandlerError::BadRequest(format!(
-            "wrong_kind: expected `{expected}`, got `{found}` for `{canonical_ref}`"
-        )),
+        } => typed_refusal(
+            "wrong_kind",
+            400,
+            format!("wrong_kind: expected `{expected}`, got `{found}` for `{canonical_ref}`"),
+        ),
         EngineError::EffectiveItemUntrusted {
             canonical_ref,
             fingerprint,
-        } => HandlerError::Forbidden(format!(
-            "untrusted: `{canonical_ref}` (fingerprint: {fingerprint})"
-        )),
-        EngineError::EffectiveItemCompositionFailed { reason, .. } => {
-            HandlerError::BadRequest(format!("composition_failed: {reason}"))
-        }
+        } => typed_refusal(
+            "untrusted",
+            403,
+            format!("untrusted: `{canonical_ref}` (fingerprint: {fingerprint})"),
+        ),
+        EngineError::EffectiveItemCompositionFailed { reason, .. } => typed_refusal(
+            "composition_failed",
+            400,
+            format!("composition_failed: {reason}"),
+        ),
         EngineError::EffectiveItemParseFailed { reason, .. } => {
-            HandlerError::BadRequest(format!("parse_failed: {reason}"))
+            typed_refusal("parse_failed", 400, format!("parse_failed: {reason}"))
         }
         EngineError::ComposedValueContractViolation {
             canonical_ref,
