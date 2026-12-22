@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:40:05Z:1671c96cc165bf458f95abbf58af266f2c95697119c423569b3a1d6f8fb60db4:ed25519.ibyVlGa2F9NdJZDIUsfIO/2ihyFN94M9H4+5PE/1zk3bnvxu4FNJzYCUACW+diNlv+/KpNPEzbpJK8PFU/fsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:18:47Z:7f62ea2057cb447ce75d8c04276a51c64ce708e05d3e69f8d4f42818eda94a1f:ed25519./5opPC6aOnvYapYYOGI+++akjhL6CAqSA4qt3eqE5sE7ftu6LGAbfE185URE0M91J2cwDw9eBrnsCfkhpYhJBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -507,6 +507,27 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("repeat")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"cut entry `### {EPOCH_ID}` is in "
                             "release-notes/pending/X-1.md and release-notes/pending/X-1.md")
+
+    def test_an_entry_with_two_detector_lines_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        two = f"## Cuts\n\n### {EPOCH_ID}\nDetector: D6\nOperator steps:\n- reset\n\nA second note, no heading.\n\nDetector: none: x\nOperator steps:\n- None.\n"
+        self.repo.write("release-notes/pending/X-1.md", two)
+        self.repo.commit("two detectors")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "the entry has 2 `Detector:` lines")
+
+    def test_an_entry_with_two_detector_lines_is_refused_even_for_a_cut_that_is_not_in_the_range(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        two = "## Cuts\n\n### elsewhere\nDetector: D6\nOperator steps:\n- x\n\nDetector: D3\nOperator steps:\n- y\n"
+        self.repo.write("release-notes/pending/X-1.md", two)
+        self.repo.commit("two detectors, no such cut")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "the entry for `elsewhere`: the entry has 2 `Detector:` lines")
+
+    def test_an_entry_with_one_detector_line_each_is_not_refused_for_it(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending/X-1.md", "## Cuts\n\n### a\nDetector: D6\nOperator steps:\n- x\n\n### b\nDetector: D3\nOperator steps:\n- y\n")
+        self.repo.commit("two entries")
+        self.assert_passes(self.repo.run("check", "0.6.0-rc.2"))
 
     def merge_tree(self, first: str, second: str) -> int:
         """`git merge-tree --write-tree`, as merge-one.sh runs it; 1 on a conflict."""
