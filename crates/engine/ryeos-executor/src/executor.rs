@@ -604,7 +604,6 @@ fn disclose_service_result(
                 _ => {
                     let (code, sentence) =
                         ryeos_node_runtime::disclosure::redacted_failure(&format!("{error:#}"));
-                    // The code is cut from the failure's own text.
                     floor
                         .withhold(Value::String(code.clone()))
                         .map_err(withheld)?;
@@ -1790,6 +1789,43 @@ mod tests {
                 assert_eq!(body["retryable"], false);
             }
             other => panic!("typed refusal lost: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_code_written_into_a_failure_text_is_not_read_as_a_code() {
+        use ryeos_node_runtime::disclosure::DisclosureClass;
+        let answer = |error: anyhow::Error| {
+            let shown =
+                disclose_service_result(DisclosureClass::Principal, None, Err(error), &no_floor())
+                    .unwrap_err();
+            match ryeos_app::handler_error::extract_handler_error(&shown) {
+                Some(ryeos_app::handler_error::HandlerError::Structured {
+                    code, status, ..
+                }) => (code, status),
+                other => panic!("expected a structured answer: {other:?}"),
+            }
+        };
+        // Text that looks like a code, from a service that declared nothing.
+        for text in [
+            "remote_owner_unreported: the remote reported no owner",
+            "budget_exhausted: bounded worker absolute lifetime expired before contact",
+        ] {
+            assert_eq!(
+                answer(anyhow::anyhow!(text)),
+                ("service_failed".to_owned(), 500),
+                "{text}"
+            );
+        }
+        // The same conditions, declared, keep their code and class status.
+        for (refusal, status) in [
+            (ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED, 422),
+            (ryeos_engine::caller_refusal::BUDGET_EXHAUSTED, 409),
+        ] {
+            let wrapped = refusal
+                .into_error()
+                .context(format!("{}: detail naming /srv/x", refusal.code));
+            assert_eq!(answer(wrapped), (refusal.code.to_owned(), status));
         }
     }
 
