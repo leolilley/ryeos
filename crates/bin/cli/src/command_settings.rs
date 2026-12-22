@@ -15,7 +15,10 @@ pub(crate) fn item_settings<T: serde::de::DeserializeOwned>(
     required: &[&str],
 ) -> Result<T, CliError> {
     let CommandDispatch::LocalHandler { settings, .. } = &command.dispatch else {
-        unreachable!("a handler reads settings only from a local-handler item");
+        return Err(CliError::CommandItemSettingInvalid {
+            item: command.name.clone(),
+            reason: "the item is not a local handler, so it carries no handler settings".to_owned(),
+        });
     };
     let settings = settings
         .clone()

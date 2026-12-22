@@ -53,3 +53,40 @@ fn an_item_without_the_default_is_refused_by_name_and_a_zero_lifetime_is_refused
     };
     assert!(delegation_lifetime(&zero, &json!({})).is_err());
 }
+
+fn signed_span(command: &ryeos_runtime::CommandDef, parameters: Value) -> u64 {
+    let settings: DelegateSettings = item_settings(command, &["default_lifetime_secs"]).unwrap();
+    let (lifetime_secs, _) = delegation_lifetime(&settings, &parameters).unwrap();
+    let now = 1_700_000_000;
+    let body = delegation_body(
+        "fp:delegator",
+        ryeos_node_runtime::remote_delegation::DelegationParties {
+            delegate_site: "site:a",
+            delegate_node: "fp:node-a",
+            audience_site: "site:b",
+            audience_node: "fp:node-b",
+        },
+        &["ryeos.execute.service.remote/run".to_owned()],
+        lifetime_secs,
+        now,
+    );
+    body.not_after - now
+}
+
+#[test]
+fn the_delegation_is_signed_for_the_items_value_or_the_flags() {
+    let short = item("  settings:\n    default_lifetime_secs: 600\n");
+    let long = item("  settings:\n    default_lifetime_secs: 7200\n");
+    assert_eq!(signed_span(&short, json!({})), 600);
+    assert_eq!(signed_span(&long, json!({})), 7200);
+    assert_eq!(signed_span(&short, json!({"lifetime_secs": 3600})), 3600);
+}
+
+#[test]
+fn an_item_that_is_not_a_local_handler_is_refused_by_name_and_not_by_panic() {
+    let mut command = item("");
+    command.dispatch = ryeos_runtime::CommandDispatch::Group;
+    let error = item_settings::<DelegateSettings>(&command, &[]).unwrap_err();
+    assert_eq!(error.code(), "command_item_setting_invalid");
+    assert!(error.to_string().contains("remote-delegate"), "{error}");
+}

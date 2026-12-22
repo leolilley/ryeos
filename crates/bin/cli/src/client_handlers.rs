@@ -227,6 +227,23 @@ fn delegation_lifetime(
     Ok((secs, from))
 }
 
+/// The body a delegation signs: the facts the node named, the scopes, and a
+/// last second of `now` plus the chosen lifetime.
+fn delegation_body(
+    delegator: &str,
+    parties: ryeos_node_runtime::remote_delegation::DelegationParties<'_>,
+    scopes: &[String],
+    lifetime_secs: u64,
+    now: u64,
+) -> ryeos_node_runtime::remote_delegation::DelegationBody {
+    ryeos_node_runtime::remote_delegation::DelegationBody::new(
+        delegator,
+        parties,
+        scopes,
+        now.saturating_add(lifetime_secs),
+    )
+}
+
 /// Sign a bounded delegation with the caller's own key and hand it to the
 /// node. The node supplies the identities of both parties; the key never
 /// leaves this process.
@@ -277,8 +294,7 @@ pub(crate) async fn remote_delegate(
     }
     let (delegate_site, delegate_node) = (field("delegate_site")?, field("delegate_node")?);
     let (audience_site, audience_node) = (field("audience_site")?, field("audience_node")?);
-    let not_after = lillux::time::unix_secs_now().saturating_add(lifetime_secs);
-    let body = ryeos_node_runtime::remote_delegation::DelegationBody::new(
+    let body = delegation_body(
         &delegator,
         ryeos_node_runtime::remote_delegation::DelegationParties {
             delegate_site: &delegate_site,
@@ -287,7 +303,8 @@ pub(crate) async fn remote_delegate(
             audience_node: &audience_node,
         },
         &scopes,
-        not_after,
+        lifetime_secs,
+        lillux::time::unix_secs_now(),
     );
     let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(bug_error)?);
     let signed =
