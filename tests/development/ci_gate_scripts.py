@@ -435,6 +435,15 @@ class E2ESelection(unittest.TestCase):
         self.assertEqual(sel["test_whole"], "false", sel["whole_reason"])
         self.assertEqual(sel["test_shard_total"], 2)  # 100 s selected, the floor
 
+    def test_a_run_marked_whole_by_a_fault_is_sharded_even_for_a_small_change(self):
+        lacking = "".join(line + "\n" for line in self.MAP.splitlines() if not line.startswith("shard_count_max"))
+        seconds = {str(classify_mod.TEST_SECONDS): "seconds:\n  pkg-a: 100.0\n  pkg-b: 200.0\n"}
+        root, _ = self.repo({**seconds, "crates/bin/daemon/tests/e2e-coverage.toml": lacking,
+                             "crates/a/src/lib.rs": "pub fn f() { /* edit */ }\n"})
+        sel = classify_mod.selection(root, "origin/next", ["crates/a/src/lib.rs"], "full", "wide", "x")
+        self.assertEqual((sel["test_whole"], sel["test_sharded"]), ("true", "true"), sel["whole_reason"])
+        self.assertIn("failed", sel["whole_reason"])
+
     def test_the_static_check_fails_a_coverage_map_missing_a_shard_setting(self):
         for key in ("shard_target_seconds", "shard_count_min", "shard_count_max", "sharded_budget_seconds"):
             lacking = "".join(line + "\n" for line in self.MAP.splitlines() if not line.startswith(key))
