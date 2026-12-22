@@ -2093,7 +2093,11 @@ mod tests {
                 .live_root_identity
                 .is_none()
         );
-        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
+        // A stored context must also state its confined workspace, even null.
+        let mut value = serde_json::to_value(&live).unwrap();
+        value.as_object_mut().unwrap().remove("confined_workspace");
+        assert!(serde_json::from_value::<ResumeContext>(value).is_err());
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 43);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {
