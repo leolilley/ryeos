@@ -7133,7 +7133,10 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
         Ok(snapshot) => check(
             "node_policy",
             OK,
-            serde_json::json!({ "generation_digest": snapshot.generation_digest() }),
+            serde_json::json!({
+                "generation_digest": snapshot.generation_digest(),
+                "section_schemas": node_policy_section_schemas(),
+            }),
         ),
         Err(error) => check(
             "node_policy",
@@ -7141,6 +7144,24 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
             node_policy_failure_detail(app_root, error),
         ),
     }
+}
+
+/// The schema numbers this build reads for each node-policy section, by
+/// section name: the schema set the node runs, as its own build states it.
+/// A section whose body carries no schema lists none.
+fn node_policy_section_schemas() -> serde_json::Value {
+    let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+    serde_json::Value::Object(
+        table
+            .sections()
+            .map(|section| {
+                (
+                    section.name().to_owned(),
+                    serde_json::json!(section.accepted_schemas()),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The finding for a section stored at a schema this release no longer reads:
@@ -7571,6 +7592,15 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn the_doctor_row_lists_the_schemas_this_build_reads_for_every_policy_section() {
+        let schemas = node_policy_section_schemas();
+        let map = schemas.as_object().unwrap();
+        let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        assert_eq!(map.len(), table.sections().count());
+        assert_eq!(map["self_enrolment"], serde_json::json!([1]));
     }
 
     #[test]

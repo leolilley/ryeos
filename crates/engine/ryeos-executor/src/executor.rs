@@ -1119,7 +1119,10 @@ pub async fn execute_service_verified(
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
     let needed =
         crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
-    let proof = crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, &acts)?;
+    let exact = ryeos_app::service_registry::extract_exact_grant(&verified.resolved.metadata.extra)
+        .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    let proof =
+        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, exact, &acts)?;
     let effective_caps = needed;
 
     // 5b. Disclosure: a caller other than the operator receives only the

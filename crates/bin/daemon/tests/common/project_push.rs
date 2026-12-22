@@ -144,6 +144,10 @@ fn capture_snapshot(
     })
 }
 
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; one that only pushes snapshots goes through post_ok_as"
+)]
 pub(crate) async fn post_ok(h: &DaemonHarness, route: &str, body: Value) -> Result<Value> {
     post_ok_as(h, None, route, body).await
 }
