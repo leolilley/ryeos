@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:19:13Z:85cbed0655b07a8070142070ace93223a472a03c0447ab381b1c9cd1ffeeeeac:ed25519.txh/acbxkeDh/IDsrAfrynTVojsdE/UWSKZUpW5TuVswYN/lcX1y4oleNg80lSlgdhnJIph7Yk0Q0nsZn4b5AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:35:12Z:5b5bfdb66aa6569a775906f74e98e8eb29a676d85f7edf8a8fed207b3571df23:ed25519.lheoHT93v+r4JmX79VXptDqWizU/jICGvgJ+chBJAqx/Tq2OWHjaGGmTTphGsq+HKn5uVjuK8PZXjyvwZ5u7DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.publish
 owner:
@@ -12,4 +12,13 @@ schema:
   signature: string
   signer: string
 description: "Record a publication its owner signed with their own key: the node checks the signing key acts for the identity that froze the manifest and the manifest is frozen, then countersigns and stores it. Anything published can be copied and cannot be recalled."
-disclosure: {}
+disclosure:
+  principal:
+    - "/id"
+    - "/record_hash"
+    - "/node_fingerprint"
+    - "/bundle_name"
+    - "/version"
+    - "/not_after"
+    - "/path"
+
