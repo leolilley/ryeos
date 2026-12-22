@@ -205,7 +205,11 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
   const [framesAfter, drawsAfter] = await counts();
   const idle = framesAfter - frames;
-  console.log(`idle page: ${idle} animation frames and ${drawsAfter - draws} draw calls in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
+  // Draw calls are counted through the WebGL prototypes only. Rune draws through WebGPU or its
+  // CPU renderer, which they do not see, so a count of 0 is "not measured", never a pass; the
+  // animation-frame limit below is the idle check.
+  const drawCalls = drawsAfter - draws;
+  console.log(`idle page: ${idle} animation frames and ${drawCalls > 0 ? `${drawCalls} draw calls` : 'draw calls not measured'} in ${IDLE_FRAME_WINDOW_MS / 1000} s`);
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
