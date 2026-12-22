@@ -617,6 +617,10 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
+## Revision heads and announce cursors follow a registered project, not its folder's path
+
+The node's signed revision head and its announce cursor of a registered checkout are now named by the project's identity and the checkout id its registration minted (`pid:v1:<owner>/<name>/<id>`), so moving the folder keeps both; `ryeos project move <from> <to>` records the move on a stopped node. A head or cursor stored under a checkout's path before this release is ignored: the revision chains in the checkouts are untouched, the cursor is rebuilt from the chain heads at the next start, and the next recorded change writes a head under the new name. A folder no registration holds is still named by its path and carries no project identity. The `project.attachment_opened` journal row of a registered project names the project by identity and records no path.
+
 ## Cuts
 
 ### clean-cut
@@ -1785,3 +1789,11 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+### version crates/daemon/ryeos-app/src/project_registry.rs::PROJECT_REGISTRATION_SCHEMA
+
+A project registration record (`.ryeos/node/projects/<owner>/<name>.yaml`) is now schema 3: each registered checkout is `{id, path}`, the id minted when the checkout was registered and kept by `ryeos project move`. A schema-2 record (paths only) is refused when the registry is read, naming the file, and is never migrated.
+
+Detector: none: the registry read refuses a schema-2 record naming its file; no start check is needed
+Operator steps:
+- For each file under `.ryeos/node/projects/<owner>/` that is refused as schema 2, delete it with the node stopped, then run `ryeos project register <checkout>` for each checkout it listed (name the project with `--name` when the checkout's manifest names it differently). Each checkout gets a new id, so revision heads and announce cursors stored under its old path are ignored and rebuilt.
