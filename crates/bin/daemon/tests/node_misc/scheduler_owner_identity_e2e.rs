@@ -373,6 +373,27 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
         "{fires:?}"
     );
 
+    // A count far over the item's limit is refused with the typed code that
+    // names the limit, to the owner and to a caller that cannot see the
+    // schedule alike: the limit is checked before the schedule is looked up,
+    // so the answer says nothing about whether the schedule exists.
+    for (who, key) in [("P1", &w.p1), ("R", &w.r)] {
+        for id in [NODE_SCHEDULE_ID, ABSENT_ID] {
+            let (status, body) = call(
+                &w,
+                key,
+                "service:scheduler/next_fires",
+                json!({"schedule_id": id, "count": 1_000_000}),
+            )
+            .await;
+            assert!(
+                status.is_client_error()
+                    && body.to_string().contains("next_fires_count_over_limit"),
+                "a count over the limit as {who} on {id}: {status} {body:#}"
+            );
+        }
+    }
+
     for service in [
         "service:scheduler/explain",
         "service:scheduler/next_fires",

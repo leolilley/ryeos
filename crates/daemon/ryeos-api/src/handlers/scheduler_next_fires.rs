@@ -103,3 +103,29 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    /// An owner who raises `limits.max_count` must not find the answer cut by
+    /// the disclosure cap, so the cap never falls below the limit.
+    #[test]
+    fn the_disclosure_item_cap_holds_every_count_the_limit_allows() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/scheduling/.ryeos/services/scheduler/next_fires.yaml");
+        let item: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let max_count = item
+            .pointer("/limits/max_count")
+            .and_then(Value::as_u64)
+            .expect("the item declares limits.max_count");
+        let max_items = item
+            .pointer("/disclosure/max_items")
+            .and_then(Value::as_u64)
+            .expect("the item declares disclosure.max_items");
+        assert!(
+            max_items >= max_count,
+            "disclosure.max_items {max_items} is below limits.max_count {max_count}"
+        );
+    }
+}
