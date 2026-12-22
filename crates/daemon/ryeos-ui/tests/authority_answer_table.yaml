@@ -2165,7 +2165,7 @@ rows:
   id: external-content/capture-product
   gap: none
   today:
-    g01_full: stopped:product_producer_root_missing
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2176,7 +2176,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
     g04_other: stopped:internal
@@ -2189,7 +2189,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: the handler holds no caller check of its own, since the gate judges the thread's owner and the placeholder thread has no producer root on the table's node, so every admitted call stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
+  not_reached: ''
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2348,7 +2348,7 @@ rows:
     root: answer-table
     source: filesystem
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2359,7 +2359,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2372,7 +2372,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content) runs after the parse, and its answer is carried by that check's own gate probe
+  not_reached: ''
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
@@ -2965,7 +2965,7 @@ rows:
   id: external-content/stranded
   gap: none
   today:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -2976,7 +2976,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -4019,6 +4019,62 @@ rows:
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g02_exact and g08_class now reach the handler, which stops at the thread''s missing model binding.'
   changes_with: AR-16b
   not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
+- kind: service
+  id: models/routing
+  gap: none
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+- kind: service
+  id: models/set-routing
+  gap: none
+  params:
+    body: ''
+    expected_hash: ''
+  today:
+    g01_full: stopped:model_routing_unsigned
+    g02_exact: stopped:model_routing_unsigned
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:model_routing_unsigned
+    g05_second_key: stopped:model_routing_unsigned
+    g06_remote_principal: stopped:model_routing_unsigned
+    g07_remote_node: stopped:model_routing_unsigned
+    g08_class: stopped:model_routing_unsigned
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:model_routing_unsigned
+    g02_exact: stopped:model_routing_unsigned
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:model_routing_unsigned
+    g05_second_key: stopped:model_routing_unsigned
+    g06_remote_principal: stopped:model_routing_unsigned
+    g07_remote_node: stopped:model_routing_unsigned
+    g08_class: stopped:model_routing_unsigned
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  not_reached: the handler's signature check on the sent file (models_set_routing.rs) stops every shape that holds the capability at `model_routing_unsigned`, an answer a caller can act on (not a defect); the table cannot sign a file for a caller, so model_routing_e2e carries the signer, stale-hash, size and capability refusals
 - kind: service
   id: node/doctor
   gap: none
