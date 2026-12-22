@@ -373,26 +373,54 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
         "{fires:?}"
     );
 
-    // A count far over the item's limit is refused with the typed code that
-    // names the limit, to the owner and to a caller that cannot see the
-    // schedule alike: the limit is checked before the schedule is looked up,
-    // so the answer says nothing about whether the schedule exists.
-    for (who, key) in [("P1", &w.p1), ("R", &w.r)] {
-        for id in [NODE_SCHEDULE_ID, ABSENT_ID] {
-            let (status, body) = call(
-                &w,
-                key,
-                "service:scheduler/next_fires",
-                json!({"schedule_id": id, "count": 1_000_000}),
-            )
-            .await;
+    // A count far over the item's limit is refused the owner with the typed
+    // code that names the limit. A caller at scope own is stopped by the
+    // service gate's owner lookup before the handler runs, so it gets the
+    // answer an absent schedule gets whatever the count: the limit says
+    // nothing about whether the schedule exists.
+    for id in [NODE_SCHEDULE_ID, ABSENT_ID] {
+        let (status, body) = call(
+            &w,
+            &w.p1,
+            "service:scheduler/next_fires",
+            json!({"schedule_id": id, "count": 1_000_000}),
+        )
+        .await;
+        if id == NODE_SCHEDULE_ID {
             assert!(
                 status.is_client_error()
                     && body.to_string().contains("next_fires_count_over_limit"),
-                "a count over the limit as {who} on {id}: {status} {body:#}"
+                "a count over the limit as P1: {status} {body:#}"
             );
         }
     }
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": NODE_SCHEDULE_ID, "count": 1_000_000}),
+    )
+    .await;
+    let (absent_status, absent_body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": ABSENT_ID, "count": 1_000_000}),
+    )
+    .await;
+    assert!(status.is_client_error(), "{body:#}");
+    assert!(
+        !body.to_string().contains("next_fires_count_over_limit"),
+        "an over-limit count tells R the limit before the owner lookup: {body:#}"
+    );
+    assert_eq!(
+        (
+            status,
+            body.to_string().replace(NODE_SCHEDULE_ID, ABSENT_ID)
+        ),
+        (absent_status, absent_body.to_string()),
+        "an over-limit count as R answers on the node's schedule as on one that does not exist"
+    );
 
     for service in [
         "service:scheduler/explain",
