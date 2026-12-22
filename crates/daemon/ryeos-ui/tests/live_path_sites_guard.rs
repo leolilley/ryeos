@@ -757,7 +757,10 @@ fn an_admission_is_built_only_by_the_admission_functions() {
         expect(&[
             "crates/daemon/ryeos-app/src/live_project_path.rs",
             "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
+            // The resume of a run that launch confined: it admits again the
+            // way the launch did, against the workspace recorded with the run.
+            "crates/engine/ryeos-executor/src/execution/runner.rs",
         ]),
-        "the confined-workspace admission has one production caller"
+        "the confined-workspace admission is called by the launch and by the resume of a confined run only"
     );
 }
