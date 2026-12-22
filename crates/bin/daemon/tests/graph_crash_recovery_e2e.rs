@@ -666,6 +666,49 @@ config:
     Ok(())
 }
 
+/// Run a core tool, which is not a graph, to its end; returns its thread id.
+async fn run_non_graph_thread(h: &DaemonHarness) -> String {
+    let (status, body) = h
+        .post_json(
+            "/execute/launch",
+            json!({
+                "item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abc133",
+                "ref_bindings": {},
+                "project_path": null,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
+        .await
+        .expect("launch a non-graph thread");
+    assert_eq!(status.as_u16(), 202, "{body:#}");
+    let thread_id = body["thread_id"]
+        .as_str()
+        .expect("the launch names its thread")
+        .to_owned();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let thread = h.get_thread(&thread_id).await.expect("read the thread");
+        let done = thread
+            .as_ref()
+            .and_then(|thread| thread["thread"]["status"].as_str())
+            .is_some_and(|status| {
+                matches!(status, "completed" | "failed" | "cancelled" | "killed")
+            });
+        if done {
+            return thread_id;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the non-graph thread never ended"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// `service:threads/graph-state` for a graph thread, with an optional step.
 async fn graph_state(
     h: &DaemonHarness,
@@ -815,8 +858,8 @@ async fn graph_state_reads_at_each_step_while_running_and_after_it_finishes() {
 
     // After it finished: the last recorded step holds both variables, the
     // first still holds one, and the two differ.
-    let (_, last_raw) = graph_state(&h, &thread_id, None).await;
-    let last = last_raw.get("result").cloned().unwrap_or(last_raw.clone());
+    let (_, last) = graph_state(&h, &thread_id, None).await;
+    let last = last.get("result").cloned().unwrap_or(last);
     let (_, first) = graph_state(&h, &thread_id, Some(0)).await;
     let first = first.get("result").cloned().unwrap_or(first);
     assert_eq!(last["step"], 1, "{last:#}");
@@ -827,13 +870,8 @@ async fn graph_state_reads_at_each_step_while_running_and_after_it_finishes() {
     assert_ne!(first["state"], last["state"]);
 
     // A thread that is not a graph run recorded no state at all, and the
-    // answer says so typed, apart from a step a graph never reached. The read
-    // above is itself a recorded service thread, which holds no graph state.
-    let service_thread = last_raw
-        .pointer("/thread/thread_id")
-        .and_then(Value::as_str)
-        .expect("the graph-state read names its own service thread")
-        .to_owned();
+    // answer says so typed, apart from a step a graph never reached.
+    let service_thread = run_non_graph_thread(&h).await;
     let (status, unrecorded) = graph_state(&h, &service_thread, None).await;
     assert_eq!(status.as_u16(), 404, "{unrecorded:#}");
     assert!(
