@@ -106,6 +106,7 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     )
 }
 
+/// What a publication covers, named by the manifest hash of a frozen export:
 /// the identity that froze it. A hash the node never froze is absent.
 fn publication_root(state: &AppState, manifest_hash: &str) -> Result<RecordOwner, String> {
     let node_key = state.identity.signing_key().public_key();
