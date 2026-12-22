@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:c9789ac64cb111350472f6076fd99df2016b24e8ad6cd9721ec8159a4872efd1:ed25519.MOHO+cuHhZZt5AnHerljGwDRRtFoA5QWxq1mb0hihps31QI0LSpZK64ywyqEcgRCEdV0+sPFy7Ws5TRwXxGhBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T20:30:13Z:02d93a6502351fa553f13887e283cf16667eac4303f011f461f8123d79a9d9bd:ed25519./IJQyvQKvU4KDDMxjPJlbSnmCMdb6JN1+IhRauxcgXmzy8VgtovnrCEaRaIHN5+G8Lx8nmmMq9AhafaQzadgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: bootstrap
 version: "1.0.0"
@@ -17,5 +17,9 @@ schema:
   catalog_namespace: string
   channel: string
   set_name: string
-# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
-disclosure: {}
+# A caller holding the exact capability starts the first release and is told the operation it started: schema, operation id and state. The answer carries no path or hash.
+disclosure:
+  principal:
+    - "/schema"
+    - "/operation_id"
+    - "/state"
