@@ -30,9 +30,12 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+#[cfg(unix)]
+pub mod nofollow;
 pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
+pub mod process_probe;
 mod procfs;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
@@ -40,6 +43,8 @@ pub mod progress;
 pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
+#[cfg(target_os = "linux")]
+mod seal_retry;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
 pub mod signature;
@@ -48,6 +53,7 @@ pub mod subordinate_process;
 pub mod task;
 pub mod test_hooks;
 pub mod time;
+pub mod traversal_limit;
 pub mod tree_entry;
 pub mod userns_probe;
 pub mod vault;

@@ -1290,15 +1290,34 @@ pub fn load_signed_policy_member(
         .with_context(|| format!("node policy generation has no `{section}` member"))
 }
 
-/// Publish one complete validated generation. The caller must hold the same
-/// state lock used by the daemon and every offline node mutation.
-pub fn publish_policy_update(
+/// A complete generation staged beside the live one and verified, not yet
+/// in its place: [`publish_policy_update`] exchanges it in, and the act
+/// applier does when an authority act changes the policy.
+pub struct StagedPolicyGeneration {
+    node_root: lillux::PinnedDirectory,
+    current: Option<lillux::PinnedDirectory>,
+    staging: lillux::PinnedDirectory,
+    path: PathBuf,
+}
+
+impl StagedPolicyGeneration {
+    /// Where the staged generation is, beside the live one.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Stage and verify one complete validated generation beside the live one,
+/// after checking it replaces the generation it was prepared against. The
+/// caller must hold the same state lock used by the daemon and every
+/// offline node mutation.
+pub fn stage_policy_update(
     app_root: &Path,
     update: &NodePolicyUpdate,
     identity: &NodeIdentity,
     trust_store: &ryeos_engine::trust::TrustStore,
     state_lock: &crate::state_lock::StateLock,
-) -> Result<PathBuf> {
+) -> Result<StagedPolicyGeneration> {
     state_lock
         .ensure_protects_app_root(app_root)
         .context("node policy publication requires this app root's state lock")?;
@@ -1362,8 +1381,7 @@ pub fn publish_policy_update(
     let staging = node_root
         .create_child(&staging_name, 0o700)
         .context("create node policy staging directory")?;
-    let mut committed = false;
-    let result = (|| {
+    let written = (|| {
         for (section_name, body) in &update.generation.policies {
             let filename = OsString::from(format!("{section_name}.yaml"));
             let bytes =
@@ -1406,6 +1424,48 @@ pub fn publish_policy_update(
             );
         }
 
+        Ok::<(), anyhow::Error>(())
+    })();
+    if let Err(error) = written {
+        if let Some(candidate) = node_root.open_child_directory(&staging_name)?
+            && candidate.is_same_directory(&staging)?
+        {
+            let _ = candidate.remove_contents_recursive_bounded(
+                lillux::DirectoryTraversalBudget::new(MAX_POLICY_FILES, MAX_POLICY_DEPTH),
+            );
+            let _ = node_root
+                .remove_empty_child_if_same(&staging_name, &candidate)
+                .map(|receipt| receipt.is_some());
+        }
+        return Err(error);
+    }
+    Ok(StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        path: node_root_path.join(POLICY_STAGING_DIRECTORY),
+    })
+}
+
+/// Publish one complete validated generation. The caller must hold the same
+/// state lock used by the daemon and every offline node mutation.
+pub fn publish_policy_update(
+    app_root: &Path,
+    update: &NodePolicyUpdate,
+    identity: &NodeIdentity,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    state_lock: &crate::state_lock::StateLock,
+) -> Result<PathBuf> {
+    let StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        ..
+    } = stage_policy_update(app_root, update, identity, trust_store, state_lock)?;
+    let target_name = OsStr::new(POLICIES_DIRECTORY);
+    let staging_name = OsString::from(POLICY_STAGING_DIRECTORY);
+    let mut committed = false;
+    let result = (|| {
         if let Some(current) = current.as_ref() {
             match node_root.exchange_child_directories_if_same(
                 target_name,

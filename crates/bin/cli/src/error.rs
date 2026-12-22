@@ -840,6 +840,27 @@ mod tests {
     }
 
     #[test]
+    fn every_signer_standing_refusal_prints_its_code_in_the_cli_output() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let status = refusal.signer_standing_status();
+            let error = CliError::Transport(CliTransportError::HttpError {
+                status,
+                body: serde_json::json!({"code": code, "error": refusal.to_string()}).to_string(),
+            });
+            assert_eq!(error.json_error()["error"]["details"]["daemon_code"], code);
+            assert_eq!(
+                error.diagnostic().context,
+                [
+                    format!("HTTP status {status}"),
+                    format!("daemon code {code}")
+                ]
+            );
+            assert!(error.to_string().contains(&format!("\"code\":\"{code}\"")));
+        }
+    }
+
+    #[test]
     fn a_daemon_refusal_shows_its_typed_code_and_body() {
         let error = CliError::Transport(CliTransportError::HttpError {
             status: 403,

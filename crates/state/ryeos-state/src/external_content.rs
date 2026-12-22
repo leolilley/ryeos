@@ -261,10 +261,11 @@ impl LaunchCaptureBudget {
 
     fn ensure_depth(&self, depth: usize, path: &str) -> anyhow::Result<()> {
         if depth >= self.max_depth {
-            anyhow::bail!(
-                "external content exceeds {} directory levels at {path}",
-                self.max_depth
-            );
+            return Err(lillux::traversal_limit::DirectoryLimitExceeded::depth(
+                self.max_depth,
+                Some(path.to_owned()),
+            )
+            .into());
         }
         Ok(())
     }
@@ -284,10 +285,7 @@ impl LaunchCaptureBudget {
 
     pub fn charge_entry(&mut self) -> anyhow::Result<()> {
         self.remaining_entries = self.remaining_entries.checked_sub(1).ok_or_else(|| {
-            anyhow::anyhow!(
-                "external content exceeds {} aggregate entries",
-                self.max_entries
-            )
+            lillux::traversal_limit::DirectoryLimitExceeded::entry_count(self.max_entries)
         })?;
         Ok(())
     }
@@ -297,10 +295,7 @@ impl LaunchCaptureBudget {
             .remaining_observed_entries
             .checked_sub(entries)
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "external content exceeds {} aggregate observed entries",
-                    self.max_entries
-                )
+                lillux::traversal_limit::DirectoryLimitExceeded::entry_count(self.max_entries)
             })?;
         Ok(())
     }
@@ -521,7 +516,7 @@ pub fn capture_large_tree_optional(
         total_bytes: 0,
         entries: Vec::new(),
     };
-    capture_large_directory(root, "", 0, policy, sink, &mut state)?;
+    capture_large_directory(root, "", 0, policy, sink, &mut state).map_err(typed_limit_refusal)?;
     if state.entries.is_empty() {
         root.ensure_path_binding()?;
         return Ok(None);
@@ -627,7 +622,11 @@ fn capture_large_directory(
     state: &mut LargeCaptureState,
 ) -> anyhow::Result<()> {
     if depth >= policy.bounds.max_depth {
-        anyhow::bail!("large-content capture exceeds its depth bound at {prefix:?}");
+        return Err(lillux::traversal_limit::DirectoryLimitExceeded::depth(
+            policy.bounds.max_depth,
+            Some(prefix.to_owned()),
+        )
+        .into());
     }
     let (initial_entries, initial_namespace_entries) = admitted_large_directory_entries(
         directory,
@@ -638,7 +637,9 @@ fn capture_large_directory(
     state.remaining_namespace_entries = state
         .remaining_namespace_entries
         .checked_sub(initial_namespace_entries)
-        .ok_or_else(|| anyhow::anyhow!("large-content capture exceeds its entry bound"))?;
+        .ok_or_else(|| {
+            lillux::traversal_limit::DirectoryLimitExceeded::entry_count(policy.bounds.max_entries)
+        })?;
     for entry in &initial_entries {
         let name = entry
             .name
@@ -656,7 +657,12 @@ fn capture_large_directory(
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("large-content entry count overflow"))?;
         if state.observed_entries > policy.bounds.max_entries {
-            anyhow::bail!("large-content capture exceeds its entry bound");
+            return Err(
+                lillux::traversal_limit::DirectoryLimitExceeded::entry_count(
+                    policy.bounds.max_entries,
+                )
+                .into(),
+            );
         }
         directory
             .ensure_entry_same_mount(entry)
@@ -864,8 +870,42 @@ pub fn observe_external_content_tree_exact(
     capture_tree_exact(root, &mut budget, &mut sink)
 }
 
+/// Answer a tree over a declared entry or depth limit with the typed code
+/// that names the limit. The limit's value and where the walk stopped go to
+/// the node log; the caller gets a fixed text.
+pub fn typed_limit_refusal(error: anyhow::Error) -> anyhow::Error {
+    use lillux::traversal_limit::{DirectoryLimit, DirectoryLimitExceeded};
+    let Some(limit) = DirectoryLimitExceeded::in_chain(&error) else {
+        return error;
+    };
+    tracing::warn!(
+        limit = ?limit.limit,
+        value = limit.value,
+        at = limit.at.as_deref().unwrap_or(""),
+        "external content tree is over a declared limit"
+    );
+    match limit.limit {
+        DirectoryLimit::EntryCount => {
+            crate::caller_refusal::EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED.into_error()
+        }
+        DirectoryLimit::Depth => {
+            crate::caller_refusal::EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED.into_error()
+        }
+    }
+}
+
 #[cfg(unix)]
 fn capture_tree_selected(
+    root: &lillux::PinnedDirectory,
+    selection: Option<(&[String], &ExternalCapturePolicy<'_>)>,
+    budget: &mut LaunchCaptureBudget,
+    sink: &mut dyn ExternalContentBlobSink,
+) -> anyhow::Result<ExternalContentManifestObject> {
+    capture_tree_untyped(root, selection, budget, sink).map_err(typed_limit_refusal)
+}
+
+#[cfg(unix)]
+fn capture_tree_untyped(
     root: &lillux::PinnedDirectory,
     selection: Option<(&[String], &ExternalCapturePolicy<'_>)>,
     budget: &mut LaunchCaptureBudget,
@@ -1339,12 +1379,21 @@ mod tests {
     fn node_narrowed_capture_budget_is_enforced_exactly() {
         let mut budget = LaunchCaptureBudget::bounded(2, 1, 4, 5).unwrap();
         budget.ensure_depth(1, "nested").unwrap();
-        assert!(budget.ensure_depth(2, "too/deep").is_err());
+        let depth_error = budget.ensure_depth(2, "too/deep").unwrap_err();
+        assert_eq!(
+            lillux::traversal_limit::DirectoryLimitExceeded::in_chain(&depth_error)
+                .map(|limit| (limit.limit, limit.value)),
+            Some((lillux::traversal_limit::DirectoryLimit::Depth, 2))
+        );
         budget.ensure_file_bytes(4, "four.bin").unwrap();
         assert!(budget.ensure_file_bytes(5, "five.bin").is_err());
         budget.charge_entry().unwrap();
-        let entry_error = budget.charge_entry().unwrap_err().to_string();
-        assert!(entry_error.contains("1 aggregate entries"));
+        let entry_error = budget.charge_entry().unwrap_err();
+        assert_eq!(
+            lillux::traversal_limit::DirectoryLimitExceeded::in_chain(&entry_error)
+                .map(|limit| (limit.limit, limit.value)),
+            Some((lillux::traversal_limit::DirectoryLimit::EntryCount, 1))
+        );
         budget.charge_bytes(5).unwrap();
         let byte_error = budget.charge_bytes(1).unwrap_err().to_string();
         assert!(byte_error.contains("5 aggregate bytes"));
@@ -1533,9 +1582,12 @@ mod tests {
             &mut budget,
             &mut sink,
         )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("maximum entry count 2"), "{error}");
+        .unwrap_err();
+        assert_eq!(
+            crate::caller_refusal::CallerRefusal::in_chain(&error),
+            Some(&crate::caller_refusal::EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED),
+            "{error:#}"
+        );
     }
 
     #[test]
