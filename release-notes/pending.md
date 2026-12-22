@@ -617,6 +617,14 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
+## A signer refusal behind a cached resolution keeps its code on every path
+
+A command input whose resolution failed on a revoked, retired or otherwise not-standing signer through two cache layers answered a 400 with wording only; it now answers the refusal's own code and status (403), as it did through one layer. Nothing else changes.
+
+Detector: none: a refusal that reached a caller as wording now carries its code
+Operator steps:
+- None.
+
 ## Cuts
 
 ### clean-cut
