@@ -89,12 +89,33 @@ impl CliHost {
         // between the steps of an upgrade apply by another process.
         ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(app_root)?;
         let key_path = crate::transport::signing::client_signing_key_path(app_root)?;
-        let operator = lillux::crypto::load_signing_key(&key_path)
-            .with_context(|| format!("load the operator key {}", key_path.display()))?;
+        let signer = lillux::crypto::load_signing_key(&key_path)
+            .with_context(|| format!("load the signing key {}", key_path.display()))?;
+        self.apply_signed(
+            app_root,
+            &signer,
+            operation,
+            arguments,
+            inputs,
+            expected_result,
+        )
+    }
+
+    /// Apply one operation signed by `signer`. The node judges the signer: a
+    /// key it holds no grant for is refused before any file changes.
+    pub(crate) fn apply_signed(
+        &self,
+        app_root: &Path,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        operation: &str,
+        arguments: Value,
+        inputs: BTreeMap<String, Vec<u8>>,
+        expected_result: BTreeMap<String, String>,
+    ) -> Result<LocalApplied> {
         apply_local(
             app_root,
             self,
-            &operator,
+            signer,
             LocalDraft {
                 operation: operation.to_owned(),
                 arguments,

@@ -1298,6 +1298,19 @@ impl NodePolicyGenerationResetArgs {
     }
 }
 
+/// Record the sections a reset took from the profile only when the node
+/// judged and applied it: a refused reset writes nothing.
+fn record_after_applied<T>(
+    app_root: &Path,
+    not_reapplied: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+    applied: Result<T>,
+) -> Result<T> {
+    let applied = applied?;
+    crate::node_upgrade::write_not_reapplied(app_root, not_reapplied)
+        .context("record the operator sections this reset takes from the profile")?;
+    Ok(applied)
+}
+
 fn run_node_policy_generation_reset_command(
     argv: &[String],
     console: &crate::tty::Console,
@@ -1340,11 +1353,12 @@ fn run_node_policy_generation_reset_command(
         &policy_carry,
     )
     .context("compute the policy generation the image seed would install")?;
-    // The operator sections this reset takes from the profile are recorded
-    // first, so the doctor row names them until they are re-applied or the
-    // shipped value is accepted.
+    // The operator sections this reset takes from the profile are read from
+    // the generation it replaces now, and recorded only once the node has
+    // judged and applied the reset, so the doctor row names them until they
+    // are re-applied or the shipped value is accepted.
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
-    crate::node_upgrade::record_not_reapplied_for_reset(
+    let not_reapplied = crate::node_upgrade::not_reapplied_for_reset(
         &app_root,
         &source,
         &args.node_profile,
@@ -1352,15 +1366,19 @@ fn run_node_policy_generation_reset_command(
         &args.keep_sections,
         &args.reset_sections,
     )
-    .context("record the operator sections this reset takes from the profile")?;
+    .context("read the operator sections this reset takes from the profile")?;
     let host = crate::offline_apply::CliHost::new()
         .with_image_seed(source.clone(), substrate_image_digest);
-    let applied = host.apply(
+    let applied = record_after_applied(
         &app_root,
-        "node.reset.policy-generation",
-        arguments,
-        std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
+        not_reapplied,
+        host.apply(
+            &app_root,
+            "node.reset.policy-generation",
+            arguments,
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
+        ),
     )?;
 
     if args.json {
@@ -10030,7 +10048,7 @@ mod tests {
                     .map(|name| (*name).to_owned())
                     .collect::<Vec<_>>()
             };
-            crate::node_upgrade::record_not_reapplied_for_reset(
+            let entries = crate::node_upgrade::not_reapplied_for_reset(
                 &self.app_root,
                 &self.shipped,
                 "standard",
@@ -10039,6 +10057,7 @@ mod tests {
                 &names(reset),
             )
             .unwrap();
+            crate::node_upgrade::write_not_reapplied(&self.app_root, entries).unwrap();
             let mut options = doctor_init_options(&self.app_root, true);
             options.policy_carry =
                 ryeos_node_runtime::node_policy::generation::PolicyCarryChoices {
@@ -10083,6 +10102,66 @@ mod tests {
         let row = node.row();
         assert_eq!(row.status, WARN, "{}", row.detail);
         assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+    }
+
+    #[test]
+    fn a_reset_the_node_refuses_changes_no_node_file() {
+        use ryeos_core_tools::actions::doctor::{NA, WARN};
+        let node = OperatorAppliedNode::new();
+        let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(&node.app_root)
+            .expect("the node key");
+        let entries_in_log = |app_root: &Path| {
+            ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+                app_root,
+                &node_key.public_key(),
+            )
+            .expect("open the authority log")
+            .entries()
+            .len()
+        };
+        let before = entries_in_log(&node.app_root);
+
+        // A key the node holds no grant for is refused by the node's own
+        // judgement of the signer, with that refusal's wording, and nothing
+        // is written to the node's ledger.
+        let stranger_dir = tempfile::tempdir().unwrap();
+        let stranger_path = stranger_dir.path().join("stranger.pem");
+        lillux::crypto::create_signing_key(&stranger_path).unwrap();
+        let stranger = lillux::crypto::load_signing_key(&stranger_path).unwrap();
+        let error = crate::offline_apply::CliHost::new()
+            .apply_signed(
+                &node.app_root,
+                &stranger,
+                "node.reset.policy-generation",
+                serde_json::json!({}),
+                std::collections::BTreeMap::new(),
+                std::collections::BTreeMap::new(),
+            )
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("holds no grant on this node"),
+            "{error:#}"
+        );
+        assert_eq!(entries_in_log(&node.app_root), before);
+
+        // The sections a reset takes from the profile are recorded only when
+        // the reset applied: a refused one leaves the doctor row as it was.
+        let entries = || {
+            crate::node_upgrade::not_reapplied_for_reset(
+                &node.app_root,
+                &node.shipped,
+                "standard",
+                "local",
+                &[],
+                &["ui_browser_sessions".to_owned()],
+            )
+            .unwrap()
+        };
+        let refused: Result<()> = Err(anyhow::anyhow!("the node refused the reset"));
+        assert!(record_after_applied(&node.app_root, entries(), refused).is_err());
+        assert_eq!(node.row().status, NA, "a refused reset recorded sections");
+        record_after_applied(&node.app_root, entries(), Ok(())).unwrap();
+        assert_eq!(node.row().status, WARN);
     }
 
     #[test]
