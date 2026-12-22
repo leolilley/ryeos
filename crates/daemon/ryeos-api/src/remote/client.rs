@@ -1570,27 +1570,24 @@ impl RemoteClient {
             .signed_post("/project/owner", &serde_json::json!({}))
             .await
             .map_err(|error| {
-                anyhow::anyhow!(
-                    "remote_owner_unreported: the remote did not report the project owner it \
-                     resolves for this node ({error:#}). Upgrade the remote to a build with \
-                     /project/owner and grant this principal \
-                     ryeos.execute.service.project/owner"
-                )
+                owner_unreported(format!(
+                    "the remote did not report the project owner it resolves for this node \
+                     ({error:#}). Upgrade the remote to a build with /project/owner and grant \
+                     this principal ryeos.execute.service.project/owner"
+                ))
             })?;
         if response.get("schema").and_then(Value::as_u64) != Some(1) {
-            anyhow::bail!(
-                "remote_owner_unreported: the remote's /project/owner response has no schema 1"
-            );
+            return Err(owner_unreported(
+                "the remote's /project/owner response has no schema 1".to_owned(),
+            ));
         }
         let owner = response
             .get("owner")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                anyhow::anyhow!("remote_owner_unreported: the remote reported no owner")
-            })?;
+            .ok_or_else(|| owner_unreported("the remote reported no owner".to_owned()))?;
         owner
             .parse()
-            .map_err(|error| anyhow::anyhow!("remote_owner_unreported: {error:#}"))
+            .map_err(|error| owner_unreported(format!("{error:#}")))
     }
 
     /// POST /push-head (authenticated).
@@ -4648,6 +4645,14 @@ impl RawObjectUpload {
             .context("canonical CAS object is not one JSON value")?;
         Ok(Self { hash, value })
     }
+}
+
+/// A remote that does not report its project owner, as the refusal the caller
+/// is told of; the detail goes to the operator and the log.
+fn owner_unreported(detail: String) -> anyhow::Error {
+    ryeos_engine::caller_refusal::REMOTE_OWNER_UNREPORTED
+        .into_error()
+        .context(format!("remote_owner_unreported: {detail}"))
 }
 
 #[cfg(test)]

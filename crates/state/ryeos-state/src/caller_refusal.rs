@@ -198,6 +198,22 @@ pub const EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
     message: "the tree has more directory levels than the node's external-content depth limit allows",
 };
 
+/// The remote a push or restore talks to does not report the project owner it
+/// resolves for this node.
+pub const REMOTE_OWNER_UNREPORTED: CallerRefusal = CallerRefusal {
+    code: "remote_owner_unreported",
+    class: RefusalClass::Configuration,
+    message: "the remote did not report the project owner it resolves for this node",
+};
+
+/// A bounded worker session or its aggregate budget has passed its deadline,
+/// so no further contact is admitted.
+pub const BUDGET_EXHAUSTED: CallerRefusal = CallerRefusal {
+    code: "budget_exhausted",
+    class: RefusalClass::Conflict,
+    message: "the session's lifetime or its aggregate execution deadline has passed",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -217,6 +233,8 @@ pub const ALL: &[CallerRefusal] = &[
     PRODUCT_TRANSFER_OTHER_OPERATOR,
     EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
     EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
+    REMOTE_OWNER_UNREPORTED,
+    BUDGET_EXHAUSTED,
 ];
 
 #[cfg(test)]
