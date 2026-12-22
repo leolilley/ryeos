@@ -300,50 +300,50 @@ pub async fn publish(
         .validate_shape()
         .map_err(|refusal| refusal_error(&refusal))?;
 
-    // The record must name a manifest this node froze, for this bundle, whose
-    // every blob is present and fits the record's read bound.
-    let loaded = crate::published::load_manifest(&state, &record.root.manifest_hash)
-        .map_err(|refusal| refusal_error(&refusal))?;
-    let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
-    if loaded.manifest.bundle_name != record.bundle_name {
-        return Err(malformed(
-            "the record's bundle_name is not the frozen manifest's",
-        ));
-    }
-    if loaded.manifest.bundle_version != record.version {
-        return Err(malformed(
-            "the record's version is not the frozen manifest's bundle_version",
-        ));
-    }
-    let limit = record.limits.max_bytes_per_read;
-    if loaded.closure.largest_blob() > limit || loaded.bytes.len() as u64 > limit {
-        return Err(malformed(
-            "max_bytes_per_read is smaller than the largest object the publication serves",
-        ));
-    }
-    let missing = crate::published::with_cas(&state, |cas| {
-        for entry in &loaded.manifest.entries {
-            if !cas.has_blob(&entry.hash)? {
-                return Ok(Some(entry.path.clone()));
-            }
+    // A bundle export must name a manifest this node froze, for this bundle,
+    // whose every blob is present and fits the record's read bound. A run
+    // root has no bundle to check: the owner check below is the whole gate.
+    if let Some(manifest_hash) = record.root.bundle_export_manifest_hash() {
+        let loaded = crate::published::load_manifest(&state, manifest_hash)
+            .map_err(|refusal| refusal_error(&refusal))?;
+        let malformed = |text: &str| refusal_error(&PublicationRefusal::Malformed(text.to_owned()));
+        if loaded.manifest.bundle_name != record.bundle_name {
+            return Err(malformed(
+                "the record's bundle_name is not the frozen manifest's",
+            ));
         }
-        Ok(None)
-    })
-    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    if missing.is_some() {
-        return Err(malformed(
-            "a blob of the frozen manifest is missing from the store; freeze the bundle again",
-        ));
+        if loaded.manifest.bundle_version != record.version {
+            return Err(malformed(
+                "the record's version is not the frozen manifest's bundle_version",
+            ));
+        }
+        let limit = record.limits.max_bytes_per_read;
+        if loaded.closure.largest_blob() > limit || loaded.bytes.len() as u64 > limit {
+            return Err(malformed(
+                "max_bytes_per_read is smaller than the largest object the publication serves",
+            ));
+        }
+        let missing = crate::published::with_cas(&state, |cas| {
+            for entry in &loaded.manifest.entries {
+                if !cas.has_blob(&entry.hash)? {
+                    return Ok(Some(entry.path.clone()));
+                }
+            }
+            Ok(None)
+        })
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+        if missing.is_some() {
+            return Err(malformed(
+                "a blob of the frozen manifest is missing from the store; freeze the bundle again",
+            ));
+        }
     }
 
     let stored = publish_record(
         &state.config.app_root,
         state.identity.signing_key(),
         &state.engine.trust_store,
-        &ryeos_engine::trust::FrozenExportOwners {
-            app_root: &state.config.app_root,
-            node_key: state.identity.signing_key().public_key(),
-        },
+        &crate::published::NodeRootOwners(&state),
         &signer,
         record,
         req.signature,
@@ -475,10 +475,7 @@ pub async fn list(
         let (status, retired) = match record_state.status(now) {
             PublicationStatus::Live(_) => match stored.check_signed(
                 &state.engine.trust_store,
-                &ryeos_engine::trust::FrozenExportOwners {
-                    app_root: &state.config.app_root,
-                    node_key: state.identity.signing_key().public_key(),
-                },
+                &crate::published::NodeRootOwners(&state),
             ) {
                 Ok(()) => ("live", None),
                 Err(_) => ("signer_not_owner", None),
@@ -494,7 +491,7 @@ pub async fn list(
             "id": record.id,
             "bundle_name": record.bundle_name,
             "version": record.version,
-            "manifest_hash": record.root.manifest_hash,
+            "manifest_hash": record.root.bundle_export_manifest_hash(),
             "not_after": record.not_after,
             "record_hash": record.body_hash().map_err(|refusal| refusal_error(&refusal))?,
             "status": status,
