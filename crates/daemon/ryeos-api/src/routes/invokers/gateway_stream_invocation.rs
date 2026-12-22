@@ -512,6 +512,9 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                         ryeos_app::live_project_path::LiveProjectPathRefusal::BadPath(message) => {
                             RouteDispatchError::BadRequest(message)
                         }
+                        ryeos_app::live_project_path::LiveProjectPathRefusal::ConfinedWalkFault(
+                            message,
+                        ) => RouteDispatchError::Internal(message),
                         other => RouteDispatchError::Forbidden(other.to_string()),
                     })?;
                     let canonical = admitted.canonical().to_path_buf();

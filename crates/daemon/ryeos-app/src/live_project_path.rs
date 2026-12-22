@@ -44,6 +44,11 @@ pub enum LiveProjectPathRefusal {
         "live_path_outside_workspace: the project path is not a folder inside the workspace this route declares"
     )]
     OutsideConfinedWorkspace,
+    /// A part of a confined path could not be read for a reason that is the
+    /// node's, not the caller's (an unreadable folder, a failed stat). It is
+    /// a fault of the node, answered as one, and never as a grant refusal.
+    #[error("{0}")]
+    ConfinedWalkFault(String),
 }
 
 /// A live project path that was admitted: the canonical root and the pinned
@@ -260,18 +265,18 @@ pub fn admit_confined_live_workspace(
 /// outside the workspace, a missing part or one that is not a folder is a bad
 /// path naming the part, and anything else is a fault of the node.
 fn classify_unopened_part(part: &Path) -> LiveProjectPathRefusal {
-    use LiveProjectPathRefusal::{BadPath, NodeInternal, OutsideConfinedWorkspace};
+    use LiveProjectPathRefusal::{BadPath, ConfinedWalkFault, OutsideConfinedWorkspace};
     match std::fs::symlink_metadata(part) {
         Ok(meta) if meta.file_type().is_symlink() => OutsideConfinedWorkspace,
         Ok(meta) if !meta.is_dir() => BadPath(format!("'{}' is not a folder", part.display())),
-        Ok(_) => NodeInternal(format!(
+        Ok(_) => ConfinedWalkFault(format!(
             "'{}' could not be opened as a folder",
             part.display()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             BadPath(format!("'{}' does not exist", part.display()))
         }
-        Err(error) => NodeInternal(format!("'{}' could not be read: {error}", part.display())),
+        Err(error) => ConfinedWalkFault(format!("'{}' could not be read: {error}", part.display())),
     }
 }
 
@@ -450,6 +455,7 @@ impl LiveProjectPathRefusal {
             | Self::NodeInternal(_)
             | Self::OutsideConfinedWorkspace => HandlerError::Forbidden(self.to_string()),
             Self::BadPath(_) => HandlerError::BadRequest(self.to_string()),
+            Self::ConfinedWalkFault(_) => HandlerError::Internal(self.to_string()),
         }
     }
 }
