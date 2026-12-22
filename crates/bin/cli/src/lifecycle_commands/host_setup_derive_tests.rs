@@ -72,3 +72,28 @@ fn with_every_flag_given_no_profile_is_read() {
     .unwrap();
     assert_eq!(derived.node_processes, (64, Derivation::Flag));
 }
+
+#[test]
+fn a_reserve_from_the_ceiling_says_which_ceiling() {
+    let rules = [
+        Rule::ShareOfMemory {
+            numerator: 1,
+            denominator: 2,
+        },
+        Rule::Value(100),
+        Rule::ShareOfNodeMemory {
+            numerator: 1,
+            denominator: 8,
+        },
+        Rule::Value(-500),
+    ];
+    let shown = render(&derive(&rules, &Machine, Overrides::default()).unwrap());
+    assert!(
+        shown.contains(&format!(
+            "controller reserve: {} bytes (profile host_setup.controller_reserve, a share of the {}-byte node memory above)",
+            1u64 << 30,
+            8u64 << 30
+        )),
+        "{shown}"
+    );
+}
