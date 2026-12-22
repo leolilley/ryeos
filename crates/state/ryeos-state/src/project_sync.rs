@@ -1774,3 +1774,7 @@ mod tests {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "project_sync_shrink_tests.rs"]
+mod shrink_tests;
