@@ -106,12 +106,19 @@ impl AdmittedLiveProject {
     }
 
     /// A fixture that names a root path no folder holds: the path is only
-    /// text for the test to compare, and the held directory is the temporary
-    /// folder. Not available to a shipped build.
+    /// text for the test to compare, and the held directory is a fresh empty
+    /// folder of its own. Not available to a shipped build.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test_named(path: &Path) -> anyhow::Result<Self> {
-        let directory = lillux::PinnedDirectory::open(&std::env::temp_dir())?
-            .ok_or_else(|| anyhow::anyhow!("the temporary folder is not a directory"))?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "ryeos-named-fixture-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let directory = lillux::PinnedDirectory::open(&folder)?
+            .ok_or_else(|| anyhow::anyhow!("the fixture folder is not a directory"))?;
         Ok(Self {
             canonical: path.to_path_buf(),
             directory,
