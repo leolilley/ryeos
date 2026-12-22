@@ -10138,11 +10138,6 @@ mod tests {
                 "standard".to_owned(),
                 "--host-class".to_owned(),
                 "local".to_owned(),
-                "--trust-file".to_owned(),
-                workspace
-                    .join(".dev-keys/PUBLISHER_DEV_TRUST.toml")
-                    .display()
-                    .to_string(),
                 "--app-root".to_owned(),
                 node.app_root.display().to_string(),
                 "--reset-section".to_owned(),
