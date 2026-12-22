@@ -4731,45 +4731,10 @@ mod financial_authority_unit_tests {
 mod binding_refusal_tests {
     use super::*;
     use ryeos_engine::resolution::ResolutionError;
-    use ryeos_engine::trust::TrustError;
-
-    fn standing_refusals() -> Vec<TrustError> {
-        let fp = || "ab".repeat(32);
-        vec![
-            TrustError::SignerRevoked {
-                fingerprint: fp(),
-                label: "l".into(),
-            },
-            TrustError::SignerRetired {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-            },
-            TrustError::SignerRetiredUnheld {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-                digest: "d".into(),
-            },
-            TrustError::SignerOutOfScope {
-                fingerprint: fp(),
-                label: "l".into(),
-                scope: "s".into(),
-                kind: "tool".into(),
-                space: "bundle".into(),
-                project: String::new(),
-            },
-            TrustError::PrincipalKeyRevoked {
-                fingerprint: fp(),
-                principal: format!("pid:v1:{}", "34".repeat(32)),
-            },
-            TrustError::OwnerRecordConflict { reason: "r".into() },
-        ]
-    }
 
     #[test]
     fn a_binding_refused_by_a_signers_standing_answers_that_refusals_own_code_and_status() {
-        for refusal in standing_refusals() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
             let code = refusal.code();
             let status = refusal.signer_standing_status();
             let error = map_binding_resolution_error(

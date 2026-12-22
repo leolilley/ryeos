@@ -81,11 +81,11 @@ impl ParameterNormalizationError {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_tests(message: &str, trust_code: Option<&'static str>) -> Self {
+    pub fn for_tests(message: &str, refusal: Option<&ryeos_engine::trust::TrustError>) -> Self {
         Self {
             message: message.to_owned(),
-            trust_code,
-            trust_status: if trust_code.is_some() { 403 } else { 400 },
+            trust_code: refusal.map(|trust| trust.code()),
+            trust_status: refusal.map_or(400, |trust| trust.signer_standing_status()),
         }
     }
 
@@ -1328,45 +1328,10 @@ mod tests {
         assert!(serde_json::from_value::<ParameterEncoding>(serde_json::json!("guess")).is_err());
     }
 
-    fn signer_standing_refusals() -> Vec<ryeos_engine::trust::TrustError> {
-        use ryeos_engine::trust::TrustError;
-        let fp = || "ab".repeat(32);
-        vec![
-            TrustError::SignerRevoked {
-                fingerprint: fp(),
-                label: "l".into(),
-            },
-            TrustError::SignerRetired {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-            },
-            TrustError::SignerRetiredUnheld {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-                digest: "d".into(),
-            },
-            TrustError::SignerOutOfScope {
-                fingerprint: fp(),
-                label: "l".into(),
-                scope: "s".into(),
-                kind: "tool".into(),
-                space: "bundle".into(),
-                project: String::new(),
-            },
-            TrustError::PrincipalKeyRevoked {
-                fingerprint: fp(),
-                principal: format!("pid:v1:{}", "34".repeat(32)),
-            },
-            TrustError::OwnerRecordConflict { reason: "r".into() },
-        ]
-    }
-
     #[test]
     fn every_signer_standing_refusal_keeps_its_code_and_status_through_command_input() {
         use ryeos_engine::error::EngineError;
-        for refusal in signer_standing_refusals() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
             let code = refusal.code();
             let error = ParameterNormalizationError::from_resolution(&EngineError::Shared(
                 std::sync::Arc::new(EngineError::Trust(refusal)),

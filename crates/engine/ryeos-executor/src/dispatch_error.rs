@@ -882,7 +882,9 @@ fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::E
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
-fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust::TrustError> {
+pub(crate) fn signer_standing_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::trust::TrustError> {
     use ryeos_engine::trust::TrustError;
     let DispatchError::Internal(error) = error else {
         return None;
@@ -1456,45 +1458,10 @@ mod tests {
         assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    fn signer_standing_refusals() -> Vec<ryeos_engine::trust::TrustError> {
-        use ryeos_engine::trust::TrustError;
-        let fp = || "ab".repeat(32);
-        vec![
-            TrustError::SignerRevoked {
-                fingerprint: fp(),
-                label: "l".into(),
-            },
-            TrustError::SignerRetired {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-            },
-            TrustError::SignerRetiredUnheld {
-                fingerprint: fp(),
-                label: "l".into(),
-                path: "p".into(),
-                digest: "d".into(),
-            },
-            TrustError::SignerOutOfScope {
-                fingerprint: fp(),
-                label: "l".into(),
-                scope: "s".into(),
-                kind: "tool".into(),
-                space: "bundle".into(),
-                project: String::new(),
-            },
-            TrustError::PrincipalKeyRevoked {
-                fingerprint: fp(),
-                principal: format!("pid:v1:{}", "34".repeat(32)),
-            },
-            TrustError::OwnerRecordConflict { reason: "r".into() },
-        ]
-    }
-
     #[test]
     fn every_signer_standing_refusal_answers_its_own_code_and_the_one_mapped_status() {
         use ryeos_engine::error::EngineError;
-        for refusal in signer_standing_refusals() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
             let code = refusal.code();
             let status = refusal.signer_standing_status();
             let error = DispatchError::Internal(

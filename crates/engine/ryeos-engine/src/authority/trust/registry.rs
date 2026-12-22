@@ -303,6 +303,46 @@ impl TrustError {
         )
     }
 
+    /// One of each refusal `is_signer_standing` lists, for tests that walk
+    /// them. The exhaustive match in `signer_standing_samples_cover_the_list`
+    /// stops a new variant from being added without a decision here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn signer_standing_samples() -> Vec<TrustError> {
+        let fp = || "ab".repeat(32);
+        vec![
+            TrustError::SignerRevoked {
+                fingerprint: fp(),
+                label: "label".into(),
+            },
+            TrustError::SignerRetired {
+                fingerprint: fp(),
+                label: "label".into(),
+                path: "path".into(),
+            },
+            TrustError::SignerRetiredUnheld {
+                fingerprint: fp(),
+                label: "label".into(),
+                path: "path".into(),
+                digest: "digest".into(),
+            },
+            TrustError::SignerOutOfScope {
+                fingerprint: fp(),
+                label: "label".into(),
+                scope: "scope".into(),
+                kind: "tool".into(),
+                space: "bundle".into(),
+                project: String::new(),
+            },
+            TrustError::PrincipalKeyRevoked {
+                fingerprint: fp(),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            },
+            TrustError::OwnerRecordConflict {
+                reason: "reason".into(),
+            },
+        ]
+    }
+
     /// The HTTP status a signer-standing refusal answers with, wherever it
     /// surfaces (launch roots, command input, ref binding): the one place
     /// that says it. All are launch-policy refusals of the caller's request.
@@ -1526,5 +1566,43 @@ mod signer_role_rows_tests {
         }
         assert!(lillux::crypto::admitted_algorithms("not a signer role").is_empty());
         assert!(lillux::crypto::admitted_algorithms("trusted signer").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod signer_standing_tests {
+    use super::TrustError;
+
+    #[test]
+    fn signer_standing_samples_cover_the_list() {
+        let samples = TrustError::signer_standing_samples();
+        for sample in &samples {
+            assert!(sample.is_signer_standing(), "{}", sample.code());
+            assert_eq!(sample.signer_standing_status(), 403);
+        }
+        // A new variant fails to compile here until it is placed on one side.
+        fn standing(error: &TrustError) -> bool {
+            match error {
+                TrustError::SignerRevoked { .. }
+                | TrustError::SignerRetired { .. }
+                | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::SignerOutOfScope { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
+                | TrustError::OwnerRecordConflict { .. } => true,
+                TrustError::RecordUnsigned { .. }
+                | TrustError::RecordWrongSigner { .. }
+                | TrustError::RecordTampered { .. }
+                | TrustError::RecordNameMismatch { .. }
+                | TrustError::RecordSchemaUnsupported { .. }
+                | TrustError::EventChainBroken { .. }
+                | TrustError::NodeIdentityUnavailable { .. }
+                | TrustError::Unreadable { .. }
+                | TrustError::AuthoringScopeRetired { .. }
+                | TrustError::EndorsementRecordInvalid { .. }
+                | TrustError::PrincipalPinInvalid { .. } => false,
+            }
+        }
+        assert_eq!(samples.len(), 6);
+        assert!(samples.iter().all(standing));
     }
 }
