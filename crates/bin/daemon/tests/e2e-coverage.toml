@@ -394,6 +394,10 @@ paths = ["crates/daemon/ryeos-bundle/src/preflight.rs"]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
 
+[tests.thread_title_e2e]
+covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
+paths = ["bundles/core/.ryeos/services/threads/get.yaml", "crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs", "crates/daemon/ryeos-app/src/thread_lifecycle.rs", "crates/state/ryeos-state/src/queries.rs"]
+
 [tests.walkthrough_e2e]
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
