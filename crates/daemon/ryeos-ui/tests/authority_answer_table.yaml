@@ -2035,7 +2035,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate; the table''s placeholder names a stage it does not hold, so every call that passes the gate stops on the absent stage (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe'
+  not_reached: no caller check in the handler past the generic capability gate; the table's placeholder names a stage it does not hold, so every call that passes the gate stops on the absent stage (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe
 - kind: service
   id: external-content/bind-project-product
   gap: none
@@ -2069,7 +2069,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate; the table''s placeholder names a stage and a project the table does not hold, so every call that passes the gate stops on the missing records (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe'
+  not_reached: no caller check in the handler past the generic capability gate; the table's placeholder names a stage and a project the table does not hold, so every call that passes the gate stops on the missing records (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe
 - kind: service
   id: external-content/bind-selected
   gap: none
@@ -2112,7 +2112,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate; the placeholder selections name a witness the node does not hold, so the recovered-selection check stops every call that passes the gate (typed `internal`, a product defect); the owner lookup is not the cause, since a well-formed key always resolves to an identity and the selection check runs first'
+  not_reached: no caller check in the handler past the generic capability gate; the placeholder selections name a witness the node does not hold, so the recovered-selection check stops every call that passes the gate (typed `internal`, a product defect); the owner lookup is not the cause, since a well-formed key always resolves to an identity and the selection check runs first
 - kind: service
   id: external-content/bindings
   gap: none
@@ -2275,25 +2275,25 @@ rows:
     project_context: null
     selections: []
   today:
-    g01_full: stopped:internal
-    g02_exact: stopped:service_failed
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:service_failed
-    g05_second_key: stopped:service_failed
-    g06_remote_principal: stopped:service_failed
-    g07_remote_node: stopped:service_failed
-    g08_class: stopped:service_failed
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
-    g02_exact: stopped:service_failed
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:service_failed
-    g05_second_key: stopped:service_failed
-    g06_remote_principal: stopped:service_failed
-    g07_remote_node: stopped:service_failed
-    g08_class: stopped:service_failed
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -2478,7 +2478,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate; the placeholder names a binding hash the node does not hold, so every call that passes the gate stops loading it (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe'
+  not_reached: no caller check in the handler past the generic capability gate; the placeholder names a binding hash the node does not hold, so every call that passes the gate stops loading it (typed `internal`, an error an owner could act on); the owner judgement at the gate is carried by its gate probe
 - kind: service
   id: external-content/import-retained-product
   gap: none
@@ -2488,30 +2488,31 @@ rows:
     witness_source:
       kind: local_capture
   today:
-    g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g01_full: stopped:product_witness_absent
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g01_full: stopped:product_witness_absent
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'the witness hash the table can plant names no published product, so every grant that reaches the handler stops `product_witness_absent` or at the gate as another identity''s absent record; the product import''s own checks are proved in external_content_products.rs and authority_family_product_witnesses.rs'
 - kind: service
   id: external-content/import-retained-result
   gap: none
@@ -2548,7 +2549,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate; the placeholder thread has no producer root on the table''s node, so every call that passes the gate stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`'
+  not_reached: no caller check in the handler past the generic capability gate; the placeholder thread has no producer root on the table's node, so every call that passes the gate stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
@@ -2768,85 +2769,86 @@ rows:
   gap: none
   today:
     g01_full: refuse:origin_site_required
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:origin_site_required
-    g02_exact: refuse:origin_site_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:origin_site_required
-    g05_second_key: refuse:origin_site_required
-    g06_remote_principal: refuse:origin_site_required
-    g07_remote_node: refuse:origin_site_required
-    g08_class: refuse:origin_site_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: external-content/product-offer
   gap: none
   today:
-    g01_full: refuse:origin_site_required
-    g02_exact: refuse:operator_key_required
+    g01_full: refuse:service_when_absent_not_allowed
+    g02_exact: refuse:service_when_absent_not_allowed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: refuse:service_when_absent_not_allowed
+    g05_second_key: refuse:service_when_absent_not_allowed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:service_when_absent_not_allowed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: refuse:origin_site_required
-    g02_exact: refuse:origin_site_required
+    g01_full: refuse:service_when_absent_not_allowed
+    g02_exact: refuse:service_when_absent_not_allowed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:origin_site_required
-    g05_second_key: refuse:origin_site_required
-    g06_remote_principal: refuse:origin_site_required
-    g07_remote_node: refuse:origin_site_required
-    g08_class: refuse:origin_site_required
+    g04_other: refuse:service_when_absent_not_allowed
+    g05_second_key: refuse:service_when_absent_not_allowed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:service_when_absent_not_allowed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: external-content/push-product
   gap: none
   today:
     g01_full: stopped:product_push_hashes_invalid
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:product_push_hashes_invalid
-    g02_exact: stopped:product_push_hashes_invalid
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:product_push_hashes_invalid
-    g05_second_key: stopped:product_push_hashes_invalid
-    g06_remote_principal: stopped:product_push_hashes_invalid
-    g07_remote_node: stopped:product_push_hashes_invalid
-    g08_class: stopped:product_push_hashes_invalid
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the push needs a canonical witness and admission hash pair naming a published product and an authenticated origin site, which the table does not stage, so every call stops `product_push_hashes_invalid` or at the gate as another identity''s absent record; the owner path is proved in authority_family_product_witnesses.rs'
 - kind: service
   id: external-content/qualify-content
   gap: none
@@ -2941,30 +2943,30 @@ rows:
   id: external-content/receive-product
   gap: none
   today:
-    g01_full: stopped:product_receipt_hashes_invalid
-    g02_exact: refuse:local_operator_required
+    g01_full: refuse:service_when_absent_not_allowed
+    g02_exact: refuse:service_when_absent_not_allowed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: refuse:service_when_absent_not_allowed
+    g05_second_key: refuse:service_when_absent_not_allowed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:service_when_absent_not_allowed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:product_receipt_hashes_invalid
-    g02_exact: stopped:product_receipt_hashes_invalid
+    g01_full: refuse:service_when_absent_not_allowed
+    g02_exact: refuse:service_when_absent_not_allowed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:product_receipt_hashes_invalid
-    g05_second_key: stopped:product_receipt_hashes_invalid
-    g06_remote_principal: stopped:product_receipt_hashes_invalid
-    g07_remote_node: stopped:product_receipt_hashes_invalid
-    g08_class: stopped:product_receipt_hashes_invalid
+    g04_other: refuse:service_when_absent_not_allowed
+    g05_second_key: refuse:service_when_absent_not_allowed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:service_when_absent_not_allowed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: external-content/release
   gap: none
