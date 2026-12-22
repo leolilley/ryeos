@@ -254,12 +254,13 @@ async fn a_key_that_is_no_operator_restores_its_own_project_and_no_other() -> Re
     let (a, c) = (hashes[0].clone(), hashes[2].clone());
 
     // Another identity's key has no head under this project's name, so the
-    // owner's history is not reachable for it.
+    // owner's history is not reachable for it. A caller that is no operator
+    // is answered the service's fixed failure line, not the cause.
     let (status, body) = restore_as(&h, &other_key(), &a, &c).await?;
     ensure!(status >= 400, "a second identity restored: {status} {body}");
     ensure!(
-        body.to_string().contains("project_head_conflict"),
-        "expected project_head_conflict for a second identity: {body}"
+        body.to_string().contains("service_failed"),
+        "expected the fixed service failure for a second identity: {body}"
     );
 
     let (status, body) = restore_as(&h, &key, &a, &c).await?;
