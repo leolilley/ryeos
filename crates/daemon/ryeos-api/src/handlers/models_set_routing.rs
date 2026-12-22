@@ -111,7 +111,11 @@ pub async fn handle(
                 "the routing file carries no valid signature line",
             )
         })?;
-    if header.signer_fingerprint != ctx.fingerprint {
+    let caller = ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint);
+    if header.signer_fingerprint != caller {
         return Err(typed_refusal(
             "model_routing_signer_not_caller",
             403,
@@ -177,7 +181,7 @@ pub async fn handle(
 
     let after = tiers_hash(&effective_tiers(&state)?)?;
     let record = json!({
-        "caller": ctx.fingerprint,
+        "caller": caller,
         "before": before,
         "after": after,
         "signer": header.signer_fingerprint,
