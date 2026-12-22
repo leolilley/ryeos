@@ -144,6 +144,7 @@ fn capture_snapshot(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) async fn post_ok(h: &DaemonHarness, route: &str, body: Value) -> Result<Value> {
     post_ok_as(h, None, route, body).await
 }
