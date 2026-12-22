@@ -5,3 +5,7 @@
 Detector: none: the shipped item carries the value the constant had
 Operator steps:
 - None. A node that replaced the shipped `remote-delegate` item with its own copy must add `dispatch.settings.default_lifetime_secs` to it.
+
+## The longest delegation a node accepts is a limit of the caller's role
+
+`remote/delegate` no longer has a fixed 30-day ceiling. The longest delegation a caller may sign is the `delegation_lifetime_secs` limit of the roles that give the caller `ryeos.execute.service.remote/delegate` at scope any (the largest, when several do). The shipped `full` role sets it to 2592000, the old 30 days, so a full-role holder sees no change. A caller whose grant gives the capability through no role, or through a role with no such limit, is refused `delegation_lifetime_limit_missing`; a delegation longer than the limit is refused `delegation_lifetime_exceeds_limit`, naming the limit and the role. The template answer's `max_lifetime_secs` is the same limit and names its role. A role item that names a limit no reader declares is refused when it is read. Detector: `delegation_lifetime_limit_missing` on `remote/delegate` for a key that held the capability by a direct grant entry. Operator steps: give such a key a role that carries the capability and the limit (the `full` role does), or add `limits: {delegation_lifetime_secs: <seconds>}` to the role you use.
