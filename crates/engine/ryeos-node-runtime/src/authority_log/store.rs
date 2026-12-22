@@ -57,7 +57,10 @@ impl AuthorityLog {
         let dir = authority_log_dir(app_root);
         let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
-        if log.last_seq() > head_seq {
+        let records_no_roles = log.head.as_ref().is_some_and(|head| {
+            head.body.node_roles.is_none() || head.body.node_policies.is_none()
+        });
+        if log.last_seq() > head_seq || records_no_roles {
             let window = log.window(first_window.into())?;
             log.write_head(node_key, window, now)?;
         }
@@ -247,12 +250,50 @@ impl AuthorityLog {
         let Some(last) = self.entries.last() else {
             return Ok(());
         };
+        // The roles the log last stated, carried like the window, changed
+        // only by the role acts this head newly covers. The disk is read only
+        // for a log's first head and for a head signed before the log
+        // recorded roles.
+        let stated = match self
+            .head
+            .as_ref()
+            .and_then(|head| head.body.node_roles.clone())
+        {
+            Some(roles) => roles,
+            None => {
+                super::node_roles::node_roles_at_first_head(&self.app_root, &node_key.public_key())?
+            }
+        };
+        let covered = self.head.as_ref().map_or(0, |head| head.body.seq);
+        let node_roles = super::node_roles::carry(
+            stated,
+            self.entries
+                .iter()
+                .filter(|entry| entry.envelope.seq > covered),
+        );
+        // The policy files, carried the same way.
+        let stated_policies = match self
+            .head
+            .as_ref()
+            .and_then(|head| head.body.node_policies.clone())
+        {
+            Some(policies) => policies,
+            None => super::node_policies::node_policies_at_first_head(&self.app_root)?,
+        };
+        let node_policies = super::node_policies::carry(
+            stated_policies,
+            self.entries
+                .iter()
+                .filter(|entry| entry.envelope.seq > covered),
+        );
         let head = SignedHead::sign(
             HeadBody {
                 seq: last.envelope.seq,
                 envelope_hash: last.envelope.hash()?,
                 time: now,
                 envelope_window_secs,
+                node_roles: Some(node_roles),
+                node_policies: Some(node_policies),
             },
             node_key,
         )?;

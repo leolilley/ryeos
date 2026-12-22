@@ -17,7 +17,7 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::event_store_service::{EventReplayParams, MAX_REPLAY_SERIALIZED_BYTES};
+use ryeos_app::event_store_service::{EventReplayParams, MAX_REPLAY_BYTES_LIMIT};
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_executor::executor::ServiceAvailability;
@@ -34,7 +34,7 @@ const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
 const MAX_SCANNED_EVENTS_LIMIT: &str = "max_scanned_events";
 
 /// The limits this handler reads from its signed item.
-pub const LIMITS: &[&str] = &[MAX_SCANNED_EVENTS_LIMIT];
+pub const LIMITS: &[&str] = &[MAX_SCANNED_EVENTS_LIMIT, MAX_REPLAY_BYTES_LIMIT];
 
 /// Why a page ended before the chain did, so a client keeps paging past an
 /// empty or short page.
@@ -111,7 +111,11 @@ pub async fn handle(
         usize::try_from(ctx.service_limit(MAX_SCANNED_EVENTS_LIMIT)?).map_err(|_| {
             HandlerError::Internal("the max_scanned_events limit does not fit".to_owned())
         })?;
-    let page = kept_page(&state, &scope, &req, max_scanned)?;
+    let byte_budget =
+        usize::try_from(ctx.service_limit(MAX_REPLAY_BYTES_LIMIT)?).map_err(|_| {
+            HandlerError::Internal("the max_replay_bytes limit does not fit".to_owned())
+        })?;
+    let page = kept_page(&state, &scope, &req, max_scanned, byte_budget)?;
 
     Ok(serde_json::json!({
         "events": page.events,
@@ -131,7 +135,8 @@ pub async fn handle(
 /// after it. Each event belongs to the thread that wrote it, and is kept when
 /// the scope reaches that thread's owner. The read goes on past events the
 /// caller cannot see until the page holds `limit` events, would pass the
-/// replay byte budget, has read `max_scanned` events, or the chain ends.
+/// signed byte budget `byte_budget`, has read `max_scanned` events, or the
+/// chain ends.
 ///
 /// The cursor is the position of the last event the caller receives, except
 /// when the scan bound stops the page: then it is the position of the last
@@ -143,6 +148,7 @@ fn kept_page(
     scope: &OwnerFilter,
     req: &Request,
     max_scanned: usize,
+    byte_budget: usize,
 ) -> Result<KeptPage, HandlerError> {
     let read = |after: Option<i64>, limit: usize| {
         state
@@ -153,13 +159,21 @@ fn kept_page(
                 after_chain_seq: after,
                 limit,
                 event_types: None,
+                byte_budget,
             })
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))
     };
     if *scope == OwnerFilter::Every {
-        let page = read(req.after_chain_seq, req.limit.min(max_scanned))?;
-        let truncated =
-            (req.limit > max_scanned && page.next_cursor.is_some()).then_some(Truncated::ScanBound);
+        let asked = req.limit.min(max_scanned);
+        let page = read(req.after_chain_seq, asked)?;
+        // More remains: the page stopped at the scan bound, or short of what
+        // it asked for, which only the byte budget does.
+        let truncated = match page.next_cursor {
+            None => None,
+            Some(_) if page.events.len() < asked => Some(Truncated::ByteBudget),
+            Some(_) if req.limit > max_scanned => Some(Truncated::ScanBound),
+            Some(_) => None,
+        };
         return Ok(KeptPage {
             events: page.events,
             next_cursor: page.next_cursor,
@@ -177,7 +191,7 @@ fn kept_page(
         for event in scope.retain_events(state, page.events)? {
             let size = serde_json::to_vec(&event).map_or(0, |encoded| encoded.len());
             let full = events.len() == req.limit;
-            if full || bytes + size > MAX_REPLAY_SERIALIZED_BYTES {
+            if full || bytes + size > byte_budget {
                 let next_cursor = events
                     .last()
                     .map(|kept: &PersistedEventRecord| kept.chain_seq);

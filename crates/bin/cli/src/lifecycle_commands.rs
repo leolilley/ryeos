@@ -124,6 +124,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "sign-edit"],
+        summary: "Sign a node-space role file edited by hand on a stopped node, so the node takes it at its next start",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "offline-operation", "facts"],
         summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
         category: "lifecycle",
@@ -505,6 +510,10 @@ pub async fn try_dispatch(
             crate::authority_log_check::run(&argv[3..], console)
                 .await
                 .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("sign-edit")) => {
+            crate::node_sign_edit::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
