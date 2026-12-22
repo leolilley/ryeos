@@ -4228,6 +4228,19 @@ fn map_binding_resolution_error(
     use ryeos_engine::resolution::ResolutionError;
 
     let detail = error.to_string();
+    // A binding whose item a signer's standing refuses answers with that
+    // refusal's own code, as a launch item does; any other integrity failure
+    // keeps the binding's generic code.
+    if let ResolutionError::IntegrityFailure {
+        refusal: Some(refusal),
+        ..
+    } = &error
+    {
+        return DispatchError::Internal(
+            anyhow::Error::new(EngineError::Shared(std::sync::Arc::clone(refusal)))
+                .context(format!("binding `{binding}` is refused")),
+        );
+    }
     match error {
         ResolutionError::MissingItem { .. } => DispatchError::LaunchResourceNotFound {
             code: "ref_binding_not_found".to_owned(),
@@ -4711,5 +4724,42 @@ mod financial_authority_unit_tests {
             }
             other => panic!("expected a launch preparation refusal, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod binding_refusal_tests {
+    use super::*;
+    use ryeos_engine::resolution::ResolutionError;
+
+    #[test]
+    fn a_binding_refused_by_a_signers_standing_answers_that_refusals_own_code_and_status() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let status = refusal.signer_standing_status();
+            let error = map_binding_resolution_error(
+                "model",
+                ResolutionError::IntegrityFailure {
+                    item_ref: "tool:x".into(),
+                    reason: refusal.to_string(),
+                    refusal: Some(std::sync::Arc::new(EngineError::Trust(refusal))),
+                },
+            );
+            assert_eq!(error.code(), code);
+            assert_eq!(error.http_status().as_u16(), status, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_binding_integrity_failure_that_is_not_a_standing_refusal_keeps_the_binding_code() {
+        let error = map_binding_resolution_error(
+            "model",
+            ResolutionError::IntegrityFailure {
+                item_ref: "tool:x".into(),
+                reason: "bad signature".into(),
+                refusal: None,
+            },
+        );
+        assert_eq!(error.code(), "ref_binding_resolution_failed");
     }
 }
