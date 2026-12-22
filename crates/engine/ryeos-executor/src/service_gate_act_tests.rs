@@ -297,7 +297,12 @@ fn judged_route(
 ) -> Result<Vec<String>, DispatchError> {
     let route = path("worker-executions/command");
     let params = json!({"chain_root_id": "T-1", "route_id": "turn.start"});
-    let base = needed_under(Some(&route.clause), &params, true, &[route.base.clone()])?;
+    let base = needed_under(
+        Some(&route.clause),
+        &params,
+        true,
+        std::slice::from_ref(&route.base),
+    )?;
     let judge = |needed: &[String]| {
         judge_grant(
             &Authorizer::new(),
@@ -331,8 +336,14 @@ fn the_routed_command_reads_its_word_from_the_executions_signed_item() {
     for route_id in ["turn.start", "turn.interrupt", "not.admitted"] {
         let params = json!({"chain_root_id": "T-1", "route_id": route_id});
         assert_eq!(
-            needed_under(Some(&route.clause), &params, true, &[route.base.clone()]).unwrap(),
-            [route.base.clone()]
+            needed_under(
+                Some(&route.clause),
+                &params,
+                true,
+                std::slice::from_ref(&route.base)
+            )
+            .unwrap(),
+            std::slice::from_ref(&route.base)
         );
     }
 }
