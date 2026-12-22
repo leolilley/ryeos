@@ -141,6 +141,20 @@ async fn start_with_completed_genesis(
     .expect("start a node that serves bundle-release, with a completed genesis")
 }
 
+/// Whether `value` holds an `operation_id` field equal to `operation_id`, at
+/// any depth: a field of the answer, not a message that quotes the id.
+fn names_operation(value: &Value, operation_id: &str) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (key == "operation_id" && inner == operation_id) || names_operation(inner, operation_id)
+        }),
+        Value::Array(items) => items
+            .iter()
+            .any(|inner| names_operation(inner, operation_id)),
+        _ => false,
+    }
+}
+
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
     ReleaseRecordStore::for_app_root(&h.state_path)
 }
@@ -193,8 +207,8 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
     .await;
     assert_eq!(status, 200, "{read:#}");
     assert!(
-        read.to_string().contains(&operation_id),
-        "the status read names the operation: {read:#}"
+        names_operation(&read["result"], &operation_id),
+        "the status read names the operation in an `operation_id` field: {read:#}"
     );
 
     let loaded = records(&h).load_all().expect("load release records");
@@ -310,7 +324,7 @@ async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_starts
     )
     .await;
     assert_eq!(status, 200, "{read:#}");
-    assert!(read.to_string().contains(&operation_id), "{read:#}");
+    assert!(names_operation(&read["result"], &operation_id), "{read:#}");
     assert!(
         !reply.to_string().contains("local_operator_required"),
         "{reply:#}"
