@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T16:35:43Z:f73600b325c065297eb88ab5655c92c46e29289e888a19aeeeb029734607b208:ed25519.AIP/morgdrHkmjuopAePQ2s6b2uEjC81Km99wokRbW7XD5XLlJT7UvPLEVYeFrgkwLSs9dBZeZg61qcnk4f2CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:06:06Z:91eeff5dccb74a2a0ba3e05af327bd9705e46e19b24b050ef94ba4df67d9dba4:ed25519.o/b+ow14ZFid1VxhqiAUR9U+Q7o7UqPYzWjCAXozq7/17K3WTNjzmlXO/QEuEBKyNDrhrGBX5jacWsSDDHTeAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -58,7 +58,7 @@ remote=proof-hosted
 cap() { printf 'ryeos.execute.service.%s' "$1"; }
 push_cap="$(cap remote/push)"
 # The writes node 2 admits from node 1 for the operator: what a push sends.
-hosted_writes="$(cap objects/has),$(cap objects/put),$(cap system/push-head),$(cap system/sync-table)"
+hosted_writes="$(cap objects/has),$(cap objects/put),$(cap system/push-head),$(cap system/sync-table),$(cap objects/get),$(cap objects/closure/get)"
 attest="ryeos.attest.request.forwarded-operator"
 
 # on NODE-ROOT ARGS...: the CLI as NODE-ROOT's operator; stdout to $work/out,
@@ -158,6 +158,27 @@ if isinstance(doc, dict) and len(doc) == 1:
     done
 }
 
+# pull_read OBJECTS BLOBS: ask node 2, as node 1's operator, for objects and
+# blobs under the project's head by name. Node 2 serves only what its own head
+# reaches, so a pulled hash is node 2's own word that its head holds it, and a
+# refusal is its word that it does not (or that it has no head). The answer
+# is left in $work/out and $work/err, the exit status in $rc.
+pulled=0
+pull_read() {
+    local input
+    pulled=$((pulled + 1))
+    input="$(python3 -I -c '
+import json, sys
+print(json.dumps({
+    "remote": sys.argv[1],
+    "root": {"kind": "project_head", "project": {"kind": "named", "name": sys.argv[2]}},
+    "object_hashes": [h for h in sys.argv[3].split(",") if h],
+    "blob_hashes": [h for h in sys.argv[4].split(",") if h],
+    "output_dir": sys.argv[5],
+}))' "$remote" "$project_name" "$1" "$2" "$work/pulled-$pulled")"
+    on "$root1" execute service:remote/pull --no-project --no-stream --input "$input"
+}
+
 on_ok "$root1" stop
 # A refusal of the development-signed bundle ends the proof as a failure: the
 # root cannot be declared without it, so nothing below would mean anything.
@@ -167,12 +188,15 @@ on_ok "$root1" start
 wait_ready "$root1"
 note "node 1 installed $bundle, whose sync table root is $root_dir"
 
+project_name=sync-table-proof
 project="$work/project"
 mkdir -p "$project/.ryeos/knowledge" "$project/$root_dir"
-printf 'name: sync-table-proof\n' >"$project/.ryeos/manifest.yaml"
+printf 'name: %s\n' "$project_name" >"$project/.ryeos/manifest.yaml"
 printf 'every node takes this\n' >"$project/.ryeos/knowledge/note.md"
 printf 'only node 1 takes this\n' >"$project/$root_dir/note.md"
 chmod -R a+rX "$project"
+kept_blob="$(sha256sum "$project/.ryeos/knowledge/note.md" | awk '{print $1}')"
+left_blob="$(sha256sum "$project/$root_dir/note.md" | awk '{print $1}')"
 
 # ---------------------------------------------------------------------------
 # Claim 2 first: a strict push is refused before anything is uploaded.
@@ -182,6 +206,12 @@ if ((rc != 0)) && grep -q remote_sync_root_missing "$work/out" "$work/err" && gr
     pass "claim 2: a strict push is refused remote_sync_root_missing, naming $root_dir"
 else
     fail_check "claim 2: the strict push exited $rc: $(head -c 600 "$work/out") $(tail -c 600 "$work/err")"
+fi
+pull_read "" "$kept_blob"
+if ((rc != 0)); then
+    pass "claim 2: after the strict push node 2 serves nothing under the project's head: it has none"
+else
+    fail_check "claim 2: node 2 served a blob under the project's head after only a strict push: $(head -c 400 "$work/out")"
 fi
 
 # ---------------------------------------------------------------------------
@@ -208,17 +238,40 @@ if ((rc == 0)); then
     else
         fail_check "claim 1: tree_entries=$entries blobs_uploaded=$uploaded blobs_skipped=$skipped, want 2, 2 and 0"
     fi
+    snapshot="$(field snapshot_hash)"
+    tree="$(field tree_hash)"
+    pull_read "$snapshot,$tree" "$kept_blob"
+    if ((rc == 0)); then
+        pass "claim 1: node 2's own head serves the pushed snapshot $snapshot, its tree $tree and the kept file's blob"
+    else
+        fail_check "claim 1: node 2 did not serve the pushed snapshot, tree and kept blob: $(head -c 400 "$work/out") $(tail -c 600 "$work/err")"
+    fi
+    pull_read "" "$left_blob"
+    if ((rc != 0)); then
+        pass "claim 1: node 2's head does not hold the blob of the file under $root_dir: ${left_blob:0:16}"
+    else
+        fail_check "claim 1: node 2 served the blob of the file under $root_dir"
+    fi
 else
     fail_check "claim 1: the push exited $rc: $(tail -c 1500 "$work/err")"
 fi
 
-# A second strict push after the root was left out still refuses: nothing
-# about node 2's table changed.
+# A second strict push is refused by node 1 from the table, before any call
+# that could move node 2's head; node 2 is then asked again, and still serves
+# the snapshot the non-strict push made.
 on "$root1" --project "$project" remote push "$remote" true
 if ((rc != 0)) && grep -q remote_sync_root_missing "$work/out" "$work/err"; then
-    pass "claim 2: a strict push after the push is refused again, so node 2's head is the one the non-strict push made"
+    pass "claim 2: a second strict push is refused remote_sync_root_missing"
 else
     fail_check "claim 2: the second strict push exited $rc: $(head -c 400 "$work/out") $(tail -c 400 "$work/err")"
+fi
+if [[ -n "${snapshot:-}" ]]; then
+    pull_read "$snapshot,$tree" ""
+    if ((rc == 0)); then
+        pass "claim 2: after the second strict push node 2's head still serves $snapshot, so it is unchanged"
+    else
+        fail_check "claim 2: node 2 no longer serves $snapshot after the second strict push: $(head -c 400 "$work/out") $(tail -c 600 "$work/err")"
+    fi
 fi
 
 if ((failed)); then
