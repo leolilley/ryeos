@@ -46,6 +46,7 @@ use shapes::{
 
 const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000c1";
 const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000c2";
+const THREAD_FAILED: &str = "T-00000000-0000-4000-8000-0000000000c3";
 const NO_THREAD: &str = "T-00000000-0000-4000-8000-0000000000cf";
 
 /// Reads named by one thread field, with that field. Each is judged at the
@@ -654,6 +655,47 @@ async fn check_threads_get_inspect() {
     let mut without = inspected["result"].clone();
     without.as_object_mut().unwrap().remove("inspect");
     assert_eq!(without, plain["result"]);
+
+    // A failed run of the owner: its own key, which is no operator, reads the
+    // run's error text through the inspection (an interim entry carried over
+    // from the UI's inspect item, so it reaches the principal).
+    plant_thread(&family.api.app, THREAD_FAILED, &fingerprint(&family.own_a));
+    family
+        .api
+        .app
+        .state_store
+        .finalize_thread(
+            THREAD_FAILED,
+            &ryeos_app::state_store::FinalizeThreadRecord {
+                status: "failed".to_owned(),
+                outcome_code: None,
+                result_json: None,
+                error_json: Some(
+                    json!({"code": "planted_failure", "message": "planted failure text"}),
+                ),
+                artifacts: Vec::new(),
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .expect("finalize the planted failed run");
+    let body = request_body(
+        "threads/get",
+        json!({"thread_id": THREAD_FAILED, "include": ["inspect"]}),
+        None,
+    );
+    let (status, failed) = send(&family.api, Some(&family.own_a), None, &body)
+        .await
+        .expect("answers");
+    assert!(status.is_success(), "{status} {failed}");
+    assert!(
+        failed["result"]["inspect"]["result"]["error"]
+            .to_string()
+            .contains("planted failure text"),
+        "an owner who is not the operator reads the error of their own run: {failed}"
+    );
 
     // A value `include` does not name, and an `event_limit` with no
     // inspection to bound, are refused.

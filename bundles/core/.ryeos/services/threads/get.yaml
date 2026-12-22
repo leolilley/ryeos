@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T23:11:19Z:4fa31f7130cb0b7e244c372d325dd9d140d37c4f9a5caed6e01999ffa64786c1:ed25519.BNJcDnQU7sLuyxL8vQUx6X8Z4jK1PJfsOPazTX4zMCiyA/bG1Ef47g9z+UxnIq5r9u7orvLkpONdX7BxbNvfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T23:13:17Z:a5b17bb170f04c90710afad045bc04f0a90526e5c75b85991094b9538dd369ea:ed25519.JZWBGRGjflqHB0018lyAh8jn2nPYwCtCmH2RYthSpL2TcOTKIxCNryaULDmbCUBXWsXpU9JHZKPzZjOeHtpTBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -69,10 +69,7 @@ disclosure:
     - "/inspect/thread/started_at"
     - "/inspect/thread/finished_at"
     - "/inspect/thread/execution"
-    - "/inspect/result/outcome_code"
     - "/inspect/outcome_coverage"
-    - "/inspect/artifacts/*/artifact_id"
-    - "/inspect/artifacts/*/artifact_type"
     - "/inspect/artifacts/*/content_hash"
     - "/inspect/events_truncated"
     - "/inspect/pending"
@@ -84,7 +81,6 @@ disclosure:
     - "/inspect/launch_facts/*/state"
     - "/inspect/launch_facts/*/reason"
     - "/inspect/launch_facts/*/execution_realization_hash"
-    - "/inspect/launch_facts/*/properties/isolation_enforced"
     - "/inspect/evidence_coverage"
   free_text:
     - "/thread/requested_by"
@@ -112,10 +108,15 @@ disclosure:
     - "/inspect/events"
     - "/inspect/follow"
     - "/inspect/thread_meta"
-    - "/inspect/thread/project_root"
-    - "/inspect/result/error"
-    - "/inspect/artifacts/*/metadata"
-    - "/inspect/launch_facts/*/properties/isolation_policy_digest"
-    - "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest"
+  interim_free_text:
+    - "/inspect/thread/project_root"  # removed by: m4
+    - "/inspect/result/outcome_code"  # removed by: per-chain publication
+    - "/inspect/result/error"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/artifact_id"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/artifact_type"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/metadata"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_enforced"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_policy_digest"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest"  # removed by: per-chain publication
   max_items: 512
   max_result_bytes: 2097152
