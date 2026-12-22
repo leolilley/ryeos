@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:59:09Z:db19d506c0d6196972ec04b6008d1f1ab73eaf1cd9d05ba420ece22e3af8b651:ed25519.j+DRW0j2NhzxflnKN8fUDbMAgmViOhvr8IyAB2k0/Iu+OxT/UXVZFNPGJWJNL+u3B7lFrY0PvMBN+NFRh39hAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T20:40:44Z:366ed35749e37ccdef9901d7a1548dcc5d3f5ec8e7fbf94d1c28b4a81eb038ce:ed25519.B5klpc0KN7sQfwFgDBJnwDnI1VnSjemy+w9Z5vivFV2kydDzgNPoIMXwg1s3hwaDi2q4HyLmMwIe2SMFYOlQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -61,7 +61,9 @@ start_node() { "$here/../lib/node-start.sh" --work "$node_work" >"$work/start.lo
 check() {
     op node authority-log check --app-root "$app_root" --pin-file "$pin" --json 2>"$work/check.err" || true
 }
-field() { python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {"d": d}))' "$1"; }
+# field EXPR: EXPR over the first JSON document on stdin (a refused check
+# prints its report, then the command's own error document).
+field() { python3 -I -c 'import json,sys; d=json.JSONDecoder().raw_decode(sys.stdin.read().lstrip())[0]; print(eval(sys.argv[1], {"d": d}))' "$1"; }
 pinned() { check | field '(d.get("detail") or {}).get("pinned", (d.get("detail") or {}).get("seq", "unread: " + str(d.get("code"))))' || echo unread; }
 
 # The supervised daemon's own log: a refused start is told there, by each
