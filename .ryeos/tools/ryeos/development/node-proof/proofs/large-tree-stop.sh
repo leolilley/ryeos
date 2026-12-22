@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T10:16:39Z:b040c98af71f1566c8bd78373c09403d49dd0762a2c10969b4230486694f4b1c:ed25519.MKdcl/60f8KQ+XpSRXKjbzsTCC+a8TK9E6a2vEyq+H5P6poHEnMSL54PZj3pHkA168ROI9chMm7qPQQe32/KAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:18:44Z:05cf3877405d88f519232a93b4de1ee978a8e854d7e035bb87ef11f40a5852e0:ed25519.mpSDB/mZMwTU/Pw5anRrnseL143eKtM3lv7ZL/hwiEf1uz79782g2JTRUoRR2aKLXbZgh89QLNqbeIf0XmLmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -112,8 +112,15 @@ PY
 # The node's own log, trimmed to the lines that name a failure, for a refusal
 # whose answer says only that the log has the cause.
 node_log_tail() {
-    { run logs --app-root "$app_root" 2>&1 || printf 'ryeos logs refused\n'; } | tail -n 40 | cut -c1-500 \
-        | sed 's/^/    node log: /' | tee -a "$transcript" >&2 || true
+    local dir
+    dir="$(ls -dt /var/log/lillux-host-service/*/ 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$dir" ]]; then
+        { tail -n 60 "${dir}current" 2>/dev/null || sudo -n tail -n 60 "${dir}current" 2>/dev/null || printf 'service log unreadable\n'; } \
+            | grep -v -E 'cache metric aggregate|resolved project execution context' | tail -n 30 | cut -c1-500 \
+            | sed 's/^/    node log: /' | tee -a "$transcript" >&2 || true
+    else
+        printf '    node log: no host-service log directory\n' | tee -a "$transcript" >&2
+    fi
 }
 
 # first_value FILE KEY: the first string value of KEY anywhere in the JSON.
