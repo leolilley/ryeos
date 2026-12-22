@@ -85,6 +85,8 @@ pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
 pub mod models_options;
+pub mod models_routing;
+pub mod models_set_routing;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -214,6 +216,10 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
     ),
+    (
+        models_set_routing::DESCRIPTOR.service_ref,
+        models_set_routing::LIMITS,
+    ),
 ];
 
 /// The limits the handler of `service_ref` reads from its signed item.
@@ -283,6 +289,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
     models_options::DESCRIPTOR,
+    models_routing::DESCRIPTOR,
+    models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::FILESYSTEM,
