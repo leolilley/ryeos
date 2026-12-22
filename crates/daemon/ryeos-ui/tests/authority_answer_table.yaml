@@ -8767,7 +8767,6 @@ rows:
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
     g08_class: admit
-[1m[91merror[0m: test failed, to rerun pass `-p ryeos-ui --test authority_answer_table`
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
