@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-22T16:33:37Z:ac134202110263ef10361917ec05820b00c8b498fc4e06cdb33df971031680fe:ed25519.rciJ8bruP1JECxNUh5aiX7oaC/JCbaxdnAeeSLz+BtbLcV8bkiQNj08N1jFTJrwQJWIMpDlkQf7PB1s778XOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "blob"
+name: "read"
+kind: service
+endpoint: blob.read
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.blob/read"]
+schema:
+  root: object
+  path: string?
+  digest: string?
+# max_result_bytes is the most blob bytes one answer carries. A larger blob is
+# refused as blob_read_over_limit with its size and this limit; none of it is
+# sent. A change takes effect at the next start.
+limits:
+  max_result_bytes: 1048576
+description: "Read the bytes of one file in the captured tree at the named project head, by its path (a digest sent beside it must match what the tree holds there) or by a blob digest reachable from the root. A blob over max_result_bytes is refused with its size and the limit"
+disclosure:
+  principal:
+    - "/digest"
+    - "/size"
+    - "/encoding"
+  free_text:
+    - "/path"
+    - "/data"
+  max_result_bytes: 2097152

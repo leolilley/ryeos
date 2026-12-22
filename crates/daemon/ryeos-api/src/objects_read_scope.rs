@@ -227,6 +227,34 @@ pub fn require_large_object_in_scope(
     }
 }
 
+/// The snapshot hash a `project_head` root names, by the same lookup and owner
+/// check `resolve_scope` makes, or `None` for a project never pushed. A read
+/// that walks the head's tree directly starts here; any other root is refused.
+pub fn project_head_snapshot(
+    root: &ReadRoot,
+    ctx: &HandlerContext,
+    state: &AppState,
+) -> Result<Option<String>, HandlerError> {
+    ctx.require_verified()
+        .map_err(|_| not_in_scope("an unauthenticated caller has no readable root"))?;
+    let ReadRoot::ProjectHead {
+        project,
+        expected_owner,
+    } = root
+    else {
+        return Err(HandlerError::BadRequest(format!(
+            "this read walks a project head's tree and takes a `project_head` root, not {}",
+            root.describe()
+        )));
+    };
+    Ok(
+        resolve_project_head(project, expected_owner.as_ref(), ctx, state)?
+            .objects
+            .into_iter()
+            .next(),
+    )
+}
+
 // ── root resolution ────────────────────────────────────────────────────────
 
 fn resolve_project_head(

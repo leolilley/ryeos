@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T18:32:35Z:dc8b805ea5f19ee93c4a0106d43d5f4db73ce1252fc072b13fbb14ade434d056:ed25519.AloOBA90SWJWlFf77Mm4afCAXsjoEp5r1r7dN3lE1oJuE4kCfliMdYBShOxdcJYArugL80DJVRz1D8bYP0AECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T16:35:42Z:143622dac4ec729fcdf80d3188550d2f663600aeda2ac4e1c81783c3f57d9bde:ed25519.5CX+TFI+JO/xJuhLuv8AlYNVv182ee4a9AFpnVd9JeHmh00EoLp68sjOjGEnVzhGmGa8JKgc0GUX2mp0V6BvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -176,10 +176,16 @@ wrong origin site, or without a valid co-signature is refused with
 | `objects/get-any` | `objects.get-any` | `ryeos.execute.service.objects/get-any` (operator only) |
 | `objects/closure/get` | `objects.closure.get` | `ryeos.execute.service.objects/closure/get` |
 | `objects/closure/describe` | `objects.closure.describe` | `ryeos.execute.service.objects/closure/describe` |
+| `tree/list` | `tree.list` | `ryeos.execute.service.tree/list` |
+| `blob/read` | `blob.read` | `ryeos.execute.service.blob/read` |
 
 Object services read and write the node CAS. Reads (`has`, `get`, closure)
 name a typed root and serve only what that root reaches; `objects/get-any` is
-the operator-only unscoped read. Remote push/pull, pushed HEAD execution, and
+the operator-only unscoped read. `tree/list` and `blob/read` read the caller's
+own project head by path instead of by hash: `tree/list` answers one directory
+of the captured tree (truncated past the item's `max_items`), and `blob/read`
+answers one file's bytes (refused past the item's `max_result_bytes`, with the
+size and the limit named). Remote push/pull, pushed HEAD execution, and
 remote bundle install all depend on these services.
 Object fetch flows fail closed when requested hashes are missing.
 
