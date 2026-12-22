@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T04:09:14Z:25040b9911e6562b661f18f04ce302d1bf634d57145e121d5685d8b969b01ed5:ed25519.ydydx4mq08ipTgmUEKuYKKMWSoPBXZEct9h54UqFh69o8UMzlXqOfGQoRaONGJU7DM//pT0/MmLhU9pMY3mbCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T07:05:47Z:b82181a849f754c94637d75f135157f839c2264eb5b00b91117e7e560db8be05:ed25519.hEfWdyKdcpX7Om8Rw+XEZ3jEjguaM+KL5M1mz76galsh8XqP9xPUOGUIlUT60qjG/CHws9vIubVfv3dolSenCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -11,7 +11,8 @@
 # identity (the run id and commit the workflow sets) and every row it read.
 #
 # Reads NODE_PROOF_NODES, NODE_PROOF_<n>_APP_ROOT, NODE_PROOF_RYEOS, which the
-# workflow sets, and GITHUB_RUN_ID and GITHUB_SHA when present.
+# workflow sets, GITHUB_RUN_ID and GITHUB_SHA when present, and NODE_PROOF_CI_RUN
+# and NODE_PROOF_CI_COMMIT when the workflow installed a CI build.
 
 set -euo pipefail
 export LC_ALL=C
@@ -22,7 +23,14 @@ ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-printf 'build: run %s commit %s\n' "${GITHUB_RUN_ID:-unrecorded}" "${GITHUB_SHA:-unrecorded}"
+# With a ci_run the binaries are a Remote node build's, and the build's own run
+# id and commit are what is recorded; without one they are built from the ref.
+if [[ -n "${NODE_PROOF_CI_RUN:-}" ]]; then
+    printf 'build: CI run %s commit %s (installed, not built here)\n' \
+        "$NODE_PROOF_CI_RUN" "${NODE_PROOF_CI_COMMIT:?NODE_PROOF_CI_COMMIT is not set}"
+else
+    printf 'build: built from the ref, run %s commit %s\n' "${GITHUB_RUN_ID:-unrecorded}" "${GITHUB_SHA:-unrecorded}"
+fi
 for ((n = 1; n <= nodes; n++)); do
     root_var="NODE_PROOF_${n}_APP_ROOT"
     app_root="${!root_var:?$root_var is not set}"

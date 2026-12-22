@@ -55,6 +55,10 @@ on:
         type: choice
         options: [debug, release]
         default: debug
+      ci_run:
+        description: Run id of a successful "Remote node build" of this exact commit; its binaries are the ones under test and nothing is built here. Empty builds from the ref
+        type: string
+        default: ""
       extra_packages:
         description: Space-separated cargo packages built beside the node binaries, with the proof's own profile (for example ryeos-chat-stub); their binaries are in NODE_PROOF_BIN_DIR. Empty builds nothing extra
         type: string
@@ -73,6 +77,7 @@ env:
   NODE_PROOF_NODE_MEMORY_BYTES: ${{ inputs.node_memory_bytes }}
   NODE_PROOF_CONTROLLER_RESERVE_BYTES: ${{ inputs.controller_reserve_bytes }}
   NODE_PROOF_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+  NODE_PROOF_CI_RUN: ${{ inputs.ci_run }}
 
 permissions:
   contents: read
@@ -88,6 +93,11 @@ jobs:
     # a multi-call link that host setup's root-owned executable check refuses.
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    # Reading another run's artifact is the only use of actions: read, and
+    # only when ci_run is given. The workflow's own permission stays contents: read.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -99,6 +109,7 @@ jobs:
         run: |
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
+          [[ -z "$NODE_PROOF_CI_RUN" || "$NODE_PROOF_CI_RUN" =~ ^[0-9]{1,20}$ ]] || { echo "::error::ci_run must be a run id"; exit 1; }
           [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
           read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
           for pkg in "${extra_pkgs[@]}"; do
@@ -139,7 +150,41 @@ jobs:
           github-token: ${{ github.token }}
           bundle-set: ${{ env.NODE_PROOF_BUNDLE_SET }}
 
+      - name: Download the CI build's binaries
+        if: ${{ env.NODE_PROOF_CI_RUN != '' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          run-id: ${{ env.NODE_PROOF_CI_RUN }}
+          pattern: ryeos-node-*
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/ci-build
+
+      - name: Unpack and check the CI build
+        # The run must be a Remote node build of this exact commit, and every
+        # binary must match the hash the run recorded; nothing is built here.
+        if: ${{ env.NODE_PROOF_CI_RUN != '' }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ci-build"
+          shopt -s nullglob
+          archives=("$dir"/*/ryeos-node-*.tar.zst "$dir"/ryeos-node-*.tar.zst)
+          [[ "${#archives[@]}" -eq 1 ]] || { echo "::error::expected one node archive in run $NODE_PROOF_CI_RUN, found ${#archives[@]}"; exit 1; }
+          unpack="$RUNNER_TEMP/ci-unpacked"
+          mkdir -p "$unpack"
+          tar -C "$unpack" --zstd -xf "${archives[0]}" manifest.json target
+          run_id="$(jq -r .run_id "$unpack/manifest.json")"
+          commit="$(jq -r .commit "$unpack/manifest.json")"
+          [[ "$run_id" == "$NODE_PROOF_CI_RUN" ]] || { echo "::error::the archive's run id $run_id is not $NODE_PROOF_CI_RUN"; exit 1; }
+          [[ "$commit" == "$GITHUB_SHA" ]] || { echo "::error::the build is of $commit; dispatch this workflow on that commit ($GITHUB_SHA is checked out)"; exit 1; }
+          (cd "$unpack/target/release" && jq -r '.binaries | to_entries[] | "\(.value)  \(.key)"' "$unpack/manifest.json" | sha256sum -c -)
+          {
+            echo "NODE_PROOF_BIN_ROOT=$unpack/target/release"
+            echo "NODE_PROOF_CI_COMMIT=$commit"
+          } >> "$GITHUB_ENV"
+          echo "- CI build: run \`$run_id\`, commit \`$commit\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build the standard distribution's binaries
+        if: ${{ env.NODE_PROOF_CI_RUN == '' }}
         # One cargo invocation per package with its own unqualified features,
         # as the release's pair stages build them: a single multi-package build
         # with package-qualified features compiles ryeosd with none of them
@@ -160,7 +205,7 @@ jobs:
         # carry (a model stub, say). Built in the workflow's own step, with the
         # proof's profile, so the build shows in the run and not inside the
         # proof. Nothing runs here when the input is empty.
-        if: ${{ env.NODE_PROOF_EXTRA_PACKAGES != '' }}
+        if: ${{ env.NODE_PROOF_EXTRA_PACKAGES != '' && env.NODE_PROOF_CI_RUN == '' }}
         run: |
           case "$NODE_PROOF_BUILD" in
             debug) profile_args=() ;;
@@ -193,7 +238,7 @@ jobs:
           # is the uploaded logs artifact, so nothing else of the node leaves the job.
           {
             echo "NODE_PROOF_NODES=$NODES"
-            echo "NODE_PROOF_RYEOS=$PWD/target/$NODE_PROOF_BUILD/ryeos"
+            echo "NODE_PROOF_RYEOS=${NODE_PROOF_BIN_ROOT:-$PWD/target/$NODE_PROOF_BUILD}/ryeos"
             echo "NODE_PROOF_LOGS=$RUNNER_TEMP/node-proof-logs"
           } >> "$GITHUB_ENV"
           if [[ "$HOLD_FIRST_BIND" == true ]]; then
@@ -212,8 +257,8 @@ jobs:
               --host-class "$NODE_PROOF_HOST_CLASS" \
               --source "$PWD/bundles" \
               --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
-              --ryeos "$PWD/target/$NODE_PROOF_BUILD/ryeos" \
-              --ryeosd "$PWD/target/$NODE_PROOF_BUILD/ryeosd" \
+              --ryeos "${NODE_PROOF_BIN_ROOT:-$PWD/target/$NODE_PROOF_BUILD}/ryeos" \
+              --ryeosd "${NODE_PROOF_BIN_ROOT:-$PWD/target/$NODE_PROOF_BUILD}/ryeosd" \
               --node-memory-bytes "$NODE_PROOF_NODE_MEMORY_BYTES" \
               --controller-reserve-bytes "$NODE_PROOF_CONTROLLER_RESERVE_BYTES" \
               --work "$root/$n")"
