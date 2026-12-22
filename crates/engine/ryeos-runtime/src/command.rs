@@ -445,14 +445,39 @@ pub enum CommandProjectDefault {
     DiscoverUpwardAi,
 }
 
+/// Where the CLI resolves a local-handler item.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandResolve {
+    /// From the node's own verified registry; with no node the item is
+    /// refused as needing one.
+    #[default]
+    Node,
+    /// From the installed package's verified items, before any node config
+    /// loads, with or without a node: its handler runs with no node snapshot.
+    Package,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandDispatch {
     Group,
     LocalHandler {
         handler: String,
+        /// Where the CLI finds this item: in the node's registry, or in the
+        /// installed package before any node config loads.
         #[serde(default)]
-        bootstrap: bool,
+        resolve: CommandResolve,
+        /// The handler's own settings, part of the signed item. Each handler
+        /// reads them into its own typed shape; a handler that takes none
+        /// leaves this out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<Value>,
+        /// Token sequences that name this command only on a machine with no
+        /// node, the empty sequence included (a bare `ryeos`). A node's
+        /// registry never reads them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        no_node_tokens: Vec<Vec<String>>,
     },
     DirectExecuteItemRef {
         item_ref_arg: String,
@@ -491,6 +516,8 @@ pub enum CommandRegistryError {
     EmptyTokens { name: String },
     #[error("command '{name}' token '{token}' is invalid")]
     InvalidToken { name: String, token: String },
+    #[error("command '{name}' declares no_node_tokens but resolves from the node (resolve: node)")]
+    NoNodeTokensWithoutPackageResolve { name: String },
     #[error("command token collision for {tokens:?}: '{first}' and '{second}'")]
     DuplicateTokens {
         tokens: Vec<String>,
@@ -549,6 +576,23 @@ impl CommandRegistry {
         records: &[CommandDef],
         policy: &CommandRegistrationPolicy,
     ) -> Result<Self, CommandRegistryError> {
+        Self::build(records, policy, false)
+    }
+
+    /// The registry of a machine with no node: [`Self::from_records`] plus
+    /// each package-resolved item's `no_node_tokens`, which may be empty.
+    pub fn from_records_without_node(
+        records: &[CommandDef],
+        policy: &CommandRegistrationPolicy,
+    ) -> Result<Self, CommandRegistryError> {
+        Self::build(records, policy, true)
+    }
+
+    fn build(
+        records: &[CommandDef],
+        policy: &CommandRegistrationPolicy,
+        without_node: bool,
+    ) -> Result<Self, CommandRegistryError> {
         let mut commands = Vec::new();
         let mut by_tokens = HashMap::new();
 
@@ -572,6 +616,27 @@ impl CommandRegistry {
                     &record.name,
                 )?;
             }
+            if let CommandDispatch::LocalHandler {
+                resolve,
+                no_node_tokens,
+                ..
+            } = &record.dispatch
+                && !no_node_tokens.is_empty()
+            {
+                if *resolve != CommandResolve::Package {
+                    return Err(CommandRegistryError::NoNodeTokensWithoutPackageResolve {
+                        name: record.name.clone(),
+                    });
+                }
+                for tokens in no_node_tokens {
+                    if !tokens.is_empty() {
+                        validate_tokens(&record.name, tokens)?;
+                    }
+                    if without_node {
+                        insert_tokens(&mut by_tokens, &commands, index, tokens, &record.name)?;
+                    }
+                }
+            }
             commands.push(record.clone());
         }
 
@@ -586,7 +651,9 @@ impl CommandRegistry {
     }
 
     pub fn resolve(&self, argv: &[String]) -> Result<MatchedCommand, CommandRegistryError> {
-        for len in (1..=argv.len()).rev() {
+        // Length zero matches only an empty `no_node_tokens` sequence, which
+        // only the registry of a machine with no node holds.
+        for len in (0..=argv.len()).rev() {
             let prefix = argv[..len].to_vec();
             if let Some(index) = self.by_tokens.get(&prefix) {
                 let command = self.commands[*index].clone();

@@ -61,8 +61,9 @@ pub use command::{
     CommandParameterBindingMode, CommandProjectDefault, CommandProjectPolicy,
     CommandProjectResolution, CommandProvenance, CommandRegistrationClaim,
     CommandRegistrationClaimPattern, CommandRegistrationPolicy, CommandRegistrationRule,
-    CommandRegistry, CommandRegistryError, ControlFlagBinding, FlagKeyNormalization,
-    InvocationInputContract, InvocationInputField, InvocationInputType, MatchedCommand,
+    CommandRegistry, CommandRegistryError, CommandResolve, ControlFlagBinding,
+    FlagKeyNormalization, InvocationInputContract, InvocationInputField, InvocationInputType,
+    MatchedCommand,
 };
 pub use compiled_template::{CompiledActionTemplate, CompiledJsonTemplate, CompiledTemplateError};
 pub use daemon_rpc::{DaemonRpcClient, RpcError, resolve_daemon_socket_path};

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:37Z:01f1461fae2f1b4d573665b4e7390ef51e78c73f2534b837c55b649e3b275793:ed25519.iQGRcP/1RS7jEPfvAVvJg7DyIQ+3nSTQtId5gbxbMfrx/2n1YHmGBQeb4UN1BIaPf1jUr+tcWssKnPJ3FrEhCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:bb6161b41d50d9e9f0811573379350752dd8b6edf3260584b629d704f312c4d0:ed25519.j6mw9fYhBJgI503nu4bxcKMZvdtCr2LrvlJESTUrk4mativGkG/7EiLh6CnnmndBCae8jZhy4OHhVAls4Q35Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - threads
 - timeline
@@ -16,4 +16,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: threads_timeline
-  bootstrap: false
+  resolve: node

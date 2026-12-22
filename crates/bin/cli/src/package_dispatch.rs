@@ -8,7 +8,7 @@
 //! CLI resolves the command against the installed package's command items:
 //!
 //! - an item that did not verify is refused with its reason, never skipped;
-//! - a local-handler item that declares `bootstrap: true` runs its handler
+//! - a local-handler item that declares `resolve: package` runs its handler
 //!   with no node snapshot;
 //! - any other item needs a node and is refused naming the item;
 //! - no match leaves the command to the CLI's built-in paths.
@@ -88,12 +88,14 @@ pub fn run_without_node(
     package: &PackageCommands,
     handlers: &[BootstrapHandler],
 ) -> Result<Option<Value>, CliError> {
-    let registry =
-        CommandRegistry::from_records(&package.verified, &CommandRegistrationPolicy::default())
-            .map_err(|error| CliError::Local {
-                detail: format!("load the installed package's commands: {error:#}"),
-                fix: crate::error::fix::BUNDLE.into(),
-            })?;
+    let registry = CommandRegistry::from_records_without_node(
+        &package.verified,
+        &CommandRegistrationPolicy::default(),
+    )
+    .map_err(|error| CliError::Local {
+        detail: format!("load the installed package's commands: {error:#}"),
+        fix: crate::error::fix::BUNDLE.into(),
+    })?;
     let matched = registry.resolve(rest).ok();
     let matched_len = matched.as_ref().map_or(0, |matched| matched.consumed);
 
@@ -128,7 +130,8 @@ pub fn run_without_node(
     let handler = match &command.dispatch {
         CommandDispatch::LocalHandler {
             handler,
-            bootstrap: true,
+            resolve: ryeos_runtime::CommandResolve::Package,
+            ..
         } => handler,
         _ => {
             return Err(CliError::CommandNeedsNode {
