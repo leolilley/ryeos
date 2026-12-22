@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T03:34:00Z:1f4340fa0b1fb375ca847a80277ffb46196302d709564a2b363b82e1ba19591a:ed25519.8aAb0KMtCJXjMEZtUNJunISATa3HZMdeDPsUGTHIJzzXWhQLSE+Z1Y95nK3Q9MhSIwYZdcZ6HPxWZ34jKhmpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T05:49:44Z:2755e8375c3b346223d2059ba92e7f6a445a29e470418e615eb31dacee6a9326:ed25519.erNEBHJnXAdmHfr7CV28EFp47LEoXH6wainoa2clcAWAprXH8dWTHF7HXEdkqLFJvjdhzfUdbqA0BcjAGaQ+Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -32,12 +32,12 @@ host_class:
 # The four numbers `ryeos node host setup` hands the host service, each
 # derived on the machine it runs on: a share of the measured memory (the
 # lower of MemTotal and the cgroup's memory.max) or process limit (the
-# lower of threads-max and pids.max), or a stated value. A flag overrides
-# its rule.
+# lower of threads-max and pids.max), a share of the node memory ceiling
+# (for the daemon's reserve), or a stated value. A flag overrides its rule.
 host_setup:
   node_memory: {share_of_memory: {numerator: 1, denominator: 2}}
   node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
-  controller_reserve: {bytes: 268435456}
+  controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
   controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting

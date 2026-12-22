@@ -45,6 +45,9 @@ fn from(derivation: &Derivation) -> String {
             field,
             measured: None,
         } => format!("profile host_setup.{field}"),
+        Derivation::OfNodeMemory { field, ceiling } => {
+            format!("profile host_setup.{field}, a share of the {ceiling}-byte node memory above")
+        }
     }
 }
 

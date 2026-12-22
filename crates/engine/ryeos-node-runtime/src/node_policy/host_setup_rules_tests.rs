@@ -132,3 +132,88 @@ fn the_machine_is_read_from_meminfo_and_cgroup_files() {
     assert_eq!(lower_of(8, Some(4)), 4);
     assert_eq!(lower_of(8, None), 8);
 }
+
+fn eighth_reserve(memory: (u64, u64)) -> Value {
+    let mut body = rules(memory, (1, 2), 1);
+    body["controller_reserve"] =
+        json!({"share_of_node_memory": {"numerator": 1, "denominator": 8}});
+    body
+}
+
+#[test]
+fn a_reserve_share_of_node_memory_follows_the_ceiling_derived_or_flagged() {
+    let machine = Machine {
+        memory: 16 * GIB,
+        processes: 4000,
+    };
+    let rules = read_rules(&eighth_reserve((1, 2))).unwrap();
+    let derived = derive(&rules, &machine, Overrides::default()).unwrap();
+    assert_eq!(derived.node_memory_bytes.0, 8 * GIB);
+    assert_eq!(derived.controller_reserve_bytes.0, GIB);
+    assert_eq!(
+        derived.controller_reserve_bytes.1,
+        Derivation::OfNodeMemory {
+            field: "controller_reserve",
+            ceiling: 8 * GIB
+        }
+    );
+    // A flagged ceiling is the one the share is of.
+    let flagged = derive(
+        &rules,
+        &machine,
+        Overrides {
+            node_memory_bytes: Some(4 * GIB),
+            ..Overrides::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(flagged.controller_reserve_bytes.0, GIB / 2);
+    // A flagged reserve replaces the share.
+    let reserve = derive(
+        &rules,
+        &machine,
+        Overrides {
+            controller_reserve_bytes: Some(3 << 20),
+            ..Overrides::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reserve.controller_reserve_bytes,
+        (3 << 20, Derivation::Flag)
+    );
+}
+
+#[test]
+fn a_reserve_share_of_node_memory_with_no_ceiling_rule_is_refused() {
+    let mut body = eighth_reserve((1, 2));
+    body.as_object_mut().unwrap().remove("node_memory");
+    let error = format!("{:#}", read_rules(&body).unwrap_err());
+    assert!(
+        error.starts_with("profile_host_setup_rule_missing:") && error.contains("`node_memory`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn only_the_reserve_takes_a_share_of_node_memory() {
+    for field in ["node_memory", "node_processes", "controller_oom_score_adj"] {
+        let mut body = eighth_reserve((1, 2));
+        body[field] = json!({"share_of_node_memory": {"numerator": 1, "denominator": 8}});
+        let error = format!("{:#}", read_rules(&body).unwrap_err());
+        assert!(
+            error.starts_with("profile_host_setup_rule_unknown:")
+                && error.contains(&format!("`{field}`"))
+                && error.contains("only controller_reserve"),
+            "{field}: {error}"
+        );
+    }
+    let mut zero = eighth_reserve((1, 2));
+    zero["controller_reserve"] =
+        json!({"share_of_node_memory": {"numerator": 0, "denominator": 8}});
+    let error = format!("{:#}", read_rules(&zero).unwrap_err());
+    assert!(
+        error.starts_with("profile_host_setup_rule_unknown:"),
+        "{error}"
+    );
+}
