@@ -610,10 +610,10 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
     );
     let bound = production_service(
         &harness,
-        "service:external-content/bind",
+        "service:external-content/bind-project-product",
         json!({
             "staging_id":imported["staging_id"], "request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"], "consumer_kind":"project_product",
+            "manifest_hash":imported["manifest_hash"],
             "project_identity":project_identity,
         }),
     )
@@ -1047,13 +1047,12 @@ async fn bind_independent_verifier_tree(
 
     let bound = production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"],
             "request_digest":imported["request_digest"],
             "manifest_hash":imported["manifest_hash"],
             "consumer_ref":independent_verifier_scenario::TOOL_REF,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;
@@ -1445,13 +1444,12 @@ async fn capture_codex_subject_for_verifier(
     );
     let bound = production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"],
             "request_digest":imported["request_digest"],
             "manifest_hash":imported["manifest_hash"],
             "consumer_ref":codex_runtime_producer::CONSUMER_REF,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;
@@ -3557,10 +3555,10 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
     );
     assert_eq!(imported["entry_count"], 1);
     assert_eq!(imported["total_bytes"], inputs.total_bytes);
-    let bound = production_service(&harness, "service:external-content/bind", json!({
+    let bound = production_service(&harness, "service:external-content/bind-installed", json!({
         "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
         "manifest_hash": imported["manifest_hash"],
-        "consumer_ref": codex_runtime_producer::CONSUMER_REF, "consumer_kind": "installed_bundle",
+        "consumer_ref": codex_runtime_producer::CONSUMER_REF,
     })).await?;
     assert_eq!(bound["manifest_hash"], inputs.input_manifest_hash);
     assert_eq!(bound["consumer_ref"], codex_runtime_producer::CONSUMER_REF);

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T10:47:39Z:05e6ae62bb219fd5bee231589634029a29325f2f0f2a5694e2bfb12a337887d7:ed25519.tlu3DXhS+bamVNIT7Ki9i7OPxS1JVMT4gHIhTn22OW8CX8aPjuNDe47bGA0QBt478pdqAYZIr3UyqLyLjOAeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -2019,10 +2019,11 @@ project snapshot, and bind the staging
 capability to that pinned project consumer:
 
 ```bash
-ryeos --project <project-path> external-content bind \
+ryeos --project <project-path> external-content bind-selected \
   <staging_id> <request_digest> <manifest_hash> \
   tool:ryeos/development/<tool> pinned_project \
-  <project_snapshot_hash>
+  <project_snapshot_hash> --product-selections <json> \
+  --product-owner-principal <fp:hash>
 ```
 
 A pinned-project bind (and the bindings listing and rebind that share it) is

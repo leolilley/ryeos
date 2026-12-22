@@ -115,6 +115,17 @@ fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
     }
 }
 
+/// A project, named by its identity `pid:v1:<owner>/<name>`: the identity the
+/// name begins with. A value that is not a project identity names no project.
+fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
+    Ok(
+        match identity.parse::<ryeos_state::project_identity::ProjectIdentity>() {
+            Ok(project) => RecordOwner::Owned(project.owner().clone()),
+            Err(_) => RecordOwner::Absent,
+        },
+    )
+}
+
 /// A retained binding, read by its hash: the identity the key that authorized
 /// it acts for.
 fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
@@ -203,6 +214,7 @@ pub fn registry() -> OwnerResolvers {
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
+        ("project_identity", project_identity as ResolveOwner),
         ("retained_binding", retained_binding as ResolveOwner),
         (
             "qualification_operation",
@@ -266,6 +278,7 @@ mod tests {
             "command",
             "producing_key",
             "project",
+            "project_identity",
             "qualification_operation",
             "qualification_termination",
             "remote_worker_workflow",

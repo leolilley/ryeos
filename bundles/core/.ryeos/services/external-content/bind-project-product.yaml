@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-22T10:47:39Z:05ffd8e5f4ea7d3b32aee5a9947eea53f3cfb65024e01bc13560daffbbe2ca5c:ed25519.i3+tPfO7FOcDtbwGIanvRFtL09y+kMX/znn6SL/ZSOXgX3XBVQqBJFcBGoxS2uhkz1oWuhozXQaNhufA68dyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bind-project-product
+# Both records are judged against the caller: at scope own the caller holds
+# the project identity and the stage; at scope any it binds any stage to any
+# project.
+owner:
+  records:
+    - {record_kind: project_identity, request_field: project_identity}
+    - {record_kind: upload_stage, request_field: staging_id}
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/bind-project-product"]
+schema:
+  staging_id: string
+  request_digest: string
+  manifest_hash: string
+  project_identity: string
+description: "Bind a staged external-content manifest to one project identity for every revision of it"
+disclosure: {}

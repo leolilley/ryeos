@@ -38,6 +38,16 @@ pub fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
     crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)
 }
 
+/// The key a call acts as, verified: the bare fingerprint a stage or a
+/// binding records. Whether the call may act on a given record was judged at
+/// the gate.
+pub fn acting_key(context: &HandlerContext) -> anyhow::Result<String> {
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)
+}
+
 pub mod candidate_program;
 pub mod consumer_qualification_context;
 pub mod content_qualification;
@@ -915,8 +925,7 @@ pub async fn bind(
     context: HandlerContext,
     request: BindRequest,
 ) -> anyhow::Result<BindResponse> {
-    let operator_fingerprint =
-        crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator_fingerprint = acting_key(&context)?;
     ensure_unselected_bind_request(&request, BindConsumerKind::InstalledBundle)?;
     let consumer = resolve_installed_external_content_consumer(
         &state,
@@ -940,8 +949,7 @@ pub async fn bind_project_product(
     context: HandlerContext,
     request: BindRequest,
 ) -> anyhow::Result<BindResponse> {
-    let operator_fingerprint =
-        crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator_fingerprint = acting_key(&context)?;
     ensure_unselected_bind_request(&request, BindConsumerKind::ProjectProduct)?;
     let project = request
         .project_identity
@@ -978,7 +986,6 @@ pub async fn bind_selected_literal_resolution(
     request: BindRequest,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<BindResponse> {
-    crate::operator_authority::require_local_configured_operator(&state, &context)?;
     let subject = selected_bind_subject(&request)?;
     let selections = request
         .product_selections
@@ -988,7 +995,6 @@ pub async fn bind_selected_literal_resolution(
         .product_owner_principal
         .as_deref()
         .expect("selected binding validation requires product owner");
-    crate::operator_authority::admitted_operator_authority_for_principal(&state, product_owner)?;
     product_composition::verify_recovered_selections(
         &state,
         resolution,
@@ -1046,7 +1052,7 @@ async fn bind_prepared_resolution(
     request: BindPublicationRequest,
     expected_kind: Option<BindConsumerKind>,
 ) -> anyhow::Result<BindResponse> {
-    let operator = crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator = acting_key(&context)?;
     bind_prepared_resolution_authorized(
         state,
         operator,
@@ -1245,11 +1251,13 @@ async fn bind_authorized(
         .map_err(|error| {
             anyhow::anyhow!("cannot acquire external-content binding write permit: {error:#}")
         })?;
-    let mut stage = recovery.open_durable_cas_upload_admitted(
-        &guard,
-        &request.staging_id,
-        &operator_fingerprint,
-    )?;
+    // The stage is opened under the key that holds it. Whether this call may
+    // act on that stage was judged at the gate, against the stage's record.
+    let stage_owner = recovery
+        .durable_cas_upload_owner(&request.staging_id)?
+        .ok_or_else(|| anyhow::anyhow!("external-content bind stage is absent"))?;
+    let mut stage =
+        recovery.open_durable_cas_upload_admitted(&guard, &request.staging_id, &stage_owner)?;
     stage.ensure_publication_contract(&publication_key, None)?;
 
     if let Some(current) = state

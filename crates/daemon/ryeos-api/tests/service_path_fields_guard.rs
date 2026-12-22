@@ -294,31 +294,17 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_admitted_operator(",
     ),
     (
-        "external-content/bind",
-        "product_owner_principal",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
-        "require_local_configured_operator(",
-    ),
-    (
-        "external-content/bind",
-        "project_path",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
-        "require_local_configured_operator(",
-    ),
-    (
         "external-content/bindings",
         "product_owner_principal",
         Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
+        "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs",
         "require_local_configured_operator(",
     ),
     (
         "external-content/bindings",
         "project_path",
         Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
+        "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs",
         "require_local_configured_operator(",
     ),
     (
@@ -339,14 +325,14 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "external-content/rebind",
         "product_owner_principal",
         Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
+        "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs",
         "require_local_configured_operator(",
     ),
     (
         "external-content/rebind",
         "project_path",
         Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
+        "crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs",
         "require_local_configured_operator(",
     ),
     ("fetch", "project_path", Class::LocalOnly, "", ""),
@@ -677,6 +663,16 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "external-content/bind-selected",
+        "project_path",
+        "the logical project coordinate a pinned-project consumer's snapshot is judged against as the caller's own current head; it is neither opened nor committed to the binding",
+    ),
+    (
+        "external-content/bind-selected",
+        "product_owner_principal",
+        "an identity key named by the request and judged by the gate as a record of its own; the handler reads no data of that key",
+    ),
     (
         "external-content/import-retained-result",
         "path",
