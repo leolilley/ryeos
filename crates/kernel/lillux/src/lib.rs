@@ -40,6 +40,8 @@ pub mod progress;
 pub mod pty;
 pub mod root_enclosure;
 pub mod sandbox;
+#[cfg(target_os = "linux")]
+mod seal_retry;
 pub mod sealed_secret_descriptor;
 pub mod secure_fs;
 pub mod signature;
