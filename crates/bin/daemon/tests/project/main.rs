@@ -10,6 +10,12 @@ use ryeosd::test_support as common;
 mod project_apply;
 #[path = "../common/project_push.rs"]
 mod project_push;
+#[path = "../common/remote_pair.rs"]
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary uses every helper"
+)]
+mod remote_pair;
 
 mod admitted_interpreter_e2e;
 mod execute_launch_e2e;
