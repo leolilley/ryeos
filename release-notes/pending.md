@@ -579,11 +579,11 @@ Operator steps:
 
 ## Bundle pull and verify, trust show, endorsements and content qualification proofs are judged by their capability
 
-`bundle/pull`, `bundle/verify`, `trust/show`, `endorsements/list` and `endorsements/record`, and the content qualification proof calls, no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its item names. `endorsements/list` is now judged at scope own or any: a holder at scope own reads only the endorsements whose project it speaks for, a holder at scope any reads all of them and the ledger head. `endorsements/record` gives the ledger head to every caller the gate admits. `bundle/pull` still refuses a forwarded request. A key that holds `bundle/verify` at scope any can now ask the node to inspect host paths the request names; check the grants you issued.
+`bundle/pull`, `bundle/verify`, `trust/show`, `endorsements/list` and `endorsements/record`, and the content qualification proof calls, no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its item names. `endorsements/list` is now judged at scope own or any: a holder at scope own reads only the endorsements whose project it speaks for, a holder at scope any reads all of them and the ledger head. `endorsements/record` gives the ledger head to every caller the gate admits. `bundle/pull` still refuses a forwarded request. `bundle/verify` reads host paths the request names, so its item declares `exact_grant: true`: only a grant entry that names `ryeos.execute.service.bundle/verify` meets it, a wildcard does not, and a first holder's entry counts only on the local socket, so a request from a remote principal or a browser session is refused (`condition_unmet`); an operator's full grant on a node made before this release needs the entry added (see "Exact-grant services").
 
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
-- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let fetch a publication URL, read a signer's record, or inspect host paths.
+- None: the operator's full grant holds every capability at scope any, and a fresh node's first holder holds `bundle/verify` on the local socket. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let fetch a publication URL or read a signer's record.
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 

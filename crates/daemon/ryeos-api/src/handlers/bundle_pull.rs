@@ -1897,9 +1897,10 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    // The gate judged the capability before anything is fetched;
-    // `operator_caller` refuses a forwarded request, which a publication pull
-    // never accepts.
+    // The gate judged the capability before anything is fetched.
+    // `operator_caller` is a caller-kind check (it refuses a forwarded
+    // request and requires the operator signer) that stays only until the
+    // publication verifier replaces it.
     super::publication::operator_caller(&ctx, &state)?;
     let refuse = PullRefusal::into_handler_error;
 

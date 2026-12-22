@@ -293,7 +293,7 @@ pub async fn list(
     // endorsement's own body. That filter runs before the `project`
     // parameter, so a project the caller does not own answers exactly as a
     // project that does not exist.
-    let operator = crate::owner_filter::OwnerFilter::for_call(
+    let reads_every = crate::owner_filter::OwnerFilter::for_call(
         &ctx,
         &state.engine.trust_store,
         &proof,
@@ -312,7 +312,7 @@ pub async fn list(
         .digests()
         .filter(|digest| !inert.contains_key(*digest))
         .collect();
-    let owned = owner_visible(&ledger.endorsements, operator, |stored| {
+    let owned = owner_visible(&ledger.endorsements, reads_every, |stored| {
         ryeos_app::project_owner::key_owns_project(
             &state,
             &ctx.fingerprint,
@@ -352,18 +352,19 @@ pub async fn list(
         })
         .collect();
     let mut answer = json!({ "endorsements": entries });
-    if operator {
-        // The head moves when anyone endorses, so it is the operator's alone.
+    if reads_every {
+        // The head moves when anyone endorses, so only a caller the gate lets
+        // read every row sees it.
         answer["ledger_head"] = json!(ledger.head(&node_verifying_key(&state)));
     }
     Ok(answer)
 }
 
-/// The rows of `rows` the caller may see: all of them for the operator,
-/// otherwise those `owns` accepts. A pure filter, so it is tested without a
-/// ledger.
-fn owner_visible<T>(rows: &[T], operator: bool, owns: impl Fn(&T) -> bool) -> Vec<&T> {
-    rows.iter().filter(|row| operator || owns(row)).collect()
+/// The rows of `rows` the caller may see: all of them when the gate lets it
+/// read every row, otherwise those `owns` accepts. A pure filter, so it is
+/// tested without a ledger.
+fn owner_visible<T>(rows: &[T], reads_every: bool, owns: impl Fn(&T) -> bool) -> Vec<&T> {
+    rows.iter().filter(|row| reads_every || owns(row)).collect()
 }
 
 pub const LIST: ServiceDescriptor = ServiceDescriptor {
@@ -389,8 +390,8 @@ mod owner_filter_tests {
         assert_eq!(as_alpha.iter().map(|r| r.1).collect::<Vec<_>>(), [1, 3]);
         let as_beta = owner_visible(&rows, false, |row| row.0 == "beta");
         assert_eq!(as_beta.iter().map(|r| r.1).collect::<Vec<_>>(), [2]);
-        let as_operator = owner_visible(&rows, true, |_| false);
-        assert_eq!(as_operator.len(), 3);
+        let as_every_reader = owner_visible(&rows, true, |_| false);
+        assert_eq!(as_every_reader.len(), 3);
     }
 
     #[test]
