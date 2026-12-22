@@ -193,7 +193,7 @@ pub fn inspect(
     // Chain-wide totals come from the settled-usage projection, not from signed
     // testimony, so the section carries its own coverage row saying so.
     let usage = chain_usage_rows(
-        state
+        &state
             .state_store
             .chain_usage_totals(&signed.chain_root_id)?,
     );
