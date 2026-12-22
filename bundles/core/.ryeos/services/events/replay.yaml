@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:36:18Z:b10939b9f42497d02afdff67ac0828337257e03b41aa89bdd3c05fb5de8d5df4:ed25519.Qd9lOLn/g7sIZLv8lRqnR+4a7PcmImX0gTNG537mTdaZ1qKZRrILNOpzQLIs/hkkeUjDSvHa8WFKeXzChSV2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:46:20Z:3ed7fc3862f96a9a7229014ad0553e246c487b0dbffd07ce926db45cac4f68ea:ed25519.b14/1r3FmQrsrEobTezHeh32m9GmVQhrL8/V97sCo2BWgwJ+CdwEAFXkr9laZwRg7pT2QEjE+vzJ3SHtQihuAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "replay"
 kind: service
@@ -14,6 +14,12 @@ schema:
   thread_id: string
   after_chain_seq: integer?
   limit: integer?
+# max_replay_bytes is the most serialized event bytes one page returns. The
+# node also reads it at start as the bound of every internal replay: trace,
+# items/effective, run chains, the timeline, the event stream routes and the
+# attachment scan. A change takes effect at the next start.
+limits:
+  max_replay_bytes: 6291456
 description: "Replay events for a thread (by thread_id)"
 disclosure:
   principal:

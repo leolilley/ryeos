@@ -99,17 +99,32 @@ pub(super) fn recover(
     .recover()
 }
 
-/// Settle what a crash left between an authority act's steps on the node
-/// at `app_root`, under the state lock `held`, before anything reads its
-/// grants, roles or policy. The daemon calls it at start, before it
-/// serves, so a logged revocation whose removal was still staged is in
-/// force from the first request. A node with no identity yet has no acts.
+/// What the start settled before the daemon serves.
+#[derive(Debug, Default)]
+pub struct StartSettle {
+    /// Acts a crash interrupted, finished or discarded.
+    pub acts: ryeos_node_runtime::act_applier::RecoverReport,
+    /// Node-space files edited by hand and taken as logged acts.
+    pub edits: Vec<super::node_space_edit::AcceptedEdit>,
+}
+
+/// Settle the node at `app_root` under the state lock `held`, before
+/// anything reads its grants, roles or policy: the one start-time settle.
+/// First what a crash left between an authority act's steps is finished or
+/// dropped, so a logged revocation whose removal was still staged is in
+/// force from the first request. Then the node-space files edited by hand
+/// are judged against the log head that settle leaves, and taken or
+/// refused. A node with no identity yet has neither.
 pub fn settle_authority_acts(
     app_root: &std::path::Path,
     held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
-) -> Result<ryeos_node_runtime::act_applier::RecoverReport> {
+) -> Result<StartSettle> {
     match super::apply::node_identity(app_root).map_err(|error| anyhow!(error))? {
-        Some(node) => recover(app_root, &node, held),
+        Some(node) => {
+            let acts = recover(app_root, &node, held)?;
+            let edits = super::node_space_edit::settle_edits(app_root, &node, held)?;
+            Ok(StartSettle { acts, edits })
+        }
         None => Ok(Default::default()),
     }
 }
