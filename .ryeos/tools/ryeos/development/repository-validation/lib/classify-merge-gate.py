@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T00:40:10Z:67dd3b25fb45cb774e20c6473414aec700db2785a0fb9145a70e657ec56fd347:ed25519.n+CObwMIXXNySTgN412UG3K1OrjwmzhQF+1czYlNzsaxcr5Nnn1aFk1aRO3mARPZAZmAwSAOkAqc9DBaAeMxCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:42:36Z:aae6680576c6c2a64d01eb86a112ca701cdd3c0f9573071de424dfd96f6ce9c4:ed25519.EbcCVe4UIK+q2O6MHHWX7Qz/hJNTAM8x3s/02S9NKtoE2P+ozBZ/F1z+rgwGXJ/NzLhPfSeMLs1AmD/cB3lWAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1525,10 +1525,6 @@ def selection(
     try:
         why_whole = whole_repository(paths)
         test_whole = "true" if why_whole else "false"
-        if why_whole:
-            # A shared build input has no owning package, so the selection above is empty; it runs the whole
-            # workspace, in the sharded jobs, never the changed-crates job over nothing.
-            test_sharded = "true"
         policy = shard_policy(Path(root).resolve())
         if why_whole:
             test_shard_total, whole_reason = policy[2], why_whole
@@ -1540,6 +1536,11 @@ def selection(
             whole_reason = f"{picked:.0f} s selected over {test_shard_total} shards"
     except BaseException as error:
         test_whole, test_shard_total, whole_reason = "true", FALLBACK_TEST_SHARDS, f"whole-repository decision failed ({error})"
+    if test_whole == "true":
+        # Whatever made the run whole (a shared build input has no owning package, so the selection is empty; or a
+        # fault above): it runs the whole workspace in the sharded jobs, never the changed-crates job over a
+        # selection that cannot be trusted.
+        test_sharded = "true"
     try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
