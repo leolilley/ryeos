@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-21T09:50:23Z:fc9a2ac7160a7c41f0761900021fa3d076e40d1fa6ac5f89e64e026c4d0b0caa:ed25519.m/bPOYsbfXBnADUeWcbb5eK7gBgHf13hTxet8mxu+5FyDKGR3jNEP2Jj3nDNt+aE+RLV+wtpz6ed+6rz526wAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:40:10Z:67dd3b25fb45cb774e20c6473414aec700db2785a0fb9145a70e657ec56fd347:ed25519.n+CObwMIXXNySTgN412UG3K1OrjwmzhQF+1czYlNzsaxcr5Nnn1aFk1aRO3mARPZAZmAwSAOkAqc9DBaAeMxCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1525,6 +1525,10 @@ def selection(
     try:
         why_whole = whole_repository(paths)
         test_whole = "true" if why_whole else "false"
+        if why_whole:
+            # A shared build input has no owning package, so the selection above is empty; it runs the whole
+            # workspace, in the sharded jobs, never the changed-crates job over nothing.
+            test_sharded = "true"
         policy = shard_policy(Path(root).resolve())
         if why_whole:
             test_shard_total, whole_reason = policy[2], why_whole
