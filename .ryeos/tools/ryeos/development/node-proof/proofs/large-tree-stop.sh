@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T12:21:26Z:850a1fd1ec5d36006fc3eae3351fc9eea9d12b0dd574396e0c1ee1d116f62e18:ed25519.hzScH/O2Lgi2aTZcpXvsoQ9l19umpfanUrwIdvsZQI2Hu4LiVyRhd5ry5mQ5TwzNNXJTaHK0DdhNIfKLePnKCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:23:52Z:f056bf6f4990866120efef15ea3ac3f0e53a36d370970abed416a6bd9a9a620f:ed25519.jDrfCXV9BWp9pHt/FYlQX6/2N1DD3FH4Jddd2tNNVQ9npAAnJGK5kSj1Be5v4W6hRabyp99FrMfEXG7HNTHqAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -207,9 +207,13 @@ if ((rc != 0)) || [[ -z "$snapshot_hash" ]]; then
 fi
 # The bind judges the tree as a project product of the project's identity (a
 # tool with no product selections is bound that way, not as a pinned project).
-project_identity="$(grep -h -o 'pid:v1:[0-9a-f]\{64\}/[A-Za-z0-9._-]*' "$work/snapshot.json" "$work/import.json" 2>/dev/null | head -n 1 || true)"
+owner_component="$(first_value "$work/snapshot.json" owner_component)"
+project_identity=""
+if [[ "$owner_component" =~ ^pid-v1-([0-9a-f]{64})$ ]]; then
+    project_identity="pid:v1:${BASH_REMATCH[1]}/large-tree-proof"
+fi
 if [[ -z "$project_identity" ]]; then
-    note "FAIL no project identity named by the snapshot answer or the import answer; snapshot answer: $(tr -d '\n' <"$work/snapshot.json" | cut -c1-600)"
+    note "FAIL the snapshot answer names no owner component of the form pid-v1-<hash>; snapshot answer: $(tr -d '\n' <"$work/snapshot.json" | cut -c1-600)"
     exit 1
 fi
 rc=0
