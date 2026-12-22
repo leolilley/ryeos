@@ -206,6 +206,7 @@ pub async fn start_pair_for_push(origin_sync_roots: &[&str]) -> Result<Pair> {
     start_pair_configured(
         None,
         &[
+            "ryeos.execute.service.objects/has",
             "ryeos.execute.service.objects/put",
             "ryeos.execute.service.system/push-head",
             "ryeos.execute.service.system/sync-table",
