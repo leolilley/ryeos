@@ -26,7 +26,10 @@ pub fn record_host_resources_then<T>(
 ) -> Result<(QueuedPolicyEdit, T)> {
     let policy = HostResourcesPolicy::recording(recorded.clone());
     policy.validate()?;
-    let body = serde_yaml::to_string(&policy).context("serialize the host_resources policy")?;
+    // Through JSON first, so each derivation is a plain mapping rather than
+    // a YAML enum tag the policy input parser does not read.
+    let body = serde_yaml::to_string(&serde_json::to_value(&policy)?)
+        .context("serialize the host_resources policy")?;
     let edit = PolicyEdit {
         file: app_root
             .join(NODE_POLICIES_DIR)

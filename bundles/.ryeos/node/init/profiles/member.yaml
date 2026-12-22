@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T11:32:18Z:ee6eacf8a9eaa4b218a6a9d9c9d7b3daec4df83fb79c387298294f769e5ad326:ed25519.psG/4CowoDlMMIXBKOxx5mL1SKz54e1LoGLzPmSo28vRa/T5FMhCGsLJwBx0RxcOPf97XdfM7bkfKFeVnydRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:08:07Z:fc18a14f58f853e205a4231697cd46e5ad67863298b1f0141ad49aa2a738aae5:ed25519.fB/KSGfhQx7Di2mGw0n9Btp8l1SzUSDOi2zmIK8rAv294BmEyBj62ZnjlntBkFYcWF0wZQjOmq0wO6SjS71MAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -628,6 +628,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

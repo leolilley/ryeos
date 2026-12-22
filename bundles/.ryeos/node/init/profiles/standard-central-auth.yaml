@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T11:32:18Z:2278c38f68dc81ae84de4442db8c0226c008ed1a7758d732ef2a502c7a8342ac:ed25519.iOJhEuXwoOvlNRwQbxum89BVsk691tLqocAJyYuWfOJb4iBWzeeo8TopvRnP/emCEWy8Zul1wC8zeZKuuwaZDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:08:07Z:2ae438d187cb975e6495134cfc58200157d4c65b4e0d8793140eaf5cb58620e4:ed25519.bQGvoSo6ub449HJnA/7zgZ9xmFVIUeYsxTIT/zghhO417j9uSUqDFDT27hq1Bk2QsglUDfq9QujCa9kQsGG1Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -602,6 +602,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

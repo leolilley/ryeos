@@ -4444,9 +4444,12 @@ async fn run(
 
     // Initialize tracing with file sink only after init-state passes so direct
     // `ryeosd` startup on a fresh system cannot create runtime state.
-    ryeos_tracing::init_subscriber(ryeos_tracing::SubscriberConfig::for_daemon_with_file_sink(
-        &config.app_root,
-    ));
+    // The file itself is opened below, once the signed `trace` policy names
+    // its size; lines written until then wait in a bounded buffer.
+    let (trace_config, trace_sink) =
+        ryeos_tracing::subscriber::SubscriberConfig::for_daemon_with_file_sink(&config.app_root);
+    ryeos_tracing::init_subscriber(trace_config);
+    let mut trace_sink = Some(trace_sink);
 
     // Repair only daemon-local artifacts. Missing operator artifacts
     // (user signing key, signer record) fail with guidance to run
@@ -4693,6 +4696,13 @@ async fn run(
                     host_runtime,
                     &provider_environment,
                 )?;
+            if let Some(sink) = trace_sink.take() {
+                let trace_policy = node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::trace::TracePolicy>(
+                )?;
+                sink.open(trace_policy.rotate_bytes)
+                    .context("open the trace sink at the size the node's trace policy names")?;
+            }
             let external_artifacts = engine.with_checked_bundle_generation(|_| {
                 ryeos_app::external_artifacts::resolve_external_execution_artifacts(
                     &engine.bundle_roots,

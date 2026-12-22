@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T11:32:17Z:3fde5e567b52c7a98fce70bea738876800998e2123188dd0989d6f948afebe7b:ed25519.L3v+yy+h6vkYtACEHhOB3l5Z7Iv7o1INt7BZQUUKQ1Wl/GNJMHIStxxAoUS67e4s1749Ij3Y/RlU/CX/bYVaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:08:06Z:69ea418b32b413dc48a9fdb448413b23fd73e8e90feea46b52e41cd82e471e82:ed25519.5N7CbMEW1klc0MVQyv7dT5nu3NXDZz3TQHgAamYxj12uOl3ExRM5tvhc1EvlE66u2JCb72oA7Gg90H/D13XLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -580,6 +580,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800
