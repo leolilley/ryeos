@@ -101,3 +101,74 @@ fn a_worker_holding_the_store_ends_the_daemon_with_exit_70_naming_it() {
         "a supervisor must not restart over a held Store"
     );
 }
+
+/// Whether the daemon's own live-native startup (`prepare_live_native`) runs
+/// in a test child over a sealed fast-fixture node. The child prints the
+/// result and ends without destructors.
+#[cfg(feature = "test-support")]
+mod native_startup_probe {
+    use super::*;
+    use crate::test_support::fast_fixture::{
+        FastFixtureProfile, populate_initialized_state_with_profile, seal_initialized_state,
+    };
+
+    const PROBE_ROOT: &str = "RYEOS_EXIT_CUSTODY_PROBE_ROOT";
+    const PROBE: &str =
+        "exit_custody_tests::native_startup_probe::the_daemons_native_startup_runs_in_a_test_child";
+
+    fn child(root: &std::path::Path) -> ! {
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        populate_initialized_state_with_profile(root, &home, FastFixtureProfile::Core).unwrap();
+        seal_initialized_state(root).unwrap();
+        let config = ryeos_node_runtime::config::Config {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            db_path: root.join(".ryeos/state/runtime.sqlite3"),
+            uds_path: root.join("probe.sock"),
+            app_root: root.to_path_buf(),
+            node_signing_key_path: root.join(".ryeos/node/identity/private_key.pem"),
+            authorized_keys_dir: root.join(".ryeos/node/auth/authorized_keys"),
+        };
+        let identity =
+            ryeos_node_runtime::identity::NodeIdentity::load(&config.node_signing_key_path)
+                .unwrap();
+        let trust = ryeos_engine::trust::TrustStore::from_registry(
+            identity.verifying_key().clone(),
+            Vec::new(),
+        )
+        .unwrap();
+        let policy = ryeos_node_runtime::node_policy::load_snapshot(
+            root,
+            &trust,
+            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        )
+        .unwrap();
+        let (mut composition, _attachment) = fixture(root);
+        let outcome = composition.prepare_live_native(&config, &identity, &policy);
+        match &outcome {
+            Ok(_) => eprintln!("PROBE prepare_live_native: ok"),
+            Err(error) => eprintln!("PROBE prepare_live_native refused: {error:#}"),
+        }
+        std::process::exit(if outcome.is_ok() { 0 } else { 3 })
+    }
+
+    #[test]
+    fn the_daemons_native_startup_runs_in_a_test_child() {
+        if let Some(root) = std::env::var_os(PROBE_ROOT) {
+            child(std::path::Path::new(&root));
+        }
+        let root = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", PROBE, "--test-threads=1", "--nocapture"])
+            .env(PROBE_ROOT, root.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{:?}\n{stderr}",
+            output.status
+        );
+    }
+}
