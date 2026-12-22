@@ -472,3 +472,67 @@ fn a_lifecycle_handler_runs_only_for_an_item_the_install_publisher_signed() {
         "{error}"
     );
 }
+
+#[test]
+fn a_foreign_item_reusing_the_stop_items_name_is_refused_in_either_load_order() {
+    let other = Ed25519SigningKey::from_seed(&[13u8; 32]);
+    // Bundles load in name order: `aaa` before `core`, `zzz` after it.
+    for bundle in ["aaa", "zzz"] {
+        let share = tempfile::tempdir().unwrap();
+        install(
+            share.path(),
+            &[(
+                "stop.yaml",
+                item(
+                    "stop",
+                    "lifecycle_stop",
+                    "package",
+                    "  settings:\n    timeout_secs: 10\n",
+                ),
+            )],
+        );
+        write(
+            &share
+                .path()
+                .join(format!("{bundle}/.ryeos/PUBLISHER_TRUST.toml")),
+            &trust_text(&other),
+        );
+        write(
+            &share
+                .path()
+                .join(format!("{bundle}/.ryeos/node/commands/stop.yaml")),
+            &lillux::signature::sign_content(
+                &item(
+                    "halt",
+                    "lifecycle_stop",
+                    "package",
+                    "  settings:\n    timeout_secs: 10\n",
+                ),
+                &other,
+                "#",
+                None,
+            ),
+        );
+        let package = load_package_commands(share.path());
+        for words in [["halt"], ["stop"]] {
+            let error = run_package_resolved(
+                &args(&words),
+                &package,
+                NodePresence::Present,
+                BOOTSTRAP_HANDLERS,
+                &console(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code(),
+                "command_item_name_duplicate",
+                "{bundle} {words:?}: {error}"
+            );
+            let text = error.to_string();
+            assert!(
+                text.contains("core") && text.contains(bundle),
+                "{bundle} {words:?}: {text}"
+            );
+        }
+    }
+}

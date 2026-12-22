@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use ryeos_node_runtime::node_config_source::{
     scan_yaml_files_recursive, verify_and_parse_in_space,
 };
-use ryeos_runtime::CommandDef;
+use ryeos_runtime::{CommandDef, CommandDispatch};
 
 /// Where a help command list came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,9 @@ pub struct RefusedCommand {
     /// Whether its unverified body declares `resolve: package`: read only so
     /// a command naming it is refused rather than passed to a node's registry.
     pub resolves_from_package: bool,
+    /// When it is refused because another item of the package has its name:
+    /// every file that gives the name.
+    pub duplicate_of: Vec<PathBuf>,
 }
 
 /// Every command item of the installed package, verified or refused.
@@ -76,8 +79,9 @@ pub struct PackageCommands {
     /// The fingerprint of the install's own publisher: the key of
     /// `<share>/.ryeos/PUBLISHER_TRUST.toml`, not a bundle's own trust file.
     pub install_publisher: Option<String>,
-    /// Each verified item's signer fingerprint, by item name.
-    pub signers: std::collections::BTreeMap<String, String>,
+    /// Each verified item's signer fingerprint, by the item's own verified
+    /// source file (unique, where an item name is not across bundles).
+    pub signers: std::collections::BTreeMap<PathBuf, String>,
 }
 
 impl PackageCommands {
@@ -222,7 +226,7 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
         for file in files {
             match verified_command(&file, &section_dir, &trust) {
                 Ok((command, signer)) => {
-                    signers.insert(command.name.clone(), signer);
+                    signers.insert(command.source_file.clone(), signer);
                     verified.push(command)
                 }
                 Err(error) => {
@@ -232,17 +236,66 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
                         tokens,
                         reason: format!("{error:#}"),
                         resolves_from_package,
+                        duplicate_of: Vec::new(),
                     })
                 }
             }
         }
     }
+    refuse_duplicate_names(&mut verified, &mut refused);
     PackageCommands {
         verified,
         refused,
         source: HelpSource::Installed(share.to_path_buf()),
         install_publisher,
         signers,
+    }
+}
+
+/// Two items of the package with one name are both refused, naming every
+/// file that gives it: neither stands in for the other, whatever order the
+/// bundles load in.
+fn refuse_duplicate_names(verified: &mut Vec<CommandDef>, refused: &mut Vec<RefusedCommand>) {
+    let mut files: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
+    for command in verified.iter() {
+        files
+            .entry(command.name.clone())
+            .or_default()
+            .push(command.source_file.clone());
+    }
+    files.retain(|_, sources| sources.len() > 1);
+    if files.is_empty() {
+        return;
+    }
+    let (kept, duplicated): (Vec<_>, Vec<_>) = std::mem::take(verified)
+        .into_iter()
+        .partition(|command| !files.contains_key(&command.name));
+    *verified = kept;
+    for command in duplicated {
+        let mut sources = files[&command.name].clone();
+        sources.sort();
+        let mut tokens = vec![command.tokens.clone()];
+        tokens.extend(command.aliases.iter().map(|alias| alias.tokens.clone()));
+        if let CommandDispatch::LocalHandler { no_node_tokens, .. } = &command.dispatch {
+            tokens.extend(no_node_tokens.iter().cloned());
+        }
+        refused.push(RefusedCommand {
+            name: command.name.clone(),
+            tokens,
+            reason: format!(
+                "command_item_name_duplicate: {} items of the installed package are named {}",
+                sources.len(),
+                command.name
+            ),
+            resolves_from_package: matches!(
+                command.dispatch,
+                CommandDispatch::LocalHandler {
+                    resolve: ryeos_runtime::CommandResolve::Package,
+                    ..
+                }
+            ),
+            duplicate_of: sources,
+        });
     }
 }
 

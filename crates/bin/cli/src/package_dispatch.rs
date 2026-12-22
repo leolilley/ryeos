@@ -104,6 +104,25 @@ pub fn on_current_runtime<F: std::future::Future>(future: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
 }
 
+/// The refusal for a refused item a command names.
+fn refusal(item: &crate::help_source::RefusedCommand) -> CliError {
+    if item.duplicate_of.is_empty() {
+        CliError::CommandItemUnverified {
+            item: item.name.clone(),
+            reason: item.reason.clone(),
+        }
+    } else {
+        CliError::CommandItemNameDuplicate {
+            item: item.name.clone(),
+            files: item
+                .duplicate_of
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect(),
+        }
+    }
+}
+
 /// The refused item `rest` names, when one answers to at least `matched_len`
 /// tokens and `counts` holds for it.
 fn refused_named<'a>(
@@ -166,7 +185,7 @@ fn run_handler(
         });
     };
     if known.install_publisher_only {
-        let signer = package.signers.get(&command.name);
+        let signer = package.signers.get(&command.source_file);
         if package.install_publisher.is_none() || signer != package.install_publisher.as_ref() {
             return Err(CliError::CommandItemUnverified {
                 item: command.name.clone(),
@@ -205,10 +224,7 @@ pub fn run_without_node(
     let matched = registry.resolve(rest).ok();
     let matched_len = matched.as_ref().map_or(0, |matched| matched.consumed);
     if let Some(item) = refused_named(rest, package, matched_len, |_| true) {
-        return Err(CliError::CommandItemUnverified {
-            item: item.name.clone(),
-            reason: item.reason.clone(),
-        });
+        return Err(refusal(item));
     }
     let Some(matched) = matched else {
         return Ok(None);
@@ -249,10 +265,7 @@ pub fn run_package_resolved(
     if let Some(item) = refused_named(rest, package, matched_len, |item| {
         item.resolves_from_package
     }) {
-        return Err(CliError::CommandItemUnverified {
-            item: item.name.clone(),
-            reason: item.reason.clone(),
-        });
+        return Err(refusal(item));
     }
     let Some(matched) = matched else {
         return Ok(None);

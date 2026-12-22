@@ -125,6 +125,11 @@ pub enum CliError {
     /// settings.
     #[error("command item {item} has settings its handler cannot use: {reason}")]
     CommandItemSettingInvalid { item: String, reason: String },
+
+    /// Two or more items of the installed package carry one name; each is
+    /// refused, naming every file.
+    #[error("command item {item} is given by more than one installed file: {}", files.join(", "))]
+    CommandItemNameDuplicate { item: String, files: Vec<String> },
 }
 
 /// A refusal that names its cause by a stable machine code, so a program
@@ -299,6 +304,7 @@ impl CliError {
             Self::CommandNeedsNode { .. } => "command_needs_node",
             Self::CommandItemSettingMissing { .. } => "command_item_setting_missing",
             Self::CommandItemSettingInvalid { .. } => "command_item_setting_invalid",
+            Self::CommandItemNameDuplicate { .. } => "command_item_name_duplicate",
         }
     }
 
@@ -360,6 +366,11 @@ impl CliError {
             Self::CommandNeedsNode { .. } => (
                 "COMMAND REFUSED",
                 "create a node with `ryeos init`, then retry".to_string(),
+            ),
+            Self::CommandItemNameDuplicate { .. } => (
+                "COMMAND REFUSED",
+                "reinstall ryeos so no two bundles ship a command item of one name, then retry"
+                    .to_string(),
             ),
             Self::CommandItemSettingMissing { .. } | Self::CommandItemSettingInvalid { .. } => (
                 "COMMAND REFUSED",
@@ -722,6 +733,10 @@ mod tests {
                 item: "i".into(),
                 reason: "r".into(),
             },
+            CliError::CommandItemNameDuplicate {
+                item: "i".into(),
+                files: vec!["a".into(), "b".into()],
+            },
             CliError::Refused(refused),
         ];
         for sample in &samples {
@@ -731,7 +746,8 @@ mod tests {
                 | CliError::CommandItemUnverified { .. }
                 | CliError::CommandNeedsNode { .. }
                 | CliError::CommandItemSettingMissing { .. }
-                | CliError::CommandItemSettingInvalid { .. } => true,
+                | CliError::CommandItemSettingInvalid { .. }
+                | CliError::CommandItemNameDuplicate { .. } => true,
                 CliError::Config(_)
                 | CliError::Dispatch(_)
                 | CliError::Transport(_)
