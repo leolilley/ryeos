@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-22T01:27:42Z:efefc0108379d41bf4c731c3f0bb99a264dba1e13e9e713593ece3b5f679f842:ed25519.CPlAa2ihcbt7ngg7ZuKAPAoq95Fjiu1oeUozAleB1aeaeLC7Lxth/gfWi6X3f+Gd6kzFGxCmldiSKMpM2AdVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, host, setup]
+description: Provision one administrator-owned local hosted-worker service
+help:
+  usage: "ryeos node host setup --confirm [options]"
+  examples:
+    - "ryeos node host setup --confirm"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_host_setup
+  resolve: package

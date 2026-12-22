@@ -62,6 +62,9 @@ pub struct RefusedCommand {
     pub tokens: Vec<Vec<String>>,
     /// Why it did not verify.
     pub reason: String,
+    /// Whether its unverified body declares `resolve: package`: read only so
+    /// a command naming it is refused rather than passed to a node's registry.
+    pub resolves_from_package: bool,
 }
 
 /// Every command item of the installed package, verified or refused.
@@ -211,11 +214,15 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
         for file in files {
             match verified_command(&file, &section_dir, &trust) {
                 Ok(command) => verified.push(command),
-                Err(error) => refused.push(RefusedCommand {
-                    name: item_name(file.path(), &section_dir),
-                    tokens: unverified_tokens(file.path()),
-                    reason: format!("{error:#}"),
-                }),
+                Err(error) => {
+                    let (tokens, resolves_from_package) = unverified_tokens(file.path());
+                    refused.push(RefusedCommand {
+                        name: item_name(file.path(), &section_dir),
+                        tokens,
+                        reason: format!("{error:#}"),
+                        resolves_from_package,
+                    })
+                }
             }
         }
     }
@@ -237,14 +244,15 @@ fn item_name(file: &Path, section_dir: &Path) -> String {
         .join("/")
 }
 
-/// The token lists an item that did not verify would answer to. Nothing else
-/// of its body is used.
-fn unverified_tokens(file: &Path) -> Vec<Vec<String>> {
+/// The token lists an item that did not verify would answer to (its
+/// `no_node_tokens` included, the empty one too), and whether it declares
+/// `resolve: package`. Nothing else of its body is used, and only to refuse.
+fn unverified_tokens(file: &Path) -> (Vec<Vec<String>>, bool) {
     let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let Ok(body) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let words = |value: Option<&serde_yaml::Value>| -> Option<Vec<String>> {
         value?
@@ -262,7 +270,18 @@ fn unverified_tokens(file: &Path) -> Vec<Vec<String>> {
         );
     }
     lists.retain(|list| !list.is_empty());
-    lists
+    let dispatch = body.get("dispatch");
+    if let Some(no_node) = dispatch
+        .and_then(|dispatch| dispatch.get("no_node_tokens"))
+        .and_then(serde_yaml::Value::as_sequence)
+    {
+        lists.extend(no_node.iter().filter_map(|tokens| words(Some(tokens))));
+    }
+    let package = dispatch
+        .and_then(|dispatch| dispatch.get("resolve"))
+        .and_then(serde_yaml::Value::as_str)
+        == Some("package");
+    (lists, package)
 }
 
 /// Trust built only from the install's own publisher trust files. `None`
