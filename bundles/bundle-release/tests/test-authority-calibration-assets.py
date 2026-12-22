@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class AuthorityCalibrationAssets(unittest.TestCase):
-    def test_calibration_surface_is_operator_bounded_and_catalog_free(self) -> None:
+    def test_calibration_surface_is_capability_bounded_and_catalog_free(self) -> None:
         handler = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs").read_text()
         contract = (ROOT / "crates/daemon/ryeos-app/src/bundle_publication/calibration.rs").read_text()
         graph = (ROOT / "bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/authority-calibrate.yaml").read_text()
         service = (ROOT / "bundles/bundle-release/.ryeos/services/bundle-release/authority-calibrate.yaml").read_text()
         profile = (ROOT / "bundles/.ryeos/node/init/profiles/release-authority.yaml").read_text()
 
-        self.assertIn("require_local_configured_operator", handler)
+        self.assertNotIn("require_local_configured_operator", handler)
         self.assertIn("run_authority_calibration", handler)
         self.assertNotIn("AuthorityCalibrationRunner>()", handler)
         self.assertIn("AUTHORITY_CALIBRATION_CLAIM", contract)
