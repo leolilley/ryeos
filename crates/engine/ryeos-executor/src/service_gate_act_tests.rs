@@ -231,7 +231,7 @@ fn a_fresh_launch_needs_the_services_own_capability_only() {
         &[line.base.to_owned()],
     )
     .unwrap();
-    assert_eq!(needed, [line.base.clone()]);
+    assert_eq!(needed, std::slice::from_ref(&line.base));
 }
 
 #[test]
