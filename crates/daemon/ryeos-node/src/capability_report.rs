@@ -1422,7 +1422,7 @@ mod tests {
         assert!(
             observed
                 .retirement_note
-                .contains("does not record which operator request")
+                .contains("the identity that retired the publication")
         );
         assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
     }
