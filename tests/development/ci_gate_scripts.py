@@ -428,6 +428,8 @@ class E2ESelection(unittest.TestCase):
         whole, _ = self.repo({**seconds, "Cargo.lock": "# lock\n"})
         sel = classify_mod.selection(whole, "origin/next", ["Cargo.lock"], "full", "narrow", "x")
         self.assertEqual((sel["test_whole"], sel["test_shard_total"]), ("true", 8))
+        # The shared input has no owning package, so nothing is selected; the gate still runs the sharded jobs.
+        self.assertEqual((sel["test_packages"], sel["test_sharded"]), ("[]", "true"))
         ordinary, _ = self.repo({**seconds, "crates/a/src/lib.rs": "pub fn f() { /* edit */ }\n"})
         sel = classify_mod.selection(ordinary, "origin/next", ["crates/a/src/lib.rs"], "full", "wide", "x")
         self.assertEqual(sel["test_whole"], "false", sel["whole_reason"])
