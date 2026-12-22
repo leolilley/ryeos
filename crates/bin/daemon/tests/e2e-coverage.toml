@@ -385,6 +385,10 @@ paths = ["crates/runtimes/directive/src/runner.rs"]
 covers = ["ryeos-bundle", "ryeos-engine"]
 paths = ["crates/daemon/ryeos-bundle/src/preflight.rs"]
 
+[tests.model_routing_e2e]
+covers = ["ryeos-directive-runtime"]
+paths = ["bundles/directive/.ryeos/services/models/*", "crates/daemon/ryeos-api/src/handlers/models_*"]
+
 [tests.staged_cache_prefix_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
