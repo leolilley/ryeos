@@ -27,7 +27,11 @@ pub fn write_guest_runtime_producer(
     let graph_path = project.join(".ryeos/graphs/fixtures/build_guest_runtime.yaml");
     let recipe_path = project.join(".ryeos/config/fixtures/guest_runtime_recipe.yaml");
     for path in [&graph_path, &recipe_path] {
-        anyhow::ensure!(!path.exists(), "fixture input already exists: {}", path.display());
+        anyhow::ensure!(
+            !path.exists(),
+            "fixture input already exists: {}",
+            path.display()
+        );
         std::fs::create_dir_all(path.parent().expect("fixture member parent"))?;
     }
     let graph = r#"version: "1.0.0"
@@ -55,7 +59,10 @@ config:
         compiler_produced: false
         consumer_bound: false
 "#;
-    std::fs::write(graph_path, lillux::signature::sign_content(graph, signer, "#", None))?;
+    std::fs::write(
+        graph_path,
+        lillux::signature::sign_content(graph, signer, "#", None),
+    )?;
     std::fs::write(
         recipe_path,
         lillux::signature::sign_content(recipe_source, signer, "#", None),
