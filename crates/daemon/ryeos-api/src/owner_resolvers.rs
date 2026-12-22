@@ -106,6 +106,26 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     )
 }
 
+/// An upload stage, read by its id: the identity the key that opened it acts
+/// for.
+fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::upload_stage_key(state, id).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A retained binding, read by its hash: the identity the key that authorized
+/// it acts for.
+fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::retained_binding_key(state, hash)
+        .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
 /// A command: the owner of the thread it was sent to.
 fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     let Ok(command_id) = command_id.parse::<i64>() else {
@@ -183,6 +203,7 @@ pub fn registry() -> OwnerResolvers {
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
+        ("retained_binding", retained_binding as ResolveOwner),
         (
             "qualification_operation",
             qualification_operation as ResolveOwner,
@@ -197,6 +218,7 @@ pub fn registry() -> OwnerResolvers {
         ),
         ("snapshot_operation", snapshot_operation as ResolveOwner),
         ("thread", thread as ResolveOwner),
+        ("upload_stage", upload_stage as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
     entries.extend([
@@ -247,8 +269,10 @@ mod tests {
             "qualification_operation",
             "qualification_termination",
             "remote_worker_workflow",
+            "retained_binding",
             "snapshot_operation",
             "thread",
+            "upload_stage",
         ];
         if cfg!(feature = "scheduling") {
             expected.extend(["fire", "schedule"]);

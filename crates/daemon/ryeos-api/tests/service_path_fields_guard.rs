@@ -322,13 +322,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "require_local_configured_operator(",
     ),
     (
-        "external-content/import-retained-binding",
-        "binding_owner_principal",
-        Class::ScopeAnyOnly,
-        "",
-        "",
-    ),
-    (
         "external-content/import-filesystem",
         "path",
         Class::ScopeAnyOnly,

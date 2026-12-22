@@ -142,8 +142,6 @@ pub struct RetainedProductImportRequest {
 pub struct RetainedBindingImportRequest {
     pub binding_hash: String,
     pub maximum_bytes: u64,
-    #[serde(default)]
-    pub binding_owner_principal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -390,6 +388,40 @@ pub struct ScrubResponse {
     pub bindings_verified: usize,
     pub binding_findings: Vec<BindingIntegrityFinding>,
     pub abandoned_staging_removed: usize,
+}
+
+/// The key that owns an upload stage, as `fp:`+hex, or `None` when no stage
+/// has the id. The service gate judges a call that names the stage against the
+/// identity this key acts for.
+pub fn upload_stage_key(state: &AppState, staging_id: &str) -> anyhow::Result<Option<String>> {
+    let authority = state.state_store.pinned_state_authority()?;
+    let recovery = authority.require_recovery()?;
+    Ok(recovery
+        .durable_cas_upload_owner(staging_id)?
+        .map(|owner| format!("fp:{owner}")))
+}
+
+/// The key that authorized a retained binding, as `fp:`+hex, or `None` when
+/// the hash names no binding. The service gate judges a call that names the
+/// binding against the identity this key acts for.
+pub fn retained_binding_key(
+    state: &AppState,
+    binding_hash: &str,
+) -> anyhow::Result<Option<String>> {
+    if !lillux::valid_hash(binding_hash) {
+        return Ok(None);
+    }
+    let closure_policy = state.node_policy.require::<NodeObjectClosurePolicy>()?;
+    let authority = state.state_store.pinned_state_authority()?;
+    let cas = authority.cas_store()?;
+    let Some(value) = cas.get_object(binding_hash)? else {
+        return Ok(None);
+    };
+    let _ = closure_policy;
+    match ryeos_state::objects::ExternalContentBinding::from_value(&value) {
+        Ok(binding) => Ok(Some(format!("fp:{}", binding.authorized_by))),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Import a file or tree from a node-admitted root on the node's own disk.

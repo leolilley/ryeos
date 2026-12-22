@@ -606,7 +606,6 @@ pub async fn rebind(
     let import_request = RetainedBindingImportRequest {
         binding_hash: prior.binding_hash.clone(),
         maximum_bytes,
-        binding_owner_principal: None,
     };
     let staged = tokio::task::spawn_blocking(move || {
         retained_binding::import(import_state, import_context, import_request)

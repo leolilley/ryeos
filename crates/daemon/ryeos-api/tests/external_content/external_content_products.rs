@@ -831,7 +831,10 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     )
     .await
     .unwrap_err();
-    assert!(format!("{ambient:#}").contains("local_client"));
+    // The handler holds no caller check: the service gate judges the
+    // capability, so a call that reaches the handler is stopped by the node's
+    // own policy, which admits no such root.
+    assert!(format!("{ambient:#}").contains("root is not admitted"));
     let general_bind = ryeos_app::operator_external_content::bind(
         Arc::clone(&fixture.state),
         remote,
