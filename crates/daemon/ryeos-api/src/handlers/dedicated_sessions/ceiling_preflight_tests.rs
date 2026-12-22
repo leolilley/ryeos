@@ -92,6 +92,7 @@ fn resume_context_under(
         executor_ref: None,
         runtime_ref: None,
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 

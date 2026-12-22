@@ -5257,6 +5257,7 @@ mod tests {
             executor_ref: Some("native:worker-execution".into()),
             runtime_ref: Some("runtime:worker-execution-runtime".into()),
             live_root_identity: None,
+            confined_workspace: None,
         }
     }
 

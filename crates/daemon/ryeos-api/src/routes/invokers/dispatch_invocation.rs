@@ -496,7 +496,7 @@ impl CompiledDispatchInvoker {
         )
         .map_err(|error| RouteDispatchError::BadRequest(format!("{error:#}")))?;
         let provenance = match (confinement, ctx.workspace_lifeline.clone()) {
-            (Some(_), Some(lifeline)) => {
+            (Some(confinement), Some(lifeline)) => {
                 if !lifeline.owns_effective_path(provenance.effective_path()) {
                     return Err(RouteDispatchError::Internal(format!(
                         "dispatch invoker for '{}': request workspace guard does not own {}",
@@ -504,7 +504,12 @@ impl CompiledDispatchInvoker {
                         provenance.effective_path().display()
                     )));
                 }
-                provenance.with_workspace_lifeline(Some(lifeline))
+                // The launch was admitted by the confined walk below this
+                // workspace, so a resume admits it the same way.
+                provenance
+                    .with_workspace_lifeline(Some(lifeline))
+                    .with_confined_workspace(confinement.workspace.clone())
+                    .map_err(|error| RouteDispatchError::Internal(format!("{error:#}")))?
             }
             (Some(_), None) => {
                 return Err(RouteDispatchError::Internal(format!(

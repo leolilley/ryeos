@@ -5931,6 +5931,10 @@ fn admitted_root_launch_metadata(
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
         live_root_identity,
+        confined_workspace: params
+            .provenance
+            .confined_workspace()
+            .map(Path::to_path_buf),
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -10466,7 +10470,12 @@ fn readmit_resumed_live_admission(
     ),
     ResumeProjectNotAdmitted,
 > {
-    let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
+    let admitted = readmit_live_admission(
+        state,
+        &resume.requested_by,
+        resume.confined_workspace.as_deref(),
+        project_root,
+    )?;
     let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
         ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
     })?;
@@ -10477,6 +10486,26 @@ fn readmit_resumed_live_admission(
     })?;
     let identity = check_resumed_live_root_identity(stored, &current)?;
     Ok((admitted, identity))
+}
+
+/// Admit a resumed live root the way its launch was admitted. A launch a
+/// fixed route confined to a workspace is admitted again by the same confined
+/// walk against that workspace, and never by a registration: no registration
+/// of the caller ever admitted it. Any other launch goes through the
+/// registration admission for the key that requested it.
+pub fn readmit_live_admission(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    confined_workspace: Option<&Path>,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
+    match confined_workspace {
+        Some(workspace) => {
+            ryeos_app::live_project_path::admit_confined_live_workspace(workspace, project_root)
+                .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
+        }
+        None => admit_resumed_live_directory(state, requested_by, project_root),
+    }
 }
 
 /// Admit `project_root` as a live project for the key `requested_by` acts
@@ -13203,6 +13232,7 @@ mod tests {
             executor_ref: None,
             runtime_ref: None,
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

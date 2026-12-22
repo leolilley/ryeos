@@ -6707,6 +6707,7 @@ mod tests {
             executor_ref: None,
             runtime_ref: None,
             live_root_identity: None,
+            confined_workspace: None,
         }
     }
 
