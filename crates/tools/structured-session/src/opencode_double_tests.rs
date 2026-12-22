@@ -20,22 +20,13 @@ fn opencode_profile() -> StructuredSessionProfile {
     profile
 }
 
+/// The schemas the bridge itself loads for the shipped profile, through the
+/// loader a launched worker uses, never a directory listing: a schema the
+/// profile names but the loader leaves out fails the test as it fails a worker.
 fn opencode_schemas() -> HashMap<String, Value> {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted/schema");
-    std::fs::read_dir(directory)
-        .expect("OpenCode schema directory")
-        .map(|entry| {
-            let path = entry.expect("schema entry").path();
-            let name = format!(
-                "schema/{}",
-                path.file_name().and_then(|name| name.to_str()).unwrap()
-            );
-            let value = serde_json::from_slice(&std::fs::read(&path).expect("schema bytes"))
-                .expect("schema is JSON");
-            (name, value)
-        })
-        .collect()
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted");
+    load_profile_schemas(&root, &opencode_profile()).expect("the bridge loads the shipped schemas")
 }
 
 fn start_the_shipped_session() -> std::result::Result<Value, String> {
