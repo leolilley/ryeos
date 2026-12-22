@@ -1333,22 +1333,20 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
     }
 }
 
-#[test]
-fn diag_long_lists() {
+fn diag(variant: u8) {
+    ryeos_client_rune::views_diag(variant);
     let mut rt = fixture_runtime(presentation::core("long"), presentation::dress("long"), (1280.0, 800.0));
     rt.frame(0.0);
-    for n in [1usize, 2, 5, 60, 240] {
-        for _ in 0..n { rt.frame(FRAME); }
-        let items = keyed_count(&rt, "item:");
-        let entries = keyed_count(&rt, "entry:");
-        eprintln!("DIAG after +{n}: items={items} entries={entries}");
-    }
+    for _ in 0..60 { rt.frame(FRAME); }
+    let items = keyed_count(&rt, "item:");
+    let entries = keyed_count(&rt, "entry:");
+    let mut rects = Vec::new();
     for element in rt.elements() {
         let key = element.key.as_deref().unwrap_or("");
-        if key.ends_with(":rows") || key.ends_with(":scroll") || key.starts_with("table:") || key.starts_with("timeline:") {
-            let tail: String = key.chars().rev().take(24).collect::<Vec<_>>().into_iter().rev().collect();
-            eprintln!("DIAG ...{tail} {:?}", element.rect);
-        }
+        if key.ends_with(":rows") { rects.push(element.rect); }
     }
-    panic!("diag done");
+    eprintln!("DIAG variant {variant}: items={items} entries={entries} rows_rects={rects:?}");
 }
+#[test] fn diag_v0() { diag(0); panic!("diag"); }
+#[test] fn diag_v1() { diag(1); panic!("diag"); }
+#[test] fn diag_v2() { diag(2); panic!("diag"); }

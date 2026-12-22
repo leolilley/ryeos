@@ -872,6 +872,9 @@ fn rows_view(
 /// reveal reaches any row. A feed (`follow`) opens at its newest row and keeps
 /// following while the reader is there.
 #[allow(clippy::too_many_arguments)]
+thread_local! { pub(crate) static DIAG: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
+
+#[allow(clippy::too_many_arguments)]
 fn virtual_list(
     key: String,
     label: &str,
@@ -891,16 +894,15 @@ fn virtual_list(
     let count = keys.len();
     let keys = std::rc::Rc::new(keys);
     let build_instance = instance.clone();
-    let mut rows = col()
-        .key(format!("{key}:rows"))
-        .w_full()
-        .pt(pad.top)
-        .pb(pad.bottom)
-        .gap(pad.gap);
-    rows = match pad.column {
-        Some(width) => rows.max_w(width),
-        None => rows.px(pad.x),
-    };
+    let variant = DIAG.with(|d| d.get());
+    let mut rows = col().key(format!("{key}:rows")).w_full();
+    if variant != 2 {
+        rows = rows.pt(pad.top).pb(pad.bottom).gap(pad.gap);
+        rows = match pad.column {
+            Some(width) => rows.max_w(width),
+            None => rows.px(pad.x),
+        };
+    }
     let rows = rows
         .growth(rune::GrowthSpec {
             spring: rune::GROWTH,
@@ -919,6 +921,7 @@ fn virtual_list(
             },
         )
         .virtual_rows_version(version);
+    let rows = if variant == 1 { rows.virtual_fill(rune::VirtualFill::Eager) } else { rows };
     // The viewport fills the tile: virtual rows give it no content height
     // to size from.
     let mut body = col()

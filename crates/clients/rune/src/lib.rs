@@ -1069,3 +1069,8 @@ pub fn start() {
     let fonts = FONTS.get_or_init(|| files.iter().map(Vec::as_slice).collect());
     rune::run(spec(fonts));
 }
+
+#[doc(hidden)]
+pub fn views_diag(variant: u8) {
+    views::DIAG.with(|d| d.set(variant));
+}
