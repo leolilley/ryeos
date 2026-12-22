@@ -318,6 +318,16 @@ pub fn extract_standalone_state_access(
     }
 }
 
+/// Whether a signed service's capability is met only by a grant entry that
+/// names it exactly, so a wildcard entry never covers it.
+pub fn extract_exact_grant(metadata_extra: &HashMap<String, Value>) -> Result<bool> {
+    match metadata_extra.get("exact_grant") {
+        None => Ok(false),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => anyhow::bail!("service YAML field 'exact_grant' must be a boolean"),
+    }
+}
+
 /// Whether a signed service declares itself side-effect-free for the UI source
 /// lane. This is necessary but not sufficient admission: ordinary verified
 /// services must also declare `state_access: read_only_existing`, while

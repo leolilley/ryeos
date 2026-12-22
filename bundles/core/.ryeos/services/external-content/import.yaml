@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-18T16:24:44Z:deac6fff2b95560f71c334238e57c3bc5b010fb873dbfc0ac1857e68c1d25df8:ed25519./VCYoRAKJaJkGHe61J7BmnHgFT+jQmweeoOXI3tAeOMZSOKRxW7wQpLiqhZAw+wAd78PpbrdQYirT3HeAsMbDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T19:15:37Z:1fee1093ab739623848db175570cfffd67197227ed905971db02b8a36ed6c0e3:ed25519.w4h2BUanM/KLf2BebQ3ANdaaBcXi83liCnqfDXvi2HJsTs60qzQKAEp1dwzWchnOkpRb37jbi1+f6f7IIsvmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import
 owner:
   none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/import"]
+exact_grant: true
 schema:
   source: string
   root: string?
