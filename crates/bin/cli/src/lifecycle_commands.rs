@@ -473,7 +473,6 @@ pub async fn try_dispatch(
     if argv.is_empty() {
         return Ok(false);
     }
-    require_operator_key_for_node_files(argv)?;
     match (argv[0].as_str(), argv.get(1).map(String::as_str)) {
         ("identity", _) => {
             run_identity_command(&argv[1..], console).map_err(map_local_err)?;
@@ -8591,29 +8590,6 @@ pub(crate) fn parse_or_render_help<P: Parser>(
 const APP_ROOT_FIX: &str = "check that the app root names the node you mean (RYEOS_APP_ROOT or \
                             --app-root), then retry";
 
-/// Lifecycle commands act directly on a node's files, with no daemon to check
-/// the caller, so they need the node's operator key. With another key selected
-/// (`RYEOS_CLIENT_KEY`) they refuse; `help`-style entries touch no node files.
-fn require_operator_key_for_node_files(argv: &[String]) -> Result<(), CliError> {
-    if acts_on_node_files(argv) {
-        crate::client_key::require_operator_key(&default_app_root())?;
-    }
-    Ok(())
-}
-
-/// Whether `argv` names a local command that acts on a node's files.
-fn acts_on_node_files(argv: &[String]) -> bool {
-    LOCAL_COMMANDS.iter().any(|descriptor| {
-        descriptor.category != "meta"
-            && argv.len() >= descriptor.tokens.len()
-            && descriptor
-                .tokens
-                .iter()
-                .zip(argv)
-                .all(|(want, got)| want == got)
-    })
-}
-
 /// The app root the CLI acts on when none is given: the engine's one
 /// resolution (`RYEOS_APP_ROOT`, else the platform default; a test build
 /// never resolves the platform default).
@@ -8638,16 +8614,6 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-
-    #[test]
-    fn bundle_resign_is_not_subject_to_the_operator_key_for_node_files_check() {
-        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        assert!(!super::acts_on_node_files(&argv(&[
-            "bundle", "resign", "--source", "/x"
-        ])));
-        // A node-file command is still subject to it.
-        assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
-    }
 
     fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
