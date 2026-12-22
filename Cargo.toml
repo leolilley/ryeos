@@ -241,3 +241,5 @@ zeroize = "1"
 # One maintained, pinned SQLite implementation; optional bound host backend.
 [patch.crates-io]
 libsqlite3-sys = { path = "vendor/libsqlite3-sys-0.28.0" }
+
+# Proof of X-153 acceptance 2: a comment-only change in the root manifest, dropped with this branch.
