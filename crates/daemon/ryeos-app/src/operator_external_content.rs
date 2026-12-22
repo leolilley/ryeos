@@ -2487,7 +2487,7 @@ mod tests {
     #[test]
     fn a_scope_any_call_acts_as_the_bare_key_fingerprint() {
         let fingerprint = "a".repeat(64);
-        let capability = "ryeos.execute.service.external-content/import";
+        let capability = "ryeos.execute.service.external-content/import-filesystem";
         let scopes = vec![capability.to_string()];
         let proof = ryeos_runtime::authorizer::Authorizer::new()
             .check(

@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-22T07:19:35Z:37ae1e4da72ef29399919d58cab11b5ec35a5adad7b9ebd1579e4d010e095129:ed25519.TZ6cK/gj9FZi9llOXKIZmJQ0C9OBsQgH7Sne/Zkw1joJ2d95XTXAxQ18GztmqQyoon3kF+siEa0xy2272qgKCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:32:21Z:11d534a540c64b71bb5c16728c17d5923b3a3e51195698ff65b90fa68a1b1c17:ed25519.hp4TRcu/8nmg3AWs+eXpjY1HwYZXD79fJMGyN/Lcd1SQy4v6/4oYpuHj5T1udA/zVRlfo0O10dZH0MfVID2GDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import-filesystem
 owner:
   none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/import-filesystem"]
+exact_grant: true
 schema:
   root: string
   path: string
@@ -13,5 +14,5 @@ schema:
   maximum_bytes: integer
   expected_file_sha256: string?
   hold: string?
-description: "Stage bounded content from a root the node's policy admits on its own disk; a host path is node data, so the capability at scope any is the whole answer"
+description: "Stage bounded content from a root the node's policy admits on its own disk; a host path is node data, so the call needs the capability named exactly, held at scope any and counted only for a request on the node's own machine"
 disclosure: {}

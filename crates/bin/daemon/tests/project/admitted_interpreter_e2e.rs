@@ -262,9 +262,9 @@ impl Scenario {
 
         let imported = service(
             &h,
-            "service:external-content/import",
+            "service:external-content/import-filesystem",
             json!({
-                "source": "filesystem", "root": IMPORT_ROOT, "path": TREE_NAME,
+                "root": IMPORT_ROOT, "path": TREE_NAME,
                 "shape": "tree", "storage": "content", "maximum_bytes": MAXIMUM_BYTES,
             }),
         )
