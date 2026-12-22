@@ -110,6 +110,7 @@ async fn a_push_drops_the_roots_the_receiver_lacks_and_reports_them() -> Result<
         &operator,
         &[
             "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.objects/has",
             "ryeos.execute.service.system/push-head",
             "ryeos.execute.service.system/sync-table",
         ],
