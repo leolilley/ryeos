@@ -386,6 +386,7 @@ fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
                 &grant.unnarrowed_names(),
                 SERVICE,
                 &[LIST.to_owned()],
+                false,
                 &owned_by(owner.clone()),
                 Some(NonOwnerRefusal::NotFound),
             )
