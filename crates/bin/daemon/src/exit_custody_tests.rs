@@ -147,9 +147,8 @@ mod native_startup_probe {
         // other thread exists.
         let provider_environment =
             unsafe { ryeos_node::provider_env::take_at_startup(root) }.unwrap();
-        let (_engine, _node_config, policy, _isolation, _report) =
-            bootstrap::load_node_config_two_phase_standalone(&config, &provider_environment)
-                .unwrap();
+        let (_engine, _node_config, policy, _isolation) =
+            bootstrap::load_node_config_two_phase(&config, &provider_environment).unwrap();
         let (mut composition, _attachment) = fixture(root);
         let outcome = composition.prepare_live_native(&config, &identity, &policy);
         match &outcome {
