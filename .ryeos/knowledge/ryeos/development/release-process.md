@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:12Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:ed25519.ItHq4DtNzuKUdiCm14OHE8RU+IQWrfjdjoLDIwxvP9e3m1JcDo76zqzpJh1zprb5PQlTka6tlfLjo+9Q1pBWDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T09:27:30Z:4bb48283ef75d73cf4d5ce7f1b2748d5927e7d444ebe6ebdadf850b32a003842:ed25519.jcrQkEPEqnV+RkaUe8AGts4y7cvwvPXaHUFzskZBeJJTsLhP8YDrtDREADIyz7Ay7VrZDr5u9sOV1WAu2SG8Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"
@@ -198,16 +198,22 @@ Read the result per job ("<job> job green (id)") rather than per run.
 
 ## 3. Release notes
 
-Before the tag, `release-notes/pending.md` must carry, under `## Cuts`, an
-entry for every cut since the last release. `release-cuts.py report --to HEAD
+Before the tag, the files under `release-notes/pending/` must carry, under
+`## Cuts`, an entry for every cut since the last release. A row adds its notes
+and cut entries as a new file there (`release-notes/pending/<row>.md`, or
+`<row>-<slug>.md`), never in another row's file, so two branches that each add a
+note merge without a conflict. `000-carried-over.md` holds what was written
+before notes had a file each. `release-cuts.py` reads the files by file name,
+then in the order inside each file; `check` refuses a `## ` note heading or a
+`### <id>` cut entry written in two files. `release-cuts.py report --to HEAD
 --version <version>` lists them. For a stable release crossing a minor or major
 version, one `### clean-cut` entry with the reinstall steps may cover the
 range; an rc or patch range is refused that cover and needs per-cut entries.
 The release workflow refuses a release that lacks them.
 
 The GitHub release page body is the tagged tree's release notes: its
-`release-notes/v<version>.md`, or the entries of `release-notes/pending.md`
-(from its first `## ` heading on, under the title `# ryeos <version>`) while
+`release-notes/v<version>.md`, or the entries of `release-notes/pending/`
+(from each file's first `## ` heading on, under the title `# ryeos <version>`) while
 that file does not exist yet. The release job's "Publish immutable official
 bundle assets" step builds it with `release-cuts.py notes-body` and creates the
 release with `--notes-file`; a release that already exists is left as it is.
@@ -217,15 +223,15 @@ published)" in the qualify job's summary, so read it there before the tag.
 
 After the merge-back in section 6, the Coordinator moves the released
 entries to `release-notes/v<version>.md` on `next`. The released entries are
-exactly what the tagged tree's pending file carries (`git show
-vX.Y.Z[-rc.N]:release-notes/pending.md`), not next's current pending file:
+exactly what the tagged tree's pending file carries (`git ls-tree vX.Y.Z[-rc.N] release-notes/pending/`, each file read with
+`git show`), not next's current pending files:
 `next` keeps moving during the freeze, so its pending file also holds entries
 for cuts merged after the freeze, which are not in this release. Those stay in
-`next`'s `release-notes/pending.md`, under its header, for the next release;
+`next`'s `release-notes/pending/`, for the next release;
 moving them would put them in the wrong release's notes, and the next rc's
 check, which reads only pending and that rc's own notes file, would no longer
 find them. The move is made on `next`, not on the release branch, because the
-`-s ours` merge would discard a move made on the release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending.md` did
+`-s ours` merge would discard a move made on the release branch. (v0.6.0-rc.1 skipped the move: `release-notes/pending/` did
 not exist when rc.1 was cut.)
 
 ## 4. The tag is Leo's act
@@ -720,7 +726,7 @@ Before the tag:
 - [ ] Dry run on the release branch green in all four jobs: "Resolve release
       source", "Rehearse the release with the development key", "Rehearse the
       rollover gate", "Verify the rehearsal archives".
-- [ ] `release-notes/pending.md` has an entry under `## Cuts` for every cut
+- [ ] `release-notes/pending/` has an entry under `## Cuts` for every cut
       since the last release (`release-cuts.py report --to HEAD --version <v>`).
 - [ ] Leo has the exact annotated-tag command on the release branch's commit.
 
@@ -731,7 +737,7 @@ After the tag:
       release" without a further act.
 - [ ] Release branch merged into `next` with `-s ours`; the tag is reachable
       from `next`.
-- [ ] The entries the tagged tree's `release-notes/pending.md` carries moved
+- [ ] The entries the tagged tree's `release-notes/pending/` files carry moved
       to `release-notes/v<version>.md` on `next` after the merge-back; entries
       added to `next`'s pending after the freeze left in place.
 - [ ] `sync-main.sh` resumed from a green `next`.

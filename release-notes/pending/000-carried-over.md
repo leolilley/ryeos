@@ -609,6 +609,10 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
+
 ## A graph run's state is readable at each step
 
 A graph run now records its state variables beside each checkpoint, and the new read `threads/graph-state` (capability `ryeos.execute.service.threads/graph-state`, judged at the owner of the thread like the other thread reads) returns them at a step, while the graph runs and after it ends. The step is optional: without it the latest recorded step answers. A step that was retried answers with its latest attempt and names it (`retry_attempt`). A state larger than the graph runtime item's `walker_limits.step_state_max_bytes` (shipped as 16384) is not recorded: the answer carries `state_omitted` with its size in bytes. A thread that recorded no state answers `graph_state_not_recorded` and a step it never recorded `graph_step_not_found`, both 404. The graph runtime item now requires that bound and a graph launch is refused without it; a graph run that was already in flight when the node updates records no state until its next checkpoint under the new runtime.
@@ -616,18 +620,6 @@ A graph run now records its state variables beside each checkpoint, and the new 
 Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
-
-## External-content import and binding services are judged by capability scope
-
-`external-content/import` is replaced by four services, one per form: `import-filesystem` (a named root, at scope any only), `import-retained-result`, `import-retained-binding` and `import-retained-product`. `external-content/bind` is replaced by three: `bind-installed` (an installed bundle's item), `bind-project-product` and `bind-selected` (a consumer whose products are selected, which also takes `consumer_kind`). The old refs are gone, with no alias; a client calls the form it means, and `bind-installed` and `bind-project-product` no longer take `consumer_kind`. The CLI commands `external-content import`, `import-binding`, `import-result`, `import-product`, `bind`, `bind-project-product` and `bind-selected` call them. None requires the operator. A staging, binding or retained result is judged at the identity that holds it: a caller holding a service's capability at scope own acts on what its own identity staged, bound or produced, and a scope-any holder acts on everyone's. `bind-project-product` and `bind-selected` also judge the project, or the identity that owns every selected product, so a scope-own holder binds only its own stage to a project or products it owns. A caller outside its scope is answered as a record that does not exist. `import-binding` no longer takes `binding_owner_principal`: the binding's own authorizer is the owner.
-Detector: none: a change to which services exist and who may call them; no stored record changes.
-Operator steps: a script that called `external-content/import` or `external-content/bind` calls the form it means. Grant the new capabilities (`ryeos.execute.service.external-content/import-filesystem`, `.../import-retained-result`, `.../import-retained-binding`, `.../import-retained-product`, `.../bind-installed`, `.../bind-project-product`, `.../bind-selected`) where `.../import` and `.../bind` were granted; the operator's full grant already holds them.
-
-## Published-product import and push offers are judged by capability scope
-
-`external-content/import-retained-product` no longer requires the operator. It is judged at the identity that owns the named witness's coordinate (for a received product, the key that accepted it on this node), so a holder at scope own imports its own identity's products and a scope-any holder imports anyone's; another identity's witness, and a hash that names no product witness, are answered as a witness that does not exist. The new stage belongs to the calling key. `external-content/product-offer` and `product-accept` no longer require an admitted operator either: an offer without `staging_id` creates a stage for the calling key and is judged at the caller, a continuation or an acceptance is judged at the stage's owner and runs under the key that holds the stage. The request must still arrive from an authenticated origin site (`origin_site_required`); the check that the grant's bound site equals the authenticated site is made where the request is authenticated and no longer repeated in the handler. A node that wants pushes accepted only from certain sites adds an `origin_site` condition to the role entry that grants `product-offer` and `product-accept`. A stage opened before this release by a push is owned in a form this release does not read; offer it again.
-Detector: none: services judged by their grant; a stage in flight is re-offered.
-Operator steps: none: the operator's full grant already holds these capabilities. To restrict pushes by origin, add an `origin_site` condition to the grant entry for `ryeos.execute.service.external-content/product-offer` and `.../product-accept`.
 
 ## Cuts
 
@@ -658,24 +650,6 @@ Operator steps:
 Detector: none: the first freeze marker releases epoch 158, the value the constant held
 Operator steps:
 - None: no stored epoch moves
-
-### version crates/state/ryeos-state/src/objects/external_content_binding.rs::EXTERNAL_CONTENT_BINDING_SCHEMA
-
-An external-content binding records the key that acted and the service capability the call held (`authorized_by` and `authorized_capability`), not a digest of an operator's grant (`ryeos.external_content_binding.v5`). Its authorizer need no longer be an operator: any key whose identity holds a bind capability binds. At every use of a binding (launch admission, retained-binding import, re-bind, the stranded listing) the node checks that the key is still active, still acts for its identity, and that identity still holds the capability the binding was written under; a refusal names which of the three failed, so withdrawing a capability stops the bindings made under it. A binding written by an earlier release is refused, never read or converted.
-
-Detector: D8
-Operator steps:
-1. Stop the node: `ryeos stop --app-root <app>`.
-2. Run `ryeos node reset external-content-bindings --dry-run`, then `ryeos node reset external-content-bindings --confirm`.
-3. Start the node and bind each consumer again with `external-content bind`, `bind-project-product` or `bind-selected`.
-
-### version crates/state/ryeos-state/src/objects/external_content_binding.rs::EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH
-
-The external-content binding epoch moves from 5 to 6 with the binding schema above. A node on epoch 5 refuses to start until the binding reset is run.
-
-Detector: D8
-Operator steps:
-1. As above: stop the node, run `ryeos node reset external-content-bindings --dry-run` and then `--confirm`, start it, and bind each consumer again.
 
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
@@ -795,11 +769,15 @@ Operator steps: None: the adapter and the daemon ship together in the node archi
 
 A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family is refused `provider_family_unregistered` at resume, and one sealed without `capabilities` fails to decode; both go through the same load check a record does.
 
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
+
 Detector: D3b, D6, D8
 
 Operator steps:
 - If you ship your own provider records, rename `family` to the wire shape (`anthropic_messages` becomes `content_blocks`, `google_generate_content` becomes `generate_content`), add `capabilities` (`seed: false` for `content_blocks` and `generate_content`), and re-sign. The shipped records already carry both.
 - A thread paused under an older snapshot (its sealed provider snapshot names a retired family or has no `capabilities`) is not resumable: reset it or re-launch the directive so a fresh snapshot is sealed.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema core/protocol
 
@@ -1451,15 +1429,6 @@ Operator steps:
 
 Detector: D3b
 
-### kind-schema directive/directive
-
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
-
-Detector: D3b
-Operator steps:
-- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
-- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
-
 ### kind-schema knowledge/knowledge
 
 The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
@@ -1804,8 +1773,22 @@ Detector: the start refuses with `node_space_role_not_logged` and names the file
 Operator steps:
 - None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
 
+A node policy member (`.ryeos/node/policies/<section>.yaml`) edited by hand while the node is stopped is now judged the same way. The head also records the policy generation's files (`node_policies`), carried from each `policy_change` entry, whose recorded tree change now names the files it publishes (`members`). At start every policy file must be the one the head records, else the start stops naming each file (`node_space_policy_not_logged`): a hand edit with no request, an older generation put back, a file added or removed. `ryeos node sign-edit <member>` on a policy member writes no edit line: it queues a `node.policy-apply` request for the edited body, signed with the key it is given (operator key, or `--key`, which may be any key on this machine whose grant holds `ryeos.offline.node.policy-apply`), and leaves the edited file in place. The start applies queued requests first, so an admitted request republishes the generation as one logged act and the settle that follows finds the files the head records. A policy-apply request now refuses when any member other than its own section differs from the files the head records, and it pins the directory's exact files, so a member changed again after signing refuses it. A head signed before this release has no `node_policies`; the first write signs one that records the files then on disk.
+
+Detector: the start refuses with `node_space_policy_not_logged` and names the files
+Operator steps:
+- None for a node whose policy files are as the node published them. For a member you edited by hand, run `ryeos node sign-edit <member>` before starting the node.
+
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+### node-policy section trace.rs
+
+The size past which the daemon's trace file (`.ryeos/state/trace-events.ndjson`) rotates is now the required `rotate_bytes` field of a new signed node-policy section `trace`, not a 32 MiB constant; the shipped profiles carry 33554432. The size is read once when the node starts, so a later policy generation changes it at the next start. The file opens after the policy loads; the first lines of start-up wait in a bounded buffer (1 MiB, 4096 lines) and are written when it opens, with one line saying how many were dropped if the buffer overflowed.
+
+Detector: D4
+Operator steps:
+- A node whose policy generation has no `trace` section refuses to load it. Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); a node initialised or reset on this release's profiles already carries the section. A node that wants a different size sets `rotate_bytes` (at least 1048576) in its policy and restarts.
