@@ -10678,13 +10678,10 @@ mod tests {
             created_at: "t".to_string(),
             updated_at: "t".to_string(),
         };
-        let views = state
-            .threads
-            .display_verified_thread_list_items(vec![
-                item("T-b", "continued"),
-                item("T-a", "running"),
-            ])
-            .expect("the display of verified rows");
+        let views = state.threads.display_verified_thread_list_items(vec![
+            item("T-b", "continued"),
+            item("T-a", "running"),
+        ]);
         assert_eq!(
             views
                 .iter()
