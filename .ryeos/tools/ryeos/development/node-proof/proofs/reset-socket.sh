@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T19:14:11Z:a2097acd962beff608a17bf98a3f2bd16a3b9f0f3355089946136875105516c8:ed25519.DaVI46qZfG/KKXcX/pYmuVV1pbO+I5yv6wMm69qs0bdNMOEJHGqASARg2QwQ7Dqb1NUofmRBjJAdNZLOPz91BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:16:55Z:c16c08518e0bd261101ee62845b9a87852aa02c322608eb357c51cc23d15d21c:ed25519.YXivxqJnzTEaSoSCmTJe2LhfZUowHE84kfyKyrkonNary6PCkZ55xEZCffvg5CNvLB8Le5UGOairpGH7hi+nBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -63,53 +63,89 @@ note "signed $operation against the node's facts"
 state() {
     op node offline-operation list --app-root "$app_root" --json
 }
-count_of() {
-    python3 -I - "$1" "$2" <<'PY'
+# item_of REPORT KEY DIGEST: the one item under KEY (queued, receipts) whose
+# request_digest is DIGEST, as JSON, or nothing when there is none. More than
+# one is an error.
+item_of() {
+    python3 -I - "$1" "$2" "$3" <<'PY'
 import json, sys
-report = json.loads(sys.argv[1])
-key, operation = sys.argv[2].split(":", 1)
-print(sum(1 for item in report.get(key, []) if item.get("operation") == operation))
+report, key, digest = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+found = [item for item in report.get(key, []) if item.get("request_digest") == digest]
+if len(found) > 1:
+    sys.exit("more than one %s item for %s" % (key, digest))
+if found:
+    print(json.dumps(found[0], sort_keys=True))
 PY
 }
 
-# 2. Over HTTP: refused, and nothing is queued.
+# The request's own digest, as the node computes it: the answer of the first
+# delivery to the node names it.
+request_digest=""
+
+# 2. Over HTTP: refused by the node with the condition's own reason, and
+# nothing is queued.
 rc=0
 op node offline-operation submit --file "$work/delivery.json" --url "http://$bind" \
     --app-root "$app_root" --json >"$work/http.out" 2>"$work/http.err" || rc=$?
-http_text="$(cat "$work/http.out" "$work/http.err")"
-if ((rc != 0)) && [[ "$http_text" == *condition_unmet* && "$http_text" == *local_socket* ]]; then
-    note "PASS over HTTP the reset is refused condition_unmet naming local_socket"
+verdict="$(python3 -I - "$work/http.out" "$work/http.err" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read() + "\n" + open(sys.argv[2]).read()
+start, end = text.find("{"), text.rfind("}")
+try:
+    body = json.loads(text[start:end + 1])
+except Exception:
+    print("no JSON refusal body")
+    sys.exit(0)
+reason, message = body.get("reason"), str(body.get("message", ""))
+if reason == "condition_unmet" and "local_socket" in message:
+    print("ok")
+else:
+    print("reason=%r message=%r" % (reason, message[:200]))
+PY
+)"
+if ((rc != 0)) && [[ "$verdict" == ok ]]; then
+    note "PASS over HTTP the node refuses the reset condition_unmet naming local_socket"
 else
-    note "FAIL over HTTP wanted a condition_unmet refusal naming local_socket, got rc=$rc ${http_text:0:500}"
-    failed=1
-fi
-if [[ "$(count_of "$(state)" "queued:$operation")" == 0 ]]; then
-    note "PASS nothing is queued after the refused delivery"
-else
-    note "FAIL the refused delivery left a request queued"
+    note "FAIL over HTTP wanted the node's condition_unmet refusal naming local_socket, got rc=$rc $verdict $(tail -c 300 "$work/http.err")"
     failed=1
 fi
 
-# 3. Over the operator socket: queued, and the node keeps running.
+# 3. Over the operator socket: queued under its digest, and the node keeps
+# running.
 rc=0
 RYEOS_TRANSPORT=socket op node offline-operation submit --file "$work/delivery.json" \
     --app-root "$app_root" --json >"$work/socket.out" 2>"$work/socket.err" || rc=$?
-if ((rc == 0)) && [[ "$(count_of "$(state)" "queued:$operation")" == 1 ]]; then
-    note "PASS over the operator socket the reset is queued"
+request_digest="$(python3 -I - "$work/socket.out" <<'PY' 2>/dev/null || true
+import json, sys
+print(json.load(open(sys.argv[1])).get("request_digest", ""))
+PY
+)"
+if ((rc == 0)) && [[ -n "$request_digest" ]] \
+    && [[ -n "$(item_of "$(state)" queued "$request_digest")" ]]; then
+    note "PASS over the operator socket the reset is queued as $request_digest"
 else
     note "FAIL over the operator socket wanted the reset queued, got rc=$rc $(tail -c 500 "$work/socket.err")"
     failed=1
 fi
 
-# 4. A stop and a start apply it.
+# 4. A stop and a start apply it: one receipt under that digest, whose
+# result records no refusal, and nothing left queued.
 if "$here/../lib/node-stop.sh" --work "$node_work" >&2 \
     && "$here/../lib/node-start.sh" --work "$node_work" >&2; then
     after="$(state)"
-    if [[ "$(count_of "$after" "queued:$operation")" == 0 \
-        && "$(count_of "$after" "receipts:$operation")" == 1 ]]; then
-        note "PASS the node applied the reset at its next start (one receipt, nothing queued)"
+    receipt="$(item_of "$after" receipts "$request_digest" || true)"
+    queued="$(item_of "$after" queued "$request_digest" || true)"
+    applied="$(python3 -I - "${receipt:-null}" <<'PY'
+import json, sys
+item = json.loads(sys.argv[1])
+print("yes" if item and item.get("operation") == "node.reset.authorization"
+      and not item.get("code") and item.get("outcome") in (None, "applied") else "no")
+PY
+)"
+    if [[ -n "$request_digest" && -z "$queued" && "$applied" == yes ]]; then
+        note "PASS the node applied the reset at its next start: receipt $receipt, nothing queued"
     else
-        note "FAIL after the restart wanted one receipt and nothing queued, got ${after:0:500}"
+        note "FAIL after the restart wanted an applied receipt for $request_digest and nothing queued, got receipt=${receipt:-none} queued=${queued:-none}"
         failed=1
     fi
 else
