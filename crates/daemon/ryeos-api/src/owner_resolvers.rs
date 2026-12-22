@@ -24,6 +24,88 @@ fn thread(state: &AppState, thread_id: &str) -> Result<RecordOwner, String> {
     Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
 }
 
+/// A key named by the request: the identity it acts for. A key that acts for
+/// no identity (retired, revoked, or in conflicting records) is owned by
+/// nobody, so only a scope-any entry reaches what it produced; a value that is
+/// not a key fingerprint names no record. A node that cannot resolve owners is
+/// `Err`, never an answer.
+fn producing_key(state: &AppState, key: &str) -> Result<RecordOwner, String> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match state.engine.trust_store.owner_for(key) {
+        Ok(owner) => Ok(RecordOwner::Owned(owner.principal)),
+        Err(OwnerRefusal::NotAFingerprint(_)) => Ok(RecordOwner::Absent),
+        Err(OwnerRefusal::KeyNotActive { .. } | OwnerRefusal::RecordConflict { .. }) => {
+            Ok(RecordOwner::Unowned)
+        }
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            Err(refusal.code().to_owned())
+        }
+    }
+}
+
+/// A retained provider operation, read by its id: the identity the key that
+/// started it acts for. An id that is not a canonical digest, or that names no
+/// operation, is absent; an operation whose key acts for no identity is owned
+/// by nobody.
+fn operation_owner(
+    state: &AppState,
+    id: &str,
+    read: fn(&AppState, &str) -> anyhow::Result<Option<String>>,
+) -> Result<RecordOwner, String> {
+    if !lillux::valid_hash(id) {
+        return Ok(RecordOwner::Absent);
+    }
+    match read(state, id).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A one-shot bootstrap source operation.
+fn bootstrap_operation(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    operation_owner(
+        state,
+        id,
+        ryeos_app::operator_runtime_snapshot::bootstrap_operation_key,
+    )
+}
+
+/// The termination of a bootstrap source.
+fn bootstrap_termination(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    operation_owner(
+        state,
+        id,
+        ryeos_app::operator_runtime_snapshot::bootstrap_termination_key,
+    )
+}
+
+/// A runtime snapshot operation.
+fn snapshot_operation(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    operation_owner(
+        state,
+        id,
+        ryeos_app::operator_runtime_snapshot::snapshot_operation_key,
+    )
+}
+
+/// A restored qualification operation.
+fn qualification_operation(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    operation_owner(
+        state,
+        id,
+        ryeos_app::operator_runtime_snapshot::qualification_operation_key,
+    )
+}
+
+/// The termination of a restored qualification occurrence.
+fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    operation_owner(
+        state,
+        id,
+        ryeos_app::operator_runtime_snapshot::qualification_termination_key,
+    )
+}
+
 /// A command: the owner of the thread it was sent to.
 fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     let Ok(command_id) = command_id.parse::<i64>() else {
@@ -93,12 +175,27 @@ fn fire(state: &AppState, fire_id: &str) -> Result<RecordOwner, String> {
 pub fn registry() -> OwnerResolvers {
     #[allow(unused_mut)]
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
+        ("bootstrap_operation", bootstrap_operation as ResolveOwner),
+        (
+            "bootstrap_termination",
+            bootstrap_termination as ResolveOwner,
+        ),
         ("command", command as ResolveOwner),
+        ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
+        (
+            "qualification_operation",
+            qualification_operation as ResolveOwner,
+        ),
+        (
+            "qualification_termination",
+            qualification_termination as ResolveOwner,
+        ),
         (
             "remote_worker_workflow",
             crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
         ),
+        ("snapshot_operation", snapshot_operation as ResolveOwner),
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
@@ -141,23 +238,22 @@ mod tests {
     #[test]
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
+        let mut expected = vec![
+            "bootstrap_operation",
+            "bootstrap_termination",
+            "command",
+            "producing_key",
+            "project",
+            "qualification_operation",
+            "qualification_termination",
+            "remote_worker_workflow",
+            "snapshot_operation",
+            "thread",
+        ];
         if cfg!(feature = "scheduling") {
-            assert_eq!(
-                kinds,
-                [
-                    "command",
-                    "fire",
-                    "project",
-                    "remote_worker_workflow",
-                    "schedule",
-                    "thread"
-                ]
-            );
-        } else {
-            assert_eq!(
-                kinds,
-                ["command", "project", "remote_worker_workflow", "thread"]
-            );
+            expected.extend(["fire", "schedule"]);
         }
+        expected.sort_unstable();
+        assert_eq!(kinds, expected);
     }
 }
