@@ -1335,12 +1335,19 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
 
 #[test]
 fn diag_long_lists() {
-    let rt = shell("long", (1280.0, 800.0));
+    let mut rt = fixture_runtime(presentation::core("long"), presentation::dress("long"), (1280.0, 800.0));
+    rt.frame(0.0);
+    for n in [1usize, 2, 5, 60, 240] {
+        for _ in 0..n { rt.frame(FRAME); }
+        let items = keyed_count(&rt, "item:");
+        let entries = keyed_count(&rt, "entry:");
+        eprintln!("DIAG after +{n}: items={items} entries={entries}");
+    }
     for element in rt.elements() {
         let key = element.key.as_deref().unwrap_or("");
-        if key.starts_with("rows:") || key.starts_with("timeline") || key.contains(":scroll") || key.starts_with("entry:") || key.starts_with("item:") {
-            let short: String = key.chars().take(40).collect();
-            eprintln!("DIAG {short} {:?}", element.rect);
+        if key.ends_with(":rows") || key.ends_with(":scroll") || key.starts_with("table:") || key.starts_with("timeline:") {
+            let tail: String = key.chars().rev().take(24).collect::<Vec<_>>().into_iter().rev().collect();
+            eprintln!("DIAG ...{tail} {:?}", element.rect);
         }
     }
     panic!("diag done");
