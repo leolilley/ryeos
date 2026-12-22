@@ -1242,6 +1242,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: lillux::time::iso8601_now(),
             source: "push".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }

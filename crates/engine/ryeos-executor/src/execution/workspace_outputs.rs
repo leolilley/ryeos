@@ -383,6 +383,7 @@ mod tests {
                 parent_hashes: Vec::new(),
                 created_at: "2026-09-08T00:00:00Z".to_owned(),
                 source: "workspace-output-primitive-test".to_owned(),
+                restored_from: None,
             };
             let snapshot_hash = stage
                 .store_object_admitted(&guard, &cas, &snapshot.to_value())

@@ -1796,6 +1796,7 @@ fn run_signed_worker_admission_on(
                 created_at: "2026-09-22T00:00:00Z".into(),
                 message: None,
                 source: "ordinary-worker-admission-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )
@@ -3590,6 +3591,7 @@ fn composed_controller_attachment_on(
         created_at: "2026-09-21T00:00:00Z".into(),
         message: None,
         source: "external-controller-composed-test".into(),
+        restored_from: None,
     };
     let base_snapshot_hash = cas.store_object(&base_snapshot.to_value()).unwrap();
     drop(guard);
@@ -4970,6 +4972,7 @@ async fn run_production_tls_candidate(
                 created_at: "2026-09-21T00:00:00Z".into(),
                 message: None,
                 source: "external-supervisor-composed-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )
@@ -7087,6 +7090,7 @@ async fn evaluate_integrate_and_publish_candidate(
                     created_at: "2026-09-22T00:00:01Z".into(),
                     message: None,
                     source: "external-candidate-competing-head-test".into(),
+                    restored_from: None,
                 }
                 .to_value(),
             )
@@ -7438,6 +7442,7 @@ fn exercise_activation_fault(fault: &str) {
                 created_at: "2026-09-21T00:00:00Z".into(),
                 message: None,
                 source: "external-activation-test".into(),
+                restored_from: None,
             }
             .to_value(),
         )

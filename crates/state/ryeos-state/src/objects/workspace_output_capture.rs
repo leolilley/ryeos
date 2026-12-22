@@ -676,6 +676,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-08T00:00:00Z".into(),
             source: "test".into(),
+            restored_from: None,
         }
     }
 
