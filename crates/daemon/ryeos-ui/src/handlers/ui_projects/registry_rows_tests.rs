@@ -101,3 +101,45 @@ async fn records_keyed_by_the_earlier_local_id_are_deleted_at_load() {
     assert!(loaded.particular_view_sets.is_empty());
     assert!(!serde_yaml::to_string(&loaded).unwrap().contains("local_id"));
 }
+
+/// A stored file reads as unwritten only when it does not exist; an empty,
+/// `null`, versionless or broken file is refused with its name.
+fn check_loader<T: std::fmt::Debug>(
+    path: &std::path::Path,
+    file_name: &str,
+    load: impl Fn() -> anyhow::Result<T>,
+) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(path);
+    load()
+        .unwrap_or_else(|error| panic!("{file_name} missing must read as the default: {error:#}"));
+    for (case, body) in [
+        ("empty", ""),
+        ("null", "null\n"),
+        ("tilde", "~\n"),
+        ("no version", "something: else\n"),
+        ("broken", "version: [unclosed\n"),
+    ] {
+        std::fs::write(path, body).unwrap();
+        let error = load().expect_err(case);
+        let text = format!("{error:#}");
+        assert!(
+            text.contains(file_name) || text.contains("version"),
+            "{case}: the refusal names neither the file nor its version: {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_loader_reads_only_an_absent_file_as_unwritten() {
+    let (_tmp, _store, state) = build_test_state();
+    let store = operator_store(&state).await;
+    let paths = store.paths();
+    check_loader(&paths.projects_config(), "projects.yaml", || {
+        read_projects(&store)
+    });
+    check_loader(&paths.ryeos_recent(), "recent.yaml", || store.load_recent());
+    check_loader(&paths.ryeos_config(), "ryeos-ui.yaml", || {
+        store.load_ui_config()
+    });
+}

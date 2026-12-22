@@ -1831,16 +1831,16 @@ trait RyeosPrincipalStoreExt {
 impl RyeosPrincipalStoreExt for PrincipalStore {
     fn load_ui_config(&self) -> Result<RyeosConfigFile> {
         let path = self.paths().ryeos_config();
-        let raw: serde_yaml::Value = self.load_yaml(&path)?;
-        let mut config: RyeosConfigFile =
-            match raw.get("version").and_then(serde_yaml::Value::as_u64) {
+        let mut config: RyeosConfigFile = match read_present(&path)? {
+            // A config that was never written reads as the default.
+            None => RyeosConfigFile::default(),
+            Some(raw) => match raw.get("version").and_then(serde_yaml::Value::as_u64) {
                 Some(found) if found == u64::from(RYEOS_UI_CONFIG_VERSION) - 1 => {
                     keyed_by_project_key(raw)?
                 }
-                // A config that was never written reads as the default.
-                None if raw.is_null() => RyeosConfigFile::default(),
                 _ => serde_yaml::from_value(raw)?,
-            };
+            },
+        };
         // A stored theme that is not `system` or a theme ref (the earlier
         // palette ids, `light` and `dark`) must not take every config read
         // and update down with it. It reads as `system`, and the next config
@@ -1859,7 +1859,9 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
     }
 
     fn load_recent(&self) -> Result<RecentFile> {
-        let raw: serde_yaml::Value = self.load_yaml(&self.paths().ryeos_recent())?;
+        let Some(raw) = read_present(&self.paths().ryeos_recent())? else {
+            return Ok(RecentFile::default());
+        };
         // Recent rows of the earlier version name projects by an id that is
         // gone with the rows it named.
         let recent: RecentFile = match raw.get("version").and_then(serde_yaml::Value::as_u64) {
@@ -1879,7 +1881,6 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
                 );
                 RecentFile::default()
             }
-            None if raw.is_null() => RecentFile::default(),
             _ => serde_yaml::from_value(raw)?,
         };
         ensure_version("recent.yaml", recent.version, RECENT_VERSION)?;
@@ -1933,6 +1934,30 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
 /// and a folder is added again once a node registration holds it. Each row's
 /// root is the one its registration gives now; a row no registration holds is
 /// not listed.
+/// The file's parsed content, `None` only when the path does not exist. A
+/// file that exists but is empty, or holds only `null`, is refused: it is a
+/// truncated write, not a file that was never written.
+fn read_present(path: &std::path::Path) -> Result<Option<serde_yaml::Value>> {
+    use anyhow::Context as _;
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to stat {}", path.display()));
+        }
+    }
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let value: serde_yaml::Value = serde_yaml::from_str(&text)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    anyhow::ensure!(
+        !value.is_null(),
+        "{} exists but is empty; refusing to read it as unwritten",
+        path.display()
+    );
+    Ok(Some(value))
+}
+
 /// Whether a stored record names a project by the earlier id of the UI's own.
 fn mentions_local_id(value: &serde_yaml::Value) -> bool {
     match value {
@@ -2028,13 +2053,14 @@ pub(crate) fn load_projects(store: &PrincipalStore, state: &AppState) -> Result<
 
 /// The stored rows as written, an earlier version read as empty.
 fn read_projects(store: &PrincipalStore) -> Result<ProjectsFile> {
-    let raw: serde_yaml::Value = store.load_yaml(&store.paths().projects_config())?;
+    let Some(raw) = read_present(&store.paths().projects_config())? else {
+        return Ok(ProjectsFile::default());
+    };
     let version = raw
         .get("version")
         .and_then(serde_yaml::Value::as_u64)
         .map(|version| version as u32);
     let projects: ProjectsFile = match version {
-        None if raw.is_null() => ProjectsFile::default(),
         Some(found) if found < PROJECTS_VERSION => {
             let dropped = raw
                 .get("projects")
