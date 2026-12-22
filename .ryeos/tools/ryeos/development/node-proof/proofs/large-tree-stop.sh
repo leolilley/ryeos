@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T13:23:52Z:f056bf6f4990866120efef15ea3ac3f0e53a36d370970abed416a6bd9a9a620f:ed25519.jDrfCXV9BWp9pHt/FYlQX6/2N1DD3FH4Jddd2tNNVQ9npAAnJGK5kSj1Be5v4W6hRabyp99FrMfEXG7HNTHqAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T23:12:00Z:c24cb78ea1032e0dfdc5e18495da58a7ea1d849563b25ed664c56184a19e1b6b:ed25519.EiTQ+x2Ysyshkk89mcVz3aTkkykhQuC0ecl/d/zesTZae0A8lU6ow/69wfSfazhlJx0WtzNka4/tQxz7SGKAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -234,7 +234,7 @@ stops=0
 unseen=0
 for n in $(seq 1 "$runs"); do
     rc=0
-    run execute tool:largetree/hold --project "$project" >"$work/run.out" 2>"$work/run.err" </dev/null || rc=$?
+    run execute tool:largetree/hold --project "$project" --project-snapshot "$snapshot_hash" >"$work/run.out" 2>"$work/run.err" </dev/null || rc=$?
     # A tool that hold prints is ordinary; any other outcome is shown.
     # What the child saw: the tree's bytes and the directory it ran in, which
     # must be a size of at least 1 GiB and not the project source in place.
