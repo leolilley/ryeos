@@ -9,6 +9,7 @@
 #[path = "../../fixtures/presentation.rs"]
 mod presentation;
 
+mod diag_virtual;
 mod headless;
 mod layout_literals;
 mod layout_rects;
