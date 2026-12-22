@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:19:13Z:240fa9741e333f1352bd6472e15485dc33d8362d1e81d5783fa9281a7c90fdc6:ed25519.rHwE1wD0vBAwRJFQ6+dEPwr/FYdBHj1j73g86qUIrzH+MAX8TsLfp7U8E2G3j56K8oTfiZvbhvjlaBffmTpoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:35:12Z:224a6b357f2c5dfb487f64c31d23205d659d98c6912fe94fe07717c3f6073940:ed25519.zXA1lBL0PdmxtdEwrlHGIpSTXImfCp5D2lDjWS8AxHw+To37YJFpoRcyE6zPbcMf7VlA6fayGRL5ztBIOjwLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.freeze
 owner:
@@ -12,4 +12,16 @@ schema:
   bundle_name: string
   manifest_hash: string?
 description: "Freeze an installed bundle into a content-addressed export manifest, ready for its owner to sign a publication record naming it. The identity that freezes it owns it. Returns the manifest hash and the facts the record needs."
-disclosure: {}
+disclosure:
+  principal:
+    - "/bundle_name"
+    - "/bundle_version"
+    - "/manifest_hash"
+    - "/file_count"
+    - "/total_bytes"
+    - "/largest_file_bytes"
+    - "/manifest_bytes"
+    - "/node_fingerprint"
+    - "/max_lifetime_days"
+    - "/now"
+
