@@ -350,8 +350,32 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
         NODE_SCHEDULE_ID
     );
 
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": NODE_SCHEDULE_ID, "count": 3}),
+    )
+    .await;
+    let fires = result(
+        status,
+        &body,
+        "scheduler.next_fires of the node's schedule as P1",
+    )["next_fires"]
+        .as_array()
+        .expect("next_fires is a list")
+        .clone();
+    assert!(fires.len() <= 3, "{fires:?}");
+    assert!(
+        fires
+            .windows(2)
+            .all(|pair| pair[0].as_i64() < pair[1].as_i64()),
+        "{fires:?}"
+    );
+
     for service in [
         "service:scheduler/explain",
+        "service:scheduler/next_fires",
         "service:scheduler/show_fires",
         "service:scheduler/pause",
         "service:scheduler/resume",
