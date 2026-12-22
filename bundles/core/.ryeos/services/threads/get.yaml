@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T21:11:23Z:7b841c78c115d4f5ea323b0d67e907a3b6b9a5e6dedb7dd0bb16d97e93ece587:ed25519.QMD1o0A43fM8zWXytlW648HRf+j/uv4pDpcUiHpvHn2/UJqiSZdm7uF1o79k9+TkgFIXFC9e01cftwZ/hHmqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T21:15:20Z:4427c58e2f4ab55f8a8c65e2f94bfb24ea8c1101d86d3b7e9edc6a9d8458a6cc:ed25519.4RCA0oBU9uQKOZLct6XbTitaEI+1FFaY11PNenXy1ooXwQh8OtR8IcvKI3603UTmPVv/KXyUipiTtV3L/ny8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -103,19 +103,20 @@ disclosure:
     - "/artifacts/*/metadata"
     - "/facets"
     - "/inspect/thread/requested_by"
-    - "/inspect/thread/project_root"
     - "/inspect/thread/project_authority"
     - "/inspect/thread/admitted_launch_capsule_hash"
     - "/inspect/thread/result_project_snapshot_hash"
     - "/inspect/thread/result_workspace_output_capture_hash"
-    - "/inspect/result/error"
-    - "/inspect/artifacts/*/metadata"
     - "/inspect/children"
     - "/inspect/facets"
     - "/inspect/events"
     - "/inspect/follow"
     - "/inspect/thread_meta"
-    - "/inspect/launch_facts/*/properties/isolation_policy_digest"
-    - "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest"
+  interim_free_text:
+    - "/inspect/thread/project_root"  # removed by: m4
+    - "/inspect/result/error"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/metadata"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_policy_digest"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest"  # removed by: per-chain publication
   max_items: 512
   max_result_bytes: 2097152
