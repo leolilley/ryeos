@@ -925,7 +925,13 @@ fn verify_bundle_publisher_before_setup(
     let project_roots: Vec<PathBuf> =
         ryeos_node::project_registry::load_registrations(app_root, &node_key)?
             .into_iter()
-            .flat_map(|loaded| loaded.registration.paths)
+            .flat_map(|loaded| {
+                loaded
+                    .registration
+                    .checkouts
+                    .into_iter()
+                    .map(|checkout| checkout.path)
+            })
             .collect();
     require_publisher_paths_outside_projects(declaration, &project_roots)?;
     ryeos_app::bundle_publication::standalone_publisher::open_private_secret_file(
@@ -7058,11 +7064,11 @@ fn project_registration_checks(
     };
     let shared: Vec<serde_json::Value> = registrations
         .iter()
-        .filter(|loaded| loaded.registration.paths.len() > 1)
+        .filter(|loaded| loaded.registration.checkouts.len() > 1)
         .map(|loaded| {
             serde_json::json!({
                 "identity": loaded.registration.identity,
-                "paths": loaded.registration.paths,
+                "paths": loaded.registration.paths().collect::<Vec<_>>(),
                 "fix": "unregister every checkout that is not this project with `ryeos project unregister <path>`",
             })
         })
@@ -7085,7 +7091,7 @@ fn project_registration_checks(
     let mut drifted = Vec::new();
     for loaded in &registrations {
         let identity = &loaded.registration.identity;
-        for path in &loaded.registration.paths {
+        for path in loaded.registration.paths() {
             // The source manifest is read only to compare its name with the
             // manifest's; it never decides identity.
             let source = std::fs::read(path.join(".ryeos/manifest.source.yaml"))

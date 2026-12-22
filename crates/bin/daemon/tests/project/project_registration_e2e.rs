@@ -155,7 +155,10 @@ fn register_writes_a_node_signed_record_under_the_operator_and_declared_name() {
     let loaded = node.registrations();
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].registration.identity.to_string(), identity);
-    assert_eq!(loaded[0].registration.paths, vec![demo.clone()]);
+    assert_eq!(
+        loaded[0].registration.paths().cloned().collect::<Vec<_>>(),
+        vec![demo.clone()]
+    );
     let owner_directory = node.operator_principal().storage_component();
     assert_eq!(
         loaded[0].file,
@@ -182,7 +185,11 @@ fn a_second_checkout_joins_the_record_and_unregister_removes_paths_then_the_reco
     node.register(json!({ "path": text(&first) })).unwrap();
     node.register(json!({ "path": text(&second) })).unwrap();
     assert_eq!(
-        node.registrations()[0].registration.paths,
+        node.registrations()[0]
+            .registration
+            .paths()
+            .cloned()
+            .collect::<Vec<_>>(),
         vec![first.clone(), second.clone()]
     );
 
@@ -190,7 +197,11 @@ fn a_second_checkout_joins_the_record_and_unregister_removes_paths_then_the_reco
     assert_eq!(removed["changed"], json!(true));
     assert_eq!(removed["paths"], json!([text(&second)]));
     assert_eq!(
-        node.registrations()[0].registration.paths,
+        node.registrations()[0]
+            .registration
+            .paths()
+            .cloned()
+            .collect::<Vec<_>>(),
         vec![second.clone()]
     );
 

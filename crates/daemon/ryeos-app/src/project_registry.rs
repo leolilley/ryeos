@@ -24,9 +24,10 @@ use anyhow::{Context, Result, bail, ensure};
 use ryeos_state::project_identity::{ProjectDeclaration, ProjectIdentity, ProjectName};
 use serde::{Deserialize, Serialize};
 
-/// Schema of a registration record body. Schema 2 names the owner as a
-/// principal id; schema 1 (owner as a key fingerprint) is never read.
-pub const PROJECT_REGISTRATION_SCHEMA: u32 = 2;
+/// Schema of a registration record body. Schema 3 gives each registered
+/// checkout a minted id that survives a move; schema 2 (paths only) and
+/// schema 1 (owner as a key fingerprint) are never read.
+pub const PROJECT_REGISTRATION_SCHEMA: u32 = 3;
 
 /// Directory under `.ryeos/node` holding one directory per owner.
 pub const PROJECTS_DIR: &str = "projects";
@@ -38,6 +39,28 @@ const MAX_OWNERS: usize = 256;
 const MAX_NAMES_PER_OWNER: usize = 1024;
 const MAX_PATH_BYTES: usize = 4096;
 
+/// One registered checkout: the id minted when it was registered, which a
+/// move keeps, and where it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisteredCheckout {
+    /// 32 lowercase hex characters.
+    pub id: String,
+    /// Canonical absolute checkout path.
+    pub path: PathBuf,
+}
+
+impl RegisteredCheckout {
+    /// The id of a checkout registered by the request with `request_digest`
+    /// at `path` under `identity`. Distinct registrations of the same path
+    /// carry distinct request digests, so a path registered again after an
+    /// unregister is a new checkout.
+    pub fn mint(identity: &ProjectIdentity, path: &Path, request_digest: &str) -> String {
+        let text = format!("{identity}\n{}\n{request_digest}", path.display());
+        lillux::sha256_hex(text.as_bytes())[..32].to_owned()
+    }
+}
+
 /// The signed body of one registration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,13 +68,26 @@ pub struct ProjectRegistration {
     pub schema: u32,
     /// The project, `pid:v1:<64 lowercase hex>/<name>`.
     pub identity: ProjectIdentity,
-    /// Canonical absolute checkout paths, sorted and unique.
-    pub paths: Vec<PathBuf>,
+    /// The registered checkouts, sorted by path, paths and ids unique.
+    pub checkouts: Vec<RegisteredCheckout>,
     /// Digest of the offline request that last wrote this record.
     pub request_digest: String,
 }
 
 impl ProjectRegistration {
+    /// The registered checkout paths, sorted.
+    pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.checkouts.iter().map(|checkout| &checkout.path)
+    }
+
+    /// The id of the checkout registered at `path`.
+    pub fn checkout_id(&self, path: &Path) -> Option<&str> {
+        self.checkouts
+            .iter()
+            .find(|checkout| checkout.path == path)
+            .map(|checkout| checkout.id.as_str())
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.schema == PROJECT_REGISTRATION_SCHEMA,
@@ -59,19 +95,32 @@ impl ProjectRegistration {
             self.schema
         );
         ensure!(
-            !self.paths.is_empty() && self.paths.len() <= MAX_REGISTERED_PATHS,
-            "a project registration lists 1 to {MAX_REGISTERED_PATHS} paths"
+            !self.checkouts.is_empty() && self.checkouts.len() <= MAX_REGISTERED_PATHS,
+            "a project registration lists 1 to {MAX_REGISTERED_PATHS} checkouts"
         );
         let mut previous: Option<&Path> = None;
-        for path in &self.paths {
-            validate_checkout_path(path)?;
+        let mut ids = std::collections::BTreeSet::new();
+        for checkout in &self.checkouts {
+            validate_checkout_path(&checkout.path)?;
+            ensure!(
+                checkout.id.len() == 32
+                    && checkout
+                        .id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                "a checkout id is 32 lowercase hex characters"
+            );
+            ensure!(
+                ids.insert(checkout.id.as_str()),
+                "project registration checkout ids must be unique"
+            );
             if let Some(previous) = previous {
                 ensure!(
-                    previous < path.as_path(),
+                    previous < checkout.path.as_path(),
                     "project registration paths must be sorted and unique"
                 );
             }
-            previous = Some(path);
+            previous = Some(&checkout.path);
         }
         ensure!(
             self.request_digest.len() == 64
@@ -385,11 +434,7 @@ pub fn registered_project_outcome(
         .iter()
         .filter(|loaded| {
             loaded.registration.identity.owner() == identity.owner()
-                && loaded
-                    .registration
-                    .paths
-                    .iter()
-                    .any(|path| path == &canonical)
+                && loaded.registration.paths().any(|path| path == &canonical)
         })
         .map(|loaded| &loaded.registration.identity)
         .collect();
