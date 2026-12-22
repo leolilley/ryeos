@@ -29,6 +29,7 @@ use crate::routes::response_modes::execute_mode::{
     ProjectRootNormalization, ResolveProjectContextRequest, create_isolated_no_project_workspace,
     resolve_project_context_off_thread,
 };
+use ryeos_app::handler_error::typed_refusal;
 
 pub type Request =
     ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationLaunchRequest;
@@ -175,7 +176,7 @@ pub fn state_pinned_qualification_logical_project(
     head_snapshot_hash: &str,
 ) -> Result<ryeos_state::project_identity::ProjectIdentity, HandlerError> {
     ryeos_app::operator_authority::require_admitted_operator(state, ctx).map_err(|error| {
-        HandlerError::Forbidden(format!(
+        typed_refusal("logical_project_requires_operator", 403, format!(
             "logical_project_requires_operator: a pinned qualification states a logical project only for the node's operator: {error:#}"
         ))
     })?;
@@ -185,10 +186,16 @@ pub fn state_pinned_qualification_logical_project(
         head_snapshot_hash,
     )
     .map_err(|error| match error {
-        ProjectSourceError::SnapshotNotCurrentHead { .. } => {
-            HandlerError::Conflict(format!("snapshot_not_current_head: {error}"))
-        }
-        other => HandlerError::BadRequest(format!("qualification_project_unresolvable: {other}")),
+        ProjectSourceError::SnapshotNotCurrentHead { .. } => typed_refusal(
+            "snapshot_not_current_head",
+            409,
+            format!("snapshot_not_current_head: {error}"),
+        ),
+        other => typed_refusal(
+            "qualification_project_unresolvable",
+            400,
+            format!("qualification_project_unresolvable: {other}"),
+        ),
     })
 }
 

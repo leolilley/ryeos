@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::handler_error::{HandlerError, HandlerResult};
+use crate::handler_error::HandlerError;
+use crate::handler_error::HandlerResult;
 use crate::handlers::remote_push::OutboundPrincipal;
 use crate::registry::ServiceDescriptor;
 use crate::remote::client::RemoteClient;
 use crate::remote::config;
+use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
@@ -206,10 +208,14 @@ pub async fn handle(
                 },
             );
         if bound.as_ref() != Some(project) {
-            return Err(HandlerError::BadRequest(format!(
-                "project_name_mismatch: the current-head policy names project {project} but the binding names {}",
-                bound.map_or_else(|| "none".to_owned(), |bound| bound.to_string())
-            )));
+            return Err(typed_refusal(
+                "project_name_mismatch",
+                400,
+                format!(
+                    "project_name_mismatch: the current-head policy names project {project} but the binding names {}",
+                    bound.map_or_else(|| "none".to_owned(), |bound| bound.to_string())
+                ),
+            ));
         }
     }
     let remote_result = submit_remote_request(
