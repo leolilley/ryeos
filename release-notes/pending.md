@@ -618,7 +618,7 @@ Operator steps:
 
 ## The browser package is rebuilt on the newer Rune
 
-The shipped browser packageis rebuilt on the newer Rune, and its closed asset set changes with it: the renderer's JavaScript modules are a different set (the list in `rune-snippets.toml`), and one of them is an inline module Rune declares, pinned by a digest in that list. The checks that read the places Rune can fetch or start code at runtime were updated to the newer Rune; the page still fetches only the three full Inter faces it ships.
+The shipped browser package is rebuilt on the newer Rune, and its closed asset set changes with it: the renderer's JavaScript modules are a different set (the list in `rune-snippets.toml`), and one of them is an inline module Rune declares, pinned by a digest in that list. The checks that read the places Rune can fetch or start code at runtime were updated to the newer Rune; the page still fetches only the three full Inter faces it ships.
 
 Detector: none: the node serves the new package; no stored record changes
 Operator steps:
