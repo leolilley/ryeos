@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:44Z:3dee1a44077511106382597c76505b58702db6ede5a001ad03151bceb68921d7:ed25519.AagKOERJTbXwq8gMezYNEMe2G8rToNfpwxN0iz+YQg/fQ88jB0gAdtXIHT3CWmsjgJ7O9HYZ3CMaaBJzHsovAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:35e9b89c00de37aed8f36a0a92c659f38d0df9f4b2ffe9e9c75751fdb5d66d6d:ed25519.Qt1GJhaOtzTTLGZsaqTYC7UsVxLTM+jh+w+svD3UqnCF3SP2lFyrUjZJQGQ4ej8lhbcSKaMlV+JU9I0VLHRCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bootstrap-runtime-source-termination
 owner:
-  none: true
+  record_kind: bootstrap_termination
+  request_field: operation_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-termination"]
 schema:
   operation_id: string
 description: Read the exact retained termination of a runtime-source sandbox
-# The handler requires the admitted node operator (external content acquisition and qualification).
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

@@ -981,6 +981,37 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         .iter()
         .map(|document| seed_relative(&seed.root, document))
         .collect::<Result<Vec<_>>>()?;
+    // The replacement generation is put in place by the act applier, with
+    // its log entry, once initialization has staged it.
+    let publish = |staged: &Path| -> Result<()> {
+        let policies = ryeos_node_runtime::node_policy::generation::policy_directory(ctx.app_root);
+        let relative = |path: &Path| {
+            path.strip_prefix(ctx.app_root)
+                .map(Path::to_path_buf)
+                .context("the node policy generation is under the app root")
+        };
+        super::act::apply(
+            ctx,
+            ryeos_node_runtime::act_applier::Act {
+                kind: "policy_change".to_owned(),
+                actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+                subject: None,
+                act: json!({
+                    "change": "reset_generation",
+                    "operation": ctx.request.operation,
+                    "node_profile": arguments.node_profile,
+                    "generation": expected,
+                    "request_digest": ctx.request_digest,
+                }),
+                writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                    relative(&policies)?,
+                    relative(staged)?,
+                    ryeos_node_runtime::act_applier::tree_digest(&policies)?,
+                )],
+            },
+        )?;
+        Ok(())
+    };
     let report = crate::init::run_init_under_lock(
         &crate::InitOptions {
             app_root: ctx.app_root.to_path_buf(),
@@ -1000,7 +1031,7 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         },
         ctx.state_lock,
         Some(expected),
-        crate::init::InitAuthority::Request(ctx.sealing_signer()),
+        crate::init::InitAuthority::RequestAct(ctx.sealing_signer(), &publish),
     )
     .context("replace the node policy generation in a locked initialization")?;
     // The pinned generation was checked before anything changed.
@@ -1157,14 +1188,43 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     } else {
         None
     };
-    ryeos_node_runtime::node_policy::generation::publish_policy_update(
+    // The new generation is staged beside the live one and verified; the
+    // act applier exchanges it in with its log entry.
+    let staged = ryeos_node_runtime::node_policy::generation::stage_policy_update(
         ctx.app_root,
         &update,
         ctx.node,
         &trust_store,
         ctx.state_lock,
     )
-    .context("atomically publish signed node policy generation")?;
+    .context("stage the signed node policy generation")?;
+    let policies = ryeos_node_runtime::node_policy::generation::policy_directory(ctx.app_root);
+    let relative = |path: &Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(Path::to_path_buf)
+            .context("the node policy generation is under the app root")
+    };
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "policy_change".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: None,
+            act: json!({
+                "change": "offline",
+                "operation": ctx.request.operation,
+                "section": arguments.section,
+                "generation": expected,
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                relative(&policies)?,
+                relative(staged.path())?,
+                ryeos_node_runtime::act_applier::tree_digest(&policies)?,
+            )],
+        },
+    )
+    .context("publish the signed node policy generation")?;
     crate::init::seal_init_completion_after_policy_update(
         ctx.app_root,
         update.generation().digest(),
@@ -1192,11 +1252,35 @@ pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
     // Accepting is the operator's act: the request must be the node's own
     // operator's, not a delegated signer's.
     ctx.operator_authorized()?;
-    let accepted = crate::unreapplied_sections::write_acceptances(
+    let (accepted, bytes) = crate::unreapplied_sections::signed_acceptances(
         ctx.app_root,
         ctx.node.signing_key(),
         &arguments.sections,
         ctx.request_digest,
+    )?;
+    // The record is written by the act applier, with its log entry.
+    let record = crate::unreapplied_sections::acceptances_path(ctx.app_root);
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "policy_change".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: None,
+            act: json!({
+                "change": "accept_shipped",
+                "operation": ctx.request.operation,
+                "sections": accepted.iter().map(|entry| &entry.section).collect::<Vec<_>>(),
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                record
+                    .strip_prefix(ctx.app_root)
+                    .context("the acceptance record is under the app root")?
+                    .to_path_buf(),
+                bytes,
+                ryeos_node_runtime::act_applier::file_digest(&record)?,
+            )],
+        },
     )?;
     Ok(json!({
         "accepted": accepted,
@@ -3300,10 +3384,14 @@ managed_activation:
         let node =
             NodeIdentity::load(&RuntimeRoot::new(state.clone()).node_signing_key_path()).unwrap();
         let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
+        // The node's operator signs, holding its genesis grant for the
+        // operation, on the operator socket.
+        let operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state).unwrap();
         let request = RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: "b".repeat(64),
+            signer_fingerprint: operator.fingerprint().to_owned(),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: "node.policy-apply".to_owned(),
@@ -3314,27 +3402,39 @@ managed_activation:
             issued_at: "2026-10-28T00:00:00Z".to_owned(),
             not_after: "2026-10-28T01:00:00Z".to_owned(),
         };
+        let operator_key = lillux::crypto::load_signing_key(
+            &RuntimeRoot::new(state.clone()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let signed = SignedRequest::sign(request.clone(), &operator_key).unwrap();
         let inputs = VerifiedInputs::new(BTreeMap::from([("policy".to_owned(), policy)]));
         let context = HandlerContext {
             app_root: &state,
             state_lock: &lock,
             request: &request,
-            signed: &SignedRequest {
-                body: request.clone(),
-                signature: String::new(),
-            },
+            signed: &signed,
             request_digest: &"c".repeat(64),
             inputs: &inputs,
             host: &BareHost,
             node: &node,
-            arrived_local: false,
+            arrived_local: true,
+        };
+        let logged = || {
+            ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, node.verifying_key())
+                .unwrap()
+                .entries()
+                .iter()
+                .filter(|entry| entry.envelope.kind == "policy_change")
+                .count()
         };
         policy_apply(&context).expect("first application");
+        assert_eq!(logged(), 1, "the change is one logged act");
         let first = crate::verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(first.policy_generation_digest, pinned);
         // The node died before the receipt: the very same request runs again.
         policy_apply(&context).expect("rerun after the crash");
         let second = crate::verify_init_completion(&state).unwrap().unwrap();
         assert_eq!(second.policy_generation_digest, pinned);
+        assert_eq!(logged(), 2, "the rerun is logged again");
     }
 }
