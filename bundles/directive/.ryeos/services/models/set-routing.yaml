@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T00:02:33Z:ed0d493a122b9281def2f763281ee28d40af707b563d195b532eff171d4f4cfe:ed25519.Bw/BOlyOP+MTIxsyJwW+oXAD74AzC5bqYmtOebdeh7IF36MWd5M5FungDe6Jx0zzG19cLuTw75a8203ADCYXDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T05:40:25Z:d213b8b1cb42070165574868af87de35d573f19d89a4a8d1106386978827588b:ed25519.pKI9zA25UQl5SSXa06Zw4FcYQ8guMi5yMnbM6rwbce/vxWBuN1mMVzUC6PPYbg9+ntNK3rSKp/F+eUK82fZNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.set_routing
 owner:
@@ -11,7 +11,7 @@ schema:
   expected_hash: string
 limits:
   max_body_bytes: 65536
-description: "Change the node's tier-to-model mapping. The caller sends the whole new model_routing.yaml signed with the caller's own key and the content hash models/routing answered; another change since then is refused. The node's copy merges over the bundle's tiers key by key: a tier the bundle declares stays unless the body sets it. A change replaces an operator-authored node copy, and onboarding's route setup then leaves the file alone. The call's audit thread records one routing_change facet: the caller, the hash before and after, and the new signer; the thread read shows it to the operator and to holders of this service's capability"
+description: "Change the node's tier-to-model mapping. The caller sends the whole new model_routing.yaml signed with the caller's own key and the content hash models/routing answered; another change since then is refused. The node's copy merges over the bundle's tiers key by key: a tier the bundle declares stays unless the body sets it. A change replaces a node copy written by hand, and onboarding's route setup then leaves the file alone. The call's audit thread records one routing_change facet: the caller, the hash before and after, and the new signer; models/routing answers the latest one to its holders"
 disclosure:
   principal:
     - "/before"

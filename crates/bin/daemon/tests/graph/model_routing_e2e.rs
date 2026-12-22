@@ -36,6 +36,10 @@ fn read_only_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x62_u8; 32])
 }
 
+fn no_routing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x63_u8; 32])
+}
+
 fn cap(service: &str) -> GrantCapability {
     GrantCapability::any(format!("ryeos.execute.service.{service}"))
 }
@@ -43,6 +47,7 @@ fn cap(service: &str) -> GrantCapability {
 async fn start_node() -> (DaemonHarness, FastFixture) {
     let untrusted = untrusted_key();
     let read_only = read_only_key();
+    let no_routing = no_routing_key();
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             register_workflow_bundles(state_path, fixture)?;
@@ -57,6 +62,12 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
                 &read_only,
                 &fixture.node,
                 &[cap(ROUTING)],
+            )?;
+            write_authorized_key_with_capabilities(
+                state_path,
+                &no_routing,
+                &fixture.node,
+                &[cap("models/options")],
             )
         };
     DaemonHarness::start_fast_with(plant, |_| {})
@@ -98,18 +109,14 @@ async fn call_as(
     (status, value)
 }
 
-async fn operator(
-    h: &DaemonHarness,
-    service: &str,
-    parameters: Value,
-) -> (reqwest::StatusCode, Value) {
+async fn full(h: &DaemonHarness, service: &str, parameters: Value) -> (reqwest::StatusCode, Value) {
     h.post_execute(&format!("service:{service}"), ".", parameters)
         .await
         .unwrap_or_else(|error| panic!("{service}: {error:#}"))
 }
 
 async fn read(h: &DaemonHarness) -> Value {
-    let (status, body) = operator(h, ROUTING, json!({})).await;
+    let (status, body) = full(h, ROUTING, json!({})).await;
     assert!(status.is_success(), "routing read: {status} {body:#}");
     body["result"].clone()
 }
@@ -148,7 +155,7 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
         &[("general", &provider, "changed-model", window)],
     );
     let (status, answered) =
-        operator(&h, SET_ROUTING, json!({"body": one, "expected_hash": hash})).await;
+        full(&h, SET_ROUTING, json!({"body": one, "expected_hash": hash})).await;
     assert!(
         status.is_success(),
         "change: {status} {answered:#}\n{}",
@@ -164,7 +171,7 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
     assert_ne!(second["content_hash"], first["content_hash"], "{second:#}");
 
     // The next options read shows the changed tier.
-    let (status, options) = operator(
+    let (status, options) = full(
         &h,
         "models/options",
         json!({"item_ref": "directive:ryeos/models/general"}),
@@ -180,7 +187,7 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
     let audit = answered["thread"]["thread_id"]
         .as_str()
         .expect("audit thread");
-    let (status, thread) = operator(&h, "threads/get", json!({"thread_id": audit})).await;
+    let (status, thread) = full(&h, "threads/get", json!({"thread_id": audit})).await;
     assert!(status.is_success(), "audit read: {status} {thread:#}");
     let record = thread["result"]["facets"]["routing_change"]
         .as_str()
@@ -194,12 +201,29 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
     );
     assert_eq!(record["caller"], record["signer"], "{record:#}");
 
+    // A holder of the read capability alone reads the latest change; a key
+    // without it is refused at the gate.
+    let (status, seen) = call_as(&h, &read_only_key(), ROUTING, json!({})).await;
+    assert!(status.is_success(), "holder read: {status} {seen:#}");
+    let last = &seen["result"]["last_change"];
+    assert_eq!(last["thread_id"], audit, "{seen:#}");
+    assert_eq!(last["before"], record["before"], "{seen:#}");
+    assert_eq!(last["after"], record["after"], "{seen:#}");
+    assert_eq!(last["caller"], record["caller"], "{seen:#}");
+    assert_eq!(last["signer"], record["signer"], "{seen:#}");
+    let (status, refused) = call_as(&h, &no_routing_key(), ROUTING, json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{refused:#}");
+    assert_eq!(
+        refused["error_code"], "missing_required_capability",
+        "{refused:#}"
+    );
+
     // A change made against the old hash is refused and writes nothing.
     let stale = signed(
         &fixture.user,
         &[("general", &provider, "stale-model", window)],
     );
-    let (status, refused) = operator(
+    let (status, refused) = full(
         &h,
         SET_ROUTING,
         json!({"body": stale, "expected_hash": hash}),
@@ -219,7 +243,7 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
             ("extra", &provider, "extra-model", window),
         ],
     );
-    let (status, answered) = operator(
+    let (status, answered) = full(
         &h,
         SET_ROUTING,
         json!({"body": with_extra, "expected_hash": hash}),
@@ -233,7 +257,7 @@ async fn a_signed_change_is_read_back_refused_when_stale_and_recorded() {
         &fixture.user,
         &[("general", &provider, "changed-model", window)],
     );
-    let (status, answered) = operator(
+    let (status, answered) = full(
         &h,
         SET_ROUTING,
         json!({"body": without, "expected_hash": hash}),
@@ -318,7 +342,7 @@ async fn a_change_by_the_wrong_signer_or_caller_or_size_is_refused_typed() {
     // A file over the declared bound.
     let big = format!("{}\n{}", "# pad", "x".repeat(70_000));
     let (status, refused) =
-        operator(&h, SET_ROUTING, json!({"body": big, "expected_hash": hash})).await;
+        full(&h, SET_ROUTING, json!({"body": big, "expected_hash": hash})).await;
     assert_eq!(
         status,
         reqwest::StatusCode::PAYLOAD_TOO_LARGE,

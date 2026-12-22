@@ -14,7 +14,7 @@
 //! A node copy merges into the bundle's tiers key by key: a tier the bundle
 //! declares and the body omits stays the bundle's, and a tier only the node
 //! copy declared is removed by omitting it in the next body. A change replaces
-//! an operator-authored node copy, and onboarding's route setup, which refuses
+//! a node copy written by hand, and onboarding's route setup, which refuses
 //! to replace a file it did not write, leaves it alone afterwards.
 
 use std::sync::Arc;
@@ -159,9 +159,15 @@ pub async fn handle(
             "the mapping changed since it was read; read it again",
         ));
     }
-    // The merged result keeps the default tier.
-    let merged = ryeos_engine::config_loading::deep_merge(before_tiers, new_tiers.clone());
-    if merged.get(DEFAULT_TIER).is_none() {
+    // The write replaces the node copy, so the result is the bundle's tiers
+    // with the new body over them; it keeps the default tier.
+    let bundle_tiers = state
+        .engine
+        .load_trusted_bundle_config(ROUTING_PATH)
+        .map_err(internal)?
+        .and_then(|value| value.get("tiers").cloned())
+        .unwrap_or_else(|| json!({}));
+    if !keeps_default_tier(bundle_tiers, new_tiers.clone()) {
         return Err(typed_refusal(
             "model_routing_invalid",
             400,
@@ -197,6 +203,13 @@ pub async fn handle(
     Ok(json!({"before": before, "after": after, "signer": header.signer_fingerprint}))
 }
 
+/// Whether the bundle's tiers with the body over them still hold the default.
+fn keeps_default_tier(bundle_tiers: Value, body_tiers: Value) -> bool {
+    ryeos_engine::config_loading::deep_merge(bundle_tiers, body_tiers)
+        .get(DEFAULT_TIER)
+        .is_some()
+}
+
 fn record_change(ctx: &HandlerContext, state: &AppState, record: String) -> anyhow::Result<()> {
     use ryeos_app::event_store_service::{EventAppendItem, EventAppendParams};
     use ryeos_runtime::events::RuntimeEventType;
@@ -211,17 +224,25 @@ fn record_change(ctx: &HandlerContext, state: &AppState, record: String) -> anyh
     let attachments = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::thread_attachments::ThreadAttachmentsPolicy>()?;
-    state.events.append(
-        &EventAppendParams {
-            thread_id: thread_id.to_owned(),
-            event: EventAppendItem {
-                event_type: RuntimeEventType::ThreadFacetSet.as_str().to_string(),
-                payload: json!({"key": "routing_change", "value": record}),
+    for (key, value) in [
+        (
+            super::models_routing::AUDIT_FACET,
+            super::models_routing::AUDIT_FACET_VALUE.to_owned(),
+        ),
+        (super::models_routing::CHANGE_FACET, record),
+    ] {
+        state.events.append(
+            &EventAppendParams {
+                thread_id: thread_id.to_owned(),
+                event: EventAppendItem {
+                    event_type: RuntimeEventType::ThreadFacetSet.as_str().to_string(),
+                    payload: json!({"key": key, "value": value}),
+                },
             },
-        },
-        storage,
-        attachments,
-    )?;
+            storage,
+            attachments,
+        )?;
+    }
     Ok(())
 }
 
@@ -236,3 +257,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+mod tests;

@@ -74,7 +74,57 @@ pub async fn handle(
     Ok(json!({
         "content_hash": tiers_hash(&tiers)?,
         "tiers": rows,
+        "last_change": last_change(&state)?,
     }))
+}
+
+/// Audit threads of the change service looked at, newest first.
+const AUDIT_SCAN: usize = 32;
+/// Item a change's audit thread is a run of.
+const SET_ROUTING_ITEM: &str = "service:models/set-routing";
+/// Facet the change service records on its audit thread.
+pub const CHANGE_FACET: &str = "routing_change";
+/// Facet that marks a thread as the audit thread of a change, so the lookup
+/// above can find the newest ones by facet; its value is fixed.
+pub const AUDIT_FACET: &str = "routing_audit";
+pub const AUDIT_FACET_VALUE: &str = "set-routing";
+
+/// The latest recorded change, from the newest audit threads of the change
+/// service: who sent it, the hashes either side, the signer and the audit
+/// thread. `None` when none of the newest threads carries one. The thread's
+/// item ref is checked, so a thread another caller renamed or faceted by hand
+/// is not taken for a change record.
+fn last_change(state: &AppState) -> Result<Value, HandlerError> {
+    let filter = ryeos_state::queries::ThreadListFilter {
+        facet: Some((AUDIT_FACET.to_owned(), AUDIT_FACET_VALUE.to_owned())),
+        ..Default::default()
+    };
+    let views = state
+        .threads
+        .list_thread_views_query(
+            AUDIT_SCAN,
+            &filter,
+            ryeos_state::queries::ThreadSort::Newest,
+        )
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    for view in views {
+        if view.item.item_ref != SET_ROUTING_ITEM {
+            continue;
+        }
+        let facets = state
+            .state_store
+            .get_facets(&view.item.thread_id)
+            .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+        let Some((_, record)) = facets.iter().find(|(key, _)| key == CHANGE_FACET) else {
+            continue;
+        };
+        let Ok(mut record) = serde_json::from_str::<Value>(record) else {
+            continue;
+        };
+        record["thread_id"] = json!(view.item.thread_id);
+        return Ok(record);
+    }
+    Ok(Value::Null)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

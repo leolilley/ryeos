@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T00:02:33Z:458203312f174b3975b30454c3cec56adbd0972e6242fd13f4c785e3fb83af16:ed25519.qTc+Uyu6AKUj0006hdtu6vHvclEzAy4RedZbJGSnspFyOMC+WKNZrGHprzziUqLV8pV8fnmEuYoA5X35xu4UDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T05:40:25Z:556e4a9149a2cb56af7fb2bf7136912f03283c9e1f921322401170fa04d44e12:ed25519.GlOzPid77p8O5g+RWxh27GC/eBqZxPsf68NG1JuN+iSFsIOli232Tdn1+v5hKmbT6gyN73E+e7eg4hEuCYTtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.routing
 owner:
@@ -8,10 +8,15 @@ ui_read_only: true
 state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.models/routing"]
-description: "The node's tier-to-model mapping as a launch reads it: each tier's provider, model and context window, which layer it comes from (bundle or node), and the content hash a change names as the mapping it was made against"
+description: "The node's tier-to-model mapping as a launch reads it: each tier's provider, model and context window, which layer it comes from (bundle or node), the content hash a change names as the mapping it was made against, and the latest recorded change (who sent it, the hash before and after, the signer and its audit thread)"
 disclosure:
   principal:
     - "/content_hash"
+    - "/last_change/caller"
+    - "/last_change/before"
+    - "/last_change/after"
+    - "/last_change/signer"
+    - "/last_change/thread_id"
     - "/tiers/*/tier"
     - "/tiers/*/source"
     - "/tiers/*/provider"
