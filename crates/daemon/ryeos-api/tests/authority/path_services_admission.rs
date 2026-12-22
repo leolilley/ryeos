@@ -352,7 +352,7 @@ async fn bundle_pull_refuses_every_key_but_the_operator() {
                 .await
                 .expect_err(label);
             assert!(
-                is_not_operator_refusal(&error),
+                format!("{error:#}").contains("publication_signer_not_operator"),
                 "{endpoint}, {label}: {error:#}"
             );
         }
