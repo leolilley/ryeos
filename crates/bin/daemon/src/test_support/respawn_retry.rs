@@ -18,7 +18,7 @@
 //! and what it saw (the receipts and log a test reads) could differ. So the retry runs only when
 //! the bundle state is exactly what it was before the first attempt and no journal was pending:
 //! the journal, the active selection, the init completion and every entry under
-//! `.ai/transactions` are compared before and after (`BundleState`). A refused apply, the case of
+//! `transactions` under the control directory are compared before and after (`BundleState`). A refused apply, the case of
 //! `bundle_staging_apply_e2e::a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why`,
 //! changes none of them, so its second start finds the same bundle state and no queued request and
 //! boots as the first would have; its assertions read receipts through the API, which hold. A start
