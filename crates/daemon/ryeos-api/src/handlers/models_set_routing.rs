@@ -1,4 +1,4 @@
-//! `models.set_routing` — change the node's tier-to-model mapping. The caller
+//! `models.set-routing` — change the node's tier-to-model mapping. The caller
 //! sends the whole new `model_routing.yaml`, already signed with the caller's
 //! own key; the node never signs a change for a caller.
 //!
@@ -248,7 +248,7 @@ fn record_change(ctx: &HandlerContext, state: &AppState, record: String) -> anyh
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:models/set-routing",
-    endpoint: "models.set_routing",
+    endpoint: "models.set-routing",
     availability: ServiceAvailability::Both,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {

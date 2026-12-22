@@ -3,7 +3,7 @@
 //! merged over the bundle's, key by key. A read: nothing is written here.
 //!
 //! The answer carries the content hash of the effective `tiers`, which
-//! `models.set_routing` takes back as `expected_hash`, and says which layer
+//! `models.set-routing` takes back as `expected_hash`, and says which layer
 //! each tier comes from.
 
 use std::sync::Arc;

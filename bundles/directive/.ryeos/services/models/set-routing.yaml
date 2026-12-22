@@ -1,6 +1,6 @@
-# ryeos:signed:2026-12-22T05:40:25Z:d213b8b1cb42070165574868af87de35d573f19d89a4a8d1106386978827588b:ed25519.pKI9zA25UQl5SSXa06Zw4FcYQ8guMi5yMnbM6rwbce/vxWBuN1mMVzUC6PPYbg9+ntNK3rSKp/F+eUK82fZNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:52:58Z:2be2b8ff92635bbab08ee581223f7ff3a1933aafa93f9637c4f249c82834b8f6:ed25519.4mReUyCwO7CXfka7ze3qaDHGnTVsGY2NMaUdIScFFOz8fmMGv1Bo1jT4oPAgQjy+Vsqp7g3TEhtvKrBrzgnuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
-endpoint: models.set_routing
+endpoint: models.set-routing
 owner:
   none: true
 issues_authority: false
