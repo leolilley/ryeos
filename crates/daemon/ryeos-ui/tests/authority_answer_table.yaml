@@ -2109,13 +2109,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2132,18 +2132,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/bootstrap-runtime-source-termination
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2160,18 +2161,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/capture-product
   gap: none
   today:
-    g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g01_full: stopped:product_producer_root_missing
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2188,6 +2190,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the thread's owner and the placeholder thread has no producer root on the table's node, so every admitted call stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2227,13 +2230,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2250,18 +2253,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/create-runtime-snapshot-qualification
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2278,6 +2282,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/derive-consumer-qualification-context
   gap: none
@@ -2436,13 +2441,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2459,18 +2464,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/observe-runtime-snapshot-qualification
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2487,18 +2493,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/observe-runtime-snapshot-readiness
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2515,6 +2522,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/produce-runtime-snapshot
   gap: none
@@ -2555,14 +2563,14 @@ rows:
   id: external-content/product
   gap: none
   today:
-    g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g01_full: stopped:product_producing_key_invalid
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2579,6 +2587,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the producing key's owner and the placeholder is not a producing key, so every call stops `product_producing_key_invalid`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
 - kind: service
   id: external-content/product-accept
   gap: none
@@ -2843,13 +2852,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2866,18 +2875,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/runtime-snapshot-qualification
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2894,18 +2904,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/runtime-snapshot-qualification-termination
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2922,6 +2933,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/scrub
   gap: none
@@ -2983,13 +2995,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3006,18 +3018,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/terminate-runtime-snapshot-qualification
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3034,6 +3047,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-content/unregister
   gap: none
@@ -3067,13 +3081,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3090,6 +3104,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
+  not_reached: the handler holds no caller check of its own, since the gate judges the operation against the identity that started it and the table's node has no operation record under the placeholder id, so every admitted call stops at the record lookup with an untyped `internal`; the real answers per identity are tested in `authority_family_operations`
 - kind: service
   id: external-execution/admit-candidate-program
   gap: none
@@ -3662,8 +3677,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:not_the_delegator
+    g07_remote_node: refuse:not_the_delegator
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -3673,15 +3688,15 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:not_the_delegator
+    g07_remote_node: refuse:not_the_delegator
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so every shape that passes the gate stops on the input itself (`delegator is not a canonical principal`), an answer an owner could act on; who may revoke is tested in authority/delegation_revoke
+  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so the local shapes that pass the gate stop on the input itself (`delegator is not a canonical principal`), and the remote shapes, which are not direct, are refused by the delegator check (`not_the_delegator`), both answers an owner could act on; who may revoke is tested in authority/delegation_revoke
 - kind: service
   id: identity/revoke-key
   gap: none
@@ -6451,7 +6466,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a remote or forwarded caller''s scope-own entries are dropped before the gate today, so shapes g06_remote_principal and g07_remote_node are refused missing_required_capability; once they reach the gate those shapes have the schedule''s owner read first as the local scope-own shapes do'
+  why: a remote or forwarded caller's scope-own entries are dropped before the gate today, so shapes g06_remote_principal and g07_remote_node are refused missing_required_capability; once they reach the gate those shapes have the schedule's owner read first as the local scope-own shapes do
   changes_with: AR-17
   not_reached: the item names the schedule the request names, so a shape holding the capability at scope own has the schedule's owner read first, and on this node no scheduler answers that read (authority_unavailable); the remote shapes' scope-own entries are dropped before the gate; the full grant skips the read and stops at the schema's placeholders (missing field `schema_version`)
 - kind: service
