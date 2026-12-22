@@ -343,22 +343,6 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: lifecycle_commands::require_operator_key_for_node_files
-  probe: crates/bin/cli/src/client_key/gate_probe_tests.rs
-  setup: 'cases: the key RYEOS_CLIENT_KEY selects; the check is client_key::require_operator_key, run for a command that acts on the node''s files'
-  today:
-    no_key_selected: admit
-    node_key_selected: refuse:operator_key_required
-    operator_key_selected: admit
-    other_key_selected: refuse:operator_key_required
-  after:
-    no_key_selected: deleted
-    node_key_selected: deleted
-    operator_key_selected: deleted
-    other_key_selected: deleted
-  differs: true
-  why: 'the key kind check is deleted (decision 202): each lifecycle verb becomes a command item judged by the capability its item requires (AR-40c), and the node-files commands by the capability and the on-the-machine condition (AR-13)'
-  changes_with: AR-13, AR-40c
 - callee: offline_operation::HandlerContext::operator_authorized
   probe: crates/daemon/ryeos-node/src/offline_operation/apply/tests/gate_probe.rs
   setup: 'cases: the signer of the offline request a handler applies'
@@ -472,12 +456,6 @@ sites:
   calls: 1
   callee: 'route auth: none'
   changes_with: ''
-- file: crates/bin/cli/src/lifecycle_commands.rs
-  function: try_dispatch
-  term: require_operator_key_for_node_files(
-  calls: 1
-  callee: lifecycle_commands::require_operator_key_for_node_files
-  changes_with: ''
 - file: crates/bin/daemon/src/uds/server.rs
   function: dispatch_runtime_method_with_publication
   term: .permits_runtime_method(
@@ -515,12 +493,6 @@ sites:
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/bundle_pull.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs
   function: handle
   term: require_admitted_operator(
   calls: 1
