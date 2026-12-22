@@ -128,7 +128,11 @@ async fn publish(
     service(
         h,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!("fp:{}", compute_fingerprint(&key.public_key())),
+        }),
     )
     .await
 }
