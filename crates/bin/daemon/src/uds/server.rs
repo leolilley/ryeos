@@ -2152,16 +2152,20 @@ fn handle_runtime_author_item(
     let heads = ryeos_node_runtime::item_revision::RevisionHeads::for_writer(
         &state.config.app_root,
         &state.identity,
-    );
+    )
+    .with_keys(std::sync::Arc::new(
+        ryeos_app::project_registry::RegistryKeys::new(
+            &state.config.app_root,
+            state.identity.verifying_key().clone(),
+        ),
+    ));
     let revisions = state.event_streams.item_revisions().clone();
     let cursor = ryeos_app::item_revised::PublishedHeads::open(&state.config.app_root);
     let announce = move |change: ryeos_app::item_revised::RevisedAt| {
         // The identity the registry holds for the checkout the revision was
         // made in, which is what admitted the checkout; never the caller's key.
-        let identity = ryeos_app::live_project_path::registered_identity_for_checkout(
-            state,
-            std::path::Path::new(&change.checkout),
-        );
+        let identity =
+            ryeos_app::live_project_path::registered_identity_for_checkout(state, &change.root);
         ryeos_app::item_revised::announce(&revisions, &cursor, identity, change);
     };
     serde_json::to_value(RuntimeItemAuthorService::author(

@@ -95,3 +95,60 @@ fn a_move_from_an_unregistered_path_or_onto_a_registered_one_is_refused() {
     let same = attempt("/work/a", "/work/a").unwrap();
     assert!(!same.changed);
 }
+
+fn heads(node: &Node) -> ryeos_node_runtime::item_revision::RevisionHeads {
+    ryeos_node_runtime::item_revision::RevisionHeads::for_writer(node.root.path(), &node.identity)
+        .with_keys(std::sync::Arc::new(
+            ryeos_app::project_registry::RegistryKeys::new(
+                node.root.path(),
+                node.identity.verifying_key().clone(),
+            ),
+        ))
+}
+
+#[test]
+fn a_folder_move_leaves_the_revision_head_in_place() {
+    use ryeos_node_runtime::item_revision::ProjectHead;
+    let node = node();
+    let work = tempfile::tempdir().unwrap();
+    let old = work.path().join("demo");
+    std::fs::create_dir(&old).unwrap();
+    let old = std::fs::canonicalize(&old).unwrap();
+    register_at(&node, old.to_str().unwrap(), &digest('1'));
+    let heads = heads(&node);
+    heads
+        .record(&old, "directive:greet", 3, &"d".repeat(64))
+        .unwrap();
+    let key = heads.key_for(&old).unwrap();
+    assert!(key.is_registered(), "{key}");
+
+    let new = work.path().join("renamed");
+    std::fs::rename(&old, &new).unwrap();
+    let new = std::fs::canonicalize(&new).unwrap();
+    move_checkout(&RegistrationMove {
+        app_root: node.root.path(),
+        node: &node.identity,
+        request_digest: &digest('2'),
+        from: &old,
+        to: &new,
+        identity: &identity(),
+    })
+    .unwrap();
+
+    assert_eq!(heads.key_for(&new).unwrap(), key);
+    assert_eq!(heads.checkout_of(&key), Some(new.clone()));
+    match heads.read(&new).unwrap() {
+        ProjectHead::Present(items) => assert_eq!(items["directive:greet"].seq, 3),
+        other => panic!("the head did not follow the move: {other:?}"),
+    }
+}
+
+#[test]
+fn an_unregistered_folder_is_named_by_its_path_and_carries_no_identity() {
+    let node = node();
+    let work = tempfile::tempdir().unwrap();
+    let folder = std::fs::canonicalize(work.path()).unwrap();
+    let key = heads(&node).key_for(&folder).unwrap();
+    assert!(!key.is_registered());
+    assert_eq!(key.as_str(), folder.to_str().unwrap());
+}

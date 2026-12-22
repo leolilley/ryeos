@@ -311,6 +311,73 @@ pub fn read_registration(
     Ok(Some((file, registration)))
 }
 
+/// Names checkouts for the revision heads and the announce cursor from the
+/// node's registrations: a checkout exactly one registration holds is named
+/// by its identity and checkout id, which a move keeps; any other checkout is
+/// named by its canonical path.
+pub struct RegistryKeys {
+    app_root: PathBuf,
+    node_key: lillux::crypto::PublicKey,
+}
+
+impl RegistryKeys {
+    pub fn new(app_root: &Path, node_key: lillux::crypto::PublicKey) -> Self {
+        Self {
+            app_root: app_root.to_path_buf(),
+            node_key,
+        }
+    }
+}
+
+/// The node's revision heads for reading, naming checkouts through its
+/// registrations.
+pub fn registry_heads_reader(
+    app_root: &Path,
+    node_key: lillux::crypto::PublicKey,
+) -> ryeos_node_runtime::item_revision::RevisionHeads {
+    ryeos_node_runtime::item_revision::RevisionHeads::for_reader(app_root, node_key.clone())
+        .with_keys(std::sync::Arc::new(RegistryKeys::new(app_root, node_key)))
+}
+
+impl ryeos_node_runtime::item_revision::CheckoutKeys for RegistryKeys {
+    fn key_for(&self, checkout: &Path) -> Result<ryeos_node_runtime::item_revision::HeadKey> {
+        use ryeos_node_runtime::item_revision::HeadKey;
+        let canonical = std::fs::canonicalize(checkout)
+            .with_context(|| format!("resolve project root {}", checkout.display()))?;
+        let registrations = load_registrations(&self.app_root, &self.node_key)?;
+        let mut holding = registrations.iter().filter_map(|loaded| {
+            loaded
+                .registration
+                .checkout_id(&canonical)
+                .map(|id| (&loaded.registration.identity, id))
+        });
+        match (holding.next(), holding.next()) {
+            (Some((identity, id)), None) => Ok(HeadKey::registered(identity, id)),
+            _ => HeadKey::unregistered(&canonical),
+        }
+    }
+
+    fn checkout_of(&self, key: &ryeos_node_runtime::item_revision::HeadKey) -> Option<PathBuf> {
+        if !key.is_registered() {
+            return Some(PathBuf::from(key.as_str()));
+        }
+        let (identity, id) = key.as_str().rsplit_once('/')?;
+        let registrations = load_registrations(&self.app_root, &self.node_key).ok()?;
+        registrations.iter().find_map(|loaded| {
+            (loaded.registration.identity.to_string() == identity)
+                .then(|| {
+                    loaded
+                        .registration
+                        .checkouts
+                        .iter()
+                        .find(|checkout| checkout.id == id)
+                        .map(|checkout| checkout.path.clone())
+                })
+                .flatten()
+        })
+    }
+}
+
 /// The project a checkout states for `launcher`: `Stated` only when the
 /// launcher holds live project write, the node's ownership resolver (`trust`,
 /// the node registry store) says the launcher acts for an owner that
