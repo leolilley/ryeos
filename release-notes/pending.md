@@ -576,6 +576,13 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+
+## The lifecycle verbs are command items, and first run reads its defaults from them
+
+`ryeos init`, `ryeos start`, `ryeos stop` and `ryeos node host setup` are now command items of the core bundle that resolve from the installed package, before any node config loads, with or without a node. `ryeos stop` still reaches a node whose config no longer verifies. A bare `ryeos` with no node runs the init item. The init item names the profile a first run takes (`standard`) and the rule for the bundle tree (beside the binary); each shipped profile names its host class, by whether the machine has a host service: `local` where runit or systemd can supervise the sandbox, `hosted` in a plain container. `--node-profile`, `--host-class` and `--source` still override them.
+
+`ryeos node host setup` no longer requires its four numbers. Each one not given is derived from the node profile's `host_setup` rules over the machine (a share of the measured memory or process limit, or a stated value), and the command shows where each number came from. The four flags remain as overrides.
+
 ## Cuts
 
 ### clean-cut
