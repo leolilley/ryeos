@@ -9,7 +9,7 @@ use ryeos_node_runtime::node_policy::sections::host_resources::{
 };
 use serde_json::{Value, json};
 
-use super::host_resources::record_host_resources_then;
+use super::host_resources::{HostResourcesRefusal, record_host_resources_then};
 use super::policy_tests::initialized;
 
 fn recorded() -> RecordedHostResources {
@@ -99,5 +99,57 @@ fn a_key_without_the_scope_is_refused_at_accept_and_nothing_is_provisioned() {
     assert_eq!(
         node.body(SECTION_NAME),
         json!({"schema": 1, "recorded": null})
+    );
+}
+
+#[test]
+fn a_node_initialised_before_the_member_is_refused_typed_and_nothing_is_provisioned() {
+    let node = initialized();
+    let member = node
+        .root
+        .join(super::policy::NODE_POLICIES_DIR)
+        .join(format!("{SECTION_NAME}.yaml"));
+    std::fs::remove_file(&member).unwrap();
+    let provisioned = Cell::new(false);
+    let refused = record_host_resources_then(&node.root, &recorded(), &node.operator, |_| {
+        provisioned.set(true);
+        Ok(())
+    })
+    .unwrap_err();
+    let refusal = refused
+        .downcast_ref::<HostResourcesRefusal>()
+        .unwrap_or_else(|| panic!("{refused:#}"));
+    assert_eq!(refusal.code(), "host_resources_member_missing");
+    assert!(format!("{refusal}").contains("ryeos init"), "{refusal}");
+    assert!(!provisioned.get(), "nothing is provisioned");
+    assert!(!member.exists(), "nothing is written");
+}
+
+#[test]
+fn a_failed_provision_after_the_record_says_what_was_recorded() {
+    let node = initialized();
+    let refused = record_host_resources_then(&node.root, &recorded(), &node.operator, |_| {
+        Err::<(), _>(anyhow::anyhow!("the administrator step failed"))
+    })
+    .unwrap_err();
+    let refusal = refused
+        .downcast_ref::<HostResourcesRefusal>()
+        .unwrap_or_else(|| panic!("{refused:#}"));
+    let HostResourcesRefusal::ProvisionFailed {
+        request_digest,
+        cause,
+    } = refusal
+    else {
+        panic!("{refusal}");
+    };
+    assert_eq!(refusal.code(), "host_resources_provision_failed");
+    assert!(cause.contains("the administrator step failed"), "{cause}");
+    let text = format!("{refusal}");
+    assert!(text.contains(request_digest.as_str()), "{text}");
+    // The record stands: the node takes it at its next start.
+    node.start().unwrap();
+    assert_eq!(
+        node.body(SECTION_NAME)["recorded"]["node_processes"],
+        json!({"value": 2048, "derived_from": "flag"})
     );
 }

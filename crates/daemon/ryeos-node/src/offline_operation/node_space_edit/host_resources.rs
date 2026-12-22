@@ -16,6 +16,52 @@ use ryeos_node_runtime::node_policy::sections::host_resources::{
 
 use super::policy::{NODE_POLICIES_DIR, PolicyEdit, QueuedPolicyEdit, queue_policy_edit};
 
+/// Why host setup recorded nothing, or provisioned nothing after recording.
+#[derive(Debug)]
+pub enum HostResourcesRefusal {
+    /// The node was initialised before its policy had a `host_resources`
+    /// member, and a policy-apply request replaces only a member that is
+    /// there: nothing was recorded or provisioned.
+    MemberMissing { file: String },
+    /// The record was queued and accepted, and provisioning then failed:
+    /// the node takes the numbers at its next start all the same.
+    ProvisionFailed {
+        request_digest: String,
+        cause: String,
+    },
+}
+
+impl HostResourcesRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MemberMissing { .. } => "host_resources_member_missing",
+            Self::ProvisionFailed { .. } => "host_resources_provision_failed",
+        }
+    }
+}
+
+impl std::fmt::Display for HostResourcesRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MemberMissing { file } => write!(
+                f,
+                "{}: the node's policy has no `{SECTION_NAME}` member ({file}); it was initialised before host setup recorded its numbers. Nothing was recorded or provisioned: initialise the node again with `ryeos init`, then run host setup",
+                self.code()
+            ),
+            Self::ProvisionFailed {
+                request_digest,
+                cause,
+            } => write!(
+                f,
+                "{}: recorded {request_digest}, which the node takes at its next start; provisioning failed: {cause}. Fix the cause and run host setup again",
+                self.code()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for HostResourcesRefusal {}
+
 /// Queue `recorded` as the node's `host_resources` section, signed by
 /// `key`, then run `provision` only once the node has accepted the request.
 pub fn record_host_resources_then<T>(
@@ -30,15 +76,26 @@ pub fn record_host_resources_then<T>(
     // a YAML enum tag the policy input parser does not read.
     let body = serde_yaml::to_string(&serde_json::to_value(&policy)?)
         .context("serialize the host_resources policy")?;
+    let file = app_root
+        .join(NODE_POLICIES_DIR)
+        .join(format!("{SECTION_NAME}.yaml"));
+    if !file.is_file() {
+        return Err(HostResourcesRefusal::MemberMissing {
+            file: format!("{NODE_POLICIES_DIR}/{SECTION_NAME}.yaml"),
+        }
+        .into());
+    }
     let edit = PolicyEdit {
-        file: app_root
-            .join(NODE_POLICIES_DIR)
-            .join(format!("{SECTION_NAME}.yaml")),
+        file,
         section: SECTION_NAME.to_owned(),
         body: body.into_bytes(),
     };
     let queued = queue_policy_edit(app_root, &edit, key)
         .context("record the host numbers as the node's host_resources policy")?;
-    let provisioned = provision(&queued)?;
+    let provisioned =
+        provision(&queued).map_err(|error| HostResourcesRefusal::ProvisionFailed {
+            request_digest: queued.request_digest.clone(),
+            cause: format!("{error:#}"),
+        })?;
     Ok((queued, provisioned))
 }
