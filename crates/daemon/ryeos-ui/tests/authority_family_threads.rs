@@ -558,3 +558,34 @@ fn objects_has_under_a_thread_result_is_judged_at_its_owner() {
         std::panic::resume_unwind(panic);
     }
 }
+
+async fn capture_plain() {
+    let family = plant();
+    let body = request_body("threads/get", naming("thread_id", THREAD_OF_A), None);
+    let (status, plain) = send(&family.api, Some(&family.own_a), None, &body)
+        .await
+        .expect("answers");
+    println!("FIXTURE-BEGIN {status}");
+    println!("{}", serde_json::to_string_pretty(&plain).unwrap());
+    println!("FIXTURE-END");
+}
+
+#[test]
+fn capture_the_plain_threads_get_answer() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(capture_plain())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
