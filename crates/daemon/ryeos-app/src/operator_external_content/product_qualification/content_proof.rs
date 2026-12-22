@@ -69,6 +69,7 @@ pub struct ContentQualificationResponse {
 pub(crate) fn load_current_qualified_content(
     state: &AppState,
     context: &HandlerContext,
+    owner: &str,
     activation_ref: &str,
     coordinate: &str,
     qualification_hash: &str,
@@ -76,7 +77,6 @@ pub(crate) fn load_current_qualified_content(
 ) -> anyhow::Result<
     ryeos_state::external_content::qualification_publication::PublishedContentQualification,
 > {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     require_unguarded_resolution("current content qualification check")?;
     let authority = state.state_store.pinned_state_authority()?;
     let limits = state
@@ -92,7 +92,7 @@ pub(crate) fn load_current_qualified_content(
                 authority,
                 coordinate,
                 qualification_hash,
-                &context.fingerprint,
+                owner,
                 state.identity.verifying_key(),
                 limits,
                 guard,

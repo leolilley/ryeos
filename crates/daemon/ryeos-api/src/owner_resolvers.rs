@@ -127,6 +127,20 @@ fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> 
     }
 }
 
+/// A published content or product qualification, read by its hash: the
+/// identity the key that owns it acts for. A hash that names no qualification
+/// is absent.
+fn qualification(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::qualification_owner::qualification_owner_key(
+        state, hash,
+    )
+    .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
 /// A project, named by its identity `pid:v1:<owner>/<name>`: the identity the
 /// name begins with. A value that is not a project identity names no project.
 fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
@@ -136,6 +150,17 @@ fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, St
             Err(_) => RecordOwner::Absent,
         },
     )
+}
+
+/// An identity named by a signed statement's issuer, `fp:<key fingerprint>`:
+/// the identity that key acts for. The statement is verified under that key
+/// before anything is stored, so a forged issuer reaches no record. A value
+/// that is not a key principal names no identity.
+fn testimony_issuer(state: &AppState, issuer: &str) -> Result<RecordOwner, String> {
+    match issuer.strip_prefix("fp:") {
+        Some(key) => producing_key(state, key),
+        None => Ok(RecordOwner::Absent),
+    }
 }
 
 /// A retained binding, read by its hash: the identity the key that authorized
@@ -264,6 +289,8 @@ pub fn registry() -> OwnerResolvers {
         ("product_witness", product_witness as ResolveOwner),
         ("project", project as ResolveOwner),
         ("project_identity", project_identity as ResolveOwner),
+        ("qualification", qualification as ResolveOwner),
+        ("testimony_issuer", testimony_issuer as ResolveOwner),
         ("retained_binding", retained_binding as ResolveOwner),
         (
             "qualification_operation",
@@ -329,11 +356,13 @@ mod tests {
             "bundle_stage",
             "project",
             "project_identity",
+            "qualification",
             "qualification_operation",
             "qualification_termination",
             "remote_worker_workflow",
             "retained_binding",
             "snapshot_operation",
+            "testimony_issuer",
             "thread",
             "upload_stage",
         ];

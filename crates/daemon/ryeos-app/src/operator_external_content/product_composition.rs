@@ -663,7 +663,6 @@ fn admit_selected_qualification(
         let (admitted, retained) =
             super::qualification_testimony::verify_current_remote_selection_testimony(
                 state,
-                context,
                 authority,
                 limits,
                 selector,

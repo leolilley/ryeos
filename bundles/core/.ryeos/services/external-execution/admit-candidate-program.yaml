@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-18T16:24:45Z:fb0977508c1e08a22bfec203ee1f9368a399091442752ad38108a6a3b60d48d6:ed25519.6/v9XVNu+FhSu6SJbBeYlfuJBN0qcIsOlbkCdHCshF1MarURI2PTb1aSTmxBzZ3kBkja98rmlAB+eTvLTggcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:20:30Z:e8af9d2fb907dacfa5f14d10ff2fe871d8d50f9c0d62826380dccc34c6af42c9:ed25519.j+ICLojTABXRgkv6OtGvITI+93Wo+s2a/TgAzz3BLsK8ZcdUOTEGUqOmTvgKukKstx+EwSVrcpJMnZL/6/eSCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-candidate-program
 owner:
-  none: true
+  records:
+    - record_kind: qualification
+      request_field: attestation_hash
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/admit-candidate-program"]
 schema:
@@ -12,6 +15,6 @@ schema:
   runtime_manifest_hash: string
   required_claims: array
   remote_testimony: object|null
-description: Derive the admitted external candidate program and the runtime content qualification binding from a published content qualification, or from a remote content testimony when `remote_testimony` names its local acceptance; read-only, requires an admitted operator, and writes no state
-# Requires the admitted or local configured operator; no principal is served.
+description: Derive the admitted external candidate program and the runtime content qualification binding from a published content qualification, or from a remote content testimony when `remote_testimony` names its local acceptance; read-only and writes no state
+# Judged at the owner of the published content qualification the request names; a remote testimony, whose qualification another node signed, is reached at scope any only. No principal is served.
 disclosure: {}

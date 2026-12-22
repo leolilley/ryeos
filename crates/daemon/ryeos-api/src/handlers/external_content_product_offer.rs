@@ -97,8 +97,6 @@ pub(crate) fn is_canonical_hash(hash: &str) -> bool {
 /// The authenticated pushing operator and the origin it speaks for. Built
 /// only by [`authenticate_push_origin`]; no field comes from the request.
 pub(crate) struct PushAuthority {
-    /// The acting key as `fp:`: the owner a received product is accepted for.
-    pub owner_principal: String,
     /// The acting key's bare fingerprint: the owner of a stage this call
     /// creates.
     pub stage_owner: String,
@@ -126,7 +124,6 @@ pub(crate) fn authenticate_push_origin(
     let remotes = crate::remote::config::load_remotes(&state.config.app_root)?;
     let (origin_key, expected_issuer) = resolve_push_origin(&remotes, site_id)?;
     Ok(PushAuthority {
-        owner_principal: ctx.fingerprint.clone(),
         stage_owner,
         origin_key,
         expected_issuer,
@@ -616,7 +613,6 @@ mod tests {
 
     fn authority_for(signer: &TestSigner) -> PushAuthority {
         PushAuthority {
-            owner_principal: format!("fp:{}", "11".repeat(32)),
             stage_owner: "11".repeat(32),
             origin_key: signer.key(),
             expected_issuer: format!("fp:{}", signer.fingerprint()),

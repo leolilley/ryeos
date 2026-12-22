@@ -125,9 +125,33 @@ pub async fn admit(
     context: HandlerContext,
     request: CandidateProgramRequest,
 ) -> anyhow::Result<CandidateProgramResponse> {
-    let fingerprint = crate::operator_authority::require_admitted_operator(&state, &context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
-    let owner_principal = format!("fp:{fingerprint}");
+    // A local qualification is read under the key its own attestation names
+    // as owner; whether this caller may use it was judged at the gate against
+    // that record. A remote testimony's owner is the attester it names, whose
+    // current authority `verify_remote_selection` checks.
+    let owner_principal = match &request.remote_testimony {
+        Some(remote) => remote.owner_principal.clone(),
+        None => {
+            let state = Arc::clone(&state);
+            let hash = request.attestation_hash.clone();
+            tokio::task::spawn_blocking(move || {
+                super::qualification_owner::qualification_owner_key(&state, &hash)
+            })
+            .await
+            .context("qualification owner lookup stopped")??
+            .ok_or_else(|| {
+                crate::handler_error::typed_refusal(
+                    "qualification_absent",
+                    404,
+                    "the attestation names no qualification published on this node",
+                )
+            })?
+        }
+    };
     tokio::task::spawn_blocking(move || admit_blocking(&state, &context, &request, owner_principal))
         .await
         .context("candidate program admission task stopped")?
@@ -149,6 +173,7 @@ fn admit_blocking(
                 let published = load_current_qualified_content(
                     state,
                     context,
+                    &owner_principal,
                     &request.activation_ref,
                     &request.coordinate_id,
                     &request.attestation_hash,
@@ -162,7 +187,7 @@ fn admit_blocking(
                 (published.evidence, owner_principal, None, None)
             }
             Some(remote) => {
-                let verified = verify_remote_selection(state, request, remote, &owner_principal)?;
+                let verified = verify_remote_selection(state, request, remote)?;
                 // The check prepared this node's own activation; it is the source
                 // the program is derived from, not the origin's realization.
                 (
@@ -225,20 +250,15 @@ fn admit_blocking(
     )
 }
 
-/// The remote-testimony check the emitter shares with launch. The emitter
-/// runs source preparation under the caller's own context, so only the
-/// attesting operator may emit its testimony; the check itself runs under
-/// that operator's current admitted authority on this node.
+/// The remote-testimony check the emitter shares with launch. The check runs
+/// under the attesting operator's current admitted authority on this node,
+/// whatever the caller's own, so a testimony another identity's operator
+/// attested is checked against that operator's grant, not the caller's.
 fn verify_remote_selection(
     state: &AppState,
     request: &CandidateProgramRequest,
     remote: &CandidateRemoteTestimony,
-    owner_principal: &str,
 ) -> anyhow::Result<super::qualification_testimony::VerifiedRemoteRuntimeContentTestimony> {
-    ensure!(
-        remote.owner_principal == owner_principal,
-        "the remote testimony names another operator"
-    );
     let attester = crate::operator_authority::admitted_operator_authority_for_principal(
         state,
         &remote.owner_principal,
@@ -282,13 +302,15 @@ pub fn check_remote_testimony(
     context: &HandlerContext,
     request: &CandidateProgramRequest,
 ) -> anyhow::Result<RemoteContentTestimonyUse> {
-    let fingerprint = crate::operator_authority::require_admitted_operator(state, context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     let remote = request
         .remote_testimony
         .as_ref()
         .context("the request selects no remote testimony")?;
-    let verified = verify_remote_selection(state, request, remote, &format!("fp:{fingerprint}"))?;
+    let verified = verify_remote_selection(state, request, remote)?;
     let QualificationSubject::ActivatedContent { content } = &verified.evidence.purpose.subject
     else {
         bail!("remote content qualification has no activated content subject");
