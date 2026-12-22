@@ -377,6 +377,9 @@ pub enum RefusalReason {
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
+    /// The request names no grant digest.
+    #[serde(rename = "offline_request_grant_missing")]
+    GrantMissing,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -420,6 +423,7 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
+            Self::GrantMissing => GRANT_MISSING,
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
@@ -458,6 +462,18 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// The refusal of a document that did not parse as a request: one that
+    /// names no grant digest has its own reason, any other is malformed.
+    pub fn unparsed(error: &anyhow::Error) -> Self {
+        let detail = format!("{error:#}");
+        let reason = if detail.starts_with(GRANT_MISSING) {
+            RefusalReason::GrantMissing
+        } else {
+            RefusalReason::Malformed
+        };
+        Self::new(reason, detail)
+    }
+
     pub fn new(reason: RefusalReason, detail: impl Into<String>) -> Self {
         Self {
             reason,

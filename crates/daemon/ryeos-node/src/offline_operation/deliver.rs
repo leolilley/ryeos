@@ -96,9 +96,8 @@ pub fn accept(
         DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
     })?;
     // The bytes are what the applier reads back, so they are what is checked.
-    let request = SignedRequest::parse(&bytes).map_err(|error| {
-        DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
-    })?;
+    let request = SignedRequest::parse(&bytes)
+        .map_err(|error| DeliveryError::Refused(Refusal::unparsed(&error)))?;
     let body = &request.body;
     if body.signer_fingerprint != submitted_by {
         return Err(Refusal::new(
@@ -840,6 +839,18 @@ mod tests {
         let mut request = fx.signed(fx.body());
         request.body.arguments = json!({ "tampered": true });
         assert_eq!(refused(fx.submit(&request)), RefusalReason::BadSignature);
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
+    fn a_request_naming_no_grant_is_refused_at_submit_with_its_own_reason() {
+        let fx = fixture();
+        let mut body = fx.body();
+        body.signer_grant_digest = None;
+        assert_eq!(
+            refused(fx.submit(&fx.signed(body))),
+            RefusalReason::GrantMissing
+        );
         assert!(fx.inbox().is_empty());
     }
 

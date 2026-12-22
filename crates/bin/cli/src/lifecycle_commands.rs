@@ -10169,9 +10169,9 @@ mod tests {
         };
         let before = entries_in_log(&node.app_root);
 
-        // A key the node holds no grant for is refused by the node's own
-        // judgement of the signer, with that refusal's wording, and nothing
-        // is written to the node's ledger.
+        // A key the node holds no grant for is refused with its typed code
+        // before anything is signed, and nothing is written to the node's
+        // ledger.
         let entries = || {
             crate::node_upgrade::not_reapplied_for_reset(
                 &node.app_root,
@@ -10213,7 +10213,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            format!("{error:#}").contains("holds no grant on this node"),
+            format!("{error:#}").contains("offline_operation_signer_ungranted"),
             "{error:#}"
         );
         assert_eq!(entries_in_log(&node.app_root), before);

@@ -361,7 +361,7 @@ probes:
   today:
     local_client: refuse:origin_mismatch
     local_operator: admit
-    local_operator_naming_an_origin_site: refuse:origin_mismatch
+    local_key_naming_an_origin_site: refuse:origin_mismatch
     remote_node: refuse:signer_class_not_permitted
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -370,7 +370,7 @@ probes:
   after:
     local_client: admit
     local_operator: admit
-    local_operator_naming_an_origin_site: refuse:origin_mismatch
+    local_key_naming_an_origin_site: refuse:origin_mismatch
     remote_node: admit
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed

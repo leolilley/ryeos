@@ -99,7 +99,7 @@ fn signer_case(case: &str) -> String {
     let operation = "node.allow-restart";
     let request = match case {
         "local_operator" => fx.sign(fx.restart_body()),
-        "local_operator_naming_an_origin_site" => {
+        "local_key_naming_an_origin_site" => {
             let mut body = fx.restart_body();
             body.signer_origin_site_id = Some(SITE.to_owned());
             fx.sign(body)
@@ -141,7 +141,7 @@ fn signer_case(case: &str) -> String {
 fn the_envelopes_signer_admission_answers_as_the_gate_table_records() {
     let cases = [
         "local_operator",
-        "local_operator_naming_an_origin_site",
+        "local_key_naming_an_origin_site",
         "remote_principal_exact_scope",
         "remote_principal_other_origin",
         "remote_principal_other_grant",

@@ -932,13 +932,7 @@ impl<'a> Applier<'a> {
                 }
             },
             Err(error) => {
-                self.refuse_unparsed(
-                    name,
-                    name,
-                    Some(&bytes),
-                    Refusal::new(RefusalReason::Malformed, format!("{error:#}")),
-                    run,
-                );
+                self.refuse_unparsed(name, name, Some(&bytes), Refusal::unparsed(&error), run);
                 None
             }
         }

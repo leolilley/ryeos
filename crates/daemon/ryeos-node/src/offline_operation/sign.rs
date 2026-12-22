@@ -77,7 +77,7 @@ pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<SignerGrant
 /// The refusal text of a signing key the node holds no usable grant for.
 pub fn signer_ungranted(fingerprint: &str, reason: &str) -> String {
     format!(
-        "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
+        "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; a key that may grant on this node grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
     )
 }
 

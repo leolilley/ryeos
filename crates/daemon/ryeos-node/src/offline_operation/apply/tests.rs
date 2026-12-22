@@ -708,7 +708,12 @@ fn a_remote_request_without_a_grant_digest_is_refused() {
     body.signer_origin_site_id = None;
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::Malformed);
+    assert_eq!(fx.only_refusal(), RefusalReason::GrantMissing);
+    // The receipt's closed code is the request's own refusal code.
+    assert_eq!(
+        serde_json::to_value(fx.refusals()[0].body.reason).unwrap(),
+        "offline_request_grant_missing"
+    );
     let detail = fx.refusals()[0].body.detail.clone();
     assert!(
         detail.contains(crate::offline_operation::contract::GRANT_MISSING),
