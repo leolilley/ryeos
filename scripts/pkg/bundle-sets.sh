@@ -337,6 +337,7 @@ PY
     log="$work/init-$n.log"
     if timeout 300 "$ryeos_bin" init \
         --non-interactive \
+        --confirm-plan \
         --app-root "$app_root" \
         --source "$source_dir" \
         "${trust_args[@]+"${trust_args[@]}"}" \

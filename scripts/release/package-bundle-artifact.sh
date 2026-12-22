@@ -275,9 +275,10 @@ while IFS= read -r -d '' staged_path; do
     fi
 done < <(find "$stage" -print0)
 
-# Do not pass --trust-file here. First prove that a fresh node refuses absence
-# of an explicit init profile; then prove every shipped profile solely under
-# the official public key embedded in the qualified ryeos binary.
+# Do not pass --trust-file here. First prove that a fresh non-interactive init
+# that does not confirm its plan is refused and writes nothing; then prove
+# every shipped profile solely under the official public key embedded in the
+# qualified ryeos binary.
 verify_app_root="$verify_tmp/verify-app"
 # This is a disposable verification node, not a deployable substrate. Supply
 # one fixed, syntactically valid identity so init reaches the profile gate.
@@ -293,7 +294,11 @@ if "$ryeos_bin" init \
     "${init_trust_args[@]+"${init_trust_args[@]}"}" \
     --substrate-image-digest "$verification_substrate_digest" \
     --substrate-protocol "$verification_substrate_protocol" >/dev/null 2>&1; then
-    ryeos_term_fail "fresh production init accepted an absent node init profile"
+    ryeos_term_fail "fresh production init ran without a confirmed plan"
+    exit 2
+fi
+if [[ -e "$verify_app_root" ]]; then
+    ryeos_term_fail "fresh production init wrote $verify_app_root without a confirmed plan"
     exit 2
 fi
 

@@ -65,6 +65,7 @@ use ryeos_node::{LifecycleController, LifecycleStatus, LocalLifecycleEnv, StopOp
 
 use crate::error::CliError;
 
+mod first_run_plan;
 mod host_setup;
 mod host_setup_derive;
 mod init;
