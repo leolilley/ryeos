@@ -1466,6 +1466,43 @@ jobs:
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
             "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
+      - name: Run the ignored ryeos-ui tests and require the exact count
+        # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
+        # the bundle state carries. Nothing else runs them, so a regression in a
+        # seat read, dispatch or authority path would pass every other job. They
+        # run on the shard that holds the ui-ignored group's binaries (the plan
+        # keeps a group on one shard), with the bundles this job already restored,
+        # after the shard's own tests, and the count is exact: a test that is
+        # added, removed, skipped or failing changes it and fails the step. Raise
+        # EXPECTED when an ignored UI test is added, here and in the merge_gates
+        # changed-crates job's ryeos-ui step: the count is written in both places.
+        if: ${{ !cancelled() && needs.workspace-archive.outputs.ui_ignored_shard != '' && matrix.shard == needs.workspace-archive.outputs.ui_ignored_shard }}
+        env:
+          EXPECTED: "15"
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
+          RUST_MIN_STACK: 8388608
+        run: |
+          set -o pipefail
+          # An archive run cannot take -p (nextest refuses the pair); the filter
+          # expression selects the package instead.
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
+          if [[ -d "$staged" ]]; then
+            export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
+          fi
+          log="$(mktemp)"
+          # The filterset and mode are the ui-ignored consumer group's, the
+          # same the archive job used to place these binaries on one shard.
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
+          summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
+          echo "summary: $summary"
+          # nextest leaves a zero count out of its summary, so a clean run has
+          # no "failed" word at all.
+          [[ "$summary" == *"$EXPECTED tests run: $EXPECTED passed"* && "$summary" != *" failed"* ]] \
+            || { echo "FAIL: expected exactly $EXPECTED ignored ryeos-ui tests to run and pass" >&2; exit 1; }
+
       - name: Report this shard's seconds per test binary
         # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
         # tables when the shards drift out of balance.
@@ -1495,122 +1532,6 @@ jobs:
           path: ${{ runner.temp }}/daemon-stderr
           if-no-files-found: ignore
           retention-days: 7
-
-  ui-ignored-tests:
-    name: Ignored UI seat tests
-    # A selection that holds no ryeos-ui binary names no shard for the group: nothing to run.
-    if: ${{ needs.reuse.outputs.skip != 'true' && needs.workspace-archive.outputs.ui_ignored_shard != '' }}
-    # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
-    # the bundle state carries. Nothing else runs them, so a regression in a
-    # seat read, dispatch or authority path would pass every other job. They
-    # run here, in one place, and the count is exact: a test that is added,
-    # removed, skipped or failing changes it and fails the job. Raise EXPECTED
-    # when an ignored UI test is added, here and in the merge_gates
-    # changed-crates job's ryeos-ui step: the count is written in both places.
-    needs: [reuse, bundles, workspace-archive]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      RUSTC_WRAPPER: ""
-      EXPECTED: "15"
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Install system dependencies
-        run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
-        with:
-          toolchain: 1.95.0
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
-
-      - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh --free-more
-
-      - name: Download the refreshed bundle state
-        id: download_attempt_2
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the refreshed bundle state (second attempt)
-        if: ${{ steps.download_attempt_2.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the test archive that holds the ryeos-ui binaries
-        id: download_attempt_3
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
-        if: ${{ steps.download_attempt_3.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it
-        id: download_attempt_4
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it (second attempt)
-        if: ${{ steps.download_attempt_4.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Restore the refreshed bundles
-        run: ./scripts/ci/unpack-bundle-state.sh "$RUNNER_TEMP/bundle-state/bundle-state.tar.zst"
-
-      - name: Run the ignored ryeos-ui tests and require the exact count
-        env:
-          GATE_REQUIRE_ARCHIVE_PLAN: "1"
-          RUST_MIN_STACK: 8388608
-        run: |
-          set -o pipefail
-          # An archive run cannot take -p (nextest refuses the pair); the filter
-          # expression selects the package instead.
-          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
-          if [[ -d "$staged" ]]; then
-            export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
-          fi
-          log="$(mktemp)"
-          # The filterset and mode are the ui-ignored consumer group's, the
-          # same the archive job used to place these binaries on one shard.
-          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
-          ./scripts/gate.sh \
-            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
-          summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
-          echo "summary: $summary"
-          # nextest leaves a zero count out of its summary, so a clean run has
-          # no "failed" word at all.
-          [[ "$summary" == *"$EXPECTED tests run: $EXPECTED passed"* && "$summary" != *" failed"* ]] \
-            || { echo "FAIL: expected exactly $EXPECTED ignored ryeos-ui tests to run and pass" >&2; exit 1; }
 
   multicall-coreutils:
     name: Multi-call coreutils (Ubuntu 26.04)
@@ -2102,7 +2023,7 @@ jobs:
       # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
       # the changed crates' tests (after them, a whole-repository change ran past the limit), so a branch
       # cannot merge a broken seat read, dispatch or authority test that only the next full CI
-      # would catch. The count is exact, as in the full CI's ui-ignored-tests job.
+      # would catch. The count is exact, as in the full CI's test-shard step.
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
           RUST_MIN_STACK: 8388608
@@ -2648,7 +2569,7 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [reuse, bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
+    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
@@ -4390,7 +4311,7 @@ jobs:
   # tools/merge-one.sh reads this job's conclusion on the exact sha.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
