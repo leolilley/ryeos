@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:33:37Z:ac134202110263ef10361917ec05820b00c8b498fc4e06cdb33df971031680fe:ed25519.rciJ8bruP1JECxNUh5aiX7oaC/JCbaxdnAeeSLz+BtbLcV8bkiQNj08N1jFTJrwQJWIMpDlkQf7PB1s778XOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T18:09:51Z:6c2aa53053720d8df87a544323a40b3a9d205f4bd6ec7aeb3a2e1c95acf019da:ed25519.eWFkxYxkwr+v+g5xVHruk3hWEhMAe6CM/W0bVet/yfWEezZlluda/i7Be8lxczkVWpfFyFqtZ4SJkvS/IrZtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "blob"
 name: "read"
 kind: service
@@ -21,12 +21,14 @@ schema:
 limits:
   max_result_bytes: 1048576
 description: "Read the bytes of one file in the captured tree at the named project head, by its path (a digest sent beside it must match what the tree holds there) or by a blob digest reachable from the root. A blob over max_result_bytes is refused with its size and the limit"
+# The answer carries the bytes base64-encoded, 4 bytes for every 3, so this cap
+# must stay at least a third above limits.max_result_bytes plus the envelope; a
+# test over this item holds it.
 disclosure:
   principal:
+    - "/path"
     - "/digest"
     - "/size"
     - "/encoding"
-  free_text:
-    - "/path"
     - "/data"
   max_result_bytes: 2097152

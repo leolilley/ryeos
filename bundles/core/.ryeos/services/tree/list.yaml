@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:33:37Z:b696fc4ec0a7a6b99eae9f78f2e71900f04259b9e5fc2a67867466ab2835d06b:ed25519.mxVWfd97X+FATPKIoitQb2YEWff1aFcYiz66x01I+Df0gEazpKicZx9OlgqqS20k2aRgKgRoZ7TfQWDiFon1CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T18:09:51Z:db71c0371f99c811d3d75c8ccd00304c50fa52104ba4921a6d29fa337516e276:ed25519.+yDw8gnLj/BVJEHSl4TtCqOPH215CdF+YjZlySIGb+iPmndxFGBaNTNMKm76m9dat0Z6ghFP/5/hj+exvvmqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "tree"
 name: "list"
 kind: service
@@ -22,12 +22,11 @@ limits:
 description: "List one directory of the captured tree at the named project head, in path order: each entry's name, whether it is a file or a directory, and a file's size and mode. What the capture kept is what is listed. Answers truncated when the directory holds more than max_items entries"
 disclosure:
   principal:
+    - "/path"
+    - "/entries/*/name"
     - "/entries/*/kind"
     - "/entries/*/size"
     - "/entries/*/mode"
     - "/truncated"
-  free_text:
-    - "/path"
-    - "/entries/*/name"
   max_items: 1000
   max_result_bytes: 1048576

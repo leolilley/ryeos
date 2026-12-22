@@ -4,4 +4,4 @@ Two new reads answer from the caller's own project head, the tree its last push 
 
 Detector: none: two new reads; no stored record changes
 Operator steps:
-- Grant `ryeos.execute.service.tree/list` and `ryeos.execute.service.blob/read` to any key that should read a project head's tree; the operator's full grant holds them already. To change a bound, edit `limits` in the service item and sign it; it takes effect at the next start.
+- Grant `ryeos.execute.service.tree/list` and `ryeos.execute.service.blob/read` to any key that should read a project head's tree; a grant that holds every capability holds them already. To change a bound, edit `limits` in the service item and sign it; it takes effect at the next start.
