@@ -31,7 +31,8 @@ impl CliError {
             CliError::CommandItemUnverified { .. } => EX_CONFIG,
             CliError::CommandNeedsNode { .. } => EX_CONFIG,
             CliError::CommandItemSettingMissing { .. }
-            | CliError::CommandItemSettingInvalid { .. } => EX_CONFIG,
+            | CliError::CommandItemSettingInvalid { .. }
+            | CliError::CommandItemNameDuplicate { .. } => EX_CONFIG,
         }
     }
 }
