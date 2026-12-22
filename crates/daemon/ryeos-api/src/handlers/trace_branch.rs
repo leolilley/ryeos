@@ -15,7 +15,7 @@ use ryeos_app::state_store::NewThreadRecord;
 use ryeos_app::thread_lifecycle::new_thread_id;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::caller_refusal as refusal;
-use ryeos_state::project_identity::{LogicalProject, ProjectIdentity};
+use ryeos_state::project_identity::{LogicalProject, LogicalProjectAbsence, ProjectIdentity};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -117,15 +117,35 @@ enum BasePlan {
     Unavailable,
 }
 
-/// The base plan for a parent and an anchor thread's project identities.
-/// Two threads with no project, or two with an unstated one the same way, have
-/// no history to walk. A stated project must be the same for both.
-fn plan_base(parent: &LogicalProject, anchor: &LogicalProject) -> BasePlan {
+/// The base plan for a parent and an anchor thread's project identities, and
+/// whether both ran in the same live folder.
+///
+/// A stated project must be the same for both and is walked. Two threads with
+/// no project have no history to walk. Two live trees that keep no project
+/// history (`NotRegistered`, `NoProjectName`) take today's path only when
+/// both ran in the same folder, since the variant does not say which folder.
+/// A pinned generation without a stated project (`NotStated`,
+/// `ForeignHeadNotHeld`) has a launch snapshot the branch would silently drop,
+/// so it is refused, as is every other pair.
+fn plan_base(parent: &LogicalProject, anchor: &LogicalProject, same_root: bool) -> BasePlan {
+    use LogicalProjectAbsence::{NoProjectName, NotRegistered, Projectless};
     match (parent, anchor) {
         (LogicalProject::Stated(a), LogicalProject::Stated(b)) if a == b => {
             BasePlan::Walk(a.clone())
         }
-        (LogicalProject::Absent(a), LogicalProject::Absent(b)) if a == b => BasePlan::Today,
+        (LogicalProject::Absent(Projectless), LogicalProject::Absent(Projectless)) => {
+            BasePlan::Today
+        }
+        (LogicalProject::Absent(NotRegistered), LogicalProject::Absent(NotRegistered))
+            if same_root =>
+        {
+            BasePlan::Today
+        }
+        (LogicalProject::Absent(NoProjectName), LogicalProject::Absent(NoProjectName))
+            if same_root =>
+        {
+            BasePlan::Today
+        }
         _ => BasePlan::Unavailable,
     }
 }
@@ -133,7 +153,7 @@ fn plan_base(parent: &LogicalProject, anchor: &LogicalProject) -> BasePlan {
 /// The project identity the anchor's thread sealed. An anchor whose thread is
 /// absent, in another chain or without a project authority is unavailable,
 /// the same answer as another project's.
-fn anchor_project_of(state: &AppState, req: &Request) -> Result<LogicalProject> {
+fn anchor_project_of(state: &AppState, req: &Request) -> Result<(LogicalProject, Option<String>)> {
     let unavailable = || refusal::BRANCH_ANCHOR_UNAVAILABLE.into_error();
     let thread = state
         .state_store
@@ -143,11 +163,12 @@ fn anchor_project_of(state: &AppState, req: &Request) -> Result<LogicalProject> 
     if thread.chain_root_id != req.state_anchor_ref.chain_root_id {
         return Err(unavailable());
     }
-    Ok(thread
+    let project = thread
         .project_authority
         .as_ref()
         .ok_or_else(unavailable)?
-        .signer_project())
+        .signer_project();
+    Ok((project, thread.project_root))
 }
 
 /// The snapshot a branch starts from and the thread it came from.
@@ -254,8 +275,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         tracing::info!("branch by a key that does not act for the project's owner");
         return Err(refusal::BRANCH_NOT_PROJECT_OWNER.into_error());
     }
-    let anchor_project = anchor_project_of(&state, &req)?;
-    let restore_point = match plan_base(&parent_project, &anchor_project) {
+    let (anchor_project, anchor_root) = anchor_project_of(&state, &req)?;
+    let same_root =
+        parent_thread.project_root.is_some() && parent_thread.project_root == anchor_root;
+    let restore_point = match plan_base(&parent_project, &anchor_project, same_root) {
         BasePlan::Unavailable => {
             tracing::info!("branch anchor is not in the parent's project");
             return Err(refusal::BRANCH_ANCHOR_UNAVAILABLE.into_error());
@@ -386,28 +409,93 @@ mod tests {
     #[test]
     fn plan_base_walks_one_stated_project_for_both_threads() {
         let a = project('a', "demo");
-        assert!(matches!(plan_base(&a, &a.clone()), BasePlan::Walk(_)));
+        assert!(matches!(
+            plan_base(&a, &a.clone(), false),
+            BasePlan::Walk(_)
+        ));
     }
 
     #[test]
     fn plan_base_refuses_another_owner_or_name() {
         let a = project('a', "demo");
-        assert_eq!(plan_base(&a, &project('b', "demo")), BasePlan::Unavailable);
-        assert_eq!(plan_base(&a, &project('a', "other")), BasePlan::Unavailable);
+        assert_eq!(
+            plan_base(&a, &project('b', "demo"), true),
+            BasePlan::Unavailable
+        );
+        assert_eq!(
+            plan_base(&a, &project('a', "other"), true),
+            BasePlan::Unavailable
+        );
     }
 
     #[test]
     fn plan_base_keeps_today_for_two_projectless_threads() {
         let none = LogicalProject::Absent(LogicalProjectAbsence::Projectless);
-        assert_eq!(plan_base(&none, &none.clone()), BasePlan::Today);
+        assert_eq!(plan_base(&none, &none.clone(), false), BasePlan::Today);
     }
 
     #[test]
-    fn plan_base_refuses_a_mix_of_stated_and_projectless() {
-        let none = LogicalProject::Absent(LogicalProjectAbsence::Projectless);
-        let a = project('a', "demo");
-        assert_eq!(plan_base(&a, &none), BasePlan::Unavailable);
-        assert_eq!(plan_base(&none, &a), BasePlan::Unavailable);
+    fn plan_base_takes_today_for_live_trees_only_in_the_same_folder() {
+        for kind in [
+            LogicalProjectAbsence::NotRegistered,
+            LogicalProjectAbsence::NoProjectName,
+        ] {
+            let tree = LogicalProject::Absent(kind);
+            assert_eq!(plan_base(&tree, &tree.clone(), true), BasePlan::Today);
+            assert_eq!(
+                plan_base(&tree, &tree.clone(), false),
+                BasePlan::Unavailable
+            );
+        }
+    }
+
+    #[test]
+    fn plan_base_refuses_a_pinned_generation_without_a_stated_project() {
+        for kind in [
+            LogicalProjectAbsence::NotStated,
+            LogicalProjectAbsence::ForeignHeadNotHeld,
+        ] {
+            let pinned = LogicalProject::Absent(kind);
+            assert_eq!(
+                plan_base(&pinned, &pinned.clone(), true),
+                BasePlan::Unavailable
+            );
+        }
+    }
+
+    #[test]
+    fn plan_base_refuses_every_mixed_pair() {
+        use LogicalProjectAbsence::*;
+        let kinds = [
+            Projectless,
+            NotRegistered,
+            ForeignHeadNotHeld,
+            NoProjectName,
+            NotStated,
+        ];
+        let stated = project('a', "demo");
+        for left in kinds {
+            assert_eq!(
+                plan_base(&LogicalProject::Absent(left), &stated, true),
+                BasePlan::Unavailable
+            );
+            assert_eq!(
+                plan_base(&stated, &LogicalProject::Absent(left), true),
+                BasePlan::Unavailable
+            );
+            for right in kinds {
+                if left != right {
+                    assert_eq!(
+                        plan_base(
+                            &LogicalProject::Absent(left),
+                            &LogicalProject::Absent(right),
+                            true
+                        ),
+                        BasePlan::Unavailable
+                    );
+                }
+            }
+        }
     }
 
     fn persisted_event(event_type: &str, payload: Value) -> PersistedEventRecord {
