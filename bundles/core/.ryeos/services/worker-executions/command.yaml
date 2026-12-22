@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:53:19Z:81820f6598f35fff9f391becc9d68a5bce8dfd434a65d1926066c1a779dd54dc:ed25519.qIV1GgyflmmgYAu6K7PrKcNDcs8eV71JdEircVieW29EGrsYfdklQUIjssNoQ0RheJ8VmTpif3P/Vkw1otXrDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T23:10:10Z:a89090577d5ffa178d174b025c669c63d2aa26d5b143123b51dc862b82f43101:ed25519.bYAEhYrB5tKneHLP3Ty9OA60OxKqudhmBRM6MhpJx2BN6Zva2GG2e8PNotxWPMptIOgg3sb45yHoQDrg7qXDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -34,4 +34,4 @@ disclosure:
     - "/command_sequence"
     - "/state"
   interim_free_text:
-    - "/result"
+    - "/result"  # removed by: m4
