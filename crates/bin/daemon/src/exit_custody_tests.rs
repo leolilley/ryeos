@@ -141,17 +141,15 @@ mod native_startup_probe {
         let identity =
             ryeos_node_runtime::identity::NodeIdentity::load(&config.node_signing_key_path)
                 .unwrap();
-        let trust = ryeos_engine::trust::TrustStore::from_registry(
-            identity.verifying_key().clone(),
-            Vec::new(),
-        )
-        .unwrap();
-        let policy = ryeos_node_runtime::node_policy::load_snapshot(
-            root,
-            &trust,
-            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
-        )
-        .unwrap();
+        // The daemon's own bootstrap loads the node configuration and records
+        // the signed capability report the native start is admitted against.
+        // SAFETY: the child runs this test on its only thread, before any
+        // other thread exists.
+        let provider_environment =
+            unsafe { ryeos_node::provider_env::take_at_startup(root) }.unwrap();
+        let (_engine, _node_config, policy, _isolation, _report) =
+            bootstrap::load_node_config_two_phase_standalone(&config, &provider_environment)
+                .unwrap();
         let (mut composition, _attachment) = fixture(root);
         let outcome = composition.prepare_live_native(&config, &identity, &policy);
         match &outcome {
