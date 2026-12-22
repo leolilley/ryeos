@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:33:46Z:0e1b13dc40e404a5160b0d6599f65e79dd2f871e852514dda3b31866dd4ec906:ed25519.Pnb6x8mQ+V6DnphCxE6OVq3LyHAJGgJnQK78vXe7wmLYQCaVz0B8m7ushrA7+mxcwBAtgZcWV7Ig0eaItAhGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:34:22Z:3474f7eb7197f9d8204734ef73e7467daf0babc2ee3992fcb7fb37bb62237d15:ed25519.L5O7zBgPk35aI/SFg/DYcog0aTvo7x3ZQ0GwWbvjdbySNczbnWwkp6Q4tCGMzOO+zjpPKD1J8uVW3MxeTwe5CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.list
 owner:
@@ -8,4 +8,14 @@ issues_authority: false
 required_caps: ["ryeos.execute.service.publication/list"]
 schema: {}
 description: "List the publications recorded on this node with their status: live, expired, retired, or signer_not_owner."
-disclosure: {}
+disclosure:
+  principal:
+    - "/publications/*/id"
+    - "/publications/*/bundle_name"
+    - "/publications/*/version"
+    - "/publications/*/manifest_hash"
+    - "/publications/*/not_after"
+    - "/publications/*/record_hash"
+    - "/publications/*/status"
+    - "/publications/*/retired"
+

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:06:16Z:9a65bebf51fc20de4eab3c833acc8268676cfe20283f84f1af44dba83510cebb:ed25519.kTduuk5gxng4gRXtAypO/UdKTpTsNa3W+Fco6lQPLmJpwocHoqGYlAyQiwLA62ZrWkGd8TD0GsVi49wv7ViKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:53:19Z:81820f6598f35fff9f391becc9d68a5bce8dfd434a65d1926066c1a779dd54dc:ed25519.qIV1GgyflmmgYAu6K7PrKcNDcs8eV71JdEircVieW29EGrsYfdklQUIjssNoQ0RheJ8VmTpif3P/Vkw1otXrDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -24,4 +24,14 @@ capability_by_value:
 result_retention: digest_only
 schema: {chain_root_id: string, idempotency_key: string, route_id: string, payload: object}
 description: Send one idempotent opaque command through a session worker ledger.
-disclosure: {}
+# The chain's owner sees the command's place and state. The worker's own
+# result is free text the owner reads today (a login route returns the
+# device code there), so it is carried as interim free text.
+disclosure:
+  principal:
+    - "/chain_root_id"
+    - "/placement_thread_id"
+    - "/command_sequence"
+    - "/state"
+  interim_free_text:
+    - "/result"
