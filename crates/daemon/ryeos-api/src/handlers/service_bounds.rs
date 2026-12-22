@@ -33,8 +33,7 @@ pub fn item_max_items(state: &AppState, service_ref: &str) -> anyhow::Result<usi
         &plan_ctx,
         service_ref,
         Some("service"),
-    )
-    .map_err(|error| anyhow::anyhow!("{error}"))?;
+    )?;
     max_items_of(verified.resolved.metadata.extra.get("disclosure"))
 }
 
@@ -47,3 +46,7 @@ pub(crate) fn max_items_of(disclosure: Option<&Value>) -> anyhow::Result<usize> 
     };
     Ok(usize::try_from(bounds.max_items).unwrap_or(usize::MAX))
 }
+
+#[cfg(test)]
+#[path = "service_bounds_tests.rs"]
+mod tests;
