@@ -224,8 +224,7 @@ async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPr
 /// [`live_shipped_presentation`] seat reads: the operator's own.
 pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
     let store = operator_seat_store(state).await;
-    let projects: crate::handlers::ui_projects::ProjectsFile =
-        store.load_yaml(&store.paths().projects_config()).unwrap();
+    let projects = crate::handlers::ui_projects::load_projects(&store, state).unwrap();
     projects
         .projects
         .into_iter()
