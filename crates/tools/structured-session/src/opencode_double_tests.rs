@@ -5,7 +5,7 @@
 
 use super::*;
 
-const DOUBLE: &str = include_str!("../../../bin/daemon/tests/opencode_server_double.py");
+const DOUBLE: &str = include_str!("../fixtures/opencode/server_double.py");
 const SESSION_ID: &str = "ses_double00000000000000000001";
 
 fn opencode_profile() -> StructuredSessionProfile {
