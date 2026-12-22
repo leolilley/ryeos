@@ -15,7 +15,7 @@ description = "RyeOS in Rune: the GPU renderer for the browser and, later, a nat
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rune = { git = "https://github.com/leolilley/rune", rev = "ac409253ec939a7b2f225a0d017f4651a2801f1b", default-features = false, features = ["embedded-fonts", "text-edit", "webgl"] }
+rune = { git = "https://github.com/leolilley/rune", rev = "ac409253ec939a7b2f225a0d017f4651a2801f1b", default-features = false, features = ["embedded-fonts", "text-edit", "virtual-list", "webgl"] }
 ryeos-client-base = { path = "../base" }
 ryeos-client-runtime = { path = "../runtime" }
 serde_json = { version = "1", features = ["raw_value"] }
