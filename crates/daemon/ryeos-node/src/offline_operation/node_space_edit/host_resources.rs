@@ -1,0 +1,41 @@
+//! Host setup's numbers recorded as the node's own policy.
+//!
+//! `ryeos node host setup` records the four numbers it derived in the
+//! `host_resources` section before it provisions the host service. The
+//! record is a `node.policy-apply` request signed by the key host setup is
+//! given and judged by the one check when it is delivered, like any policy
+//! edit, so a key the node does not let change policy is refused there and
+//! nothing is provisioned. The node applies the request at its next start.
+
+use std::path::Path;
+
+use anyhow::{Context as _, Result};
+use ryeos_node_runtime::node_policy::sections::host_resources::{
+    HostResourcesPolicy, RecordedHostResources, SECTION_NAME,
+};
+
+use super::policy::{NODE_POLICIES_DIR, PolicyEdit, QueuedPolicyEdit, queue_policy_edit};
+
+/// Queue `recorded` as the node's `host_resources` section, signed by
+/// `key`, then run `provision` only once the node has accepted the request.
+pub fn record_host_resources_then<T>(
+    app_root: &Path,
+    recorded: &RecordedHostResources,
+    key: &lillux::crypto::Ed25519SigningKey,
+    provision: impl FnOnce(&QueuedPolicyEdit) -> Result<T>,
+) -> Result<(QueuedPolicyEdit, T)> {
+    let policy = HostResourcesPolicy::recording(recorded.clone());
+    policy.validate()?;
+    let body = serde_yaml::to_string(&policy).context("serialize the host_resources policy")?;
+    let edit = PolicyEdit {
+        file: app_root
+            .join(NODE_POLICIES_DIR)
+            .join(format!("{SECTION_NAME}.yaml")),
+        section: SECTION_NAME.to_owned(),
+        body: body.into_bytes(),
+    };
+    let queued = queue_policy_edit(app_root, &edit, key)
+        .context("record the host numbers as the node's host_resources policy")?;
+    let provisioned = provision(&queued)?;
+    Ok((queued, provisioned))
+}

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:49:44Z:d9d035c0f6b55e18d34d2f9a1ed2bbb3b9a548ad972378957ed315202c5f6e5c:ed25519.U2AfqBU5m7WbryowDOqLOdrcwQ2tj0JeCB9qLNQtT8D7njhkbnRKiFsPI+Ph4/Y5blVasj4JxJK+tn662DAQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:32:18Z:ee6eacf8a9eaa4b218a6a9d9c9d7b3daec4df83fb79c387298294f769e5ad326:ed25519.psG/4CowoDlMMIXBKOxx5mL1SKz54e1LoGLzPmSo28vRa/T5FMhCGsLJwBx0RxcOPf97XdfM7bkfKFeVnydRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -519,6 +519,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:49:43Z:bddb8e2942adad79668b698957680226fbfdcca39b8623ac01409f3c62532d60:ed25519.bi2XdAZI+gI01rIrSC1FkG157LbRsjtv/IicqKjZF3QGY1H7Zd4RwEdJN4yxCTXuRAsLtFiY6Tf2QwjrkVYhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:32:18Z:875000a2850a9490f743a36bb1aa66a724ec09bcdf429a62b4afb07096b9c71b:ed25519.O8VH7vnvhTX55noJGBtcEuE25DxddnxKJG1gcfNR1PDN5WxD4y7q8FXTN9qVzOm7E2NevDBIbv/KjM8EBYBtDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -534,6 +534,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the
