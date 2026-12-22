@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T17:08:34Z:c4dd53813890d1792b30c3004b01f92b0a00fc452be3d65fc36b060d68839e6a:ed25519.ems/ZI0O4KzeLqTfyKC9oxh0lJeSKZ6Or+oNPxk+HtqhhNp2eEYN+6dVM9c5ESXFDw6/qw8bvlPdsPzxR+MDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:09:57Z:a697d3a3495fde69b35140fe3fb05a1c9ed782b245640cf25e698941005505c0:ed25519.98WpGaPbh+2iyrelUpZFCtLJbnBXTPFj2bhYG5BQdcm7dQPS1MKNtk0e8OA0QlAeyZyVOQflfRakY8IfiHOVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -274,7 +274,7 @@ fi
 if [[ -n "${snapshot:-}" ]]; then
     pull_read "$snapshot,$tree" ""
     if ((rc == 0)); then
-        pass "claim 2: after the second strict push node 2's head still serves $snapshot, so it is unchanged"
+        pass "claim 2: after the second strict push node 2's head still serves $snapshot"
     else
         fail_check "claim 2: node 2 no longer serves $snapshot after the second strict push: $(head -c 400 "$work/out") $(tail -c 600 "$work/err")"
     fi
