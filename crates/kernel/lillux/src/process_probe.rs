@@ -273,3 +273,6 @@ mod tests {
         }
     }
 }
+
+#[allow(dead_code)]
+fn   planted_unformatted( )  ->   u32 {   1   }
