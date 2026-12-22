@@ -132,3 +132,57 @@ fn unknown_fields_in_the_wire_form_are_refused() {
     let value = serde_json::json!({"schema": 1, "entries": [], "extra": true});
     assert!(serde_json::from_value::<SyncTableWire>(value).is_err());
 }
+
+#[test]
+fn a_stored_head_lists_the_roots_the_table_has_lost() {
+    let paths = [
+        ".ryeos/views/home.yaml",
+        ".ryeos/views/more/other.yaml",
+        ".ryeos/surfaces/main.yaml",
+        ".ryeos/tools/kept/run.yaml",
+        ".ryeos/loose.yaml",
+        ".ryeos/knowledge/lost/note.md",
+    ];
+    let current = table(vec![
+        SyncIncludeEntry::directory(".ryeos/tools"),
+        SyncIncludeEntry::directory(".ryeos/knowledge/kept"),
+    ]);
+    assert_eq!(
+        roots_the_table_lost(paths, None, &current),
+        vec![
+            ".ryeos/knowledge/lost".to_owned(),
+            ".ryeos/loose.yaml".to_owned(),
+            ".ryeos/surfaces".to_owned(),
+            ".ryeos/views".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_head_the_table_still_covers_lists_nothing() {
+    let current = table(vec![
+        SyncIncludeEntry::directory(".ryeos/views"),
+        SyncIncludeEntry::directory(".ryeos/tools"),
+    ]);
+    assert!(
+        roots_the_table_lost(
+            [".ryeos/views/home.yaml", ".ryeos/tools/x/run.yaml"],
+            None,
+            &current
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn floors_never_count_as_a_lost_root() {
+    let current = table(vec![SyncIncludeEntry::directory(".ryeos/tools")]);
+    assert!(
+        roots_the_table_lost(
+            [".ryeos/state/db.sqlite", ".ryeos/node/identity/key.pem"],
+            None,
+            &current
+        )
+        .is_empty()
+    );
+}

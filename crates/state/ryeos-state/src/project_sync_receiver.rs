@@ -9,7 +9,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::project_sync::{
-    SyncInclude, SyncIncludeEntry, SyncIncludeShape, validate_sync_include_entry,
+    ProjectAiPathClass, SyncInclude, SyncIncludeEntry, SyncIncludeShape, classify_project_ai_path,
+    validate_sync_include_entry,
 };
 
 /// Schema of the wire form of a node's sync table.
@@ -155,6 +156,37 @@ pub fn narrow_to_receiver(
         }
     }
     Ok((SyncInclude::new(kept)?, dropped))
+}
+
+/// The roots a stored AI-only head holds that `table` no longer has, sorted,
+/// each named once. A path under `.ryeos` that no root of the table covers
+/// names the shortest directory above it that is not itself a parent of some
+/// root of the table (or the path itself when it sits directly under
+/// `.ryeos`). Paths the floors, the ignore rules or the table already settle
+/// are not counted. The stored tree is read as evidence, so nothing here
+/// refuses it.
+pub fn roots_the_table_lost<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    ignore: Option<&crate::ignore::IgnoreMatcher>,
+    table: &SyncInclude,
+) -> Vec<String> {
+    let mut lost = std::collections::BTreeSet::new();
+    for path in paths {
+        if classify_project_ai_path(path, ignore, table) != ProjectAiPathClass::UnknownAiPath {
+            continue;
+        }
+        let segments: Vec<&str> = path.split('/').collect();
+        let mut root = path.to_owned();
+        for depth in 2..segments.len() {
+            let prefix = segments[..depth].join("/");
+            if !table.is_ancestor_of_a_root(&prefix) {
+                root = prefix;
+                break;
+            }
+        }
+        lost.insert(root);
+    }
+    lost.into_iter().collect()
 }
 
 #[cfg(test)]
