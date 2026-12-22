@@ -1431,6 +1431,7 @@ pub async fn execute_service_verified(
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
         let task_proof = proof.clone();
+        let task_declared_at = declared_at.clone();
         let task_gate_grant = ryeos_runtime::grant_check::CallerGrant::at_gate(
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
@@ -1459,6 +1460,7 @@ pub async fn execute_service_verified(
                 let call = handler(
                     task_params.clone(),
                     hctx.with_gate_proof(task_proof.clone())
+                        .with_declared_at(task_declared_at)
                         .with_gate_grant(task_gate_grant),
                     task_proof,
                     Arc::new(task_state.clone()),
