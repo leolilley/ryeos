@@ -35,15 +35,6 @@ An interrupt and an operator follow-up on a worker thread are now allowed only w
 
 The timeline now keys a hosted worker's command entries by the placement thread that hosts the session as well as the command's sequence. A sequence restarts at 1 on each placement thread, so two sessions' first commands in one chain used to share one entry and an unknown outcome could take the other's place; they are now two entries. An entry's id reads `act:<placement thread>/<sequence>`.
 
-## The doctor's node policy row lists the schemas the build reads
-
-
-`ryeos node doctor`'s `node_policy` row now also lists `section_schemas`: for each node-policy section, the schema numbers this build reads, so the schema set a node runs is read from the node itself.
-
-Detector: none: a new field in a read-only report; no stored record changes
-Operator steps:
-- None.
-
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
@@ -616,6 +607,14 @@ A graph run now records its state variables beside each checkpoint, and the new 
 Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
+
+## The doctor's node policy row lists the schemas the build reads
+
+`ryeos node doctor`'s `node_policy` row now also lists `section_schemas`: for each node-policy section, the schema numbers this build reads, so the schema set a node runs is read from the node itself.
+
+Detector: none: a new field in a read-only report; no stored record changes
+Operator steps:
+- None.
 
 ## Cuts
 
