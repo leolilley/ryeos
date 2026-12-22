@@ -88,6 +88,15 @@ path = "tests/authority_family_threads.rs"
 
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
+name = "authority_family_operations"
+path = "tests/authority_family_operations.rs"
+
+[[test]]
+name = "authority_family_products"
+path = "tests/authority_family_products.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
 name = "authority_family_projects"
 path = "tests/authority_family_projects.rs"
 
@@ -95,6 +104,11 @@ path = "tests/authority_family_projects.rs"
 [[test]]
 name = "authority_family_remote"
 path = "tests/authority_family_remote.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_worker_workflows"
+path = "tests/authority_family_worker_workflows.rs"
 
 # Source guard that names its own file path.
 [[test]]

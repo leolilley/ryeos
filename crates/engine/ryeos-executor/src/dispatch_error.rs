@@ -604,7 +604,11 @@ impl DispatchError {
             return StatusCode::from_u16(refusal.class.status())
                 .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         }
-        if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
+        if let Some(trust) = signer_standing_refusal(self) {
+            return StatusCode::from_u16(trust.signer_standing_status())
+                .unwrap_or(StatusCode::FORBIDDEN);
+        }
+        if source_owner_trust_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
         if native_headroom_refusal(self).is_some() {
@@ -878,7 +882,9 @@ fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::E
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
-fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust::TrustError> {
+pub(crate) fn signer_standing_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::trust::TrustError> {
     use ryeos_engine::trust::TrustError;
     let DispatchError::Internal(error) = error else {
         return None;
@@ -891,14 +897,7 @@ fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust
             },
             None => cause.downcast_ref::<TrustError>()?,
         };
-        matches!(
-            trust,
-            TrustError::SignerRevoked { .. }
-                | TrustError::SignerRetired { .. }
-                | TrustError::SignerRetiredUnheld { .. }
-                | TrustError::PrincipalKeyRevoked { .. }
-        )
-        .then_some(trust)
+        trust.is_signer_standing().then_some(trust)
     })
 }
 
@@ -1457,6 +1456,20 @@ mod tests {
         assert_eq!(unpinned.code(), "effective_trust_refused");
         let other = DispatchError::Internal(anyhow::anyhow!("disk full"));
         assert_eq!(other.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn every_signer_standing_refusal_answers_its_own_code_and_the_one_mapped_status() {
+        use ryeos_engine::error::EngineError;
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let status = refusal.signer_standing_status();
+            let error = DispatchError::Internal(
+                anyhow::Error::new(EngineError::Trust(refusal)).context("verify the launch root"),
+            );
+            assert_eq!(error.code(), code);
+            assert_eq!(error.http_status().as_u16(), status, "{code}");
+        }
     }
 
     #[test]

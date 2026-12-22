@@ -1678,6 +1678,7 @@ mod tests {
         let events = Arc::new(ryeos_app::event_store_service::EventStoreService::new(
             state_store.clone(),
         ));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = Arc::new(ryeos_app::event_stream::ThreadEventHub::new(16));
         let threads = Arc::new(
             ryeos_app::thread_lifecycle::ThreadLifecycleService::new_for_test_with_site_id(
