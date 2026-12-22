@@ -1022,6 +1022,7 @@ async fn push_no_project(
                 .collect(),
             created_at: lillux::time::iso8601_now(),
             source: "push-no-project".to_string(),
+            restored_from: None,
         };
         let (snapshot_hash, upload_closure) = {
             let guard = authority.acquire_shared_guard()?;

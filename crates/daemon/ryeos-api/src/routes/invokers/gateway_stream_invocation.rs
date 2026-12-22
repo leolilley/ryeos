@@ -552,7 +552,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             },
             resolved_contract.provenance.subject_resolution_authority(),
         )
-        .map_err(RouteDispatchError::BadRequest)?;
+        .map_err(RouteDispatchError::from_parameter_normalization)?;
 
         // Resolve the actual persisted root (including wrapper targets), verify
         // it, and capture its policy before exposing an id to the stream.
@@ -688,6 +688,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
         });
 
         let events_svc = ctx.state.events.clone();
+        let byte_budget = super::stream_helpers::shared_replay_budget(&ctx.state.events)?;
         let state_store_clone = ctx.state.state_store.clone();
         let thread_id_for_stream = thread_id.clone();
         let keep_alive_secs = self.keep_alive_secs;
@@ -787,6 +788,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                         after_chain_seq: next_after,
                                         limit: replay_batch_size,
                                         event_types: None,
+                                        byte_budget,
                                     });
                                     match page {
                                         Ok(page_result) => {
@@ -874,6 +876,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                         after_chain_seq: next_after,
                                         limit: replay_batch_size,
                                         event_types: None,
+                                        byte_budget,
                                     });
                                     match page {
                                         Ok(page_result) => {

@@ -1648,7 +1648,7 @@ impl SourceClosureStore for RetainedSourceClosureStore {
         let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
             &cas,
             [binding_hash.to_owned()],
-            ryeos_state::object_closure::ObjectClosureLimits::default(),
+            ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
         )?;
         Ok(closure.is_complete())
     }

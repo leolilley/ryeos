@@ -356,12 +356,18 @@ fn resolution_error_to_engine(
             subject: requested_root.to_string(),
             detail: reason,
         },
-        ResolutionError::IntegrityFailure { item_ref, reason } => {
-            EngineError::EffectiveItemUntrusted {
-                canonical_ref: item_ref,
-                fingerprint: reason,
-            }
-        }
+        // A key its principal's record revoked keeps its typed refusal, so
+        // the answer carries `principal_key_revoked` and not only wording.
+        ResolutionError::IntegrityFailure {
+            refusal: Some(refusal),
+            ..
+        } => EngineError::Shared(refusal),
+        ResolutionError::IntegrityFailure {
+            item_ref, reason, ..
+        } => EngineError::EffectiveItemUntrusted {
+            canonical_ref: item_ref,
+            fingerprint: reason,
+        },
         ResolutionError::MissingItem { item_ref, .. } => EngineError::EffectiveItemNotFound {
             canonical_ref: item_ref,
         },
@@ -1121,6 +1127,16 @@ impl CheckedEngineGeneration<'_> {
             .load_trusted_node_over_bundle_config(relative_path)
     }
 
+    /// See [`Engine::verify_node_config_candidate`].
+    pub fn verify_node_config_candidate(
+        &self,
+        relative_path: &str,
+        signed_text: &str,
+    ) -> Result<Value, EngineError> {
+        self.engine
+            .verify_node_config_candidate(relative_path, signed_text)
+    }
+
     pub fn request_engine_generation_identity(&self) -> &str {
         &self.request_engine_generation_identity
     }
@@ -1699,6 +1715,68 @@ impl Engine {
         };
         crate::config_loading::load_trusted_node_over_bundle_layers(relative_path, &load_context)
             .map_err(|failed| failed.error)
+    }
+
+    /// Judge a signed config file offered for the node's own layer by the one
+    /// check config resolution runs: the file is staged beside the node's copy
+    /// (so it is judged as Node space, kind config), verified against the
+    /// trust store and parsed, and the staged file is removed again. Returns
+    /// the parsed value. Nothing the caller offers is left in the layer.
+    pub fn verify_node_config_candidate(
+        &self,
+        relative_path: &str,
+        signed_text: &str,
+    ) -> Result<Value, EngineError> {
+        use crate::config_loading::{ConfigLoadContext, load_and_verify_trusted_config_file};
+
+        let roots = self.launch_config_roots(&self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        ))?;
+        let node_root = roots
+            .ordered
+            .iter()
+            .find(|root| root.space == crate::contracts::ItemSpace::Node)
+            .ok_or_else(|| EngineError::InvalidRuntimeConfig {
+                path: relative_path.to_owned(),
+                reason: "the node has no config layer of its own".to_owned(),
+            })?;
+        let live = node_root.ai_root.join("config").join(relative_path);
+        let directory = live
+            .parent()
+            .ok_or_else(|| EngineError::InvalidRuntimeConfig {
+                path: relative_path.to_owned(),
+                reason: "config path has no directory".to_owned(),
+            })?;
+        std::fs::create_dir_all(directory).map_err(|error| EngineError::InvalidRuntimeConfig {
+            path: directory.display().to_string(),
+            reason: format!("could not prepare the node config directory: {error}"),
+        })?;
+        struct Staged(std::path::PathBuf);
+        impl Drop for Staged {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let staged = Staged(directory.join(format!(
+            ".candidate-{}-{}.yaml",
+            std::process::id(),
+            lillux::time::timestamp_millis()
+        )));
+        std::fs::write(&staged.0, signed_text).map_err(|error| {
+            EngineError::InvalidRuntimeConfig {
+                path: staged.0.display().to_string(),
+                reason: format!("could not stage the candidate: {error}"),
+            }
+        })?;
+        let load_context = ConfigLoadContext {
+            roots: &roots,
+            parsers: &self.parser_dispatcher,
+            kinds: &self.kinds,
+            trust_store: &self.trust_store,
+            project_authority: None,
+        };
+        load_and_verify_trusted_config_file(&staged.0, &load_context)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`
@@ -7026,6 +7104,7 @@ formats:
     /// nothing, and removing the bundle removes the line.
     #[test]
     fn installed_recording_depths_list_only_verified_installed_declarations() {
+        crate::skip_without_live_bundles!();
         let workspace = crate::test_support::workspace_root();
         let strip = |text: &str| -> String {
             text.lines()

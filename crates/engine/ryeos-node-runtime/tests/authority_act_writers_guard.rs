@@ -1,0 +1,191 @@
+//! Grant, revocation and policy files change by authority acts, and the act
+//! applier is where an act is written with its log entry. This guard lists
+//! every product file that still calls one of the writers directly, each
+//! with why; the sweep fails on any file the list does not name, so a new
+//! writer is either routed through the applier or added here on purpose.
+
+use std::path::{Path, PathBuf};
+
+/// The writers of grant, tombstone and policy files.
+const WRITER_CALLS: &[&str] = &[
+    "write_authorized_key_toml(",
+    "write_authorized_remote_node_key_toml(",
+    "publish_authorized_key_bytes(",
+    "revoke_authorized_key_cascade(",
+    "revoke_authorized_key(",
+    "write_tombstone(",
+    "publish_policy_update(",
+];
+
+/// Every product file that calls a writer directly, and why.
+const DIRECT_WRITERS: &[(&str, &str)] = &[
+    (
+        "crates/daemon/ryeos-api/src/auth.rs",
+        "live admission claim; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/remote_admit_principal.rs",
+        "live remote admission; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
+        "live delegation revoke; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/revoke_key.rs",
+        "live key revoke; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "live self-enrolment; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
+        "a schedule's own grant; moves with the live grant handlers",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "first run and the policy reset; first run is genesis, the reset moves with the policy acts",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init/genesis.rs",
+        "the genesis grants, written before any grant can judge an act",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/key_rotation.rs",
+        "offline key rotation re-signs grants under the new key; not yet routed",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/signer_grants.rs",
+        "signer grants a trust change ends; moves with the live grant handlers",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_revocation.rs",
+        "defines the tombstone writer",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "defines the grant writers",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/node_policy/generation.rs",
+        "defines the policy publisher",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/remote_delegation.rs",
+        "defines the delegation store",
+    ),
+];
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if name != "tests" && name != "target" && name != "test_support" {
+                rust_files(&path, out);
+            }
+        } else if name.ends_with(".rs")
+            && name != "tests.rs"
+            && !name.ends_with("_tests.rs")
+            && !name.contains("test_support")
+        {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn only_the_named_files_call_a_grant_or_policy_writer_directly() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    assert!(files.len() > 500, "the sweep found {} files", files.len());
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            WRITER_CALLS.iter().any(|call| text.contains(call))
+        })
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    let named: Vec<&str> = DIRECT_WRITERS.iter().map(|(file, _)| *file).collect();
+    assert_eq!(found, named, "a new direct writer of grant or policy files");
+}
+
+/// A node-space role counts only while it is the file the log's head
+/// records, so the only write that can leave a role file the node trusts is
+/// an act the head records. Every product file naming the role directory is
+/// listed with what it does there; the one that writes is the start's edit
+/// judgement, which writes through the act applier. A new file naming the
+/// directory fails here.
+const ROLE_DIRECTORY_NEEDLES: &[&str] = &["node/roles", "NODE_ROLES_DIR"];
+
+const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
+    (
+        "crates/bin/cli/src/node_sign_edit.rs",
+        "the sign-edit command; the edit line it writes is trusted only once the start takes it as an act",
+    ),
+    (
+        "crates/daemon/ryeos-bundle/src/preflight.rs",
+        "checks the namespaces a bundle may ship; writes nothing in the node's space",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "a test tampers with a bundle's role; no product write",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init/genesis.rs",
+        "reads an installed bundle's role at genesis; writes nothing",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/node_space_edit/mod.rs",
+        "takes a holder-signed edit and writes the node-signed file through the act applier",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/act_applier/mod.rs",
+        "records the role files an act leaves in the head it signs",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/authority_log/node_roles.rs",
+        "defines the directory and reads the node-signed role files a head records",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/role.rs",
+        "names the directory roles are read from; reads only",
+    ),
+];
+
+#[test]
+fn only_the_named_files_name_the_node_role_directory() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            ROLE_DIRECTORY_NEEDLES
+                .iter()
+                .any(|needle| text.contains(needle))
+        })
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    let named: Vec<&str> = ROLE_DIRECTORY_MENTIONS
+        .iter()
+        .map(|(file, _)| *file)
+        .collect();
+    assert_eq!(found, named, "a new file names the node role directory");
+}

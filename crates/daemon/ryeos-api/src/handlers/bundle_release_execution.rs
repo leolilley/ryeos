@@ -1457,6 +1457,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-29T00:00:00Z".to_owned(),
             source: "explicit-execution-policy-capture".to_owned(),
+            restored_from: None,
         };
         let mut recaptured = first.clone();
         recaptured.created_at = "2026-09-29T00:00:01Z".to_owned();

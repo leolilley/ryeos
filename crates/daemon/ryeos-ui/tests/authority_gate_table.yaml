@@ -177,7 +177,7 @@ probes:
     g09_lapsed: before:grant_expired
     g10_no_key: before:status_401
   differs: false
-  why: 'the keys of shapes g02_exact, g05_second_key, g06_remote_principal and g08_class are on the first identity''s principal record, so each speaks for it'
+  why: the keys of shapes g02_exact, g05_second_key, g06_remote_principal and g08_class are on the first identity's principal record, so each speaks for it
   changes_with: ''
 - callee: Authorizer::authorize
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
@@ -343,22 +343,6 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: lifecycle_commands::require_operator_key_for_node_files
-  probe: crates/bin/cli/src/client_key/gate_probe_tests.rs
-  setup: 'cases: the key RYEOS_CLIENT_KEY selects; the check is client_key::require_operator_key, run for a command that acts on the node''s files'
-  today:
-    no_key_selected: admit
-    node_key_selected: refuse:operator_key_required
-    operator_key_selected: admit
-    other_key_selected: refuse:operator_key_required
-  after:
-    no_key_selected: deleted
-    node_key_selected: deleted
-    operator_key_selected: deleted
-    other_key_selected: deleted
-  differs: true
-  why: 'the key kind check is deleted (decision 202): each lifecycle verb becomes a command item judged by the capability its item requires (AR-40c), and the node-files commands by the capability and the on-the-machine condition (AR-13)'
-  changes_with: AR-13, AR-40c
 - callee: offline_operation::HandlerContext::operator_authorized
   probe: crates/daemon/ryeos-node/src/offline_operation/apply/tests/gate_probe.rs
   setup: 'cases: the signer of the offline request a handler applies'
@@ -472,12 +456,6 @@ sites:
   calls: 1
   callee: 'route auth: none'
   changes_with: ''
-- file: crates/bin/cli/src/lifecycle_commands.rs
-  function: try_dispatch
-  term: require_operator_key_for_node_files(
-  calls: 1
-  callee: lifecycle_commands::require_operator_key_for_node_files
-  changes_with: ''
 - file: crates/bin/daemon/src/uds/server.rs
   function: dispatch_runtime_method_with_publication
   term: .permits_runtime_method(
@@ -515,132 +493,6 @@ sites:
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/bundle_pull.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: authority_calibrate_handler
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: authority_measure_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: bootstrap_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: catalog_remote_publish_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: core_seed_build_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: core_seed_capture_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: core_seed_inspect_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: core_seed_qualify_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: generation_build_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: generation_capture_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: generation_finalize_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: generation_qualify_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: genesis_set_compose_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: input_inspect_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: set_compose_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: submit_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: substrate_build_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: substrate_qualify_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_release.rs
-  function: substrate_release_finalize_handler
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs
   function: handle
   term: require_admitted_operator(
   calls: 1
@@ -855,96 +707,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_delegation.rs
-  function: tombstone
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_doctor.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_execute.rs
-  function: authorize_execution_refs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_import_admitted_root.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_project_status.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs
-  function: PullIntent::delegator_local_head
-  term: speaks_for(
-  calls: 1
-  callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_push.rs
-  function: OutboundPrincipal::resolve_admitted
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs
-  function: ReconciliationOperation::operator_local_head
-  term: speaks_for(
-  calls: 1
-  callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_run.rs
-  function: authorize_execution_refs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_sync_project_ai.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs
-  function: query
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs
-  function: resume
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs
-  function: start
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/renew_key.rs
   function: handle
@@ -1229,25 +991,7 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: capture
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
   function: capture_batch_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: capture_guarded
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: get
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -1271,55 +1015,7 @@ sites:
   callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: QualificationTerminationInvocation::authenticate_consumer
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
   function: bootstrap_source_checked
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: continue_staged_create
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: get_bootstrap_source
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: get_bootstrap_source_termination
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: get_operation
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: get_qualification_operation
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: get_qualification_termination
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: observe_qualification_occurrence
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -1332,24 +1028,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
   function: staging_source_ceiling
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: terminate_qualification_occurrence
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: verify_qualification_occurrence
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs
-  function: verify_qualification_occurrence_under_contact_gate
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator

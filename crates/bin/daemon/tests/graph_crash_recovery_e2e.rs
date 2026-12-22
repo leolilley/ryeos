@@ -607,3 +607,279 @@ async fn graph_planned_rollover_midflight_exits_75_and_resumes() {
 async fn graph_orderly_stop_midflight_exits_0_and_resumes() {
     run_graph_midflight_stop(false).await;
 }
+
+/// A two-action graph whose state grows by one variable per step: `a` records
+/// `first`, `b` records `second`, then `c` returns. The checkpoint after each
+/// action holds the state the run would resume from.
+fn plant_growing_state_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
+    let tool_dir = project_dir.join(".ryeos/tools/echo");
+    std::fs::create_dir_all(&tool_dir)?;
+    let tool = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: echo
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "echo input as json"
+
+import json, sys
+raw = sys.stdin.read()
+params = json.loads(raw) if raw.strip() else {}
+print(json.dumps({"msg": params.get("msg", "default")}))
+"#;
+    std::fs::write(
+        tool_dir.join("echo.py"),
+        lillux::signature::sign_content(tool, signer, "#", None),
+    )?;
+    let graphs_dir = project_dir.join(".ryeos/graphs");
+    std::fs::create_dir_all(&graphs_dir)?;
+    let body = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.tool.echo/echo
+config:
+  start: a
+  nodes:
+    a:
+      action:
+        item_id: "tool:echo/echo"
+        ref_bindings: {}
+        params: {msg: "one"}
+      assign: {first: "${result.msg}"}
+      next: {type: unconditional, to: b}
+    b:
+      action:
+        item_id: "tool:echo/echo"
+        ref_bindings: {}
+        params: {msg: "two"}
+      assign: {second: "${result.msg}"}
+      next: {type: unconditional, to: c}
+    c:
+      node_type: return
+"#;
+    std::fs::write(
+        graphs_dir.join("growing.yaml"),
+        lillux::signature::sign_content(body, signer, "#", None),
+    )?;
+    Ok(())
+}
+
+/// Run a core tool, which is not a graph, to its end; returns its thread id.
+async fn run_non_graph_thread(h: &DaemonHarness) -> String {
+    let (status, body) = h
+        .post_json(
+            "/execute/launch",
+            json!({
+                "item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abc133",
+                "ref_bindings": {},
+                "project_path": null,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
+        .await
+        .expect("launch a non-graph thread");
+    assert_eq!(status.as_u16(), 202, "{body:#}");
+    let thread_id = body["thread_id"]
+        .as_str()
+        .expect("the launch names its thread")
+        .to_owned();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let thread = h.get_thread(&thread_id).await.expect("read the thread");
+        let done = thread
+            .as_ref()
+            .and_then(|thread| thread["thread"]["status"].as_str())
+            .is_some_and(|status| {
+                matches!(status, "completed" | "failed" | "cancelled" | "killed")
+            });
+        if done {
+            return thread_id;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the non-graph thread never ended"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// `service:threads/graph-state` for a graph thread, with an optional step.
+async fn graph_state(
+    h: &DaemonHarness,
+    thread_id: &str,
+    step: Option<u32>,
+) -> (reqwest::StatusCode, Value) {
+    let mut params = json!({"thread_id": thread_id});
+    if let Some(step) = step {
+        params["step"] = json!(step);
+    }
+    h.post_execute("service:threads/graph-state", ".", params)
+        .await
+        .expect("post graph-state")
+}
+
+/// A graph's state is readable at each step while it runs and after it
+/// finishes: the state at the first step is not the state at the last, a step
+/// the graph never had is refused typed, and a read of a thread that is not a
+/// graph says it recorded none.
+#[tokio::test(flavor = "multi_thread")]
+async fn graph_state_reads_at_each_step_while_running_and_after_it_finishes() {
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        plant_vault_with_zen_key(state_path)
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+        cmd.env("RYEOS_GRAPH_TEST_BLOCK_AFTER_CHECKPOINT", "b");
+        cmd.env("RUST_LOG", "info,ryeosd=debug,ryeos_graph_runtime=debug");
+    })
+    .await
+    .expect("start daemon with the workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_growing_state_graph(project.path(), &fixture.publisher).expect("plant graph");
+
+    let body = json!({
+        "item_ref": "graph:growing",
+        "ref_bindings": {},
+        "project_path": project.path().to_str().unwrap(),
+        "parameters": {},
+        "execution_policy": {
+            "schema_version": 2,
+            "ownership": "daemon_owned",
+            "recovery": "restart_recoverable",
+            "response": "wait",
+            "target": { "kind": "here" },
+            "environment": {
+                "kind": "project_overlay",
+                "include_operator_vault": true,
+                "name_policy": { "kind": "declared_required" }
+            },
+            "project": {
+                "kind": "pinned",
+                "source": { "kind": "capture_live", "scope": "full_project" },
+                "realization": { "kind": "read_only" },
+                "child_policy": { "kind": "inherit" }
+            }
+        }
+    });
+    let url = format!("http://{}/execute", h.bind);
+    let body_bytes = serde_json::to_vec(&body).expect("serialize body");
+    let headers = build_signed_headers_for_bytes(
+        h.user_key.as_ref().expect("user key"),
+        h.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &body_bytes,
+    );
+    let mut exec_task = tokio::spawn(async move {
+        let mut req = reqwest::Client::new()
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body_bytes);
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let response = req.send().await.map_err(|error| error.to_string())?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(|error| error.to_string())?;
+        Ok((status, body))
+    });
+
+    let setup_deadline = Instant::now() + Duration::from_secs(60);
+    let thread_id = await_thread_id(&h.state_path, setup_deadline, &mut exec_task).await;
+    let checkpoints_dir = h
+        .state_path
+        .join("threads")
+        .join(&thread_id)
+        .join("checkpoints");
+    await_checkpoint_cursor(
+        &h,
+        &thread_id,
+        &checkpoints_dir,
+        "b",
+        setup_deadline,
+        &mut exec_task,
+    )
+    .await;
+
+    // While the graph is parked mid-run: step 0 is `a`'s state, and it is
+    // the latest recorded step.
+    let read_deadline = Instant::now() + Duration::from_secs(30);
+    let running = loop {
+        let (status, answer) = graph_state(&h, &thread_id, None).await;
+        if status.is_success() {
+            break answer;
+        }
+        assert!(
+            Instant::now() < read_deadline,
+            "no graph state while running: {status} {answer:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let running = running.get("result").cloned().unwrap_or(running);
+    assert_eq!(running["step"], 0, "{running:#}");
+    assert_eq!(running["next_node"], "b", "{running:#}");
+    assert_eq!(running["state"]["first"], "one", "{running:#}");
+    assert!(running["state"].get("second").is_none(), "{running:#}");
+
+    // A step the graph has not reached is refused typed, and is not the
+    // answer for a thread that recorded nothing.
+    let (status, refused) = graph_state(&h, &thread_id, Some(7)).await;
+    assert_eq!(status.as_u16(), 404, "{refused:#}");
+    assert!(
+        refused.to_string().contains("graph_step_not_found"),
+        "{refused:#}"
+    );
+
+    h.stop_gracefully().await.expect("orderly stop");
+    exec_task.abort();
+    h.respawn_with(|cmd| {
+        cmd.env("RUST_LOG", "info,ryeosd=debug,ryeos_graph_runtime=debug");
+    })
+    .await
+    .expect("restart after the orderly end");
+    let resume_deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let events = projection_events(&h, &thread_id).await;
+        if count_event(&events, "thread_completed") >= 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < resume_deadline,
+            "graph thread never completed after resume; events={events:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // After it finished: the last recorded step holds both variables, the
+    // first still holds one, and the two differ.
+    let (_, last) = graph_state(&h, &thread_id, None).await;
+    let last = last.get("result").cloned().unwrap_or(last);
+    let (_, first) = graph_state(&h, &thread_id, Some(0)).await;
+    let first = first.get("result").cloned().unwrap_or(first);
+    assert_eq!(last["step"], 1, "{last:#}");
+    assert_eq!(last["state"]["second"], "two", "{last:#}");
+    assert_eq!(last["state"]["first"], "one", "{last:#}");
+    assert_eq!(first["step"], 0, "{first:#}");
+    assert!(first["state"].get("second").is_none(), "{first:#}");
+    assert_ne!(first["state"], last["state"]);
+
+    // A thread that is not a graph run recorded no state at all, and the
+    // answer says so typed, apart from a step a graph never reached.
+    let service_thread = run_non_graph_thread(&h).await;
+    let (status, unrecorded) = graph_state(&h, &service_thread, None).await;
+    assert_eq!(status.as_u16(), 404, "{unrecorded:#}");
+    assert!(
+        unrecorded.to_string().contains("graph_state_not_recorded"),
+        "{unrecorded:#}"
+    );
+    assert!(
+        !unrecorded.to_string().contains("graph_step_not_found"),
+        "{unrecorded:#}"
+    );
+}

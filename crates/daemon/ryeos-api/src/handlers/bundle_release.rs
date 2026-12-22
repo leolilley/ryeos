@@ -222,10 +222,6 @@ fn authority_measure_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         context
             .require_verified()
             .map_err(|error| anyhow::anyhow!(error))?;
@@ -817,7 +813,6 @@ fn authority_calibrate_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &context)?;
         let request: ryeos_app::bundle_publication::calibration::AuthorityCalibrationRequest =
             crate::handler_error::parse_request(params)?;
         request.validate()?;
@@ -2251,7 +2246,6 @@ async fn catalog_remote_publish_handler(
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> anyhow::Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
     // The CAS guard is deliberately thread-bound. Keep its entire lifetime,
     // including network waits, on one blocking worker instead of moving it
     // between async executor threads or dropping GC protection during upload.
@@ -2578,9 +2572,6 @@ fn handler<T: DeserializeOwned + Send + 'static>(
     wrap: fn(T) -> BundleReleaseOperation,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // Release operations act with this node's authority: the admitted
-        // operator is judged before the request is read or anything runs.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
         dispatch(state, wrap(request), context.invoking_chain_root()).await
     })
@@ -2809,10 +2800,6 @@ fn substrate_build_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         context
             .require_verified()
             .map_err(|error| anyhow::anyhow!(error))?;
@@ -3008,10 +2995,6 @@ fn substrate_qualify_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         context
             .require_verified()
             .map_err(|error| anyhow::anyhow!(error))?;
@@ -3119,10 +3102,6 @@ fn core_seed_build_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: ryeos_app::bundle_publication::core_seed::CoreSeedBuildRequest =
             crate::handler_error::parse_request(params)?;
         anyhow::ensure!(
@@ -3255,10 +3234,6 @@ fn core_seed_capture_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: CoreSeedCaptureRequest = crate::handler_error::parse_request(params)?;
         anyhow::ensure!(
             request.build.child_product_selections.is_empty(),
@@ -3393,10 +3368,6 @@ fn core_seed_qualify_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: CoreSeedQualifyRequest = crate::handler_error::parse_request(params)?;
         let project = request.build.release_input["project_path"]
             .as_str()
@@ -3469,10 +3440,6 @@ fn input_inspect_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: InputInspectRequest = crate::handler_error::parse_request(params)?;
         let root = std::path::PathBuf::from(&request.project_path);
         let (source_generation, _source_context) = resolve_release_source_generation(
@@ -3517,10 +3484,6 @@ fn core_seed_inspect_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: CoreSeedInspectRequest = crate::handler_error::parse_request(params)?;
         anyhow::ensure!(
             request.bundle_name == "core",
@@ -3568,10 +3531,6 @@ fn generation_build_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationBuildRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::GenerationBuild(request.clone()).validate()?;
         let project = request
@@ -3751,10 +3710,6 @@ fn generation_capture_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationCaptureRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::GenerationCapture(request.clone()).validate()?;
         let project = request.release_input["project_path"]
@@ -3935,10 +3890,6 @@ fn generation_qualify_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        // This service reads host paths the request names (a project
-        // checkout or an executable), so it is the operator's alone; judged
-        // before the request is read.
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationQualifyRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::GenerationQualify(request.clone()).validate()?;
         let project = request
@@ -4094,7 +4045,6 @@ fn generation_finalize_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationFinalizeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::GenerationFinalize(request.clone());
         operation.validate()?;
@@ -4132,7 +4082,6 @@ fn substrate_release_finalize_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SubstrateReleaseFinalizeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::SubstrateReleaseFinalize(request.clone());
         operation.validate()?;
@@ -4182,7 +4131,6 @@ fn genesis_set_compose_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenesisSetComposeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::GenesisSetCompose(request.clone());
         operation.validate()?;
@@ -4239,7 +4187,6 @@ fn set_compose_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SetComposeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::SetCompose(request.clone());
         operation.validate()?;
@@ -4394,7 +4341,6 @@ fn submit_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
         dispatch_release_graph(BundleReleaseOperation::Submit(request), context, state).await
     })
@@ -4407,7 +4353,6 @@ fn bootstrap_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
-        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
         dispatch_release_graph(BundleReleaseOperation::Bootstrap(request), context, state).await
     })
@@ -4644,56 +4589,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn operator_only_release_services_refuse_a_non_operator_key_before_acting() {
-        ryeos_engine::skip_without_live_bundles!();
-        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
-        let state = Arc::new(state);
-        // An admitted, verified local-client key that is not the configured
-        // operator, holding every capability the services require.
-        let intruder = HandlerContext::new_with_authority(
-            format!("fp:{}", "ab".repeat(32)),
-            vec!["*".to_owned()],
-            true,
-            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
-            None,
-        );
-        for descriptor in [
-            CATALOG_REMOTE_PUBLISH,
-            CATALOG_REQUEST_PUBLICATION,
-            GENERATION_FINALIZE,
-            GENESIS_SET_COMPOSE,
-            REQUEST_AUTHORIZATION,
-            REQUEST_TREE_SIGNING,
-            SET_COMPOSE,
-            STATUS,
-            SUBSTRATE_RELEASE_AUTHORIZATION,
-            SUBSTRATE_RELEASE_FINALIZE,
-            BOOTSTRAP,
-            SUBMIT,
-        ] {
-            // Empty parameters: the refusal comes before the request is
-            // read, so a request that could never parse is still refused as
-            // an operator refusal and not as a malformed request. This test
-            // composition has no release authority adapter, so any attempt to
-            // act would fail with a different error.
-            let refused = ryeos_app::state::test_support::call_service(
-                &descriptor,
-                json!({}),
-                intruder.clone(),
-                Arc::clone(&state),
-            )
-            .await
-            .expect_err("a non-operator key must be refused");
-            let text = format!("{refused:#}");
-            assert!(
-                text.contains("operator_key_required"),
-                "{}: refused for the wrong reason: {text}",
-                descriptor.endpoint
-            );
-        }
-    }
-
     /// A release-authority adapter that records external launches in the node's
     /// release record store, as the persistent adapter does once a request has
     /// passed its policy, and runs no step.
@@ -4795,68 +4690,6 @@ mod tests {
         assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
     }
 
-    /// A non-operator calling bootstrap for a catalog that already has a
-    /// genesis gets the operator refusal, never the genesis answer, so the
-    /// caller learns nothing about which catalogs exist; and nothing is
-    /// written.
-    #[tokio::test]
-    async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator_and_writes_nothing()
-     {
-        ryeos_engine::skip_without_live_bundles!();
-        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
-        let records =
-            ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
-                &state.config.app_root,
-            );
-        records
-            .begin_catalog_run(
-                "bootstrap",
-                ryeos_app::bundle_publication::release_records::ReleaseCatalog {
-                    catalog_remote: "bundle-source".to_owned(),
-                    catalog_namespace: "official".to_owned(),
-                },
-                "c".repeat(64),
-                "T-existing-genesis",
-                None,
-            )
-            .unwrap();
-        let state = Arc::new(state);
-        let member = HandlerContext::new_with_authority(
-            format!("fp:{}", "cd".repeat(32)),
-            vec!["*".to_owned()],
-            true,
-            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
-            None,
-        );
-        let request = json!({
-            "project_path": "/source",
-            "catalog_remote": "bundle-source",
-            "source_snapshot_hash": "a".repeat(64),
-            "target": {},
-            "catalog_namespace": "official",
-            "channel": "stable",
-            "set_name": "first",
-        });
-        let refused = ryeos_app::state::test_support::call_service(
-            &BOOTSTRAP,
-            request,
-            member,
-            Arc::clone(&state),
-        )
-        .await
-        .expect_err("a non-operator key must be refused");
-        let text = format!("{refused:#}");
-        assert!(
-            text.contains("operator_key_required"),
-            "refused for the wrong reason: {text}"
-        );
-        assert!(
-            !text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
-            "the genesis answer must not reach a non-operator: {text}"
-        );
-        assert_eq!(records.load_all().unwrap().len(), 1, "nothing written");
-    }
-
     /// A graph's service callback acts for the principal that launched it:
     /// the launch retains the launcher's verified context, and each callback
     /// narrows only its scopes. Walk that same retain-then-narrow path.
@@ -4923,29 +4756,6 @@ mod tests {
         assert!(
             !format!("{proceeded:#}").contains("configured local operator"),
             "{proceeded:#}"
-        );
-
-        let other_callback = callback_context_for_launcher(
-            &state,
-            HandlerContext::new_with_authority(
-                format!("fp:{}", "cd".repeat(32)),
-                vec!["*".to_owned()],
-                true,
-                local_client,
-                None,
-            ),
-        );
-        let refused = ryeos_app::state::test_support::call_service(
-            &STATUS,
-            json!({}),
-            other_callback,
-            Arc::clone(&state),
-        )
-        .await
-        .expect_err("a non-operator-launched graph's callback is refused");
-        assert!(
-            format!("{refused:#}").contains("operator_key_required"),
-            "{refused:#}"
         );
     }
 

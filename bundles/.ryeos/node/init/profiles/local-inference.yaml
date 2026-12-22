@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T21:34:04Z:6e20079dd392489e144a509116c232a9d09873367fce773065a63417a486e144:ed25519.OEhT45gY0Yzkm/65RMPmJPNMObZlWspQA95pouXOLJP2U4tjv0tn5XUv+aKTVSpOF3LYl30BYMv/UXdPitzkCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T14:58:21Z:1960c9153d1f7cb868596ec2081a5c368c674a8200bea896644c53cb789234ee:ed25519.bfMH5xGm3k+w/rXbLqfAyDWee0MvhjLJ5nTtUOfNVYpeNOCHkYkOBy1jpH6I527dJ/tqxTtYhZTKrEsn56rKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -20,6 +20,16 @@ offline_limits:
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
 policies:
+  # What happens when authority changes. Each value is the profile's starting
+  # statement; a node's owner changes them as data.
+  authority_change:
+    schema: 1
+    # A run whose owner's grant is withdrawn stops at once.
+    run_on_grant_narrowing: at_once
+    # An act that would leave nobody able to issue grants or change roles is refused.
+    node_may_be_sealed: false
+    # Seconds a high-impact change signed by one key waits; 0 is no wait.
+    one_key_change_delay_secs: 0
   bundle_publication:
     schema: 2
     # Publication is disabled until the operator installs measured release authority.
@@ -545,8 +555,12 @@ policies:
     schema: 4
     roots: {}
     limits:
-      max_depth: 11
-      max_entries: 4480
+      # The deepest directory of the runtime archive sits eleven levels below the
+      # imported root; a limit of twelve admits it and one level more is refused.
+      max_depth: 12
+      # The runtime archive holds 4481 entries, directories included; the import
+      # adds up to ten more, so the limit is the archive plus that margin.
+      max_entries: 4491
       max_file_bytes: 1503300328
       max_total_bytes: 1514745854
       store_budget_bytes: 4294967296
@@ -599,6 +613,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

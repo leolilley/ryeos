@@ -90,6 +90,7 @@ impl NodePolicyTable {
         Self::from_sections(vec![
             Box::new(sections::accounting::NodeAccountingPolicySection),
             Box::new(sections::approval_ceiling::ApprovalCeilingPolicySection),
+            Box::new(sections::authority_change::AuthorityChangePolicySection),
             Box::new(sections::authority_log::AuthorityLogPolicySection),
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
@@ -117,6 +118,7 @@ impl NodePolicyTable {
             Box::new(sections::sealed_vault_names::SealedVaultNamesPolicySection),
             Box::new(sections::thread_attachments::ThreadAttachmentsPolicySection),
             Box::new(sections::thread_history::ThreadHistoryPolicySection),
+            Box::new(sections::trace::TracePolicySection),
             Box::new(sections::ui_browser_sessions::UiBrowserSessionPolicySection),
             Box::new(sections::ui_inspection::UiInspectionPolicySection),
             Box::new(sections::read_disclosure::ReadDisclosurePolicySection),

@@ -631,9 +631,16 @@ fn read_and_verify_item(
                     roots.signer_project(),
                 ),
             )
-            .map_err(|e| ResolutionError::IntegrityFailure {
-                item_ref: ref_.to_string(),
-                reason: e.to_string(),
+            .map_err(|e| {
+                let record_revoked = matches!(
+                    &e,
+                    crate::error::EngineError::Trust(trust) if trust.is_signer_standing()
+                );
+                ResolutionError::IntegrityFailure {
+                    item_ref: ref_.to_string(),
+                    reason: e.to_string(),
+                    refusal: record_revoked.then(|| std::sync::Arc::new(e)),
+                }
             })?;
 
             let trust_class = match (contract_trust, result.winner_space) {

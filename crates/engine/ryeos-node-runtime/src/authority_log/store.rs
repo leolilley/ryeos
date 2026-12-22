@@ -18,6 +18,19 @@ use crate::state_lock::HeldStateLock;
 const LOG_FILE: &str = "log.jsonl";
 const HEAD_FILE: &str = "head.json";
 
+/// The envelope window a head states when the log has none to carry yet.
+/// An append and the repair at open carry the window the current head
+/// states, so they need no policy; only the log's first head takes this
+/// one, and only a trim sets a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstWindow(pub Option<u64>);
+
+impl From<&super::trim::Retention> for FirstWindow {
+    fn from(retention: &super::trim::Retention) -> Self {
+        Self(Some(retention.envelope_retention_secs))
+    }
+}
+
 /// A node's authority log, loaded and verified.
 #[derive(Debug)]
 pub struct AuthorityLog {
@@ -37,15 +50,19 @@ impl AuthorityLog {
         app_root: &Path,
         held: &dyn HeldStateLock,
         node_key: &Ed25519SigningKey,
-        retention: &super::trim::Retention,
+        first_window: impl Into<FirstWindow>,
         now: u64,
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
         let dir = authority_log_dir(app_root);
         let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
-        if log.last_seq() > head_seq {
-            log.write_head(node_key, retention.envelope_retention_secs, now)?;
+        let records_no_roles = log.head.as_ref().is_some_and(|head| {
+            head.body.node_roles.is_none() || head.body.node_policies.is_none()
+        });
+        if log.last_seq() > head_seq || records_no_roles {
+            let window = log.window(first_window.into())?;
+            log.write_head(node_key, window, now)?;
         }
         Ok(log)
     }
@@ -146,12 +163,13 @@ impl AuthorityLog {
         &mut self,
         held: &dyn HeldStateLock,
         node_key: &Ed25519SigningKey,
-        retention: &super::trim::Retention,
+        first_window: impl Into<FirstWindow>,
         now: u64,
         kind: &str,
         body: Body,
     ) -> Result<Envelope> {
         self.ensure_held(held)?;
+        let window = self.window(first_window.into())?;
         let entry = self.next_entry(now, kind, body)?;
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("create {}", self.dir.display()))?;
@@ -167,8 +185,21 @@ impl AuthorityLog {
         file.sync_all()?;
         let envelope = entry.envelope.clone();
         self.entries.push(entry);
-        self.write_head(node_key, retention.envelope_retention_secs, now)?;
+        self.write_head(node_key, window, now)?;
         Ok(envelope)
+    }
+
+    /// The window a new head states: the current head's, or `first` when
+    /// the log has no head yet.
+    fn window(&self, first: FirstWindow) -> Result<u64> {
+        match (&self.head, first.0) {
+            (Some(head), _) => Ok(head.body.envelope_window_secs),
+            (None, Some(first)) => Ok(first),
+            (None, None) => anyhow::bail!(
+                "authority_log_window_unknown: the authority log has no head yet, so its first \
+                 entry needs the window the node's policy declares"
+            ),
+        }
     }
 
     pub(super) fn next_entry(&self, now: u64, kind: &str, body: Body) -> Result<Entry> {
@@ -219,12 +250,50 @@ impl AuthorityLog {
         let Some(last) = self.entries.last() else {
             return Ok(());
         };
+        // The roles the log last stated, carried like the window, changed
+        // only by the role acts this head newly covers. The disk is read only
+        // for a log's first head and for a head signed before the log
+        // recorded roles.
+        let stated = match self
+            .head
+            .as_ref()
+            .and_then(|head| head.body.node_roles.clone())
+        {
+            Some(roles) => roles,
+            None => {
+                super::node_roles::node_roles_at_first_head(&self.app_root, &node_key.public_key())?
+            }
+        };
+        let covered = self.head.as_ref().map_or(0, |head| head.body.seq);
+        let node_roles = super::node_roles::carry(
+            stated,
+            self.entries
+                .iter()
+                .filter(|entry| entry.envelope.seq > covered),
+        );
+        // The policy files, carried the same way.
+        let stated_policies = match self
+            .head
+            .as_ref()
+            .and_then(|head| head.body.node_policies.clone())
+        {
+            Some(policies) => policies,
+            None => super::node_policies::node_policies_at_first_head(&self.app_root)?,
+        };
+        let node_policies = super::node_policies::carry(
+            stated_policies,
+            self.entries
+                .iter()
+                .filter(|entry| entry.envelope.seq > covered),
+        );
         let head = SignedHead::sign(
             HeadBody {
                 seq: last.envelope.seq,
                 envelope_hash: last.envelope.hash()?,
                 time: now,
                 envelope_window_secs,
+                node_roles: Some(node_roles),
+                node_policies: Some(node_policies),
             },
             node_key,
         )?;

@@ -1,5 +1,6 @@
 pub mod accounting;
 pub mod approval_ceiling;
+pub mod authority_change;
 pub mod authority_log;
 pub mod authorization;
 pub mod bundle_publication;
@@ -30,6 +31,7 @@ pub mod sealed_vault_names;
 pub mod self_enrolment;
 pub mod thread_attachments;
 pub mod thread_history;
+pub mod trace;
 pub mod ui_browser_sessions;
 pub mod ui_inspection;
 

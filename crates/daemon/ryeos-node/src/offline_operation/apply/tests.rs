@@ -1645,8 +1645,11 @@ fn install_full_role(app_root: &Path) {
     .unwrap();
 }
 
+/// A reset request; the node's signed policy is planted first, since the
+/// act applier reads the authority log's retention from it.
 fn reset_request(fx: &Fixture) -> SignedRequest {
     install_full_role(fx.path());
+    plant_authorization_policy(fx);
     fx.sign(fx.body("node.reset.authorization", json!({})))
 }
 
@@ -2223,14 +2226,27 @@ fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge:
 
 /// The signed `authorization` policy member a grant operation reads: the
 /// shipped standard lifetimes, signed by the node.
+/// The node's authorization and authority-log policy members, planted once:
+/// a second grant finds them as the node published them, so the start sees
+/// no policy file the log does not record.
 fn plant_authorization_policy(fx: &Fixture) {
     let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    if directory.join("authorization.yaml").exists() {
+        return;
+    }
     std::fs::create_dir_all(&directory).unwrap();
     let body = "schema: 3\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
                 remote_principal: 2592000\nwarn_before_secs: 1209600\n";
     std::fs::write(
         directory.join("authorization.yaml"),
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
+    let log =
+        "schema: 1\nbody_retention_days: 90\nenvelope_retention_days: 365\nmax_bytes: 67108864\n";
+    std::fs::write(
+        directory.join("authority_log.yaml"),
+        lillux::signature::sign_content(log, fx.node.signing_key(), "#", None),
     )
     .unwrap();
 }
@@ -2436,8 +2452,40 @@ fn authorize_client_operation_carries_the_conditions_of_the_entry_it_passes_on()
 }
 
 #[test]
-fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
-    for scope in ["ryeos.offline.node.allow-restart", "ryeos.execute.*"] {
+fn authorize_client_operation_passes_an_offline_name_on_only_through_an_entry_that_may_be_passed_on()
+ {
+    // The first holder's entry for an operation that does not need the
+    // machine carries pass_on: written. An operation that needs the machine
+    // is held kept, with its condition: refused.
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.allow-restart"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.reset.authorization"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert!(grant_failed(&report), "{report:?}");
+}
+
+#[test]
+fn authorize_client_operation_never_grants_wildcard_scopes() {
+    for scope in ["ryeos.execute.*", "ryeos.offline.*"] {
         let fx = fixture();
         let peer = lillux::crypto::generate_signing_key();
         apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));
@@ -2595,7 +2643,10 @@ fn a_host_without_the_cores_refuses_remote_pin_and_bundle_replace() {
 
 // ── The authorization revocation ─────────────────────────────────────────
 
+/// A revocation request; the node's signed policy is planted first, since
+/// the act applier reads the authority log's retention from it.
 fn revoke_request(fx: &Fixture, fingerprint: &str, reason: &str) -> SignedRequest {
+    plant_authorization_policy(fx);
     fx.sign(fx.body(
         "node.authorization.revoke",
         json!({ "fingerprint": fingerprint, "reason": reason }),
@@ -3187,6 +3238,7 @@ mod apply_staged {
             // Not the operator: nothing the record says about who asked may
             // matter to the decision.
             requested_by: "e".repeat(64),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets {
                 provides_kinds: vec!["anything".to_owned()],
@@ -4403,3 +4455,7 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
 mod gate_probe;
 
 mod admission;
+
+mod act_log;
+
+mod node_space_edit;

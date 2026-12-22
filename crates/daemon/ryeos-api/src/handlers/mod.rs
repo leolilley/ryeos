@@ -85,6 +85,8 @@ pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
 pub mod models_options;
+pub mod models_routing;
+pub mod models_set_routing;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -173,6 +175,7 @@ pub mod threads_chain;
 pub mod threads_children;
 pub mod threads_diagnostics;
 pub mod threads_get;
+pub mod threads_graph_state;
 pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
@@ -208,9 +211,14 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         events_chain_replay::DESCRIPTOR.service_ref,
         events_chain_replay::LIMITS,
     ),
+    (events_replay::DESCRIPTOR.service_ref, events_replay::LIMITS),
     (
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
+    ),
+    (
+        models_set_routing::DESCRIPTOR.service_ref,
+        models_set_routing::LIMITS,
     ),
 ];
 
@@ -262,6 +270,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     items_list::DESCRIPTOR,
     threads_tree::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_graph_state::DESCRIPTOR,
     threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
@@ -280,6 +289,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
     models_options::DESCRIPTOR,
+    models_routing::DESCRIPTOR,
+    models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,

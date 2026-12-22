@@ -889,6 +889,14 @@ pub enum InitAuthority<'a> {
     /// operator key, so the node key signs under the operator-signed request,
     /// and the operator is the one the node already records.
     Request(crate::apply_authority::DocumentSigner<'a>),
+    /// [`InitAuthority::Request`] for an operation whose policy change is an
+    /// authority act: the generation is staged beside the live one, and the
+    /// operation's `publish` puts it in place, through the act applier,
+    /// from the staged directory's path.
+    RequestAct(
+        crate::apply_authority::DocumentSigner<'a>,
+        &'a dyn Fn(&std::path::Path) -> Result<()>,
+    ),
 }
 
 /// Initialization under a stopped-node state lock the caller already holds.
@@ -1263,7 +1271,7 @@ fn run_init_under_lock_on_storage(
             let user_vk = user_key.public_key();
             (Some(user_key), user_vk, user_fp)
         }
-        InitAuthority::Request(_) => {
+        InitAuthority::Request(_) | InitAuthority::RequestAct(..) => {
             // The operator is the one the node already records; its key is
             // not here and is not needed.
             let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
@@ -1280,7 +1288,7 @@ fn run_init_under_lock_on_storage(
         (Some(key), InitAuthority::OperatorProcess) => {
             crate::apply_authority::DocumentSigner::Operator(key)
         }
-        (_, InitAuthority::Request(signer)) => signer,
+        (_, InitAuthority::Request(signer) | InitAuthority::RequestAct(signer, _)) => signer,
         (None, InitAuthority::OperatorProcess) => unreachable!("the operator key was loaded"),
     };
 
@@ -1950,14 +1958,29 @@ fn run_init_under_lock_on_storage(
     if let Some(update) = selected_node_policy_update.as_ref() {
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
             .context("load node identity for policy-set bootstrap")?;
-        ryeos_node_runtime::node_policy::generation::publish_policy_update(
-            &opts.app_root,
-            update,
-            &identity,
-            &seed_trust_store,
-            state_lock,
-        )
-        .context("materialize selected node policy generation")?;
+        match authority {
+            InitAuthority::RequestAct(_, publish) => {
+                let staged = ryeos_node_runtime::node_policy::generation::stage_policy_update(
+                    &opts.app_root,
+                    update,
+                    &identity,
+                    &seed_trust_store,
+                    state_lock,
+                )
+                .context("stage selected node policy generation")?;
+                publish(staged.path()).context("publish selected node policy generation")?;
+            }
+            _ => {
+                ryeos_node_runtime::node_policy::generation::publish_policy_update(
+                    &opts.app_root,
+                    update,
+                    &identity,
+                    &seed_trust_store,
+                    state_lock,
+                )
+                .context("materialize selected node policy generation")?;
+            }
+        }
     }
     // The generation now follows the selected profile as it was read above;
     // record which profile and which bytes, so a later upgrade can tell when
@@ -2947,6 +2970,22 @@ fn verify_init_completion_checking_capacity(
         capacity_account: document.body.capacity_account,
         offline_limits: document.body.offline_limits,
     }))
+}
+
+/// The substrate identity the node's sealed completion vouches for: the
+/// completion's integrity is proven and the recorded identity is the one it
+/// seals, but whether the live policy generation, registrations or capacity
+/// still match it is not asked. Replacing one policy member reads the host
+/// class here when the member is a hand edit, which the
+/// generation loader refuses until the replacement publishes it signed.
+pub fn sealed_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
+    let sealed =
+        read_sealed_completion(app_root)?.context("node has no initialization completion")?;
+    let substrate_identity = load_substrate_identity_record(app_root)?;
+    if substrate_identity.digest()? != sealed.document.body.substrate_identity_digest {
+        bail!("substrate identity differs from the signed init completion record");
+    }
+    Ok(substrate_identity)
 }
 
 /// Refuse, by name and with its cure, a completion record of a shape this

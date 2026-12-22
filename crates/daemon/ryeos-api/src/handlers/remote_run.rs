@@ -167,7 +167,7 @@ pub async fn handle(
     let principal = if retained_current_head {
         OutboundPrincipal::Delegated
     } else {
-        OutboundPrincipal::resolve_admitted(req.outbound_principal, &state, &ctx)?
+        OutboundPrincipal::admit(req.outbound_principal, &state, &ctx)?
     };
     let client = principal.client(&state, &remote_cfg, &ctx)?;
     let accepted =
@@ -361,12 +361,15 @@ fn authorize_execution_refs(
             "execute",
         );
         let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        state
-            .authorizer
-            .authorize(&ctx.scopes, &policy)
-            .map_err(|_| {
-                HandlerError::Forbidden(format!("missing required capability: {required}"))
-            })?;
+        let grant = ctx.caller_grant.as_ref();
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            grant,
+            &ctx.scopes,
+            &policy,
+            &crate::routes::caller_check::launch_target(grant),
+        )
+        .map_err(|_| HandlerError::Forbidden(format!("missing required capability: {required}")))?;
     }
     Ok(())
 }

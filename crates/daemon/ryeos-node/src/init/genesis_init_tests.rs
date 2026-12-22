@@ -263,6 +263,7 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let trust = TrustStore::load_node_registry(&state).unwrap();
     let node = node_key(&state);
     let operator = lillux::crypto::load_signing_key(
@@ -366,6 +367,12 @@ fn cut_authority_log(state: &Path, keep: usize) {
     fs::remove_file(dir.join("head.json")).unwrap();
 }
 
+/// Take back a node's first-run completion, as a first run that crashed
+/// before completing leaves it: genesis is admitted only then.
+fn as_if_first_run_crashed(state: &Path) {
+    fs::remove_file(state.join(".ryeos/config/onboarding/init-completion.json")).unwrap();
+}
+
 fn rewrite_genesis_log(state: &Path) -> Result<()> {
     let node = node_key(state);
     let genesis = genesis::read_node_genesis(state, &node.public_key())
@@ -390,6 +397,7 @@ fn a_resumed_genesis_appends_the_grants_its_log_lacks_and_refuses_a_foreign_log(
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let node = node_key(&state);
     let read = || {
         ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
@@ -456,6 +464,7 @@ fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let node = node_key(&state);
     let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
@@ -739,4 +748,54 @@ fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
     let error =
         run_init_with_operator_ceremony(&make_opts(&state), ceremony, |_| Ok(())).unwrap_err();
     assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
+}
+
+#[test]
+fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() {
+    let source_tree = tempfile::tempdir().unwrap();
+    let source = source_tree.path().join("source");
+    fs::create_dir_all(&source).unwrap();
+    for entry in fs::read_dir(workspace_root().join("bundles")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
+            bundle_install::copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+        }
+    }
+    bundle_install::copy_dir_recursive(
+        &workspace_root().join("bundles/.ryeos"),
+        &source.join(".ryeos"),
+    )
+    .unwrap();
+    let profile_path = source.join(".ryeos/node/init/profiles/standard.yaml");
+    let body =
+        lillux::signature::strip_signature_lines(&fs::read_to_string(&profile_path).unwrap());
+    let key =
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap();
+    for field in [
+        "run_on_grant_narrowing",
+        "node_may_be_sealed",
+        "one_key_change_delay_secs",
+    ] {
+        let without: String = body
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(&format!("{field}:")))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(without, body, "{field} is stated by the shipped profile");
+        fs::write(
+            &profile_path,
+            lillux::signature::sign_content(&without, &key, "#", None),
+        )
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(&tmp.path().join("state"));
+        opts.source_dir = source.clone();
+        let error = run_init(&opts).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("authority_change_field_missing: {field}")),
+            "{field}: {error:#}"
+        );
+    }
 }

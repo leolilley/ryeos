@@ -113,6 +113,27 @@ pub enum RouteDispatchError {
 pub(crate) const HANDLER_ROUTE_FAILURE: &str = "handler route failed";
 
 impl RouteDispatchError {
+    /// The answer for a selected item's input contract that could not be
+    /// applied: a signer-standing refusal keeps its own status (403) and code,
+    /// and everything else is a bad request as before.
+    pub fn from_parameter_normalization(
+        error: ryeos_app::command_invocation::ParameterNormalizationError,
+    ) -> Self {
+        match error.trust_code {
+            Some(code) => Self::Structured {
+                code: code.to_owned(),
+                status: error.trust_status,
+                body: ryeos_executor::structured_error::StructuredErrorPayload::generic(
+                    code,
+                    error.message,
+                )
+                .to_value(),
+                thread_id: None,
+            },
+            None => Self::BadRequest(error.message),
+        }
+    }
+
     /// Replace an internal failure's detail with the fixed handler-route body
     /// and log the detail. Every other variant already carries a body chosen
     /// for the caller and passes through unchanged.
@@ -244,6 +265,35 @@ mod tests {
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(actual, body);
+    }
+
+    #[tokio::test]
+    async fn every_signer_standing_refusal_answers_its_code_and_mapped_status_and_other_failures_stay_400()
+     {
+        use ryeos_app::command_invocation::ParameterNormalizationError;
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let response = RouteDispatchError::from_parameter_normalization(
+                ParameterNormalizationError::for_tests(
+                    "resolve command input contract: x",
+                    Some(&refusal),
+                ),
+            )
+            .into_response();
+            assert_eq!(
+                response.status().as_u16(),
+                refusal.signer_standing_status(),
+                "{}",
+                refusal.code()
+            );
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], refusal.code());
+        }
+        let plain = RouteDispatchError::from_parameter_normalization(
+            ParameterNormalizationError::for_tests("bad input", None),
+        )
+        .into_response();
+        assert_eq!(plain.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

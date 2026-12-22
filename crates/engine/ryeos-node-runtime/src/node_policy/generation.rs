@@ -527,6 +527,8 @@ pub struct NodePolicyUpdate {
 enum ExpectedPolicyGeneration {
     Absent,
     ExactDigest(String),
+    /// The live directory's exact files, by [`crate::act_applier::tree_digest`].
+    ExactTree(String),
     PresentSchemaCut,
 }
 
@@ -765,6 +767,83 @@ pub fn prepare_policy_member_replacement(
     // A generation published before the record existed stays unrecorded: its
     // earlier operator changes are unknown, and recording only this one would
     // let the next replacement silently drop them. That replacement asks.
+    let operator_sections = operator_sections.map(|mut sections| {
+        sections.insert(section.to_owned());
+        sections
+    });
+    let generation =
+        validate_policy_generation(policy_table, policies, operator_sections, source_file)?;
+    generation.require_host_class(host_class)?;
+    Ok(NodePolicyUpdate {
+        generation,
+        expected,
+    })
+}
+
+/// The member files of a generation that differ from the files `logged`
+/// records, other than `member`'s, in name order: changed, added or missing.
+pub fn policy_files_not_logged(
+    live: &BTreeMap<String, String>,
+    logged: &BTreeMap<String, String>,
+    member: Option<&str>,
+) -> Vec<String> {
+    let names: BTreeSet<&String> = live.keys().chain(logged.keys()).collect();
+    names
+        .into_iter()
+        .filter(|name| Some(name.as_str()) != member && live.get(*name) != logged.get(*name))
+        .cloned()
+        .collect()
+}
+
+/// [`prepare_policy_member_replacement`] for a node whose authority log
+/// records the generation's files as `logged`, by name and digest. Every
+/// member but `section`'s must be the file the log records, and node-signed;
+/// `section`'s own file is replaced whole, so its bytes are not read and may
+/// be a hand edit this replacement takes. The update expects the directory's
+/// exact files, so any change before publication refuses it.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_logged_policy_member_replacement(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    policy_table: &NodePolicyTable,
+    host_class: &str,
+    section: &str,
+    body: Value,
+    source_file: &Path,
+    logged: &BTreeMap<String, String>,
+) -> Result<NodePolicyUpdate> {
+    policy_table
+        .get(section)
+        .context("unknown replacement policy section")?;
+    let member = format!("{section}.yaml");
+    let path = policy_directory(app_root);
+    let live = crate::act_applier::tree_members(&path)?
+        .context("node has no explicit signed policy generation")?;
+    if !live.contains_key(&member) || !logged.contains_key(&member) {
+        bail!("node policy generation has no `{section}` member to replace");
+    }
+    let stray = policy_files_not_logged(&live, logged, Some(&member));
+    if !stray.is_empty() {
+        bail!(
+            "node_space_policy_not_logged: {} differ from the policy files the node's authority log records; restore them, then apply `{section}` again",
+            stray
+                .iter()
+                .map(|name| path.join(name).display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let expected = ExpectedPolicyGeneration::ExactTree(
+        crate::act_applier::tree_digest(&path)?
+            .context("node has no explicit signed policy generation")?,
+    );
+    let directory = lillux::PinnedDirectory::open(&path)?
+        .context("node has no explicit signed policy generation")?;
+    let SignedPolicyBodies {
+        mut policies,
+        operator_sections,
+    } = read_signed_policy_bodies_but(&directory, trust_store, Some(&member))?;
+    policies.insert(section.to_owned(), body);
     let operator_sections = operator_sections.map(|mut sections| {
         sections.insert(section.to_owned());
         sections
@@ -1059,9 +1138,32 @@ pub fn read_installed_policy_bodies(
 
 /// Signature/shape verification shared by strict loading and explicit cuts.
 /// Raw bodies never grant launch authority without full section compilation.
+/// Whether every member of the node's live policy directory reads with a
+/// valid signature under `trust_store`: false for a hand-edited member,
+/// which carries none.
+pub fn policy_members_all_signed(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+) -> bool {
+    lillux::PinnedDirectory::open(&policy_directory(app_root))
+        .ok()
+        .flatten()
+        .is_some_and(|directory| read_signed_policy_bodies(&directory, trust_store).is_ok())
+}
+
 fn read_signed_policy_bodies(
     directory: &lillux::PinnedDirectory,
     trust_store: &ryeos_engine::trust::TrustStore,
+) -> Result<SignedPolicyBodies> {
+    read_signed_policy_bodies_but(directory, trust_store, None)
+}
+
+/// [`read_signed_policy_bodies`], leaving out the member file `skip`: its
+/// bytes are neither verified nor read.
+fn read_signed_policy_bodies_but(
+    directory: &lillux::PinnedDirectory,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    skip: Option<&str>,
 ) -> Result<SignedPolicyBodies> {
     let node_key = trust_store
         .node_verifying_key()
@@ -1091,6 +1193,9 @@ fn read_signed_policy_bodies(
         let is_operator_record = entry.name == OPERATOR_SECTIONS_FILE;
         if !is_operator_record {
             validate_policy_name("node policy section", &section_name)?;
+        }
+        if skip.is_some_and(|skip| entry.name == std::ffi::OsStr::new(skip)) {
+            continue;
         }
         let file = directory
             .open_pinned_regular(&entry.name, false)?
@@ -1183,15 +1288,34 @@ pub fn load_signed_policy_member(
         .with_context(|| format!("node policy generation has no `{section}` member"))
 }
 
-/// Publish one complete validated generation. The caller must hold the same
-/// state lock used by the daemon and every offline node mutation.
-pub fn publish_policy_update(
+/// A complete generation staged beside the live one and verified, not yet
+/// in its place: [`publish_policy_update`] exchanges it in, and the act
+/// applier does when an authority act changes the policy.
+pub struct StagedPolicyGeneration {
+    node_root: lillux::PinnedDirectory,
+    current: Option<lillux::PinnedDirectory>,
+    staging: lillux::PinnedDirectory,
+    path: PathBuf,
+}
+
+impl StagedPolicyGeneration {
+    /// Where the staged generation is, beside the live one.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Stage and verify one complete validated generation beside the live one,
+/// after checking it replaces the generation it was prepared against. The
+/// caller must hold the same state lock used by the daemon and every
+/// offline node mutation.
+pub fn stage_policy_update(
     app_root: &Path,
     update: &NodePolicyUpdate,
     identity: &NodeIdentity,
     trust_store: &ryeos_engine::trust::TrustStore,
     state_lock: &crate::state_lock::StateLock,
-) -> Result<PathBuf> {
+) -> Result<StagedPolicyGeneration> {
     state_lock
         .ensure_protects_app_root(app_root)
         .context("node policy publication requires this app root's state lock")?;
@@ -1226,6 +1350,15 @@ pub fn publish_policy_update(
                 );
             }
         }
+        ExpectedPolicyGeneration::ExactTree(expected) => {
+            let found = crate::act_applier::tree_digest(&policy_directory(app_root))?
+                .context("node policy generation disappeared before replacement")?;
+            if &found != expected {
+                bail!(
+                    "node policy generation changed before publication: expected files {expected}, found {found}"
+                );
+            }
+        }
         ExpectedPolicyGeneration::PresentSchemaCut if current.is_none() => {
             bail!("node policy generation disappeared before explicit schema cut")
         }
@@ -1255,8 +1388,7 @@ pub fn publish_policy_update(
     let staging = node_root
         .create_child(&staging_name, 0o700)
         .context("create node policy staging directory")?;
-    let mut committed = false;
-    let result = (|| {
+    let written = (|| {
         for (section_name, body) in &update.generation.policies {
             let filename = OsString::from(format!("{section_name}.yaml"));
             let bytes =
@@ -1299,6 +1431,48 @@ pub fn publish_policy_update(
             );
         }
 
+        Ok::<(), anyhow::Error>(())
+    })();
+    if let Err(error) = written {
+        if let Some(candidate) = node_root.open_child_directory(&staging_name)?
+            && candidate.is_same_directory(&staging)?
+        {
+            let _ = candidate.remove_contents_recursive_bounded(
+                lillux::DirectoryTraversalBudget::new(MAX_POLICY_FILES, MAX_POLICY_DEPTH),
+            );
+            let _ = node_root
+                .remove_empty_child_if_same(&staging_name, &candidate)
+                .map(|receipt| receipt.is_some());
+        }
+        return Err(error);
+    }
+    Ok(StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        path: node_root_path.join(POLICY_STAGING_DIRECTORY),
+    })
+}
+
+/// Publish one complete validated generation. The caller must hold the same
+/// state lock used by the daemon and every offline node mutation.
+pub fn publish_policy_update(
+    app_root: &Path,
+    update: &NodePolicyUpdate,
+    identity: &NodeIdentity,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    state_lock: &crate::state_lock::StateLock,
+) -> Result<PathBuf> {
+    let StagedPolicyGeneration {
+        node_root,
+        current,
+        staging,
+        ..
+    } = stage_policy_update(app_root, update, identity, trust_store, state_lock)?;
+    let target_name = OsStr::new(POLICIES_DIRECTORY);
+    let staging_name = OsString::from(POLICY_STAGING_DIRECTORY);
+    let mut committed = false;
+    let result = (|| {
         if let Some(current) = current.as_ref() {
             match node_root.exchange_child_directories_if_same(
                 target_name,
