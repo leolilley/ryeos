@@ -1,5 +1,5 @@
 //! With no node, the CLI runs command items from the installed package: a
-//! signed item that declares `bootstrap: true` runs with no node snapshot, a
+//! signed item that declares `resolve: package` runs with no node snapshot, a
 //! tampered item is refused naming it, an item that does not declare it is
 //! refused as needing a node, and the only app-root access is the one probe
 //! for `<app_root>/.ryeos/node`.
@@ -43,9 +43,10 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn local_handler(tokens: &str, bootstrap: bool) -> String {
+fn local_handler(tokens: &str, package: bool) -> String {
+    let resolve = if package { "package" } else { "node" };
     format!(
-        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  bootstrap: {bootstrap}\n"
+        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  resolve: {resolve}\n"
     )
 }
 

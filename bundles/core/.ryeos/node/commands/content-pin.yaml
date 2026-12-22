@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:32Z:39dcdbb09a94938d28815a0610b0be291c19d1d0965f8145f71200b9ae47f063:ed25519.R0NMiw7lJX+3FRcg2st65pmAntsu6zAWUAWZv/bBLKs9UPytLLEbWwiEW5Xag7u+ut4lRLdBjovGvLPJOSKQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:4b4405dc9da143e5faed7d99f4d9b852b61772a4b68c87e2a3d37b3623b4e26f:ed25519.dRqiX7pArNpOz749JEcgxyMjDkO+OehzgpH41kAuT5WpJevt9cifMDmKRauD4R74jk9qgc68nXUuRDT7SH9EDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [content, pin]
 description: Observe current project bytes and atomically complete signed external-content pins
 help:
@@ -21,4 +21,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: content_pin
-  bootstrap: false
+  resolve: node

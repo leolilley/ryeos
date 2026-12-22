@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:32Z:22336d8d651f089ce46cde5cf5f390ac406a8ad7612a283b46e70821c16b1a35:ed25519.3v+DprFn6h7gaKALGkCIPHfnvDr8T3pQEa0VkJeEKxUi8VukfyVGGbziVgZtzfOUr+2cTwIvxr5Gk1yyAC74BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:4a5c895c98cf4249ad21d3d8f701e1304131148ced0a96942e54bf031d3462b3:ed25519.EihVDG+riZhlsY5uOfePp7tnre67dZAuNCkpCQhQzuF/ZGukcq24ZY7//cfG4kHdNgc3H2G8m1zt+1OkgBTMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - admission
 - claim
@@ -13,4 +13,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: admission_claim
-  bootstrap: false
+  resolve: node
