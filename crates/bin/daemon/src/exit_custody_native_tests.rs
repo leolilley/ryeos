@@ -159,9 +159,16 @@ fn run_child(mode: &str) -> (std::process::Output, std::path::PathBuf) {
         .output()
         .unwrap();
     let root = std::fs::read_to_string(&report).unwrap_or_default();
-    // The child's node lives in its own temporary directory, which the child
-    // never gets to remove; the parent reads its marker, then leaves it.
     (output, std::path::PathBuf::from(root))
+}
+
+/// The child's node lives in a temporary directory of its own, which the child
+/// never gets to remove because it ends in `process::exit`: the parent
+/// removes it once it has read what it needs.
+fn discard(root: &std::path::Path) {
+    if let Some(directory) = root.parent().filter(|_| root.ends_with("app-root")) {
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }
 
 #[test]
@@ -171,8 +178,9 @@ fn a_worker_returning_in_time_exits_75_and_one_holding_the_store_exits_70_naming
         child(mode.to_str().unwrap(), std::path::Path::new(&report));
     }
     for pass in 1..=PASSES {
-        let (output, _root) = run_child("return");
+        let (output, root) = run_child("return");
         let stderr = String::from_utf8_lossy(&output.stderr);
+        discard(&root);
         assert_eq!(
             output.status.code(),
             Some(75),
@@ -188,8 +196,10 @@ fn a_worker_returning_in_time_exits_75_and_one_holding_the_store_exits_70_naming
             "pass {pass}: a worker still holding the Store must end the daemon with 70: {:?}\n{stderr}",
             output.status
         );
-        let state_dir = ryeos_engine::roots::RuntimeRoot::new(root).state();
-        match lifecycle_marker::read(&state_dir) {
+        let state_dir = ryeos_engine::roots::RuntimeRoot::new(root.clone()).state();
+        let marker = lifecycle_marker::read(&state_dir);
+        discard(&root);
+        match marker {
             Some(lifecycle_marker::LifecycleMarker::Exited { error, .. }) => {
                 let detail = error.unwrap_or_default();
                 assert!(
