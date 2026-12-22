@@ -604,6 +604,32 @@ impl RemoteClient {
         Ok(config)
     }
 
+    /// GET /sync-table (authenticated): the remote's sync table, checked as
+    /// data from another node (schema, entry bound, every root well formed)
+    /// before it is used. A malformed answer is refused, never read as empty.
+    pub async fn get_sync_table(&self) -> Result<ryeos_state::project_sync::SyncInclude> {
+        const MAX_ENTRIES: usize = 1024;
+        let body = self.signed_get("/sync-table").await?;
+        let wire: ryeos_state::project_sync_receiver::SyncTableWire = serde_json::from_value(body)
+            .map_err(|error| {
+                tracing::warn!(error = %error, "remote sync table answer is malformed");
+                ryeos_app::handler_error::typed_refusal(
+                    "remote_sync_table_malformed",
+                    502,
+                    "the remote's sync table answer is not the expected shape",
+                )
+            })?;
+        wire.into_table(MAX_ENTRIES).map_err(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "remote sync table answer is invalid");
+            ryeos_app::handler_error::typed_refusal(
+                "remote_sync_table_malformed",
+                502,
+                "the remote's sync table answer is not a valid table",
+            )
+            .into()
+        })
+    }
+
     /// Add the owner a bound project recorded (`expected_owner`) to a request
     /// body. The remote compares it with its own resolver and refuses
     /// `remote_owner_changed`; it is never used as the owner.

@@ -383,7 +383,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             req.project_name,
             declared.map_or_else(|| "no name".to_owned(), |name| name.to_string()))).into());
     }
-    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)?;
+    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)
+        .map_err(crate::handlers::sync_table::typed_sync_table_refusal)?;
     ryeos_state::project_sync::validate_project_tree_against_target_ignore(
         &tree,
         &target_ignore.matcher,

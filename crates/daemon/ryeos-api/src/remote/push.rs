@@ -297,6 +297,7 @@ pub async fn push_project_ai_only(
     project_name: &ryeos_state::project_identity::ProjectName,
     remote_ignore: &IgnoreMatcher,
     expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    strict: bool,
 ) -> Result<PushResult> {
     let project = ryeos_state::project_identity::PushedProject::Named {
         name: project_name.clone(),
@@ -309,6 +310,27 @@ pub async fn push_project_ai_only(
     )?;
 
     let transfer_ignore = state.ignore_matcher.union(remote_ignore)?;
+    // The receiver decides what it admits: read its table, send only the roots
+    // of ours it has, and report the rest. Nothing is uploaded when the table
+    // cannot be read or when `strict` finds a root to drop.
+    let receiver_table = client.get_sync_table().await?;
+    let (send_table, dropped_roots) = ryeos_state::project_sync_receiver::narrow_to_receiver(
+        &state.sync_include,
+        &receiver_table,
+    )?;
+    if strict && !dropped_roots.is_empty() {
+        let roots = dropped_roots
+            .iter()
+            .map(|dropped| format!("{} ({})", dropped.root, dropped.reason.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "remote_sync_root_missing",
+            422,
+            format!("the remote cannot take these roots of the project's table: {roots}"),
+        )
+        .into());
+    }
     let local_cas = authority.cas_store()?;
     let recovery = authority.require_recovery()?;
     let project_root = lillux::PinnedDirectory::open(local_project_path)?.ok_or_else(|| {
@@ -338,7 +360,7 @@ pub async fn push_project_ai_only(
                 &guard,
                 &project_root,
                 &policy,
-                &state.sync_include,
+                &send_table,
             )?
         };
         ryeos_state::project_sync::validate_captured_policy_source(&local_cas, &tree, &policy)?;
@@ -422,7 +444,21 @@ pub async fn push_project_ai_only(
             tree_entries,
             blobs_uploaded: upload.uploaded,
             blobs_skipped: upload.skipped,
-            left_out: capture_left_out,
+            left_out: dropped_roots
+                .iter()
+                .map(|dropped| ryeos_project_capture::LeftOutPath {
+                    path: dropped.root.clone(),
+                    reason: match dropped.reason {
+                        ryeos_state::project_sync_receiver::DroppedRootReason::ReceiverLacksRoot => {
+                            ryeos_project_capture::LeftOutReason::ReceiverLacksRoot
+                        }
+                        ryeos_state::project_sync_receiver::DroppedRootReason::ReceiverRootShapeDiffers => {
+                            ryeos_project_capture::LeftOutReason::ReceiverRootShapeDiffers
+                        }
+                    },
+                })
+                .chain(capture_left_out)
+                .collect(),
         })
     }
     .await;
