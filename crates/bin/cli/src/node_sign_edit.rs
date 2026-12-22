@@ -53,12 +53,12 @@ pub(crate) fn run(argv: &[String], console: &crate::tty::Console) -> Result<()> 
             "signer": signed.signer,
         }))?;
     } else {
-        println!(
+        console.text(&format!(
             "signed the edit of {} as {} against log head {}; the node takes it at its next start",
             signed.file.display(),
             signed.signer,
             signed.head
-        );
+        ))?;
     }
     Ok(())
 }
