@@ -73,5 +73,12 @@ class Reuse(unittest.TestCase):
         self.assertFalse(self.go([])["reused"])
 
 
+class WorkflowNames(unittest.TestCase):
+    def test_the_bundle_steps_the_lookup_reads_still_exist_in_remote_cargo(self):
+        text = (TOP / ".github/workflows/remote-cargo.yml").read_text()
+        for name in reuse.BUNDLE_STEPS:
+            self.assertIn(f"      - name: {name}\n", text, f"remote-cargo.yml lost the step {name!r}; a rename turns the reuse off")
+
+
 if __name__ == "__main__":
     unittest.main()
