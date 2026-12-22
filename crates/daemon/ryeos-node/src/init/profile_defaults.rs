@@ -36,6 +36,23 @@ pub fn profile_host_class(
     Ok((class.to_owned(), field))
 }
 
+/// The host setup rules of the profile `name` under `source_dir`, verified
+/// under the node's own signer registry at `app_root`. A profile with no
+/// `host_setup` is refused `profile_host_setup_rule_missing`.
+pub fn profile_host_setup_rules(
+    source_dir: &Path,
+    name: &str,
+    app_root: &Path,
+) -> Result<[ryeos_node_runtime::node_policy::host_setup_rules::Rule; 4]> {
+    let trust = TrustStore::load_node_registry(app_root)
+        .map_err(|error| anyhow!("read the node's signer registry: {error}"))?;
+    let profile = load_trusted_init_node_profile(source_dir, name, &trust)?;
+    let rules = profile.host_setup.as_ref().ok_or_else(|| {
+        anyhow!("profile_host_setup_rule_missing: node profile {name} has no host_setup rules")
+    })?;
+    ryeos_node_runtime::node_policy::host_setup_rules::read_rules(rules)
+}
+
 #[cfg(test)]
 #[path = "profile_defaults_tests.rs"]
 mod tests;

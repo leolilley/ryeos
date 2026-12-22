@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:34:42Z:a9928744faa143d7ce740dcf337d5ff27936cbe4181ed10cd53949d9327c5a43:ed25519.dGw1NzKaXPQGUJ19EuJReFSZjLElFQ/gzLA++sFRV18i38wwA/B95S4k5wSTc2v5zxFxWTS3x1ADrexRHOcrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T03:33:59Z:dfaa4774b9100e7a9b51b7afbc1d903c6373b88b39a610d36d2f86fde83dda98:ed25519.NMGmGEXSCKbUXKyGlGcpU3m43fx4YEjd4onGfAVrjGF0f/UEcusN8f9k5vo/1lO5dYKIj1BwDrup5ZqQt3CNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -22,6 +22,16 @@ offline_limits:
 # The host class a first initialization takes when none is named; an
 # explicit --host-class overrides it.
 host_class: hosted
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), or a stated value. A flag overrides
+# its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 3, denominator: 4}}
+  node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
+  controller_reserve: {bytes: 536870912}
+  controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.

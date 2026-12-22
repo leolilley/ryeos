@@ -73,7 +73,7 @@ mod rollback;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
-pub use profile_defaults::profile_host_class;
+pub use profile_defaults::{profile_host_class, profile_host_setup_rules};
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;

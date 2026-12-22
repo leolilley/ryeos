@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:34:42Z:a4a279eb6e785a6c3d80c0c72e39e68386f3935816abd5793f880554cd3f7c0d:ed25519.0w1Q3xXr64bpiCOgxr8Ih7TabHAOQ3NmoOXoZVdZbtC3wl6i6DziFl4TgzLj6OsVEjiCoQWAsmBZ4GfCoouJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T03:33:59Z:528ccb0a8ae0a201d3d7b3baa57d212c2cecec942a663604705533ef55f1fc44:ed25519.PDX71UCn2XmUiWC3ZFP05O+0GGWU38YC+G/zePSFPjHx2YEJdmCEmMzZnCapTobWdZz83uiRBbIxxskZwDNnBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -29,6 +29,16 @@ offline_limits:
 # The host class a first initialization takes when none is named; an
 # explicit --host-class overrides it.
 host_class: hosted
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), or a stated value. A flag overrides
+# its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 3, denominator: 4}}
+  node_processes: {share_of_process_limit: {numerator: 3, denominator: 4}}
+  controller_reserve: {bytes: 536870912}
+  controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
