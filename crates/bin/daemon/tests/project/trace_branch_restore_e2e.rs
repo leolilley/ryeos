@@ -95,13 +95,10 @@ async fn a_branch_keeps_the_anchors_base_across_a_daemon_restart() -> Result<()>
         Path::new(PROBE_BINARY),
         &ProbeAuthority::new(),
     )?;
-    let live = tempfile::tempdir()?;
-    std::fs::create_dir_all(live.path().join(".ryeos"))?;
-    std::fs::copy(
-        source.path().join(".ryeos/manifest.yaml"),
-        live.path().join(".ryeos/manifest.yaml"),
-    )?;
-    let live_path = live.path().canonicalize()?.to_str().unwrap().to_owned();
+    // The tool runs a binary planted inside the project, and a pinned launch
+    // runs an interpreter only from inside the live project, so the project
+    // the snapshots are captured from is the live project too.
+    let live_path = source.path().canonicalize()?.to_str().unwrap().to_owned();
 
     // First version, and a run launched on it that publishes the anchor.
     note(source.path(), "first")?;
@@ -252,13 +249,10 @@ async fn a_launch_on_a_restored_head_has_the_restored_snapshot_as_its_base() -> 
         Path::new(PROBE_BINARY),
         &ProbeAuthority::new(),
     )?;
-    let live = tempfile::tempdir()?;
-    std::fs::create_dir_all(live.path().join(".ryeos"))?;
-    std::fs::copy(
-        source.path().join(".ryeos/manifest.yaml"),
-        live.path().join(".ryeos/manifest.yaml"),
-    )?;
-    let live_path = live.path().canonicalize()?.to_str().unwrap().to_owned();
+    // The tool runs a binary planted inside the project, and a pinned launch
+    // runs an interpreter only from inside the live project, so the project
+    // the snapshots are captured from is the live project too.
+    let live_path = source.path().canonicalize()?.to_str().unwrap().to_owned();
     note(source.path(), "first")?;
     let first = project_push::capture_full_project_snapshot(source.path(), None)?;
     let first = project_push::push_snapshot(&h, &live_path, &first).await?;
