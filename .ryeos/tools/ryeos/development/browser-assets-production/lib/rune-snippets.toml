@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:16Z:bc02746041850ce14bf107aa171bff74a0d96bf42d6448cede2d5a01686c040a:ed25519.uAaFtXzvgqjsWR7i0CZ8q17HDT1RNeQ2Rx+A+8bob2vV87XbfNrB5P5zNMTEtlpyOuLYk/dCeL8yE343ZPRJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:34:53Z:ad721ddefd656b8a4f580788a000c261a51cb482d9c38d903b830bbf0b853196:ed25519.qpfqJseX7FgQF+CGdh8F4XS37k38gP+bGZ4Hkq8DV5Xj+1vfxSMMWf7Z3F3KjnK7S0f3fqd8tolomP/pq6srBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
 # the Rune package name and `path` is relative to that package's root. Rune is several
 # packages, and each can declare snippets. This is the one declared list: build-rune-web.sh
@@ -10,7 +10,18 @@
 # that adds or drops a snippet changes this list and nothing else by hand.
 
 # Snippet modules Rune packages declare that this renderer does not link; none today.
-unlinked = []
+unlinked = [
+  { crate = "rune", path = "src/platform/web/dev_state.js" },
+  { crate = "rune", path = "src/platform/web/native_surfaces.js" },
+  { crate = "rune", path = "src/platform/web/wasm_worker.js" },
+  { crate = "rune-image", path = "src/from_url.js" },
+  { crate = "rune-image", path = "src/persistent/idb.js" },
+  { crate = "rune-image", path = "src/transform/web.js" },
+  { crate = "rune-text", path = "src/segmenter/web.js" },
+  { crate = "rune-text-fonts", path = "src/fonts/collate/web.js" },
+  { crate = "rune-text-fonts", path = "src/fonts/platform_text.js" },
+  { crate = "rune-text-raster", path = "src/raster/browser_platform.js" },
+]
 
 [[snippets]]
 crate = "rune"
@@ -18,7 +29,19 @@ path = "src/platform/web/bridge.js"
 
 [[snippets]]
 crate = "rune"
+path = "src/platform/web/cpu_canvas.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/cpu_canvas_gl.js"
+
+[[snippets]]
+crate = "rune"
 path = "src/platform/web/health.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/islands/js_bridge.js"
 
 [[snippets]]
 crate = "rune"
@@ -29,24 +52,16 @@ crate = "rune"
 path = "src/platform/web/platform.js"
 
 [[snippets]]
-crate = "rune-image"
-path = "src/from_url.js"
+crate = "rune"
+path = "src/platform/web/service_worker.js"
 
 [[snippets]]
-crate = "rune-spell"
-path = "src/web.js"
+crate = "rune-gpu"
+path = "src/webgpu/hot.js"
 
 [[snippets]]
-crate = "rune-text"
-path = "src/fonts/platform_text.js"
-
-[[snippets]]
-crate = "rune-text"
-path = "src/raster/browser_platform.js"
-
-[[snippets]]
-crate = "rune-text"
-path = "src/segmenter/web.js"
+crate = "rune-window"
+path = "inline0.js"
 
 # Snippet modules Rune packages declare that this renderer does not link, so wasm-bindgen emits
 # none for them (the declaring function is never called). check-rune-snippets.py requires

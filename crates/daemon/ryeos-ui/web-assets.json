@@ -33,14 +33,15 @@
       "sha256": "91e785cc032a1e6e53b0ebae3f6ab29253a72f9177a2db7d994ff4a4cd33b868",
       "imports": [
         "/ui/assets/rune_bridge.js",
+        "/ui/assets/rune_cpu_canvas.js",
+        "/ui/assets/rune_cpu_canvas_gl.js",
         "/ui/assets/rune_health.js",
+        "/ui/assets/rune_js_bridge.js",
         "/ui/assets/rune_pipelines.js",
         "/ui/assets/rune_platform.js",
-        "/ui/assets/rune_image_from_url.js",
-        "/ui/assets/rune_spell_web.js",
-        "/ui/assets/rune_text_browser_platform.js",
-        "/ui/assets/rune_text_platform_text.js",
-        "/ui/assets/rune_text_web.js",
+        "/ui/assets/rune_service_worker.js",
+        "/ui/assets/rune_gpu_hot.js",
+        "/ui/assets/rune_window_inline0.js",
         "/ui/assets/ryeos_rune_bg.wasm",
         "/ui/assets/Inter-Regular.ttf",
         "/ui/assets/Inter-Medium.ttf",
@@ -80,43 +81,51 @@
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_text_platform_text.js",
-      "filename": "rune_text_platform_text.js",
+      "route": "/ui/assets/rune_cpu_canvas.js",
+      "filename": "rune_cpu_canvas.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "e2d39ad694699c3eb18204fae9509ac1abaaeac7c977059873d4619462d7c3b9",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_image_from_url.js",
-      "filename": "rune_image_from_url.js",
+      "route": "/ui/assets/rune_cpu_canvas_gl.js",
+      "filename": "rune_cpu_canvas_gl.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "6643e54a2011200c0e5758c640d17a37891531f6bd834ad69d62942da17ff9f4",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_spell_web.js",
-      "filename": "rune_spell_web.js",
+      "route": "/ui/assets/rune_js_bridge.js",
+      "filename": "rune_js_bridge.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "635f08a57a6a25c0d0e63742a3a3e0e92efeea1e95a7309a388422f2156030ca",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_text_browser_platform.js",
-      "filename": "rune_text_browser_platform.js",
+      "route": "/ui/assets/rune_service_worker.js",
+      "filename": "rune_service_worker.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {
-      "route": "/ui/assets/rune_text_web.js",
-      "filename": "rune_text_web.js",
+      "route": "/ui/assets/rune_gpu_hot.js",
+      "filename": "rune_gpu_hot.js",
       "mime": "application/javascript; charset=utf-8",
       "cache": "no-cache",
-      "sha256": "972800315f80c01e4069f80642e848f31b29b732082e282500b1294179538b99",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_window_inline0.js",
+      "filename": "rune_window_inline0.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "imports": []
     },
     {

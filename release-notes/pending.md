@@ -1770,3 +1770,9 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+The browser renderer is built on a newer Rune. A browser that has no WebGPU now gets Rune's software (CPU) renderer, because Rune retired its WebGL2 renderer; the page looks the same and draws more slowly there. The shipped package, its closed asset set and its checks change with it: the renderer's JavaScript modules are a different set (the list in `rune-snippets.toml`, now read against the newer Rune, including one inline module Rune declares), and the check that reads each place Rune can fetch at runtime was updated to the places the newer Rune has; the page still fetches only the three full Inter faces it ships.
+
+Detector: none: the node serves the new package; no stored record changes
+Operator steps:
+- None. A browser without WebGPU shows the same page drawn by the CPU renderer.
