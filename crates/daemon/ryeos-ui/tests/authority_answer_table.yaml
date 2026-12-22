@@ -4004,6 +4004,61 @@ rows:
   changes_with: AR-16b
   not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
 - kind: service
+  id: models/routing
+  gap: none
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: admit
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: admit
+    g10_no_key: admit
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: admit
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: admit
+    g10_no_key: admit
+  differs: false
+- kind: service
+  id: models/set-routing
+  gap: none
+  params:
+    body: ''
+    expected_hash: ''
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: admit
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: admit
+    g10_no_key: admit
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: admit
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: admit
+    g10_no_key: admit
+  differs: false
+- kind: service
   id: node/doctor
   gap: none
   today:

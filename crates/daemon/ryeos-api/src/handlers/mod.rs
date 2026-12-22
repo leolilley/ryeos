@@ -85,6 +85,8 @@ pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
 pub mod models_options;
+pub mod models_routing;
+pub mod models_set_routing;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -282,6 +284,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
     models_options::DESCRIPTOR,
+    models_routing::DESCRIPTOR,
+    models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,

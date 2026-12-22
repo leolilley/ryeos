@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-22T00:02:33Z:458203312f174b3975b30454c3cec56adbd0972e6242fd13f4c785e3fb83af16:ed25519.qTc+Uyu6AKUj0006hdtu6vHvclEzAy4RedZbJGSnspFyOMC+WKNZrGHprzziUqLV8pV8fnmEuYoA5X35xu4UDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: models.routing
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.models/routing"]
+description: "The node's tier-to-model mapping as a launch reads it: each tier's provider, model and context window, which layer it comes from (bundle or node), and the content hash a change names as the mapping it was made against"
+disclosure:
+  principal:
+    - "/content_hash"
+    - "/tiers/*/tier"
+    - "/tiers/*/source"
+    - "/tiers/*/provider"
+    - "/tiers/*/model"
+    - "/tiers/*/context_window"
+  max_items: 256
