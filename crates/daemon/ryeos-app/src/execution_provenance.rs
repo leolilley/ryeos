@@ -1911,7 +1911,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let admitted =
+            crate::live_project_path::AdmittedLiveProject::for_test_named(&root).unwrap();
         let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
         // The directory is replaced between admission and the launch's build.
         std::fs::rename(&root, dir.path().join("moved")).unwrap();
