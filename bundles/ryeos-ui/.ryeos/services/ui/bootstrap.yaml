@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:04:01Z:e6f1b36d28de6fcc5fedc2d17c964c95884f9a297b3de56dc3242f8537318f9b:ed25519.r4MVQUA4BsOR1oTWReUJ4rn8sgGte1Ie0mXL7A90f4WbRmZVvjtYvQkw0zRohzEWGlSpOHu7c4gkMsGlzpkDBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:58:40Z:79cd17889e459baf0d59652362de9307afbc0dc739491bcdd164eabda43b2018:ed25519.oH2mNhvjbRSYhEnF3kxNDsybUWSLig5nY3/PdSwwNeDpJj3YV4xxTK2GmvRtvJ+xKrUe4QPRtuifZQfO6VgTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: bootstrap
 version: "1.0.0"
@@ -8,6 +8,7 @@ owner:
   none: true
 issues_authority: false
 ui_read_only: true
+state_access: read_only_existing
 record_thread: false
 availability: daemon_only
 disclosure:
