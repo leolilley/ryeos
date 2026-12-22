@@ -93,8 +93,10 @@ jobs:
     # a multi-call link that host setup's root-owned executable check refuses.
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    # Reading another run's artifact is the only use of actions: read, and
-    # only when ci_run is given. The workflow's own permission stays contents: read.
+    # actions: read is granted on every run of this one-job workflow (a
+    # permission cannot depend on an input) and is used only when ci_run is
+    # given, to read that run and its artifact. The workflow-level permission
+    # stays contents: read.
     permissions:
       contents: read
       actions: read
@@ -110,6 +112,12 @@ jobs:
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
           [[ -z "$NODE_PROOF_CI_RUN" || "$NODE_PROOF_CI_RUN" =~ ^[0-9]{1,20}$ ]] || { echo "::error::ci_run must be a run id"; exit 1; }
+          if [[ -n "$NODE_PROOF_CI_RUN" ]]; then
+            # Nothing is built here with a ci_run, so an input that asks for a
+            # build is refused and not quietly dropped.
+            [[ -z "$NODE_PROOF_EXTRA_PACKAGES" ]] || { echo "::error::ci_run installs a finished build: extra_packages must be empty (ship them with the build's extra_bins)"; exit 1; }
+            [[ "$NODE_PROOF_BUILD" == release ]] || { echo "::error::ci_run installs a release build: build must be release"; exit 1; }
+          fi
           [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
           read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
           for pkg in "${extra_pkgs[@]}"; do
@@ -150,6 +158,25 @@ jobs:
           github-token: ${{ github.token }}
           bundle-set: ${{ env.NODE_PROOF_BUNDLE_SET }}
 
+      - name: Check the CI run through the API
+        # The archive's own manifest is written by whatever workflow made the
+        # artifact, so it is not trusted alone: the run must be a successful
+        # Remote node build of this commit in this repository.
+        if: ${{ env.NODE_PROOF_CI_RUN != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NODE_PROOF_CI_RUN")"
+          path="$(jq -r .path <<<"$run")"
+          head_sha="$(jq -r .head_sha <<<"$run")"
+          conclusion="$(jq -r .conclusion <<<"$run")"
+          repo="$(jq -r .repository.full_name <<<"$run")"
+          [[ "$path" == .github/workflows/remote-node-build.yml ]] || { echo "::error::run $NODE_PROOF_CI_RUN is a run of $path, not remote-node-build.yml"; exit 1; }
+          [[ "$head_sha" == "$GITHUB_SHA" ]] || { echo "::error::run $NODE_PROOF_CI_RUN built $head_sha; dispatch this workflow on that commit ($GITHUB_SHA is checked out)"; exit 1; }
+          [[ "$conclusion" == success ]] || { echo "::error::run $NODE_PROOF_CI_RUN did not succeed ($conclusion)"; exit 1; }
+          [[ "$repo" == "$GITHUB_REPOSITORY" ]] || { echo "::error::run $NODE_PROOF_CI_RUN is of $repo, not $GITHUB_REPOSITORY"; exit 1; }
+
       - name: Download the CI build's binaries
         if: ${{ env.NODE_PROOF_CI_RUN != '' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -175,6 +202,8 @@ jobs:
           run_id="$(jq -r .run_id "$unpack/manifest.json")"
           commit="$(jq -r .commit "$unpack/manifest.json")"
           [[ "$run_id" == "$NODE_PROOF_CI_RUN" ]] || { echo "::error::the archive's run id $run_id is not $NODE_PROOF_CI_RUN"; exit 1; }
+          profile="$(jq -r .build_profile "$unpack/manifest.json")"
+          [[ "$profile" == release ]] || { echo "::error::the build's profile is $profile, not release"; exit 1; }
           [[ "$commit" == "$GITHUB_SHA" ]] || { echo "::error::the build is of $commit; dispatch this workflow on that commit ($GITHUB_SHA is checked out)"; exit 1; }
           (cd "$unpack/target/release" && jq -r '.binaries | to_entries[] | "\(.value)  \(.key)"' "$unpack/manifest.json" | sha256sum -c -)
           {
