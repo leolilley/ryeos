@@ -85,7 +85,7 @@ pub const PUBLICATION_RETIREMENT_NOTE: &str = "the tombstone is node-signed and 
 /// What the capability report states about node key rotation.
 pub const PUBLICATION_KEY_ROTATION_NOTE: &str = "a node key rotation invalidates every printed node pin: existing publication links stop verifying; re-share them";
 
-const OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
+const PUBLICATION_SIGNATURE_DOMAIN: &str = "ryeos-publication-v1";
 /// Domain the node countersignature is signed under. It is the countersignature's
 /// format identifier: a different domain is a different format, and such a
 /// countersignature does not verify.
@@ -389,26 +389,29 @@ impl PublicationRecord {
 
     /// The text the operator signs.
     pub fn operator_signing_text(&self) -> Result<String, PublicationRefusal> {
-        Ok(format!("{OPERATOR_DOMAIN}\n{}", self.body_hash()?))
+        Ok(format!(
+            "{PUBLICATION_SIGNATURE_DOMAIN}\n{}",
+            self.body_hash()?
+        ))
     }
 
     /// Sign with the operator's own key; the signature is base64.
-    pub fn sign_operator(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
+    pub fn sign_as_owner(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
         let signature = key.sign(self.operator_signing_text()?.as_bytes());
         Ok(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()))
     }
 
-    fn verify_operator(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
+    fn verify_owner(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
         // The ledger keys on the signature's text (its digest is
         // countersigned, and a republish compares it), so one signature
-        // has one text: standard padded base64, exactly as sign_operator
+        // has one text: standard padded base64, exactly as sign_as_owner
         // writes it.
         let canonical = base64::engine::general_purpose::STANDARD
             .decode(signature)
             .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
         if canonical.as_deref() != Ok(signature) {
             return Err(PublicationRefusal::Malformed(
-                "operator_signature is not standard padded base64".into(),
+                "owner_signature is not standard padded base64".into(),
             ));
         }
         if lillux::signature::verify_signature(&self.operator_signing_text()?, signature, key) {
@@ -424,7 +427,7 @@ impl PublicationRecord {
 }
 
 /// Digest of an operator signature, as the countersignature binds it.
-pub fn operator_signature_digest(signature: &str) -> String {
+pub fn owner_signature_digest(signature: &str) -> String {
     lillux::sha256_hex(signature.as_bytes())
 }
 
@@ -439,7 +442,7 @@ fn countersign_text(node_fingerprint: &str, body_hash: &str, operator_digest: &s
 pub struct ServedPublication {
     pub record: PublicationRecord,
     pub record_hash: String,
-    pub operator_signature_digest: String,
+    pub owner_signature_digest: String,
     pub node_signature: String,
 }
 
@@ -458,7 +461,7 @@ impl ServedPublication {
         let text = countersign_text(
             &self.record.node_fingerprint,
             &self.record_hash,
-            &self.operator_signature_digest,
+            &self.owner_signature_digest,
         );
         if lillux::signature::verify_signature(&text, &self.node_signature, node_key) {
             Ok(())
@@ -509,7 +512,7 @@ pub fn verify_signed_by_owner(
         .ok_or(PublicationRefusal::SignerKeyNotActive)?
         .verifying_key()
         .map_err(store_error)?;
-    record.verify_operator(signature, &key)
+    record.verify_owner(signature, &key)
 }
 
 /// A publication as the node stores it, inside a node-signed file.
@@ -524,7 +527,7 @@ pub struct StoredPublication {
     /// record was stored. Never served.
     pub owner: String,
     /// Base64 signature of the owner's key. Never served.
-    pub operator_signature: String,
+    pub owner_signature: String,
     pub node_signature: String,
     pub received_at: String,
     pub record: PublicationRecord,
@@ -535,7 +538,7 @@ impl StoredPublication {
         Ok(ServedPublication {
             record: self.record.clone(),
             record_hash: self.record.body_hash()?,
-            operator_signature_digest: operator_signature_digest(&self.operator_signature),
+            owner_signature_digest: owner_signature_digest(&self.owner_signature),
             node_signature: self.node_signature.clone(),
         })
     }
@@ -554,7 +557,7 @@ impl StoredPublication {
             trust,
             &self.record,
             &self.signer,
-            &self.operator_signature,
+            &self.owner_signature,
             &owner,
         )
     }
@@ -1004,7 +1007,7 @@ pub fn publish_record(
     owners: &dyn RootOwners,
     signer: &str,
     record: PublicationRecord,
-    operator_signature: String,
+    owner_signature: String,
     limits: PublishLimits,
     now: u64,
 ) -> Result<StoredPublication, PublicationRefusal> {
@@ -1016,7 +1019,7 @@ pub fn publish_record(
         ));
     }
     let owner = owners.owner_of(&record.root)?;
-    verify_signed_by_owner(trust, &record, signer, &operator_signature, &owner)?;
+    verify_signed_by_owner(trust, &record, signer, &owner_signature, &owner)?;
 
     let created = lillux::time::unix_secs_from_iso8601(&record.created_at).unwrap_or(0);
     if created.abs_diff(now) > limits.clock_skew_secs {
@@ -1041,7 +1044,7 @@ pub fn publish_record(
         return Err(PublicationRefusal::AlreadyExists);
     }
     if let Some(existing) = state.stored {
-        if existing.record == record && existing.operator_signature == operator_signature {
+        if existing.record == record && existing.owner_signature == owner_signature {
             return Ok(existing);
         }
         return Err(PublicationRefusal::AlreadyExists);
@@ -1057,7 +1060,7 @@ pub fn publish_record(
     let text = countersign_text(
         &record.node_fingerprint,
         &body_hash,
-        &operator_signature_digest(&operator_signature),
+        &owner_signature_digest(&owner_signature),
     );
     let node_signature =
         base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).as_bytes());
@@ -1065,7 +1068,7 @@ pub fn publish_record(
         schema_version: STORE_SCHEMA_VERSION,
         signer: signer.to_owned(),
         owner: owner.to_string(),
-        operator_signature,
+        owner_signature,
         node_signature,
         received_at: lillux::time::iso8601_from_unix_secs(now),
         record,

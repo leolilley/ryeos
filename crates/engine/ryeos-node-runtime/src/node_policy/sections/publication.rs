@@ -21,10 +21,9 @@ use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection,
 
 pub const SECTION_NAME: &str = "publication";
 
-/// Largest in-flight limit node data may set.
-pub const MAX_IN_FLIGHT_CEILING: u32 = 1024;
-
-/// Shortest index validity node data may set: one hour.
+/// Shortest index validity node data may set: one hour. A signed index that
+/// expired before a reader could fetch and check it would serve nothing, so
+/// this is a floor on a working index, not a capacity an owner tunes.
 pub const MIN_INDEX_VALIDITY_SECS: u64 = 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,8 +60,8 @@ impl PublicationPolicy {
         if self.max_stored == 0 {
             bail!("node publication policy max_stored must be positive");
         }
-        if self.max_in_flight == 0 || self.max_in_flight > MAX_IN_FLIGHT_CEILING {
-            bail!("node publication policy max_in_flight must be 1 to {MAX_IN_FLIGHT_CEILING}");
+        if self.max_in_flight == 0 {
+            bail!("node publication policy max_in_flight must be at least 1");
         }
         let lifetime_secs = u64::from(self.max_lifetime_days) * 24 * 60 * 60;
         if self.index_validity_secs < MIN_INDEX_VALIDITY_SECS

@@ -55,19 +55,6 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
     }
 }
 
-/// Refuse a request another node forwarded: a publication is managed from
-/// this node by the identity holding the capability, never on behalf of a
-/// remote caller.
-pub(crate) fn refuse_forwarded(ctx: &HandlerContext) -> HandlerResult<()> {
-    ctx.require_verified()?;
-    if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
-        return Err(HandlerError::Forbidden(
-            "a publication is managed only from this node, not by a forwarded request".into(),
-        ));
-    }
-    Ok(())
-}
-
 fn policy(state: &AppState) -> HandlerResult<&PublicationPolicy> {
     state
         .node_policy
@@ -117,7 +104,6 @@ pub async fn freeze(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    refuse_forwarded(&ctx)?;
     let owner = ctx.require_acting_identity(&state.engine.trust_store)?;
     super::bundle_install::validate_name(&req.bundle_name)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
@@ -294,10 +280,9 @@ pub struct PublishRequest {
 
 pub async fn publish(
     req: PublishRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    refuse_forwarded(&ctx)?;
     let signer = req
         .signer
         .strip_prefix("fp:")
@@ -414,7 +399,6 @@ pub async fn retire(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    refuse_forwarded(&ctx)?;
     let retired_by = ctx.require_acting_identity(&state.engine.trust_store)?;
     let _write = WRITE_LOCK.lock().await;
     let (tombstone, newly_retired) = retire_publication(
@@ -460,9 +444,17 @@ pub struct ListRequest {}
 pub async fn list(
     _req: ListRequest,
     ctx: HandlerContext,
+    proof: &ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    refuse_forwarded(&ctx)?;
+    // The list reaches the owners the gate's scope reaches: scope own lists
+    // the caller's identity's publications, scope any lists every one.
+    let reach = crate::owner_filter::OwnerFilter::for_call(
+        &ctx,
+        &state.engine.trust_store,
+        proof,
+        "ryeos.execute.service.publication/list",
+    );
     let ledger = PublicationLedger::load(
         &state.config.app_root,
         &state.identity.signing_key().public_key(),
@@ -471,6 +463,13 @@ pub async fn list(
     let now = lillux::time::unix_secs_now();
     let mut publications = Vec::new();
     for stored in &ledger.publications {
+        let owner = stored
+            .owner
+            .parse::<ryeos_state::principal_id::PrincipalId>()
+            .ok();
+        if !reach.admits(owner.as_ref()) {
+            continue;
+        }
         let record = &stored.record;
         let record_state = ledger.state_of(&record.id);
         let (status, retired) = match record_state.status(now) {
@@ -509,14 +508,14 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/list",
     endpoint: "publication.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {
                 ListRequest::default()
             } else {
                 crate::handler_error::parse_request(params)?
             };
-            list(req, ctx, state).await.map_err(Into::into)
+            list(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

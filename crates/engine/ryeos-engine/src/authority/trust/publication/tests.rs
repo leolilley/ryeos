@@ -84,7 +84,7 @@ impl Node {
     }
 
     fn publish(&self, record: PublicationRecord) -> Result<StoredPublication, PublicationRefusal> {
-        let signature = record.sign_operator(&self.owner_key).unwrap();
+        let signature = record.sign_as_owner(&self.owner_key).unwrap();
         publish_record(
             self.root.path(),
             &self.node,
@@ -121,11 +121,11 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
     let served = stored.served().unwrap();
     served.verify(&node.node.public_key()).unwrap();
     let text = serde_json::to_string(&served).unwrap();
-    assert!(!text.contains(&stored.operator_signature), "{text}");
+    assert!(!text.contains(&stored.owner_signature), "{text}");
     assert!(!text.contains(&fp(&node.owner_key)), "{text}");
     // The countersignature binds the operator signature digest.
     let mut swapped = served.clone();
-    swapped.operator_signature_digest = operator_signature_digest("another");
+    swapped.owner_signature_digest = owner_signature_digest("another");
     assert_eq!(
         swapped.verify(&node.node.public_key()),
         Err(PublicationRefusal::BadSignature)
@@ -149,7 +149,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
     )
     .unwrap()
     .with_succession_chain(&[]);
-    let signature = record.sign_operator(&other).unwrap();
+    let signature = record.sign_as_owner(&other).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
@@ -163,7 +163,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
     );
     assert_eq!(refused, Err(PublicationRefusal::SignerNotOwner));
     // The operator's name on another key's signature.
-    let forged = record.sign_operator(&other).unwrap();
+    let forged = record.sign_as_owner(&other).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
@@ -177,7 +177,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
     );
     assert_eq!(refused, Err(PublicationRefusal::BadSignature));
     // A retired key is not active.
-    let signature = record.sign_operator(&node.owner_key).unwrap();
+    let signature = record.sign_as_owner(&node.owner_key).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
@@ -197,7 +197,7 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
     use base64::Engine as _;
     let node = Node::new();
     let record = node.record('3', NOW + DAY);
-    let standard = record.sign_operator(&node.owner_key).unwrap();
+    let standard = record.sign_as_owner(&node.owner_key).unwrap();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&standard)
         .unwrap();
@@ -252,7 +252,7 @@ fn not_after_must_be_future_and_within_the_nodes_own_maximum() {
     let publish_with = |digit: char, limits: PublishLimits, created: u64| {
         let mut record = node.record(digit, NOW + 200 * DAY);
         record.created_at = lillux::time::iso8601_from_unix_secs(created);
-        let signature = record.sign_operator(&node.owner_key).unwrap();
+        let signature = record.sign_as_owner(&node.owner_key).unwrap();
         publish_record(
             node.root.path(),
             &node.node,
@@ -678,7 +678,7 @@ fn only_a_key_of_the_identity_that_owns_the_root_signs_its_publication() {
     let owners = FixedOwner(ids.owner(&ids.a));
     let publish = |digit: char, signer_key: &Ed25519SigningKey| {
         let record = node.record(digit, NOW + DAY);
-        let signature = record.sign_operator(signer_key).unwrap();
+        let signature = record.sign_as_owner(signer_key).unwrap();
         publish_record(
             node.root.path(),
             &node.node,
@@ -725,7 +725,7 @@ fn a_root_with_no_owner_or_no_record_is_published_by_nobody() {
         PublicationRefusal::RootUnknown,
     ] {
         let record = node.record('5', NOW + DAY);
-        let signature = record.sign_operator(&node.owner_key).unwrap();
+        let signature = record.sign_as_owner(&node.owner_key).unwrap();
         let refused = publish_record(
             node.root.path(),
             &node.node,
