@@ -13,11 +13,8 @@ fn file_sink_writes_ndjson() {
 
     // Use a fresh subscriber (test binary has no global subscriber yet)
     // We directly test the SharedFileWriter + json layer.
-    let file_writer = ryeos_tracing::subscriber::SharedFileWriter::open(
-        &trace_path,
-        ryeos_tracing::subscriber::TRACE_ROTATE_BYTES,
-    )
-    .unwrap();
+    let file_writer =
+        ryeos_tracing::subscriber::SharedFileWriter::open(&trace_path, 32 * 1024 * 1024).unwrap();
 
     let filter = tracing_subscriber::EnvFilter::new("info");
     let file_layer = tracing_subscriber::fmt::layer()
