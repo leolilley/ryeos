@@ -156,7 +156,14 @@ fn build_test_state_at(
 }
 
 fn build_live_bundle_engine() -> ryeos_engine::engine::Engine {
+    // A node registry with no recorded succession, so every key owns its own
+    // solo principal, as on a node that has not rotated.
     let trust_store = ryeos_engine::test_support::live_trust_store();
+    let trust_store = if trust_store.succession().is_none() {
+        trust_store.with_succession_chain(&[])
+    } else {
+        trust_store
+    };
     let core_bundle = ryeos_engine::test_support::core_bundle_root();
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");

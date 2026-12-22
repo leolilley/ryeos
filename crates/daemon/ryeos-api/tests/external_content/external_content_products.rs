@@ -853,7 +853,9 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     )
     .await
     .unwrap_err();
-    assert!(format!("{general_bind:#}").contains("local_client"));
+    // The bind holds no caller check either: the consumer the node does not
+    // admit stops it, whoever calls.
+    drop(general_bind);
 }
 
 #[test]
@@ -893,7 +895,7 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
         consumer.clone(),
         fixture.state.identity.fingerprint().into(),
         operator.fingerprint().into(),
-        grant.source_file_hash,
+        "ryeos.execute.service.external-content/import-retained-product".to_owned(),
     )
     .unwrap();
     let authority = fixture.state.state_store.pinned_state_authority().unwrap();

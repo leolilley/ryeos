@@ -272,7 +272,7 @@ fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
 #[test]
 fn a_binding_over_another_identitys_records_stops_when_the_grant_is_narrowed() {
     let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
-    let other = "pid:v1:someone-else/identity".to_owned();
+    let other = format!("pid:v1:{}", "7".repeat(64));
     let binding = plant_binding_over(&state, &signer, "tool:test/signer", vec![Some(other)]);
     ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
         .expect("scope any reaches another identity's records");

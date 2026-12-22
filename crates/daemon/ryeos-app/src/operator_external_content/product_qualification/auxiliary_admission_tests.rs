@@ -942,10 +942,7 @@ product_qualification_policy:
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
         ),
     )?;
-    let grant = crate::operator_authority::admitted_operator_authority_digest(
-        &state,
-        operator.fingerprint(),
-    )?;
+    let grant = "ryeos.execute.service.external-content/launch-product-qualification".to_owned();
     let binding = ExternalContentBinding::active(
         manifest_hash.clone(),
         EXTERNAL_CONTENT_MANIFEST_KIND.into(),
@@ -1706,9 +1703,7 @@ fn bind_selected_inputs(
     let operator =
         crate::operator_authority::require_admitted_operator(&fixture.state, &fixture.context)
             .context("authenticate selected-input binding operator")?;
-    let grant =
-        crate::operator_authority::admitted_operator_authority_digest(&fixture.state, &operator)
-            .context("load selected-input binding operator grant")?;
+    let grant = "ryeos.execute.service.external-content/launch-product-qualification".to_owned();
     let authority = fixture.state.state_store.pinned_state_authority()?;
     let cas = authority.cas_store()?;
     let guard = authority.acquire_exclusive_guard(true)?;
