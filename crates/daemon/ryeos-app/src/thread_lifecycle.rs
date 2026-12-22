@@ -6720,6 +6720,18 @@ impl ThreadLifecycleService {
         })
     }
 
+    /// The execution facts of one list row. A row whose sealed acts cannot be
+    /// read keeps its place: the read failure is that row's `error`, its
+    /// follow-up is `false` with that error beside it, and the other rows
+    /// are unaffected.
+    fn list_row_execution(&self, kind: &str, thread_id: &str) -> (ExecutionFacts, Option<String>) {
+        list_row_facts(
+            self.supports_continuation_for_kind(kind),
+            self.execution_for_thread(kind, thread_id)
+                .map(|(facts, _)| facts),
+        )
+    }
+
     /// The count of operator inputs staged (not yet folded) for a thread, read
     /// from the shared live-input queue. `0` when the queue is unwired (tests) or
     /// the thread has no staged input.
@@ -6806,7 +6818,7 @@ impl ThreadLifecycleService {
             .map(|item| item.thread_id.clone())
             .collect::<Vec<_>>();
         let enrichment = self.state_store.thread_list_enrichment(&thread_ids)?;
-        self.decorate_list_items_with_enrichment(items, enrichment)
+        Ok(self.decorate_list_items_with_enrichment(items, enrichment))
     }
 
     /// Minimal display decoration for a caller that has already verified each
@@ -6816,12 +6828,13 @@ impl ThreadLifecycleService {
     pub fn display_verified_thread_list_items(
         &self,
         items: Vec<ThreadListItem>,
-    ) -> Result<Vec<ThreadListView>> {
+    ) -> Vec<ThreadListView> {
         items
             .into_iter()
             .map(|item| {
-                Ok(ThreadListView {
-                    execution: self.execution_facts_for_thread(&item.kind, &item.thread_id)?,
+                let (execution, error) = self.list_row_execution(&item.kind, &item.thread_id);
+                ThreadListView {
+                    execution,
                     item,
                     follow: None,
                     project: None,
@@ -6829,8 +6842,8 @@ impl ThreadLifecycleService {
                     facets: Default::default(),
                     title: None,
                     current_node: None,
-                    error: None,
-                })
+                    error,
+                }
             })
             .collect()
     }
@@ -6839,7 +6852,7 @@ impl ThreadLifecycleService {
         &self,
         items: Vec<ThreadListItem>,
         enrichment: crate::state_store::ThreadListEnrichment,
-    ) -> Result<Vec<ThreadListView>> {
+    ) -> Vec<ThreadListView> {
         let crate::state_store::ThreadListEnrichment {
             follow_waiters: waiters,
             mut facets,
@@ -6863,7 +6876,7 @@ impl ThreadLifecycleService {
         items
             .into_iter()
             .map(|item| {
-                let execution = self.execution_facts_for_thread(&item.kind, &item.thread_id)?;
+                let (execution, acts_error) = self.list_row_execution(&item.kind, &item.thread_id);
                 let follow = if item.status == ThreadStatus::Continued.as_str() {
                     by_parent
                         .get(item.thread_id.as_str())
@@ -6891,10 +6904,12 @@ impl ThreadLifecycleService {
                 let current_node = current_graph_nodes
                     .remove(&item.thread_id)
                     .map(|(node, step)| CurrentNode { node, step });
-                let error = terminal_error_previews
-                    .remove(&item.thread_id)
-                    .and_then(|raw| terminal_error_summary(&raw));
-                Ok(ThreadListView {
+                let error = acts_error.or_else(|| {
+                    terminal_error_previews
+                        .remove(&item.thread_id)
+                        .and_then(|raw| terminal_error_summary(&raw))
+                });
+                ThreadListView {
                     item,
                     execution,
                     follow,
@@ -6904,7 +6919,7 @@ impl ThreadLifecycleService {
                     title,
                     current_node,
                     error,
-                })
+                }
             })
             .collect()
     }
@@ -7472,7 +7487,7 @@ impl ThreadLifecycleService {
                 sort_thread_list_items(&mut items, sort);
             }
             items.truncate(limit);
-            return self.decorate_list_items_with_enrichment(items, enrichment);
+            return Ok(self.decorate_list_items_with_enrichment(items, enrichment));
         }
         self.decorate_list_items(items)
     }
@@ -10613,9 +10628,58 @@ mod tests {
             state
                 .threads
                 .display_verified_thread_list_items(Vec::new())
-                .expect("no rows")
                 .is_empty()
         );
+    }
+
+    fn worker_profile() -> crate::kind_profiles::ThreadKindProfile {
+        crate::kind_profiles::ThreadKindProfile {
+            root_executable: true,
+            supports_interrupt: false,
+            supports_continuation: true,
+            supports_operator_followup: false,
+            acts_from_item: true,
+            retirement_fence: false,
+            listing: Default::default(),
+        }
+    }
+
+    #[test]
+    fn one_unreadable_row_names_its_failure_and_leaves_the_others() {
+        let malformed = serde_json::json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "none"}
+        }}});
+        let read = |launch: Option<&Value>| -> Result<ExecutionFacts> {
+            let acts = match launch {
+                Some(value) => crate::thread_acts::SealedThreadActs::from_runtime_launch(
+                    &json!({"runtime_data": value}),
+                )?,
+                None => None,
+            };
+            let profile = worker_profile();
+            Ok(ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: followup_fact(true, &profile, acts.as_ref()),
+            })
+        };
+        let good = json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "between_turns"},
+            "decline": {"reason": "none"}
+        }}});
+        let rows: Vec<_> = [Some(&good), Some(&malformed), None]
+            .into_iter()
+            .map(|launch| list_row_facts(true, read(launch)))
+            .collect();
+        assert!(rows[0].0.supports_operator_followup && rows[0].1.is_none());
+        assert!(!rows[1].0.supports_operator_followup);
+        assert!(
+            rows[1]
+                .1
+                .as_deref()
+                .unwrap()
+                .contains("sealed acts could not be read")
+        );
+        assert!(!rows[2].0.supports_operator_followup && rows[2].1.is_none());
     }
 
     #[test]
