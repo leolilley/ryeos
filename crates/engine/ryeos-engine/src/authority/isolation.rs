@@ -9702,13 +9702,13 @@ mod tests {
             command.executable().file_identity().unwrap().mode() & 0o111,
             0
         );
-        let seals = unsafe {
-            libc::fcntl(
-                command.executable().inherited_descriptor().unwrap() as i32,
-                libc::F_GET_SEALS,
+        assert!(
+            lillux::descriptor_seals::memfd_seals(
+                command.executable().inherited_descriptor().unwrap() as i32
             )
-        };
-        assert_ne!(seals, -1, "retained command must be a sealed memfd");
+            .is_ok(),
+            "retained command must be a sealed memfd"
+        );
 
         let mut wrong_identity = identity;
         wrong_identity.content_hash = "0".repeat(64);
@@ -9780,14 +9780,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let original_inode = executable.file_identity().unwrap().inode();
-        assert_eq!(
-            unsafe {
-                libc::fcntl(
-                    executable.inherited_descriptor().unwrap() as i32,
-                    libc::F_GET_SEALS,
-                )
-            },
-            -1,
+        assert!(
+            lillux::descriptor_seals::memfd_seals(executable.inherited_descriptor().unwrap() as i32)
+                .is_err(),
             "fixture must begin as an ordinary unsealed cache file"
         );
         let retained_inode_path = cache.path().join("retained-original-inode");
@@ -9872,14 +9867,11 @@ mod tests {
             .read_regular_file_stable_bounded(admitted_bytes.len() as u64)
             .unwrap();
         assert_eq!(prepared_bytes, admitted_bytes);
-        let required_seals =
-            libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE;
-        let seals = unsafe {
-            libc::fcntl(
-                prepared.inherited_descriptor().unwrap() as i32,
-                libc::F_GET_SEALS,
-            )
-        };
+        // F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE
+        let required_seals = 0x1 | 0x2 | 0x4 | 0x8;
+        let seals =
+            lillux::descriptor_seals::memfd_seals(prepared.inherited_descriptor().unwrap() as i32)
+                .unwrap();
         assert_eq!(seals & required_seals, required_seals);
         assert_ne!(prepared.file_identity().unwrap().mode() & 0o111, 0);
         assert!(std::fs::write(prepared.path(), b"mutate").is_err());
@@ -9952,7 +9944,7 @@ mod tests {
         // A root-owned system command runs from its own inode, so a multi-call
         // binary's self lookup names the real file; a root daemon can write
         // every file and therefore seals a copy.
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             assert_eq!(
                 applied.provenance.command_delivery,
                 Some(IsolationCommandDelivery::SealedCopy)
@@ -10050,7 +10042,7 @@ mod tests {
             &origin,
         )
         .unwrap();
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             assert_eq!(
                 applied.provenance.command_delivery,
                 Some(IsolationCommandDelivery::SealedCopy)
@@ -10071,7 +10063,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn disabled_admitted_command_refuses_a_host_origin_with_other_bytes() {
-        if unsafe { libc::geteuid() } == 0 {
+        if lillux::guest_account::effective_uid().unwrap() == 0 {
             return;
         }
         let app_root = tempfile::tempdir().unwrap();
