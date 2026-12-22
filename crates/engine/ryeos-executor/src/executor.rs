@@ -596,8 +596,7 @@ fn disclose_service_result(
                     })
                 }
                 _ => {
-                    let (code, sentence) =
-                        ryeos_node_runtime::disclosure::redacted_failure(&format!("{error:#}"));
+                    let (code, sentence) = ryeos_node_runtime::disclosure::redacted_failure();
                     floor
                         .withhold(Value::String(code.clone()))
                         .map_err(withheld)?;
