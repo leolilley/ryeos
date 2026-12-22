@@ -116,7 +116,10 @@ impl AdmittedLiveProject {
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(&folder)?;
+        // `create_dir` refuses a folder an earlier process left under a reused
+        // process id, so a fixture never inherits one. The folder lives in the
+        // system temp folder, which the host clears; tests do not remove it.
+        std::fs::create_dir(&folder)?;
         let directory = lillux::PinnedDirectory::open(&folder)?
             .ok_or_else(|| anyhow::anyhow!("the fixture folder is not a directory"))?;
         Ok(Self {
