@@ -1975,6 +1975,30 @@ mod tests {
     }
 
     #[test]
+    fn a_confined_workspace_is_recorded_on_a_root_live_launch_and_inherited_by_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let parent = ExecutionProvenance::root_live_fs(admitted, engine(), authority).unwrap();
+        assert_eq!(parent.confined_workspace(), None);
+        let confined = parent
+            .with_confined_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert_eq!(confined.confined_workspace(), Some(dir.path()));
+        let child = confined.clone_for_borrowed_child();
+        assert_eq!(child.confined_workspace(), Some(dir.path()));
+        // Only a root live launch can be confined.
+        assert!(
+            child
+                .with_confined_workspace(dir.path().to_path_buf())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn a_spawned_child_shares_the_admitted_directory_and_is_refused_when_it_was_replaced() {
         use crate::launch_metadata::ResumeContext;
         let dir = tempfile::tempdir().unwrap();
@@ -2439,6 +2463,7 @@ mod tests {
                     .unwrap()
                     .unwrap(),
             ),
+            confined_workspace: None,
             project_path: materialized.path().to_path_buf(),
             original_project_path: durable.path().to_path_buf(),
             workspace_lifeline: Some(lifeline),

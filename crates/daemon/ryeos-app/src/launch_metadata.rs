@@ -897,7 +897,9 @@ impl ResumeContext {
                     );
                 }
                 if self.confined_workspace.is_some() {
-                    anyhow::bail!("projectless execution authority cannot be confined to a workspace");
+                    anyhow::bail!(
+                        "projectless execution authority cannot be confined to a workspace"
+                    );
                 }
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!(
@@ -1989,6 +1991,7 @@ mod tests {
             executor_ref: Some("native:test".to_string()),
             runtime_ref: None,
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
@@ -2967,6 +2970,7 @@ mod tests {
             executor_ref: Some("native:test-runtime".to_string()),
             runtime_ref: Some("runtime:test".to_string()),
             live_root_identity: None,
+            confined_workspace: None,
         };
         let m = RuntimeLaunchMetadata::default().with_resume_context(ctx);
         let json = serde_json::to_string(&m).unwrap();

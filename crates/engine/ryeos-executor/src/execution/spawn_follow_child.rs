@@ -1371,6 +1371,10 @@ async fn prepare_follow_children(
                 executor_ref: Some(child_execution.executor_ref.clone()),
                 runtime_ref: Some(runtime_ref),
                 live_root_identity,
+                confined_workspace: cap
+                    .provenance
+                    .confined_workspace()
+                    .map(std::path::Path::to_path_buf),
             });
             if let Some(sealed) = finalized_sealed {
                 meta.set_sealed_root_request(sealed);

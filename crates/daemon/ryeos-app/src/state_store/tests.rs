@@ -1184,6 +1184,7 @@ pub(super) fn continuation_resume_context(
         executor_ref: Some("native:test".to_string()),
         runtime_ref: None,
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 

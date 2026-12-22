@@ -6323,6 +6323,15 @@ async fn prepare_managed_launch_authority_in_mode(
             )
             .map_err(BuildAndLaunchError::Internal)?,
         };
+        // A continuation keeps the workspace its source was confined to.
+        let confined_workspace =
+            match metadata_template.and_then(|template| template.resume_context.as_ref()) {
+                Some(resume) => resume.confined_workspace.clone(),
+                None => params
+                    .provenance
+                    .confined_workspace()
+                    .map(Path::to_path_buf),
+            };
         metadata = metadata
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)
@@ -6373,6 +6382,7 @@ async fn prepare_managed_launch_authority_in_mode(
                 executor_ref: Some(executor_ref.clone()),
                 runtime_ref: Some(selected_runtime.canonical_ref.to_string()),
                 live_root_identity,
+                confined_workspace,
             });
         // A continuation keeps the authority that covered its seed (the
         // admitting principal, or the operator follow-up's sender); a fresh
@@ -16605,6 +16615,7 @@ mod tests {
                 executor_ref: None,
                 runtime_ref: None,
                 live_root_identity: None,
+                confined_workspace: None,
             },
         )
     }

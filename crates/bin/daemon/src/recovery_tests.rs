@@ -1222,6 +1222,7 @@ fn projectless_resume() -> ResumeContext {
         executor_ref: Some("executor:test/runtime".to_string()),
         runtime_ref: Some("runtime:test/graph".to_string()),
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 
@@ -2106,6 +2107,7 @@ fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             stable_project_identity: None,
             live_root_identity: None,
+            confined_workspace: None,
             local_overlay_root: None,
             original_snapshot_hash: None,
             original_pushed_head_ref: None,

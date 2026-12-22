@@ -1303,6 +1303,7 @@ mod tests {
             executor_ref: Some("executor:test/directive".to_string()),
             runtime_ref: Some("runtime:test/directive".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

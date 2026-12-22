@@ -4405,6 +4405,7 @@ mod tests {
                     dev: 1,
                     ino: 1,
                 }),
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(artifact_identity)
             .with_admitted_execution_closure(execution_closure)
@@ -4635,6 +4636,7 @@ mod tests {
                 executor_ref: Some(sealed.executor_ref().to_string()),
                 runtime_ref: Some(sealed.runtime_ref().to_string()),
                 live_root_identity: None,
+                confined_workspace: None,
             })
             .with_admitted_artifact_identity(
                 ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {

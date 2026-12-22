@@ -2230,6 +2230,7 @@ impl SealedRootExecutionRequest {
             // `validate_target_project_authority` above admits only a pinned
             // generation target, so there is no live root to record.
             live_root_identity: None,
+            confined_workspace: None,
         };
         target_resume.authoritative_project_identity()?;
 
@@ -3358,6 +3359,7 @@ mod authority_tests {
             executor_ref: Some("native:storage-fixture".to_string()),
             runtime_ref: Some("runtime:storage-fixture".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

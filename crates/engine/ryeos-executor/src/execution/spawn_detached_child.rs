@@ -601,6 +601,10 @@ pub(crate) async fn spawn_detached_child(
         executor_ref: Some(child_executor_ref.clone()),
         runtime_ref: Some(child_runtime_ref.clone()),
         live_root_identity,
+        confined_workspace: cap
+            .provenance
+            .confined_workspace()
+            .map(std::path::Path::to_path_buf),
     });
     meta.follow_parent_context = Some(launch_parent_context.persisted());
     meta.follow_launch_window = persisted_launch_window.clone();
