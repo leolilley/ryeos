@@ -1686,6 +1686,7 @@ fn live_project_path_response(
         | Refusal::NodeInternal(_)
         | Refusal::OutsideConfinedWorkspace => StatusCode::FORBIDDEN,
         Refusal::BadPath(_) => StatusCode::BAD_REQUEST,
+        Refusal::ConfinedWalkFault(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, json!({ "error": refusal.to_string() }))
 }
