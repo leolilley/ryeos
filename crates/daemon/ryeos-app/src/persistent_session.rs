@@ -820,8 +820,9 @@ impl SessionProcess {
                         })
                 });
                 if let Some(bytes) = retained {
-                    const MAX_DIAGNOSTIC_BYTES: usize = 2_048;
-                    let tail = &bytes[bytes.len().saturating_sub(MAX_DIAGNOSTIC_BYTES)..];
+                    let tail = &bytes[bytes
+                        .len()
+                        .saturating_sub(crate::diagnostic_tail::DIAGNOSTIC_TAIL_BYTES)..];
                     Some(String::from_utf8_lossy(tail).into_owned())
                 } else {
                     owner.stderr_diagnostic_tail()

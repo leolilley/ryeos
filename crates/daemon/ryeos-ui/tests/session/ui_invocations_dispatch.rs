@@ -604,6 +604,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             after_chain_seq: None,
             limit: 100,
             event_types: None,
+            byte_budget: state.events.shared_replay_budget().unwrap(),
         })
         .expect("replay the owned chain directly")
         .events;
