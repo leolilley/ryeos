@@ -279,3 +279,6 @@ pub fn move_checkout(change: &RegistrationMove<'_>) -> Result<RegistrationOutcom
         changed: true,
     })
 }
+
+#[cfg(test)]
+mod tests;

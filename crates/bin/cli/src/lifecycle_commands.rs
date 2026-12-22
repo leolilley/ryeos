@@ -407,6 +407,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["project", "move"],
+        summary: "Record that a registered checkout now lives at a new path on a stopped node, keeping its identity",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "bundle-set", "update"],
         summary: "Install an exact published bundle set while the node is stopped",
         category: "maintenance",
@@ -712,7 +717,7 @@ pub async fn try_dispatch(
             crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
-        ("project", Some(verb @ ("register" | "unregister"))) => {
+        ("project", Some(verb @ ("register" | "unregister" | "move"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
