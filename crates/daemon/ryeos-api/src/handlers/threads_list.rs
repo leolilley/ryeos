@@ -290,8 +290,7 @@ pub async fn handle(
         .map(|last| CURSOR.encode(&filter, order, &encode_position(last)));
     let views = state
         .threads
-        .display_verified_thread_list_items(listed_items)
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+        .display_verified_thread_list_items(listed_items);
     let mut keys = Vec::new();
     let mut rows = Vec::with_capacity(views.len());
     for view in views {

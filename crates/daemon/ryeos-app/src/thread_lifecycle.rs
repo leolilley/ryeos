@@ -235,6 +235,33 @@ pub struct ThreadChainResult {
     pub edges: Vec<ThreadEdgeRecord>,
 }
 
+/// A list row's execution facts from the read of its thread: the facts and
+/// sealed acts, or, when the read failed, the kind's continuation, no follow-up,
+/// and the failure as the row's error, so one unreadable thread never fails
+/// the list.
+fn list_row_facts(
+    continues: bool,
+    read: Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)>,
+) -> (
+    ExecutionFacts,
+    Option<crate::thread_acts::SealedThreadActs>,
+    Option<String>,
+) {
+    match read {
+        Ok((facts, acts)) => (facts, acts, None),
+        Err(error) => (
+            ExecutionFacts {
+                supports_continuation: continues,
+                supports_operator_followup: false,
+            },
+            None,
+            Some(format!(
+                "the thread's sealed acts could not be read: {error:#}"
+            )),
+        ),
+    }
+}
+
 /// Whether a thread takes an operator follow-up: continuation, and then
 /// either the kind's own fact or, for a kind that reads its acts from the item,
 /// the follow-up mode its launch sealed (a thread that sealed none takes none).
@@ -6746,6 +6773,25 @@ impl ThreadLifecycleService {
         Ok(self.execution_for_thread(kind, thread_id)?.0)
     }
 
+    /// The execution facts of one list row. A row whose sealed acts cannot be
+    /// read keeps its place: the read failure is that row's `error`, its
+    /// follow-up is `false` with that error beside it, and the other rows
+    /// are unaffected.
+    fn list_row_execution(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> (
+        ExecutionFacts,
+        Option<crate::thread_acts::SealedThreadActs>,
+        Option<String>,
+    ) {
+        list_row_facts(
+            self.supports_continuation_for_kind(kind),
+            self.execution_for_thread(kind, thread_id),
+        )
+    }
+
     /// The count of operator inputs staged (not yet folded) for a thread, read
     /// from the shared live-input queue. `0` when the queue is unwired (tests) or
     /// the thread has no staged input.
@@ -6831,7 +6877,7 @@ impl ThreadLifecycleService {
             .map(|item| item.thread_id.clone())
             .collect::<Vec<_>>();
         let enrichment = self.state_store.thread_list_enrichment(&thread_ids)?;
-        self.decorate_list_items_with_enrichment(items, enrichment)
+        Ok(self.decorate_list_items_with_enrichment(items, enrichment))
     }
 
     /// Minimal display decoration for a caller that has already verified each
@@ -6841,12 +6887,12 @@ impl ThreadLifecycleService {
     pub fn display_verified_thread_list_items(
         &self,
         items: Vec<ThreadListItem>,
-    ) -> Result<Vec<ThreadListView>> {
+    ) -> Vec<ThreadListView> {
         items
             .into_iter()
             .map(|item| {
-                let (execution, acts) = self.execution_for_thread(&item.kind, &item.thread_id)?;
-                Ok(ThreadListView {
+                let (execution, acts, error) = self.list_row_execution(&item.kind, &item.thread_id);
+                ThreadListView {
                     execution,
                     acts,
                     item,
@@ -6856,8 +6902,8 @@ impl ThreadLifecycleService {
                     facets: Default::default(),
                     title: None,
                     current_node: None,
-                    error: None,
-                })
+                    error,
+                }
             })
             .collect()
     }
@@ -6866,7 +6912,7 @@ impl ThreadLifecycleService {
         &self,
         items: Vec<ThreadListItem>,
         enrichment: crate::state_store::ThreadListEnrichment,
-    ) -> Result<Vec<ThreadListView>> {
+    ) -> Vec<ThreadListView> {
         let crate::state_store::ThreadListEnrichment {
             follow_waiters: waiters,
             mut facets,
@@ -6890,7 +6936,8 @@ impl ThreadLifecycleService {
         items
             .into_iter()
             .map(|item| {
-                let (execution, acts) = self.execution_for_thread(&item.kind, &item.thread_id)?;
+                let (execution, acts, acts_error) =
+                    self.list_row_execution(&item.kind, &item.thread_id);
                 let follow = if item.status == ThreadStatus::Continued.as_str() {
                     by_parent
                         .get(item.thread_id.as_str())
@@ -6918,10 +6965,12 @@ impl ThreadLifecycleService {
                 let current_node = current_graph_nodes
                     .remove(&item.thread_id)
                     .map(|(node, step)| CurrentNode { node, step });
-                let error = terminal_error_previews
-                    .remove(&item.thread_id)
-                    .and_then(|raw| terminal_error_summary(&raw));
-                Ok(ThreadListView {
+                let error = acts_error.or_else(|| {
+                    terminal_error_previews
+                        .remove(&item.thread_id)
+                        .and_then(|raw| terminal_error_summary(&raw))
+                });
+                ThreadListView {
                     item,
                     execution,
                     acts,
@@ -6932,7 +6981,7 @@ impl ThreadLifecycleService {
                     title,
                     current_node,
                     error,
-                })
+                }
             })
             .collect()
     }
@@ -7500,7 +7549,7 @@ impl ThreadLifecycleService {
                 sort_thread_list_items(&mut items, sort);
             }
             items.truncate(limit);
-            return self.decorate_list_items_with_enrichment(items, enrichment);
+            return Ok(self.decorate_list_items_with_enrichment(items, enrichment));
         }
         self.decorate_list_items(items)
     }
@@ -10641,7 +10690,6 @@ mod tests {
             state
                 .threads
                 .display_verified_thread_list_items(Vec::new())
-                .expect("no rows")
                 .is_empty()
         );
     }
@@ -10651,7 +10699,7 @@ mod tests {
             root_executable: true,
             supports_interrupt: false,
             supports_continuation: true,
-            supports_operator_followup: true,
+            supports_operator_followup: false,
             acts_from_item: true,
             retirement_fence: false,
             listing: Default::default(),
@@ -10755,6 +10803,45 @@ mod tests {
                 .get("acts")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn one_unreadable_row_names_its_failure_and_leaves_the_others() {
+        let malformed = serde_json::json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "none"}
+        }}});
+        let read = |launch: Option<&Value>| -> Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)> {
+            let acts = match launch {
+                Some(value) => crate::thread_acts::SealedThreadActs::from_runtime_launch(
+                    &json!({"runtime_data": value}),
+                )?,
+                None => None,
+            };
+            let profile = worker_profile();
+            let facts = ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: followup_fact(true, &profile, acts.as_ref()),
+            };
+            Ok((facts, acts))
+        };
+        let good = json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "between_turns"},
+            "decline": {"reason": "none"}
+        }}});
+        let rows: Vec<_> = [Some(&good), Some(&malformed), None]
+            .into_iter()
+            .map(|launch| list_row_facts(true, read(launch)))
+            .collect();
+        assert!(rows[0].0.supports_operator_followup && rows[0].2.is_none() && rows[0].1.is_some());
+        assert!(!rows[1].0.supports_operator_followup && rows[1].1.is_none());
+        assert!(
+            rows[1]
+                .2
+                .as_deref()
+                .unwrap()
+                .contains("sealed acts could not be read")
+        );
+        assert!(!rows[2].0.supports_operator_followup && rows[2].2.is_none());
     }
 
     #[test]

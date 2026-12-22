@@ -153,9 +153,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         },
     )?;
     let (authorized, scanned) = (walk.items, walk.scanned);
-    let rows = state
-        .threads
-        .display_verified_thread_list_items(authorized)?;
+    let rows = state.threads.display_verified_thread_list_items(authorized);
     let authorized_row_count = rows.len();
     let project_subject = project_subject_identity(project_root.as_deref());
     let subject = if let Some(item_or_definition_ref) = request
