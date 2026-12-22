@@ -815,8 +815,8 @@ async fn graph_state_reads_at_each_step_while_running_and_after_it_finishes() {
 
     // After it finished: the last recorded step holds both variables, the
     // first still holds one, and the two differ.
-    let (_, last) = graph_state(&h, &thread_id, None).await;
-    let last = last.get("result").cloned().unwrap_or(last);
+    let (_, last_raw) = graph_state(&h, &thread_id, None).await;
+    let last = last_raw.get("result").cloned().unwrap_or(last_raw.clone());
     let (_, first) = graph_state(&h, &thread_id, Some(0)).await;
     let first = first.get("result").cloned().unwrap_or(first);
     assert_eq!(last["step"], 1, "{last:#}");
@@ -825,4 +825,23 @@ async fn graph_state_reads_at_each_step_while_running_and_after_it_finishes() {
     assert_eq!(first["step"], 0, "{first:#}");
     assert!(first["state"].get("second").is_none(), "{first:#}");
     assert_ne!(first["state"], last["state"]);
+
+    // A thread that is not a graph run recorded no state at all, and the
+    // answer says so typed, apart from a step a graph never reached. The read
+    // above is itself a recorded service thread, which holds no graph state.
+    let service_thread = last_raw
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .expect("the graph-state read names its own service thread")
+        .to_owned();
+    let (status, unrecorded) = graph_state(&h, &service_thread, None).await;
+    assert_eq!(status.as_u16(), 404, "{unrecorded:#}");
+    assert!(
+        unrecorded.to_string().contains("graph_state_not_recorded"),
+        "{unrecorded:#}"
+    );
+    assert!(
+        !unrecorded.to_string().contains("graph_step_not_found"),
+        "{unrecorded:#}"
+    );
 }
