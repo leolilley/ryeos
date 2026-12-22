@@ -140,8 +140,16 @@ pub(crate) fn target_of(
     };
     let mut ids = Vec::new();
     for path in &fields {
-        if let Some(value) = field_at(params, path) {
-            ids.push(record_id(path, value)?);
+        match field_at(params, path) {
+            // A list of records: each is judged, and records of different
+            // owners reach only a scope-any entry.
+            Some(Value::Array(items)) => {
+                for item in items {
+                    ids.push(record_id(path, item)?);
+                }
+            }
+            Some(value) => ids.push(record_id(path, value)?),
+            None => {}
         }
     }
     if ids.is_empty() {

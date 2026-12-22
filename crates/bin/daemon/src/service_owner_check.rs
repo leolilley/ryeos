@@ -197,6 +197,29 @@ mod tests {
         assert!(invalid.starts_with("service_limit_invalid: "), "{invalid}");
     }
 
+    #[test]
+    fn a_replay_item_without_the_byte_budget_refuses_the_start() {
+        for (service, others) in [
+            ("service:events/replay", json!({})),
+            (
+                "service:events/chain_replay",
+                json!({"max_scanned_events": 8}),
+            ),
+        ] {
+            let read = ryeos_api::handlers::declared_limits(service);
+            let missing = check_service_limits(service, &limits(others.clone()), read).unwrap_err();
+            assert_eq!(
+                missing,
+                format!(
+                    "service_limit_missing: {service}: the item must declare the `max_replay_bytes` limit"
+                )
+            );
+            let mut declared = others;
+            declared["max_replay_bytes"] = json!(6291456);
+            check_service_limits(service, &limits(declared), read).unwrap();
+        }
+    }
+
     fn extra(owner: Value) -> HashMap<String, Value> {
         let mut extra = HashMap::new();
         extra.insert("owner".to_owned(), owner);

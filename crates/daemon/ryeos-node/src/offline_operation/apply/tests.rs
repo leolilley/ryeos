@@ -3232,6 +3232,7 @@ mod apply_staged {
             // Not the operator: nothing the record says about who asked may
             // matter to the decision.
             requested_by: "e".repeat(64),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets {
                 provides_kinds: vec!["anything".to_owned()],
@@ -4450,3 +4451,5 @@ mod gate_probe;
 mod admission;
 
 mod act_log;
+
+mod node_space_edit;
