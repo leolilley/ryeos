@@ -584,6 +584,10 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
+
 ## Cuts
 
 ### clean-cut

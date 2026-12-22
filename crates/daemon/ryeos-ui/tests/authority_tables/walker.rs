@@ -30,7 +30,6 @@ pub const TERMS: [&str; 20] = [
     "speaks_for_in(",
     "operator_authorized(",
     "capability_refusal(",
-    "require_operator_key_for_node_files(",
     "admit_signer(",
     ".authorize(",
     ".permits_runtime_method(",
