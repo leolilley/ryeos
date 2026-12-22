@@ -254,6 +254,7 @@ fn combine_row_errors(terminal: Option<String>, acts: Option<String>) -> Option<
 
 fn list_row_facts(
     continues: bool,
+    thread_id: &str,
     read: Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)>,
 ) -> (
     ExecutionFacts,
@@ -269,7 +270,7 @@ fn list_row_facts(
             },
             None,
             {
-                tracing::warn!(error = %format!("{error:#}"), "a thread's sealed acts could not be read");
+                tracing::warn!(thread_id, error = %format!("{error:#}"), "a thread's sealed acts could not be read");
                 Some(SEALED_ACTS_UNREADABLE.to_string())
             },
         ),
@@ -6802,6 +6803,7 @@ impl ThreadLifecycleService {
     ) {
         list_row_facts(
             self.supports_continuation_for_kind(kind),
+            thread_id,
             self.execution_for_thread(kind, thread_id),
         )
     }
@@ -10847,7 +10849,7 @@ mod tests {
         }}});
         let rows: Vec<_> = [Some(&good), Some(&malformed), None]
             .into_iter()
-            .map(|launch| list_row_facts(true, read(launch)))
+            .map(|launch| list_row_facts(true, "T-row", read(launch)))
             .collect();
         assert!(rows[0].0.supports_operator_followup && rows[0].2.is_none() && rows[0].1.is_some());
         assert!(!rows[1].0.supports_operator_followup && rows[1].1.is_none());
