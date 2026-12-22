@@ -424,14 +424,20 @@ pub fn upload_stage_key(state: &AppState, staging_id: &str) -> anyhow::Result<Op
 }
 
 /// The identity a key acts for, as its `pid:v1:` string, or `None` when the
-/// key acts for no identity.
-fn identity_of_key(state: &AppState, bare_key: &str) -> Option<String> {
-    state
+/// key no longer acts (retired or revoked). Any other failure to resolve the
+/// owner refuses the call, as the gate's own lookup does, so a trust-store
+/// fault is never recorded as a key that acts for no identity.
+fn identity_of_key(state: &AppState, bare_key: &str) -> anyhow::Result<Option<String>> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match state
         .engine
         .trust_store
         .owner_for(&format!("fp:{bare_key}"))
-        .ok()
-        .map(|owner| owner.principal.to_string())
+    {
+        Ok(owner) => Ok(Some(owner.principal.to_string())),
+        Err(OwnerRefusal::KeyNotActive { .. }) => Ok(None),
+        Err(refusal) => anyhow::bail!("the owner of key {bare_key} cannot be resolved: {refusal}"),
+    }
 }
 
 /// The key that authorized a retained binding, as `fp:`+hex, or `None` when
@@ -525,8 +531,7 @@ async fn import_filesystem(
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
-    let operator_fingerprint =
-        crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)?;
+    let acting = crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)?;
     validate_relative_path(&request.path)?;
     if request.maximum_bytes == 0 {
         bail!("external-content import maximum_bytes must be positive");
@@ -621,7 +626,7 @@ async fn import_filesystem(
         .require_recovery()?
         .begin_durable_cas_upload_admitted(
             &guard,
-            &operator_fingerprint,
+            &acting,
             "external-content-import",
             &publication_key,
             None,
@@ -1052,7 +1057,7 @@ pub async fn bind_selected_literal_resolution(
     let product_owner_identity = identity_of_key(
         &state,
         product_owner.strip_prefix("fp:").unwrap_or(product_owner),
-    );
+    )?;
     bind_prepared_resolution(
         state,
         context,
@@ -1330,7 +1335,7 @@ async fn bind_authorized(
     stage.ensure_publication_contract(&publication_key, None)?;
     // The identity of every record the call acted on, as the gate judged it:
     // the stage, then the other records the service named.
-    let mut bound_owners = vec![identity_of_key(&state, &stage_owner)];
+    let mut bound_owners = vec![identity_of_key(&state, &stage_owner)?];
     bound_owners.extend(other_owners);
 
     if let Some(current) = state
