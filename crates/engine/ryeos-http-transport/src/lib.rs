@@ -216,3 +216,5 @@ impl HttpClient {
         http1::execute(&self.network, request)
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

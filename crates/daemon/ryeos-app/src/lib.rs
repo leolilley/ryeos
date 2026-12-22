@@ -194,3 +194,5 @@ pub mod test_support {
         seed_node_state, settle_refused_open, shared_test_host,
     };
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

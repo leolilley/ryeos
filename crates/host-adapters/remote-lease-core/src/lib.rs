@@ -35,3 +35,5 @@ pub use operation::{
     request_deadline, write_response, write_response_bounded,
 };
 pub use termination::{LEASE_END_GRACE_MS, lease_end_passed, lease_end_passed_at};
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

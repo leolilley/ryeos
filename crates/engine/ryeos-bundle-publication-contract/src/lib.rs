@@ -887,3 +887,5 @@ fn strictly_after(previous: &mut Option<String>, value: &str, label: &str) -> an
 
 #[cfg(test)]
 mod tests;
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

@@ -75,3 +75,5 @@ pub const AI_DIR: &str = ".ryeos";
 
 /// Path under `AI_DIR` where kind schema YAML files live.
 pub const KIND_SCHEMAS_DIR: &str = "node/engine/kinds";
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

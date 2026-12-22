@@ -18,3 +18,5 @@ mod seat_control_tests;
 mod transfer_proof_tests;
 #[cfg(test)]
 mod transfer_tests;
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

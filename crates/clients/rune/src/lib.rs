@@ -1069,3 +1069,5 @@ pub fn start() {
     let fonts = FONTS.get_or_init(|| files.iter().map(Vec::as_slice).collect());
     rune::run(spec(fonts));
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

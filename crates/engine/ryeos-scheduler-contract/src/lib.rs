@@ -69,3 +69,5 @@ pub use retirement::{
     SchedulerRetirementStoppedSource, decode_scheduler_retirement_record,
     encode_scheduler_retirement_record,
 };
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

@@ -1600,3 +1600,5 @@ mod tests {
         assert!(compiled > 0, "no shipped graph declares a durable node");
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

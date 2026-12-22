@@ -374,3 +374,5 @@ mod tests {
         assert!(proxies_from(&|_| Some("  ".to_owned())).is_empty());
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

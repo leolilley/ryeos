@@ -65,3 +65,5 @@ pub(crate) mod thread_diagnostics;
 mod timeline_text;
 pub mod transport;
 pub mod tty;
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

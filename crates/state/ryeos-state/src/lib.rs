@@ -175,3 +175,5 @@ pub use state_db::{
     ChainRetirement, ChainRetirementReport, FencedRetirementReplay, RetirementEvidenceRef,
 };
 pub use sync::ImportAttribution;
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

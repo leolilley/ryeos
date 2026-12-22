@@ -33,3 +33,5 @@ pub fn run_from_inherited() -> Result<()> {
         window,
     )
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

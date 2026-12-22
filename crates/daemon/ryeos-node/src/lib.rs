@@ -365,3 +365,5 @@ impl LifecycleController {
         stop::stop_with_progress(&self.env, opts, Some(observer)).await
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

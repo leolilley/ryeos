@@ -4128,3 +4128,5 @@ mod tests {
         assert!(from_json_str_strict::<AdapterLaunchRequest>(&text).is_err());
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.

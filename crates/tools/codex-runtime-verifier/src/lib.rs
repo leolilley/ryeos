@@ -2713,3 +2713,5 @@ mod tests {
         assert!(exactly_one_binary(&root, "bin/codex", &sha256, 268_435_456).is_err());
     }
 }
+
+// X-90 throwaway: whole-repository timing proof, not for merge.
