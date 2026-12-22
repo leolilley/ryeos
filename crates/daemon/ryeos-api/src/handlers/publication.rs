@@ -1,24 +1,25 @@
 //! Publication services: freeze a bundle, publish it, retire it, list.
 //!
-//! All four are operator-only. The operator signs the publication record with
-//! their own key in the CLI; the node never holds that key. `publication/freeze`
-//! ingests the installed bundle into the content store and writes the export
-//! manifest object a record names. `publication/publish` checks the record
-//! against the signer registry and the frozen manifest, countersigns and
-//! stores it. `publication/retire` writes a node-signed tombstone.
-//! `publication/list` reports what is recorded. Each write refreshes the
-//! capability report's `publications` section.
+//! Each service names a capability and is judged by the one gate. The owner
+//! signs the publication record with their own key on their own device; the
+//! node never holds that key. `publication/freeze` ingests the installed
+//! bundle into the content store, writes the export manifest object a record
+//! names and records the identity that froze it. `publication/publish` checks
+//! the record against the frozen manifest and the owner's signature,
+//! countersigns and stores it. `publication/retire` writes a node-signed
+//! tombstone naming who retired it. `publication/list` reports what is
+//! recorded. Each write refreshes the capability report's `publications`
+//! section.
 //!
-//! The node verified that its active operator signed; a puller verifies the
-//! node.
+//! The node verified that the owner signed; a puller verifies the node.
 
 use std::sync::Arc;
 
 use ryeos_engine::trust::{
     MAX_PUBLICATION_MANIFEST_BYTES, ManifestEntry, PUBLICATION_MANIFEST_KIND,
     PUBLICATION_MANIFEST_SCHEMA, PublicationLedger, PublicationManifest, PublicationReason,
-    PublicationRecord, PublicationRefusal, PublicationStatus, SignerRole, SignerStatus,
-    publish_record, retire_publication,
+    PublicationRecord, PublicationRefusal, PublicationStatus, publish_record, record_freeze,
+    retire_publication,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
@@ -38,9 +39,12 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
         | PublicationRefusal::Expired
         | PublicationRefusal::NotAfterTooFar { .. } => 400,
         PublicationRefusal::FormatUnsupported { .. } => 422,
-        PublicationRefusal::BadSignature | PublicationRefusal::SignerNotOperator => 403,
-        PublicationRefusal::NotFound => 404,
-        PublicationRefusal::AlreadyExists => 409,
+        PublicationRefusal::BadSignature
+        | PublicationRefusal::SignerNotOwner
+        | PublicationRefusal::SignerKeyNotActive
+        | PublicationRefusal::RootUnowned => 403,
+        PublicationRefusal::NotFound | PublicationRefusal::RootUnknown => 404,
+        PublicationRefusal::AlreadyExists | PublicationRefusal::FrozenByAnother => 409,
         PublicationRefusal::Retired { .. } => 410,
         PublicationRefusal::Store(_) => 500,
     };
@@ -48,38 +52,6 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
         code: refusal.code().to_owned(),
         status,
         body: json!({ "code": refusal.code(), "error": refusal.to_string() }),
-    }
-}
-
-/// The calling operator's fingerprint, without the `fp:` prefix. The caller
-/// must be an active operator in the signer registry and must be the node's
-/// own operator, not a forwarded request.
-pub(crate) fn operator_caller(ctx: &HandlerContext, state: &AppState) -> HandlerResult<String> {
-    ctx.require_verified()?;
-    if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
-        return Err(HandlerError::Forbidden(
-            "a publication is managed only by the node's own operator, not by a forwarded request"
-                .into(),
-        ));
-    }
-    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
-    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
-        HandlerError::BadRequest(format!(
-            "the caller is not a fingerprinted principal: {error}"
-        ))
-    })?;
-    let fingerprint = fingerprint.to_owned();
-    let is_operator = state
-        .engine
-        .trust_store
-        .signer(&fingerprint)
-        .is_some_and(|record| {
-            record.role == SignerRole::Operator && record.status == SignerStatus::Active
-        });
-    if is_operator {
-        Ok(fingerprint)
-    } else {
-        Err(refusal_error(&PublicationRefusal::SignerNotOperator))
     }
 }
 
@@ -93,14 +65,15 @@ fn policy(state: &AppState) -> HandlerResult<&PublicationPolicy> {
 /// Re-read the publication store into the capability report. A failure is
 /// reported in the response and logged; the publication change stands.
 fn refresh_report(state: &AppState) -> Value {
-    let daily = match policy(state) {
-        Ok(policy) => policy.daily_bytes,
+    let (daily, retired_days) = match policy(state) {
+        Ok(policy) => (policy.daily_bytes, policy.retired_report_days),
         Err(_) => return json!({ "refreshed": false }),
     };
     match ryeos_node::capability_report::refresh_publications(
         &state.config.app_root,
         state.identity.signing_key(),
         daily,
+        retired_days,
     ) {
         Ok(refreshed) => json!({ "refreshed": refreshed }),
         Err(error) => {
@@ -119,6 +92,11 @@ fn refresh_report(state: &AppState) -> Value {
 pub struct FreezeRequest {
     /// Installed bundle to freeze.
     pub bundle_name: String,
+    /// The manifest the caller expects the freeze to produce, when it is
+    /// freezing again: the freeze is refused if the bundle now freezes to
+    /// another manifest.
+    #[serde(default)]
+    pub manifest_hash: Option<String>,
 }
 
 pub async fn freeze(
@@ -126,7 +104,7 @@ pub async fn freeze(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    operator_caller(&ctx, &state)?;
+    let owner = ctx.require_acting_identity(&state.engine.trust_store)?;
     super::bundle_install::validate_name(&req.bundle_name)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
     let bundle_path = state
@@ -242,6 +220,21 @@ pub async fn freeze(
             "the frozen manifest exceeds its size bound".into(),
         ));
     }
+    if let Some(expected) = &req.manifest_hash
+        && expected != &outcome.hash
+    {
+        return Err(refusal_error(&PublicationRefusal::Malformed(
+            "the bundle no longer freezes to the manifest the request names".into(),
+        )));
+    }
+    record_freeze(
+        &state.config.app_root,
+        state.identity.signing_key(),
+        &outcome.hash,
+        &owner,
+        lillux::time::unix_secs_now(),
+    )
+    .map_err(|refusal| refusal_error(&refusal))?;
     let policy = policy(&state)?;
     Ok(json!({
         "bundle_name": req.bundle_name,
@@ -252,9 +245,7 @@ pub async fn freeze(
         "largest_file_bytes": largest,
         "manifest_bytes": manifest_bytes,
         "node_fingerprint": state.identity.fingerprint(),
-        "max_lifetime_days": policy
-            .max_lifetime_days
-            .min(ryeos_engine::trust::PUBLICATION_HARD_MAX_LIFETIME_DAYS),
+        "max_lifetime_days": policy.max_lifetime_days,
         "now": lillux::time::iso8601_now(),
     }))
 }
@@ -278,18 +269,30 @@ pub const FREEZE: ServiceDescriptor = ServiceDescriptor {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishRequest {
-    /// The record the operator signed.
+    /// The record its owner signed.
     pub record: PublicationRecord,
-    /// Base64 operator signature over the record.
+    /// Base64 signature over the record.
     pub signature: String,
+    /// Fingerprint of the key that signed it, `fp:` and 64 lowercase hex
+    /// digits. The submitter need not be the signer.
+    pub signer: String,
 }
 
 pub async fn publish(
     req: PublishRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    let operator = operator_caller(&ctx, &state)?;
+    let signer = req
+        .signer
+        .strip_prefix("fp:")
+        .filter(|hex| ryeos_engine::trust::is_publication_hash(hex))
+        .ok_or_else(|| {
+            refusal_error(&PublicationRefusal::Malformed(
+                "signer is not a key fingerprint (`fp:` and 64 lowercase hex digits)".into(),
+            ))
+        })?
+        .to_owned();
     let _write = WRITE_LOCK.lock().await;
     let policy = policy(&state)?;
     let record = req.record;
@@ -337,10 +340,18 @@ pub async fn publish(
         &state.config.app_root,
         state.identity.signing_key(),
         &state.engine.trust_store,
-        &operator,
+        &ryeos_engine::trust::FrozenExportOwners {
+            app_root: &state.config.app_root,
+            node_key: state.identity.signing_key().public_key(),
+        },
+        &signer,
         record,
         req.signature,
-        policy.max_lifetime_days,
+        ryeos_engine::trust::PublishLimits {
+            max_lifetime_days: policy.max_lifetime_days,
+            max_stored: policy.max_stored as usize,
+            clock_skew_secs: policy.clock_skew_secs,
+        },
         lillux::time::unix_secs_now(),
     )
     .map_err(|refusal| refusal_error(&refusal))?;
@@ -388,13 +399,14 @@ pub async fn retire(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    operator_caller(&ctx, &state)?;
+    let retired_by = ctx.require_acting_identity(&state.engine.trust_store)?;
     let _write = WRITE_LOCK.lock().await;
     let (tombstone, newly_retired) = retire_publication(
         &state.config.app_root,
         state.identity.signing_key(),
         &req.id,
-        PublicationReason::Operator,
+        PublicationReason::Retired,
+        &retired_by,
         lillux::time::unix_secs_now(),
     )
     .map_err(|refusal| refusal_error(&refusal))?;
@@ -402,6 +414,7 @@ pub async fn retire(
         "id": tombstone.id,
         "retired_at": tombstone.retired_at,
         "reason": tombstone.reason.as_str(),
+        "retired_by": tombstone.retired_by,
         "newly_retired": newly_retired,
         "note": ryeos_engine::trust::PUBLICATION_RETIREMENT_NOTE,
         "report": refresh_report(&state),
@@ -431,9 +444,17 @@ pub struct ListRequest {}
 pub async fn list(
     _req: ListRequest,
     ctx: HandlerContext,
+    proof: &ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    operator_caller(&ctx, &state)?;
+    // The list reaches the owners the gate's scope reaches: scope own lists
+    // the caller's identity's publications, scope any lists every one.
+    let reach = crate::owner_filter::OwnerFilter::for_call(
+        &ctx,
+        &state.engine.trust_store,
+        proof,
+        "ryeos.execute.service.publication/list",
+    );
     let ledger = PublicationLedger::load(
         &state.config.app_root,
         &state.identity.signing_key().public_key(),
@@ -442,12 +463,25 @@ pub async fn list(
     let now = lillux::time::unix_secs_now();
     let mut publications = Vec::new();
     for stored in &ledger.publications {
+        let owner = stored
+            .owner
+            .parse::<ryeos_state::principal_id::PrincipalId>()
+            .ok();
+        if !reach.admits(owner.as_ref()) {
+            continue;
+        }
         let record = &stored.record;
         let record_state = ledger.state_of(&record.id);
         let (status, retired) = match record_state.status(now) {
-            PublicationStatus::Live(_) => match stored.check_operator(&state.engine.trust_store) {
+            PublicationStatus::Live(_) => match stored.check_signed(
+                &state.engine.trust_store,
+                &ryeos_engine::trust::FrozenExportOwners {
+                    app_root: &state.config.app_root,
+                    node_key: state.identity.signing_key().public_key(),
+                },
+            ) {
                 Ok(()) => ("live", None),
-                Err(_) => ("signer_not_operator", None),
+                Err(_) => ("signer_not_owner", None),
             },
             PublicationStatus::Expired(_) => ("expired", None),
             PublicationStatus::Retired { retired_at, reason } => (
@@ -474,14 +508,14 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/list",
     endpoint: "publication.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {
                 ListRequest::default()
             } else {
                 crate::handler_error::parse_request(params)?
             };
-            list(req, ctx, state).await.map_err(Into::into)
+            list(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

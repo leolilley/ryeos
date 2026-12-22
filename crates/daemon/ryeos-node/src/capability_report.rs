@@ -299,11 +299,10 @@ impl PublicationsReport {
         app_root: &Path,
         node_key: &lillux::crypto::PublicKey,
         daily_byte_cap: u64,
+        retired_report_days: u32,
         now: u64,
     ) -> Self {
-        use ryeos_engine::trust::{
-            PublicationLedger, PublicationReason, RETIRED_REPORT_WINDOW_SECS,
-        };
+        use ryeos_engine::trust::{PublicationLedger, PublicationReason};
         let mut report =
             Self::with_notes(lillux::time::iso8601_from_unix_secs(now), daily_byte_cap);
         let ledger = match PublicationLedger::load(app_root, node_key) {
@@ -313,7 +312,7 @@ impl PublicationsReport {
                 return report;
             }
         };
-        let window_start = now.saturating_sub(RETIRED_REPORT_WINDOW_SECS);
+        let window_start = now.saturating_sub(u64::from(retired_report_days) * 24 * 60 * 60);
         for stored in &ledger.publications {
             let record = &stored.record;
             let retired_at = ledger
@@ -366,6 +365,7 @@ pub fn refresh_publications(
     app_root: &Path,
     signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
+    retired_report_days: u32,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
         return Ok(false);
@@ -374,6 +374,7 @@ pub fn refresh_publications(
         app_root,
         &signing_key.public_key(),
         daily_byte_cap,
+        retired_report_days,
         lillux::time::unix_secs_now(),
     );
     let mut report = signed.report;
@@ -1399,6 +1400,7 @@ mod tests {
             directory.path(),
             &key.public_key(),
             1 << 20,
+            30,
             1_800_000_000,
         );
         assert!(observed.live.is_empty() && observed.retired.is_empty());
@@ -1486,7 +1488,7 @@ mod tests {
         std::fs::write(store.join(format!("{}.json", "1".repeat(32))), "unsigned").unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed =
-            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 1_800_000_000);
+            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 30, 1_800_000_000);
         assert!(observed.store_error.is_some());
         assert!(observed.live.is_empty());
     }

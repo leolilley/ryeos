@@ -692,6 +692,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
+        "publication/publish",
+        "signer",
+        "the fingerprint of the key that signed the publication, a canonical `fp:` value checked before use; the verifier requires that key to be active and to resolve to the owner of the content, and the handler only reads its signer record to take the public key, never a path of that key's data",
+    ),
+    (
         "external-content/product",
         "producing_key",
         "the fingerprint of the key that produced a published product, a canonical `fp:` value checked before use; the gate judges it at the identity the key acts for and the handler only builds the product's coordinate from it, never a path or a read of that key's data",

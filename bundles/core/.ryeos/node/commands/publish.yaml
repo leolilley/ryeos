@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:35Z:da859a2f347670e630aad13e5f22e0bd267975e6a551f8a804276a1407a38c33:ed25519.c7cxLKPAemAEHl+bqNTE70hJ8sBjRe7RgRXcAz5rb/bhVDlrHzatHWUyvRUa2h7k0jlbFfI3lnASqCLNPpknDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:d19df4215baf00af2e90daa25a240e2d3bf810634fe7856b9f66b262a53fc6e2:ed25519.ebQ+VPFjeOAjSy1T3CIIyAJScUwo2Zra7IIQhZceq6GTw/X9z9B9wUJot0poN3L4pPZ/T2cKYUxfgRxLr1RXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - publish
 description: Publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI
@@ -16,4 +16,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: publish_bundle
-  bootstrap: false
+  resolve: node
