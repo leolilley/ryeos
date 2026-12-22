@@ -1970,12 +1970,14 @@ pub(crate) fn write_not_reapplied(
 }
 
 /// Write recorded sections by a caller that already holds the node's state
-/// lock; the guard is the proof, and the lock is not taken again.
+/// lock; the guard is the proof, checked to be this node's, and the lock is
+/// not taken again.
 pub(crate) fn write_not_reapplied_locked(
     app_root: &Path,
-    _state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
     entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
 ) -> Result<()> {
+    state_lock.ensure_protects_app_root(app_root)?;
     if entries.is_empty() {
         return Ok(());
     }
