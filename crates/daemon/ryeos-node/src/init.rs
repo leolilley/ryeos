@@ -1460,7 +1460,9 @@ fn run_init_under_lock_on_storage(
         selected_generation,
     ) {
         (None, None) => {
-            bail!("node initialization requires an explicit publisher-signed --node-profile")
+            bail!(
+                "init_node_profile_missing: node initialization requires an explicit publisher-signed --node-profile"
+            )
         }
         (None, Some(selected)) if opts.replace_node_policy_generation => Some(
             ryeos_node_runtime::node_policy::generation::prepare_schema_cut_carrying_operator_policy(
@@ -8904,3 +8906,6 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
+#[cfg(test)]
+#[path = "init/profile_missing_tests.rs"]
+mod profile_missing_tests;
