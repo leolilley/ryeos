@@ -560,6 +560,15 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
 
+
+## Staged bundles are owned by the identity that staged them
+
+`bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
+
+Detector: none: who may clear changes; a new field is added to new staging records and old records stay readable
+Operator steps:
+- None: stages made before this build keep working. A key you retired owns no stage made before this build, so only a scope-any holder clears those.
+
 ## Having the node's key sign needs the node-signature capability
 
 A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the node's own key calls directly; a request another node forwards under a delegation from the node's key needs the capability among the names that delegation lends. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
@@ -599,6 +608,10 @@ Operator steps:
 Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
+
+## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
+
+A `ryeos` command that acts on the node's own files (everything but the `meta` verbs) used to refuse when `RYEOS_CLIENT_KEY` selected a key other than the node's operator key (`operator_key_required`). That check is gone: such a command runs under the operating-system account that owns the node's files, and the node judges what the command asks of it. An offline operation is still judged by the signing key's stored grant at the node (exact `ryeos.offline.<operation>` scope, conditions, signature); a command that calls the live daemon is judged by the daemon. Detector: none: a refusal disappears. Operator steps: none. If you relied on `RYEOS_CLIENT_KEY` to stop a local command from running, restrict the operating-system account instead.
 
 ## A graph run's state is readable at each step
 
@@ -1772,6 +1785,12 @@ A node-space role file (`.ryeos/node/roles/<name>.yaml`) edited by hand while th
 Detector: the start refuses with `node_space_role_not_logged` and names the files
 Operator steps:
 - None for a node whose role files are as the node signed them. For a role file you edited by hand, run `ryeos node sign-edit <file>` with a key whose grant holds `ryeos.offline.node.role-change` before starting the node.
+
+A node policy member (`.ryeos/node/policies/<section>.yaml`) edited by hand while the node is stopped is now judged the same way. The head also records the policy generation's files (`node_policies`), carried from each `policy_change` entry, whose recorded tree change now names the files it publishes (`members`). At start every policy file must be the one the head records, else the start stops naming each file (`node_space_policy_not_logged`): a hand edit with no request, an older generation put back, a file added or removed. `ryeos node sign-edit <member>` on a policy member writes no edit line: it queues a `node.policy-apply` request for the edited body, signed with the key it is given (operator key, or `--key`, which may be any key on this machine whose grant holds `ryeos.offline.node.policy-apply`), and leaves the edited file in place. The start applies queued requests first, so an admitted request republishes the generation as one logged act and the settle that follows finds the files the head records. A policy-apply request now refuses when any member other than its own section differs from the files the head records, and it pins the directory's exact files, so a member changed again after signing refuses it. A head signed before this release has no `node_policies`; the first write signs one that records the files then on disk.
+
+Detector: the start refuses with `node_space_policy_not_logged` and names the files
+Operator steps:
+- None for a node whose policy files are as the node published them. For a member you edited by hand, run `ryeos node sign-edit <member>` before starting the node.
 
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
