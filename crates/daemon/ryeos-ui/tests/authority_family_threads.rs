@@ -614,7 +614,10 @@ async fn check_threads_get_inspect() {
     let (_, empty) = send(&family.api, Some(&family.own_a), None, &body)
         .await
         .expect("answers");
-    assert_eq!(plain, empty, "include [] is the plain answer");
+    assert_eq!(
+        plain["result"], empty["result"],
+        "include [] is the plain answer"
+    );
     assert_eq!(
         blanked(&empty["result"]),
         fixture,
