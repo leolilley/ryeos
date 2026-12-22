@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T17:06:06Z:91eeff5dccb74a2a0ba3e05af327bd9705e46e19b24b050ef94ba4df67d9dba4:ed25519.o/b+ow14ZFid1VxhqiAUR9U+Q7o7UqPYzWjCAXozq7/17K3WTNjzmlXO/QEuEBKyNDrhrGBX5jacWsSDDHTeAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:08:34Z:c4dd53813890d1792b30c3004b01f92b0a00fc452be3d65fc36b060d68839e6a:ed25519.ems/ZI0O4KzeLqTfyKC9oxh0lJeSKZ6Or+oNPxk+HtqhhNp2eEYN+6dVM9c5ESXFDw6/qw8bvlPdsPzxR+MDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -164,6 +164,12 @@ if isinstance(doc, dict) and len(doc) == 1:
 # refusal is its word that it does not (or that it has no head). The answer
 # is left in $work/out and $work/err, the exit status in $rc.
 pulled=0
+# Whether the last pull was refused by node 2 as `pull_hashes_not_found`
+# naming HASH: its own word that its head does not reach it. Any other
+# failure (a lapsed grant, a network error) is not that answer.
+refused_not_found() {
+    ((rc != 0)) && grep -q pull_hashes_not_found "$work/out" "$work/err" && grep -q "$1" "$work/out" "$work/err"
+}
 pull_read() {
     local input
     pulled=$((pulled + 1))
@@ -208,10 +214,10 @@ else
     fail_check "claim 2: the strict push exited $rc: $(head -c 600 "$work/out") $(tail -c 600 "$work/err")"
 fi
 pull_read "" "$kept_blob"
-if ((rc != 0)); then
+if refused_not_found "$kept_blob"; then
     pass "claim 2: after the strict push node 2 serves nothing under the project's head: it has none"
 else
-    fail_check "claim 2: node 2 served a blob under the project's head after only a strict push: $(head -c 400 "$work/out")"
+    fail_check "claim 2: after only a strict push node 2 did not answer pull_hashes_not_found for the kept blob (exit $rc): $(head -c 400 "$work/out") $(tail -c 400 "$work/err")"
 fi
 
 # ---------------------------------------------------------------------------
@@ -247,10 +253,10 @@ if ((rc == 0)); then
         fail_check "claim 1: node 2 did not serve the pushed snapshot, tree and kept blob: $(head -c 400 "$work/out") $(tail -c 600 "$work/err")"
     fi
     pull_read "" "$left_blob"
-    if ((rc != 0)); then
+    if refused_not_found "$left_blob"; then
         pass "claim 1: node 2's head does not hold the blob of the file under $root_dir: ${left_blob:0:16}"
     else
-        fail_check "claim 1: node 2 served the blob of the file under $root_dir"
+        fail_check "claim 1: node 2 did not answer pull_hashes_not_found for the blob of the file under $root_dir (exit $rc): $(head -c 400 "$work/out") $(tail -c 400 "$work/err")"
     fi
 else
     fail_check "claim 1: the push exited $rc: $(tail -c 1500 "$work/err")"
