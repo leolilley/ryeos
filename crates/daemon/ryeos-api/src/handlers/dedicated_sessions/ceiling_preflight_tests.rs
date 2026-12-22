@@ -125,7 +125,7 @@ fn provenance(
         ),
     };
     ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-        path.to_path_buf(),
+        ryeos_app::live_project_path::AdmittedLiveProject::for_test(path).unwrap(),
         Arc::clone(&state.engine),
         authority,
     )

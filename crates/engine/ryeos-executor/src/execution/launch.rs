@@ -6319,6 +6319,7 @@ async fn prepare_managed_launch_authority_in_mode(
             Some(identity) => Some(identity),
             None => ryeos_app::launch_metadata::ResumeContext::live_root_identity_for(
                 &project_authority,
+                params.provenance,
             )
             .map_err(BuildAndLaunchError::Internal)?,
         };

@@ -198,7 +198,8 @@ pub async fn handle(
     // other live project path.
     let canonical_abs =
         ryeos_app::live_project_path::admit_handler_live_path(&state, &context, &req.project)?
-            .into_parts().0;
+            .into_parts()
+            .0;
     let mut project_path_for_ref = config::local_project_identity(&canonical_abs)?.to_owned();
     let abs_project_path = canonical_abs;
 

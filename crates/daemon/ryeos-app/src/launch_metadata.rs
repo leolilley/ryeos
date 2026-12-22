@@ -611,18 +611,35 @@ pub struct ResumeContext {
 }
 
 impl ResumeContext {
-    /// The live root identity a launch under `project_authority` records:
-    /// the identity of the live project directory, read from an open
-    /// descriptor of it, and nothing for any other authority. A continuation
+    /// The live root identity a launch records: the identity of the directory
+    /// its admission opened, read from the descriptor the provenance holds,
+    /// and nothing for any authority that is not a live project. A live
+    /// authority whose provenance holds no admitted directory is refused: the
+    /// identity is never taken from a second open of the path. A continuation
     /// copies its source's value instead of calling this.
-    ///
-    /// The identity is read by opening the canonical root now, not taken from
-    /// the pinned directory the launch admitted, so a directory replaced
-    /// between admission and this open would be recorded as the admitted one.
-    /// That is the window the run already has, since it reads the root by
-    /// path. It closes when the admitted pinned directory reaches
-    /// `root_live_fs` and the identity is taken from it.
     pub fn live_root_identity_for(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+        provenance: &crate::execution_provenance::ExecutionProvenance,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        if !matches!(
+            project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        ) {
+            return Ok(None);
+        }
+        provenance
+            .admitted_live_root_identity()?
+            .map(Some)
+            .ok_or_else(|| {
+                anyhow::anyhow!("a live project launch holds no admitted directory of its root")
+            })
+    }
+
+    /// The identity of the live root of a run no provenance of this process
+    /// admitted: read by opening the canonical root now. The callers that
+    /// remain (a spawned child and an adopted run, each of which admits its
+    /// own root in the next piece) are the only reason this exists.
+    pub fn live_root_identity_by_reopening(
         project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
         let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
@@ -2775,7 +2792,10 @@ mod tests {
         .unwrap()
         .project;
         let live_root = ExecutionProvenance::root_live_fs(
-            live_dir.path().canonicalize().unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test(
+                &live_dir.path().canonicalize().unwrap(),
+            )
+            .unwrap(),
             engine(),
             live_authority,
         )

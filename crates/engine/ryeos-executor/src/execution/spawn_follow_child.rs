@@ -1326,7 +1326,8 @@ async fn prepare_follow_children(
                 ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
-            let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+            let live_root_identity =
+                ResumeContext::live_root_identity_by_reopening(&project_authority)?;
             let mut meta = RuntimeLaunchMetadata::admitted(format!(
                 "sha256:{}",
                 state.node_policy.generation_digest()

@@ -37,6 +37,13 @@ pub enum LiveProjectPathRefusal {
     /// A call that reaches every owner named a node-internal root.
     #[error("{0}")]
     NodeInternal(String),
+    /// A launch confined to its route's workspace named a path that is not
+    /// inside it, or that reaches it through a link or a `..`. Distinct from
+    /// an unregistered path: no registration would admit it.
+    #[error(
+        "live_path_outside_workspace: the project path is not a folder inside the workspace this route declares"
+    )]
+    OutsideConfinedWorkspace,
 }
 
 /// A live project path that was admitted: the canonical root and the pinned
@@ -61,6 +68,17 @@ impl AdmittedLiveProject {
     /// The directory the admission opened and checked.
     pub fn directory(&self) -> &lillux::PinnedDirectory {
         &self.directory
+    }
+
+    /// Another holder of the same admission: the same canonical root and a
+    /// duplicate of the same open directory descriptor, with no second
+    /// resolution of the path. For a flow that builds its launch more than
+    /// once from one admission.
+    pub fn try_clone(&self) -> anyhow::Result<Self> {
+        Ok(Self {
+            canonical: self.canonical.clone(),
+            directory: self.directory.try_clone()?,
+        })
     }
 
     /// Take the canonical root and the opened directory apart, for the one
@@ -167,6 +185,67 @@ pub fn admit_live_project_path_reaching(
             });
         }
     };
+    Ok(AdmittedLiveProject {
+        canonical,
+        directory,
+    })
+}
+
+/// Admit `requested` as the live project of a launch confined to the
+/// workspace its route declared. No registration is read: the node's own
+/// route names the workspace. The workspace is pinned first, and the
+/// requested path, taken relative to it without resolving any link, is walked
+/// one folder at a time from that pin with no-follow opens, so a link at any
+/// step is refused and nothing is opened a second time by path. The answer's
+/// directory is the last pinned folder; its path is the workspace's path
+/// joined with the parts, for messages and records only. This is the only
+/// admission for a root no caller named.
+pub fn admit_confined_live_workspace(
+    workspace: &Path,
+    requested: &Path,
+) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
+    use LiveProjectPathRefusal::{BadPath, OutsideConfinedWorkspace};
+    use std::path::Component;
+
+    let pinned = lillux::PinnedDirectory::open(workspace)
+        .map_err(|error| {
+            BadPath(format!(
+                "confined workspace '{}' cannot be opened: {error:#}",
+                workspace.display()
+            ))
+        })?
+        .ok_or_else(|| {
+            BadPath(format!(
+                "confined workspace '{}' is not a directory",
+                workspace.display()
+            ))
+        })?;
+    // The parts below the workspace, lexically. A `..`, a root or a prefix
+    // part is never admitted, and neither is a path outside the workspace.
+    let relative: &Path = if requested.is_absolute() {
+        requested
+            .strip_prefix(workspace)
+            .map_err(|_| OutsideConfinedWorkspace)?
+    } else {
+        requested
+    };
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(name) => parts.push(name.to_owned()),
+            Component::CurDir => {}
+            _ => return Err(OutsideConfinedWorkspace),
+        }
+    }
+    let mut directory = pinned;
+    let mut canonical = workspace.to_path_buf();
+    for name in &parts {
+        directory = directory
+            .open_child_directory(name)
+            .map_err(|_| OutsideConfinedWorkspace)?
+            .ok_or(OutsideConfinedWorkspace)?;
+        canonical.push(name);
+    }
     Ok(AdmittedLiveProject {
         canonical,
         directory,
@@ -344,9 +423,9 @@ impl LiveProjectPathRefusal {
     pub fn into_handler_error(self) -> crate::handler_error::HandlerError {
         use crate::handler_error::HandlerError;
         match self {
-            Self::NotRegisteredToCaller | Self::NodeInternal(_) => {
-                HandlerError::Forbidden(self.to_string())
-            }
+            Self::NotRegisteredToCaller
+            | Self::NodeInternal(_)
+            | Self::OutsideConfinedWorkspace => HandlerError::Forbidden(self.to_string()),
             Self::BadPath(_) => HandlerError::BadRequest(self.to_string()),
         }
     }
@@ -410,6 +489,9 @@ pub fn admit_handler_live_path(
     admit_live_project_path_reaching(state, &ctx.fingerprint, every_owner, &reaches, requested)
         .map_err(LiveProjectPathRefusal::into_handler_error)
 }
+
+#[cfg(all(test, unix))]
+mod confined_workspace_tests;
 
 #[cfg(test)]
 mod identity_resolution_tests {

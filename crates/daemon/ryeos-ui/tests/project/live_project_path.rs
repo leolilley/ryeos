@@ -58,7 +58,7 @@ fn a_key_is_admitted_at_exactly_the_root_its_owner_registered() {
     std::os::unix::fs::symlink(&root, &link).unwrap();
     let through_link =
         admit_live_project_path(&state, ALPHA, false, &link).expect("symlink to the root");
-    assert_eq!(through_link.canonical, root);
+    assert_eq!(through_link.canonical(), root);
 }
 
 #[test]

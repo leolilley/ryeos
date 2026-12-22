@@ -1886,7 +1886,37 @@ mod tests {
         let path = PathBuf::from(path);
         let authority =
             crate::execution_policy::synthetic_test_live_project_authority(path.as_path());
-        ExecutionProvenance::root_live_fs(path, request_engine, authority).unwrap()
+        ExecutionProvenance::root_live_fs(
+            crate::live_project_path::AdmittedLiveProject::for_test(&path).unwrap(),
+            request_engine,
+            authority,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_live_launch_records_the_directory_its_admission_opened_not_what_the_path_names_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let admitted = crate::live_project_path::AdmittedLiveProject::for_test(&root).unwrap();
+        let admitted_identity = lillux::DirectoryIdentity::of(admitted.directory()).unwrap();
+        // The directory is replaced between admission and the launch's build.
+        std::fs::rename(&root, dir.path().join("moved")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let replacement = lillux::PinnedDirectory::open(&root).unwrap().unwrap();
+        let replacement_identity = lillux::DirectoryIdentity::of(&replacement).unwrap();
+        assert_ne!(admitted_identity, replacement_identity);
+        let authority =
+            crate::execution_policy::synthetic_test_live_project_authority(admitted.canonical());
+        let provenance = ExecutionProvenance::root_live_fs(admitted, engine(), authority).unwrap();
+        // The recorded identity is the admitted directory's, and nothing was
+        // opened in the replacement.
+        assert_eq!(
+            provenance.admitted_live_root_identity().unwrap(),
+            Some(admitted_identity)
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
     fn pinned(

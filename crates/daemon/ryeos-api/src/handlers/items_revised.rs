@@ -266,7 +266,8 @@ pub async fn handle(
         &ctx,
         Path::new(&req.project_path),
     )?
-    .into_parts().0;
+    .into_parts()
+    .0;
     let work_state = state.clone();
     let caller = ctx.fingerprint.clone();
     let (events, identity) = tokio::task::spawn_blocking(move || {
