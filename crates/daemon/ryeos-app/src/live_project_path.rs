@@ -42,10 +42,45 @@ pub enum LiveProjectPathRefusal {
 /// A live project path that was admitted: the canonical root and the pinned
 /// directory that was checked. Use the pinned directory, not a second
 /// resolution of the path.
+///
+/// The fields are private and only the admission functions build one, so a
+/// value of this type is proof that a path was admitted and its directory
+/// opened by that admission.
 #[derive(Debug)]
 pub struct AdmittedLiveProject {
-    pub canonical: PathBuf,
-    pub directory: lillux::PinnedDirectory,
+    canonical: PathBuf,
+    directory: lillux::PinnedDirectory,
+}
+
+impl AdmittedLiveProject {
+    /// The canonical root the admission resolved.
+    pub fn canonical(&self) -> &Path {
+        &self.canonical
+    }
+
+    /// The directory the admission opened and checked.
+    pub fn directory(&self) -> &lillux::PinnedDirectory {
+        &self.directory
+    }
+
+    /// Take the canonical root and the opened directory apart, for the one
+    /// caller that moves the directory into a launch.
+    pub fn into_parts(self) -> (PathBuf, lillux::PinnedDirectory) {
+        (self.canonical, self.directory)
+    }
+
+    /// A fixture's admission of a directory no node admitted. Not available
+    /// to a shipped build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(path: &Path) -> anyhow::Result<Self> {
+        let canonical = path.canonicalize()?;
+        let directory = lillux::PinnedDirectory::open(&canonical)?
+            .ok_or_else(|| anyhow::anyhow!("{} is not a directory", canonical.display()))?;
+        Ok(Self {
+            canonical,
+            directory,
+        })
+    }
 }
 
 /// Admit `requested` as a live project for `key`. `every_owner` is whether

@@ -10444,19 +10444,37 @@ pub fn readmit_resumed_live_project(
 ) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
-            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
-                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
-            })?;
-            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
-                ResumeProjectNotAdmitted(format!(
-                    "the re-admitted project directory cannot be identified: {error:#}"
-                ))
-            })?;
-            check_resumed_live_root_identity(stored, &current)
+            readmit_resumed_live_admission(state, resume, project_root).map(|(_, identity)| identity)
         }
         _ => Ok(ResumeRootIdentity::NotApplicable),
     }
+}
+
+/// The re-admission of a resumed live root, with the admission itself: the
+/// resumed run is built on the directory this admission opened, not on a
+/// second open of the path.
+fn readmit_resumed_live_admission(
+    state: &AppState,
+    resume: &ResumeContext,
+    project_root: &Path,
+) -> Result<
+    (
+        ryeos_app::live_project_path::AdmittedLiveProject,
+        ResumeRootIdentity,
+    ),
+    ResumeProjectNotAdmitted,
+> {
+    let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
+    let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+        ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+    })?;
+    let current = lillux::DirectoryIdentity::of(admitted.directory()).map_err(|error| {
+        ResumeProjectNotAdmitted(format!(
+            "the re-admitted project directory cannot be identified: {error:#}"
+        ))
+    })?;
+    let identity = check_resumed_live_root_identity(stored, &current)?;
+    Ok((admitted, identity))
 }
 
 /// Admit `project_root` as a live project for the key `requested_by` acts
@@ -10501,14 +10519,8 @@ fn execution_provenance_from_resume_context(
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_resumed_live_project(state, resume)?;
-            let canonical = std::fs::canonicalize(project_root).map_err(|error| {
-                anyhow::anyhow!(
-                    "resume: live project authority {} is unavailable for {}: {error}",
-                    project_root.display(),
-                    resume.item_ref
-                )
-            })?;
+            let (admitted, _) = readmit_resumed_live_admission(state, resume, project_root)?;
+            let canonical = admitted.canonical().to_path_buf();
             if canonical != project_root || !canonical.is_dir() {
                 anyhow::bail!(
                     "resume: live project authority changed identity: expected {}, resolved {}",
@@ -10517,7 +10529,7 @@ fn execution_provenance_from_resume_context(
                 );
             }
             let provenance = ExecutionProvenance::root_live_fs(
-                canonical.clone(),
+                admitted,
                 Arc::clone(&state.engine),
                 resume.project_authority.clone(),
             )?

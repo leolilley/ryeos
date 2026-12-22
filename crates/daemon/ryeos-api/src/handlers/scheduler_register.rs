@@ -134,7 +134,7 @@ pub async fn handle(
                 &ctx,
                 std::path::Path::new(root),
             )?;
-            Some(admitted.canonical.display().to_string())
+            Some(admitted.canonical().display().to_string())
         }
         _ => None,
     };

@@ -50,7 +50,7 @@ fn a_key_is_admitted_at_exactly_the_root_its_owner_registered() {
     let (_folder, root) = register_for(&state, ALPHA, "alpha");
 
     let admitted = admit_live_project_path(&state, ALPHA, false, &root).expect("registered root");
-    assert_eq!(admitted.canonical, root);
+    assert_eq!(admitted.canonical(), root);
 
     // A symlink to the registered root resolves to it.
     let link_parent = tempfile::TempDir::new().unwrap();
@@ -125,7 +125,7 @@ fn the_operator_keeps_its_own_answers() {
         admit_live_project_path(&state, &operator.fingerprint, true, unregistered.path())
             .expect("the operator names an unregistered directory");
     assert_eq!(
-        admitted.canonical,
+        admitted.canonical(),
         unregistered.path().canonicalize().unwrap()
     );
 
@@ -221,7 +221,7 @@ fn another_identitys_checkout_is_admitted_only_where_the_grant_narrows_to_it() {
     );
     let admitted = ryeos_app::live_project_path::admit_handler_live_path(&state, &ctx, &root)
         .expect("a grant narrowed to the checkout reaches it");
-    assert_eq!(admitted.canonical, root);
+    assert_eq!(admitted.canonical(), root);
 }
 
 /// A capability-free call (the gate judged no capability, so there is no
@@ -260,7 +260,7 @@ fn a_capability_free_path_read_reaches_other_directories_only_at_scope_any() {
     );
     let admitted = ryeos_app::live_project_path::admit_handler_live_path(&state, &own, &own_root)
         .expect("the caller's own registered checkout is reached");
-    assert_eq!(admitted.canonical, own_root);
+    assert_eq!(admitted.canonical(), own_root);
 
     let any = capability_free_call(ryeos_runtime::grant_check::Scope::Any);
     ryeos_app::live_project_path::admit_handler_live_path(&state, &any, unregistered.path())
