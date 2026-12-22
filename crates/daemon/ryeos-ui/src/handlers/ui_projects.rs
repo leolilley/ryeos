@@ -1861,7 +1861,22 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
         // Recent rows of the earlier version name projects by an id that is
         // gone with the rows it named.
         let recent: RecentFile = match raw.get("version").and_then(serde_yaml::Value::as_u64) {
-            Some(found) if found < u64::from(RECENT_VERSION) => RecentFile::default(),
+            Some(found) if found < u64::from(RECENT_VERSION) => {
+                let dropped: usize = raw
+                    .as_mapping()
+                    .into_iter()
+                    .flat_map(|map| map.values())
+                    .filter_map(serde_yaml::Value::as_sequence)
+                    .map(Vec::len)
+                    .sum();
+                tracing::warn!(
+                    file = "recent.yaml",
+                    found,
+                    dropped,
+                    "recent projects keyed by the earlier id are dropped"
+                );
+                RecentFile::default()
+            }
             None => RecentFile::default(),
             Some(_) => serde_yaml::from_value(raw)?,
         };
@@ -1932,6 +1947,19 @@ fn mentions_local_id(value: &serde_yaml::Value) -> bool {
 /// deleted (with the surfaces that reference a deleted view set), the rest is
 /// kept, and the version moves up.
 fn keyed_by_project_key(mut raw: serde_yaml::Value) -> Result<RyeosConfigFile> {
+    let held = |raw: &serde_yaml::Value| -> usize {
+        [
+            "particular_view_sets",
+            "particular_surfaces",
+            "reusable_surfaces",
+            "saved_view_sets",
+        ]
+        .iter()
+        .filter_map(|key| raw.get(*key).and_then(serde_yaml::Value::as_sequence))
+        .map(Vec::len)
+        .sum()
+    };
+    let before = held(&raw);
     let mut dropped_sets = std::collections::BTreeSet::new();
     if let Some(sets) = raw
         .get_mut("particular_view_sets")
@@ -1970,6 +1998,14 @@ fn keyed_by_project_key(mut raw: serde_yaml::Value) -> Result<RyeosConfigFile> {
         }
     }
     raw["version"] = serde_yaml::Value::from(RYEOS_UI_CONFIG_VERSION);
+    let dropped = before - held(&raw);
+    if dropped > 0 {
+        tracing::warn!(
+            file = "ryeos-ui.yaml",
+            dropped,
+            "saved Surfaces and view sets naming a project by the earlier id are dropped"
+        );
+    }
     Ok(serde_yaml::from_value(raw)?)
 }
 
