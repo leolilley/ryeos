@@ -84,10 +84,24 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     ryeos_state::project_sync::validate_stored_project_tree_paths(&tree, &policy)?;
     ryeos_state::project_sync::validate_captured_policy_source(cas, &tree, &policy)?;
 
+    // The stored head is read as evidence, so a root the node's table has
+    // since lost does not refuse it; the answer names each one so the person
+    // is told here, before a push or an apply refuses.
+    let lost_roots = if policy.sync_scope == ryeos_state::project_sync::ProjectSyncScope::AiOnly {
+        ryeos_state::project_sync_receiver::roots_the_table_lost(
+            tree.files.keys().map(String::as_str),
+            Some(&policy.matcher()?),
+            &state.sync_include,
+        )
+    } else {
+        Vec::new()
+    };
+
     Ok(serde_json::json!({
         "project_path": canonical_project_path,
         "project_hash": project_hash,
         "deployed": true,
+        "lost_roots": lost_roots,
         "deployed_snapshot_hash": deployed.target_hash,
         "deployed_at": deployed.updated_at,
         "project_sync_scope": policy.sync_scope,
