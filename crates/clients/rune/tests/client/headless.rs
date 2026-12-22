@@ -1332,3 +1332,16 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
         );
     }
 }
+
+#[test]
+fn diag_long_lists() {
+    let rt = shell("long", (1280.0, 800.0));
+    for element in rt.elements() {
+        let key = element.key.as_deref().unwrap_or("");
+        if key.starts_with("rows:") || key.starts_with("timeline") || key.contains(":scroll") || key.starts_with("entry:") || key.starts_with("item:") {
+            let short: String = key.chars().take(40).collect();
+            eprintln!("DIAG {short} {:?}", element.rect);
+        }
+    }
+    panic!("diag done");
+}
