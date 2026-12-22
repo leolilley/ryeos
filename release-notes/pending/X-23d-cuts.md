@@ -6,5 +6,5 @@ The `external_content` node policy section reads schema 4: it adds the required 
 
 Detector: D4
 Operator steps:
-- Re-run `ryeos init` for the profile, or edit the installed `external_content` section to schema 4 with a `content_tier` table (`max_entries`, `max_file_bytes`, `max_total_bytes`, `max_manifest_bytes`) and re-sign it; a section at schema 3 is refused.
+- Follow "Upgrading an installed node from rc.1", step 4 (`ryeos init --non-interactive ... --replace-node-policy-generation`, which keeps identity, keys and state); it installs this release's profile. A section at schema 3 is refused; the profile's schema 4 carries the `content_tier` table (`max_entries`, `max_file_bytes`, `max_total_bytes`, `max_manifest_bytes`).
 

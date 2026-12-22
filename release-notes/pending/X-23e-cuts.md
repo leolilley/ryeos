@@ -7,5 +7,4 @@ The local-inference bundle is re-signed by its cleanups since rc.1: the Modal dr
 Detector: D3b
 Operator steps:
 - None beyond "Upgrading an installed node from rc.1": the re-init installs the re-signed bundle.
-- If you pinned a removed Modal draft route, move to one of the CPU routes the bundle still ships.
 

@@ -6,7 +6,7 @@ The vault document that seals one external-execution occurrence's controller aut
 
 Detector: none: a per-occurrence vault document; the node upgrade command does not read it
 Operator steps:
-- None to run: a schema 1 document is refused, never converted; start a new external execution after the upgrade.
+- Finish or cancel external executions before step 2 of "Upgrading an installed node from rc.1": one started before the upgrade cannot resume after it, because its schema 1 vault document is refused, never converted.
 
 ### version crates/state/ryeos-state/src/external_execution/supervisor_journal.rs::HTTP_SCHEMA_EPOCH
 
@@ -14,7 +14,7 @@ The supervisor journal's HTTP epoch moves 8 to 10 and the relay epoch 7 to 9 (se
 
 Detector: none: the journal belongs to one external execution occurrence; the node upgrade command does not read it
 Operator steps:
-- None to run: a journal at an older epoch is refused, never converted; start a new external execution after the upgrade.
+- Finish or cancel external executions before the upgrade (see the vault entry): a journal at an older epoch is refused with "unsupported external supervisor journal schema", never converted.
 
 ### version crates/state/ryeos-state/src/external_execution/supervisor_journal.rs::RELAY_SCHEMA_EPOCH
 

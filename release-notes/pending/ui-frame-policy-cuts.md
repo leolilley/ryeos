@@ -6,5 +6,5 @@ The `ui_browser_sessions` node policy section reads schema 7: it adds `frame_anc
 
 Detector: D4
 Operator steps:
-- Re-run `ryeos init` for the profile, or edit the installed `ui_browser_sessions` section to schema 7 with `frame_ancestors: []` (or the origins that may frame the UI) and re-sign it.
+- Follow "Upgrading an installed node from rc.1", step 4 (`ryeos init --non-interactive ... --replace-node-policy-generation`, which keeps identity, keys and state); it installs this release's profile. The profile's schema 7 section carries `frame_ancestors`.
 
