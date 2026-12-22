@@ -123,9 +123,16 @@ fn check_loader<T: std::fmt::Debug>(
         std::fs::write(path, body).unwrap();
         let error = load().expect_err(case);
         let text = format!("{error:#}");
+        // A versionless mapping is refused by the version check, which
+        // names the version; every other case names the file.
+        let expected = if case == "no version" {
+            "version"
+        } else {
+            file_name
+        };
         assert!(
-            text.contains(file_name) || text.contains("version"),
-            "{case}: the refusal names neither the file nor its version: {text}"
+            text.contains(expected),
+            "{case}: the refusal does not name `{expected}`: {text}"
         );
     }
 }

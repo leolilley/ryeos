@@ -1929,11 +1929,6 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
     }
 }
 
-/// The caller's registry rows. A file of the earlier version, whose rows are
-/// keyed by an id of the UI's own, reads as empty: those rows are deleted,
-/// and a folder is added again once a node registration holds it. Each row's
-/// root is the one its registration gives now; a row no registration holds is
-/// not listed.
 /// The file's parsed content, `None` only when the path does not exist. A
 /// file that exists but is empty, or holds only `null`, is refused: it is a
 /// truncated write, not a file that was never written.
@@ -2036,6 +2031,11 @@ fn keyed_by_project_key(mut raw: serde_yaml::Value) -> Result<RyeosConfigFile> {
     Ok(serde_yaml::from_value(raw)?)
 }
 
+/// The caller's registry rows. A file of the earlier version, whose rows are
+/// keyed by an id of the UI's own, reads as empty: those rows are deleted,
+/// and a folder is added again once a node registration holds it. Each row's
+/// root is the one its registration gives now; a row no registration holds is
+/// not listed.
 pub(crate) fn load_projects(store: &PrincipalStore, state: &AppState) -> Result<ProjectsFile> {
     let mut projects = read_projects(store)?;
     let registrations = registry_rows::registrations(state)?;
