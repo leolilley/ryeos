@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
-use route::{api_state, call, request_body};
+use route::{api_state, call, request_body, send};
 use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const PUBLISH: &str = "publication/publish";
@@ -307,9 +307,22 @@ async fn check_the_family() {
         detail.contains(&of_a) && !detail.contains(&of_b),
         "{detail}"
     );
-    let (answer, detail) = cell(&family, &family.any, LIST, json!({})).await;
-    assert_eq!(answer, "admit", "{detail}");
-    assert!(detail.contains(&of_a) && detail.contains(&of_b), "{detail}");
+    // The whole answer, not the truncated detail a cell prints.
+    let body = request_body(LIST, json!({}), None);
+    let (status, answer) = send(&family.api, Some(&family.any), None, &body)
+        .await
+        .expect("a scope-any list answers");
+    assert!(status.is_success(), "{answer}");
+    let listed: Vec<&str> = answer["result"]["publications"]
+        .as_array()
+        .expect("a list of publications")
+        .iter()
+        .filter_map(|publication| publication["id"].as_str())
+        .collect();
+    assert!(
+        listed.contains(&of_a.as_str()) && listed.contains(&of_b.as_str()),
+        "{answer}"
+    );
     // A forwarded request is judged by the gate like any other: no handler
     // check refuses it for being forwarded.
     let body = request_body(LIST, json!({}), None);
