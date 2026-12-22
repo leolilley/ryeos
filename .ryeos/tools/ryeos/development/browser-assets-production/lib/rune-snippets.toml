@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T09:48:21Z:5a11f0d265208c6006d9db42e705205131088a3a50cb405761465977dcf8c4c3:ed25519.OkRttzH9aEEIr3GY7GBJ2MFAltWYFi8/aJcflWTCpZxUX7D5p9hAwyHUdR1v3cXdX3z56h4HX5cEQ6SWaw2qAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T17:43:12Z:46b472af9b9416774fbd9e8eb389c6ada2c29b92f02573b2c96df0773cb70166:ed25519.HdJtu2/bgdmti/LcDj0eqIKJv7RoNt89kYnMty8eLkHH0EhvUNRZF3lRDJ3pOvq54cNVrlrYYlruCSDo+DzlAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
 # the Rune package name and `path` is relative to that package's root. Rune is several
 # packages, and each can declare snippets. This is the one declared list: build-rune-web.sh
@@ -14,13 +14,9 @@ unlinked = [
   { crate = "rune", path = "src/platform/web/dev_state.js" },
   { crate = "rune", path = "src/platform/web/native_surfaces.js" },
   { crate = "rune", path = "src/platform/web/wasm_worker.js" },
-  { crate = "rune-image", path = "src/from_url.js" },
   { crate = "rune-image", path = "src/persistent/idb.js" },
   { crate = "rune-image", path = "src/transform/web.js" },
-  { crate = "rune-text", path = "src/segmenter/web.js" },
   { crate = "rune-text-fonts", path = "src/fonts/collate/web.js" },
-  { crate = "rune-text-fonts", path = "src/fonts/platform_text.js" },
-  { crate = "rune-text-raster", path = "src/raster/browser_platform.js" },
 ]
 
 [[snippets]]
@@ -58,6 +54,22 @@ path = "src/platform/web/service_worker.js"
 [[snippets]]
 crate = "rune-gpu"
 path = "src/webgpu/hot.js"
+
+[[snippets]]
+crate = "rune-image"
+path = "src/from_url.js"
+
+[[snippets]]
+crate = "rune-text"
+path = "src/segmenter/web.js"
+
+[[snippets]]
+crate = "rune-text-fonts"
+path = "src/fonts/platform_text.js"
+
+[[snippets]]
+crate = "rune-text-raster"
+path = "src/raster/browser_platform.js"
 
 [[snippets]]
 crate = "rune-window"
