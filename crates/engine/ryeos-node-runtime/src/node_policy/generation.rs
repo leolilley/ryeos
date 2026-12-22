@@ -294,6 +294,10 @@ pub struct NodeInitProfile {
     /// completion; nothing reads them from the profile afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
+    /// The host class a first initialization takes when the deployment
+    /// names none: one of the classes the isolation policy declares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_class: Option<String>,
     pub policies: BTreeMap<String, Value>,
 }
 
@@ -319,7 +323,17 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        for host_class in self.host_classes()? {
+        let declared = self.host_classes()?;
+        if let Some(named) = &self.host_class
+            && !declared.iter().any(|class| class == named)
+        {
+            bail!(
+                "node profile names host class `{named}`, which its isolation policy does not \
+                 declare; it declares {}",
+                declared.join(", ")
+            );
+        }
+        for host_class in declared {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
                 .with_context(|| format!("validate node profile host class `{host_class}`"))?;
@@ -354,6 +368,8 @@ impl NodeInitProfile {
             .get_mut(super::sections::isolation::SECTION_NAME)
             .context("node profile has no isolation policy")?;
         *body = super::sections::isolation::select_host_class(body, host_class)?;
+        // The narrowed profile names the one class it now declares.
+        selected.host_class = Some(host_class.to_owned());
         Ok(selected)
     }
 

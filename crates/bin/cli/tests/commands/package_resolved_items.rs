@@ -299,15 +299,19 @@ fn the_init_handler_refuses_an_item_without_its_bundle_source_rule_or_with_an_un
     for (settings, code) in [
         ("", "command_item_setting_missing"),
         (
-            "  settings:\n    bundle_source:\n      somewhere_else: x\n",
+            "  settings:\n    profile: standard\n",
+            "command_item_setting_missing",
+        ),
+        (
+            "  settings:\n    profile: standard\n    bundle_source:\n      somewhere_else: x\n",
             "command_item_setting_invalid",
         ),
         (
-            "  settings:\n    bundle_source:\n      beside_binary: ../escape\n",
+            "  settings:\n    profile: standard\n    bundle_source:\n      beside_binary: ../escape\n",
             "command_item_setting_invalid",
         ),
         (
-            "  settings:\n    bundle_source:\n      path: relative/tree\n",
+            "  settings:\n    profile: standard\n    bundle_source:\n      path: relative/tree\n",
             "command_item_setting_invalid",
         ),
     ] {
@@ -330,7 +334,12 @@ fn the_init_handler_refuses_an_item_without_its_bundle_source_rule_or_with_an_un
         .unwrap_err();
         assert_eq!(error.code(), code, "{settings:?}: {error}");
         if code == "command_item_setting_missing" {
-            assert!(error.to_string().contains("bundle_source"), "{error}");
+            let field = if settings.is_empty() {
+                "`profile`"
+            } else {
+                "`bundle_source`"
+            };
+            assert!(error.to_string().contains(field), "{error}");
         }
     }
 }
