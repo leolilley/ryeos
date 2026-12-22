@@ -300,6 +300,10 @@ pub struct NodeInitProfile {
     /// [`HostClassRule`]). Read through [`NodeInitProfile::host_class_rule`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_class: Option<Value>,
+    /// The rules `node host setup` derives its four numbers from (see
+    /// [`super::host_setup_rules`]). Read only by host setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_setup: Option<Value>,
     pub policies: BTreeMap<String, Value>,
 }
 
@@ -397,6 +401,9 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
+        if let Some(rules) = &self.host_setup {
+            super::host_setup_rules::read_rules(rules)?;
+        }
         let declared = self.host_classes()?;
         if let Some(rule) = self.host_class_rule()? {
             for named in rule.classes() {
