@@ -243,7 +243,7 @@ fn a_declared_word_names_its_resolver_and_record_field() {
     );
     let registered = crate::value_resolvers::ValueResolvers::new(&[(
         "session_route",
-        (|_, _, _| Ok(None)) as crate::value_resolvers::ResolveValue,
+        (|_, _, _| Ok(Default::default())) as crate::value_resolvers::ResolveValue,
     )]);
     check_declared_by(&clause, &registered).unwrap();
     let refused =

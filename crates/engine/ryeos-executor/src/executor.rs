@@ -1122,7 +1122,7 @@ pub async fn execute_service_verified(
     let proof = crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, &acts)?;
     // A word a record declares is read only now, once the caller has passed
     // for that record, and what it adds is judged by the same check.
-    let (proof, effective_caps) = match crate::service_gate::declared_for(
+    let (proof, effective_caps, declared_at) = match crate::service_gate::declared_for(
         &verified,
         &params,
         &acts,
@@ -1130,11 +1130,12 @@ pub async fn execute_service_verified(
         service_ref,
         &needed,
     )? {
-        Some(more) => (
+        Some((more, declared_at)) => (
             crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, &acts)?,
             more,
+            declared_at,
         ),
-        None => (proof, needed),
+        None => (proof, needed, None),
     };
 
     // 5b. Disclosure: a caller other than the operator receives only the
@@ -1561,12 +1562,12 @@ pub async fn execute_service_verified(
             .clone();
         let result = handler(
             params,
-            hctx.with_gate_proof(proof.clone()).with_gate_grant(
-                ryeos_runtime::grant_check::CallerGrant::at_gate(
+            hctx.with_gate_proof(proof.clone())
+                .with_declared_at(declared_at)
+                .with_gate_grant(ryeos_runtime::grant_check::CallerGrant::at_gate(
                     ctx.caller_grant.as_ref(),
                     &ctx.caller_scopes,
-                ),
-            ),
+                )),
             proof,
             Arc::new(state.clone()),
         )

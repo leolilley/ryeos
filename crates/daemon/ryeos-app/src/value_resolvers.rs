@@ -12,10 +12,18 @@ use std::collections::BTreeMap;
 
 use crate::state::AppState;
 
+/// What a resolver read: the word, `None` when the record declares none
+/// for the value (which the clause answers as an absent value), and the
+/// record instance it read the word at, which the handler must act at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resolved {
+    pub word: Option<String>,
+    pub at: Option<String>,
+}
+
 /// Reads the word the record `record_id` declares for the request value
-/// `value`: `Ok(None)` when the record declares none for it (which the
-/// clause answers as an absent value), `Err` when the record cannot be read.
-pub type ResolveValue = fn(&AppState, &str, &str) -> Result<Option<String>, String>;
+/// `value`; `Err` only when the record cannot be read.
+pub type ResolveValue = fn(&AppState, &str, &str) -> Result<Resolved, String>;
 
 /// The node's value resolvers, keyed by name.
 pub struct ValueResolvers {
