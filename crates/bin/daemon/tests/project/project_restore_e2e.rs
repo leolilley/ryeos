@@ -312,6 +312,10 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
             "a hash reached the caller: {text}"
         );
     }
+    assert!(
+        !text.contains(live.as_str()),
+        "the project path reached the caller: {text}"
+    );
 
     // project/push-head: the upload expected a head that has moved on.
     let source = checkout("fourth")?;
@@ -327,12 +331,19 @@ async fn a_non_operator_is_answered_a_stale_head_with_its_declared_code_and_fixe
     assert_eq!(status.as_u16(), 409, "{body}");
     let text = body.to_string();
     assert!(text.contains("push_head_conflict"), "{text}");
+    // The typed refusal's own text names both heads; a non-operator is told
+    // the fixed sentence.
+    assert!(text.contains("the service refused the request"), "{text}");
     for hash in [&a, &b, &c] {
         assert!(
             !text.contains(hash.as_str()),
             "a hash reached the caller: {text}"
         );
     }
+    assert!(
+        !text.contains(live.as_str()),
+        "the project path reached the caller: {text}"
+    );
     assert_eq!(observed_head(&h).await?.as_deref(), Some(c.as_str()));
     Ok(())
 }
