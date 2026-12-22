@@ -10762,6 +10762,7 @@ mod tests {
     fn a_kind_with_its_own_follow_up_fact_ignores_sealed_acts() {
         let mut profile = worker_profile();
         profile.acts_from_item = false;
+        profile.supports_operator_followup = true;
         assert!(followup_fact(true, &profile, None));
         profile.supports_operator_followup = false;
         assert!(!followup_fact(
