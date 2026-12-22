@@ -104,6 +104,19 @@ impl AdmittedLiveProject {
             directory,
         })
     }
+
+    /// A fixture that names a root path no folder holds: the path is only
+    /// text for the test to compare, and the held directory is the temporary
+    /// folder. Not available to a shipped build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_named(path: &Path) -> anyhow::Result<Self> {
+        let directory = lillux::PinnedDirectory::open(&std::env::temp_dir())?
+            .ok_or_else(|| anyhow::anyhow!("the temporary folder is not a directory"))?;
+        Ok(Self {
+            canonical: path.to_path_buf(),
+            directory,
+        })
+    }
 }
 
 /// Admit `requested` as a live project for `key`. `every_owner` is whether

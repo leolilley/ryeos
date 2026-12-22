@@ -1240,7 +1240,7 @@ fn live_resume(project: &std::path::Path) -> ResumeContext {
         project_context: ProjectContext::LocalPath {
             path: project.clone(),
         },
-        live_root_identity: ResumeContext::live_root_identity_by_reopening(&authority).unwrap(),
+        live_root_identity: ResumeContext::live_root_identity_for_test(&authority).unwrap(),
         project_authority: authority,
         stable_project_identity: Some(
             ryeos_app::launch_metadata::StableProjectIdentity::from_path(&project, "site:test")

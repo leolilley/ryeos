@@ -635,11 +635,46 @@ impl ResumeContext {
             })
     }
 
-    /// The identity of the live root of a run no provenance of this process
-    /// admitted: read by opening the canonical root now. The callers that
-    /// remain (a spawned child and an adopted run, each of which admits its
-    /// own root in the next piece) are the only reason this exists.
-    pub fn live_root_identity_by_reopening(
+    /// The live root identity a spawned child records. A child borrows its
+    /// parent's workspace and shares the parent's admitted directory, so the
+    /// identity is read from that held directory. The child is refused when
+    /// the path its authority names no longer opens that same directory: a
+    /// folder replaced between the parent's launch and the child's is not the
+    /// project the parent was admitted on, and nothing runs in it.
+    pub fn live_root_identity_for_child(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+        provenance: &crate::execution_provenance::ExecutionProvenance,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        let Some(held) = Self::live_root_identity_for(project_authority, provenance)? else {
+            return Ok(None);
+        };
+        let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
+            project_authority
+        else {
+            return Ok(None);
+        };
+        let now = lillux::PinnedDirectory::open(canonical_root)
+            .with_context(|| {
+                format!(
+                    "open live project root {} to check it is still the admitted directory",
+                    canonical_root.display()
+                )
+            })?
+            .map(|directory| lillux::DirectoryIdentity::of(&directory))
+            .transpose()?;
+        if now != Some(held.clone()) {
+            anyhow::bail!(
+                "live_root_replaced: the live project root {} is no longer the directory its launch was admitted on",
+                canonical_root.display()
+            );
+        }
+        Ok(Some(held))
+    }
+
+    /// A fixture's live root identity, read by opening the root now. Tests
+    /// only: a launch takes it from the directory its admission held.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn live_root_identity_for_test(
         project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
         let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
@@ -647,19 +682,8 @@ impl ResumeContext {
         else {
             return Ok(None);
         };
-        let directory = lillux::PinnedDirectory::open(canonical_root)
-            .with_context(|| {
-                format!(
-                    "open live project root {} to record its identity",
-                    canonical_root.display()
-                )
-            })?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "live project root {} is not a directory",
-                    canonical_root.display()
-                )
-            })?;
+        let directory = lillux::PinnedDirectory::open(canonical_root)?
+            .ok_or_else(|| anyhow::anyhow!("fixture root is not a directory"))?;
         Ok(Some(lillux::DirectoryIdentity::of(&directory)?))
     }
 
