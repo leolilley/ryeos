@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T11:18:44Z:05cf3877405d88f519232a93b4de1ee978a8e854d7e035bb87ef11f40a5852e0:ed25519.mpSDB/mZMwTU/Pw5anRrnseL143eKtM3lv7ZL/hwiEf1uz79782g2JTRUoRR2aKLXbZgh89QLNqbeIf0XmLmAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:21:26Z:850a1fd1ec5d36006fc3eae3351fc9eea9d12b0dd574396e0c1ee1d116f62e18:ed25519.hzScH/O2Lgi2aTZcpXvsoQ9l19umpfanUrwIdvsZQI2Hu4LiVyRhd5ry5mQ5TwzNNXJTaHK0DdhNIfKLePnKCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -205,9 +205,16 @@ if ((rc != 0)) || [[ -z "$snapshot_hash" ]]; then
     tail -c 1200 "$work/snapshot.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
     exit 1
 fi
+# The bind judges the tree as a project product of the project's identity (a
+# tool with no product selections is bound that way, not as a pinned project).
+project_identity="$(grep -h -o 'pid:v1:[0-9a-f]\{64\}/[A-Za-z0-9._-]*' "$work/snapshot.json" "$work/import.json" 2>/dev/null | head -n 1 || true)"
+if [[ -z "$project_identity" ]]; then
+    note "FAIL no project identity named by the snapshot answer or the import answer; snapshot answer: $(tr -d '\n' <"$work/snapshot.json" | cut -c1-600)"
+    exit 1
+fi
 rc=0
-run --project "$project" external-content bind "$staging_id" "$request_digest" "$manifest_hash" \
-    tool:largetree/hold pinned_project "$snapshot_hash" >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
+run external-content bind "$staging_id" "$request_digest" "$manifest_hash" project_product \
+    --project-identity "$project_identity" --no-project >"$work/bind.json" 2>"$work/bind.err" </dev/null || rc=$?
 if ((rc != 0)); then
     note "FAIL the bind of the imported tree to the tool answered rc $rc"
     node_log_tail
