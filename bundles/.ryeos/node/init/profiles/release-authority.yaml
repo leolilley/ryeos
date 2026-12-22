@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:49:44Z:aaa82d266e6f8f5a5a9e3ef0b243ac3ddab9023e7113f0d6ffbd3ccb6a6a9f6c:ed25519.obC+vaB1vpMHZjg0Z4OFXZjR2SuiEQrOAUCB3Mx6WDRUKHigh8J3AgP8dFiLfVjPYG7V5bsggYf/yToT6NVWCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:33Z:98debade709a28bcd9f683f126e2fdba721dfea50905c01dc70336131c97a538:ed25519.KfZwTZKpBzOdR6UQ7yY0+MgtbQc7genylhOFZ8tXvLRLtnlXX2vdwlyvzqYQEw5PIDB0EG+AAszDJhUJH3+lDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -644,6 +644,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800
