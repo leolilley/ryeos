@@ -592,6 +592,10 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## The longest delegation a node accepts is a limit of the caller's role
+
+`remote/delegate` no longer has a fixed 30-day ceiling. The longest delegation a caller may sign is the `delegation_lifetime_secs` limit of the roles that give the caller `ryeos.execute.service.remote/delegate` at scope any (the largest, when several do). The shipped `full` role sets it to 2592000, the old 30 days, so a full-role holder sees no change. A caller whose grant gives the capability through no role, or through a role with no such limit, is refused `delegation_lifetime_limit_missing`; a delegation longer than the limit is refused `delegation_lifetime_exceeds_limit`, naming the limit and the role. The template answer's `max_lifetime_secs` is the same limit and names its role. A role item that names a limit no reader declares is refused when it is read. Detector: `delegation_lifetime_limit_missing` on `remote/delegate` for a key that held the capability by a direct grant entry. Operator steps: give such a key a role that carries the capability and the limit (the `full` role does), or add `limits: {delegation_lifetime_secs: <seconds>}` to the role you use.
+
 ## Cuts
 
 ### clean-cut

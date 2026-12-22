@@ -69,7 +69,27 @@ pub struct Role {
 const ROLE_KEYS: &[&str] = &["capabilities", "limits", "expiry_required", "lifetime_secs"];
 const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "max_hops"];
 
+/// The limit names a role may carry: each is declared by the reader that
+/// uses it. A role item naming another is refused when it is read for use,
+/// so a misspelt limit cannot pass for a missing one.
+pub const DECLARED_LIMITS: &[&str] = &[crate::remote_delegation::DELEGATION_LIFETIME_LIMIT];
+
 impl Role {
+    /// Refuse a limit no reader declares.
+    pub fn refuse_undeclared_limits(&self) -> Result<(), RoleFieldError> {
+        match self
+            .limits
+            .keys()
+            .find(|name| !DECLARED_LIMITS.contains(&name.as_str()))
+        {
+            None => Ok(()),
+            Some(name) => Err(RoleFieldError::new(
+                format!("limits.{name}"),
+                "is a limit no reader declares",
+            )),
+        }
+    }
+
     /// A role named `name` that gives nothing: how a role counts where roles
     /// are not read, such as an offline operation's issuer chain.
     pub fn holding_nothing(name: &str) -> Self {

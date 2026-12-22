@@ -57,10 +57,16 @@ impl Role {
         let source = engine
             .read_role(name, node_fingerprint)
             .map_err(RoleRefusal::Source)?;
-        Self::parse(name, &source.body).map_err(|error| RoleRefusal::Field {
+        let role = Self::parse(name, &source.body).map_err(|error| RoleRefusal::Field {
             role: name.to_owned(),
             error,
-        })
+        })?;
+        role.refuse_undeclared_limits()
+            .map_err(|error| RoleRefusal::Field {
+                role: name.to_owned(),
+                error,
+            })?;
+        Ok(role)
     }
 
     /// Whether any capability of this role requires a custody fact.

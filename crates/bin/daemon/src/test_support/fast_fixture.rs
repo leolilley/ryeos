@@ -1181,7 +1181,16 @@ pub fn write_authorized_key_with_capabilities(
         &ryeos_node_runtime::identity::GrantContent {
             identity: solo_identity(&fp)?,
             label: "fast-fixture-authorized-key".to_owned(),
-            roles: Vec::new(),
+            // A key that can sign a delegation holds the capability through
+            // the shipped full role, which carries the delegation limit.
+            roles: if capabilities.iter().any(|capability| {
+                capability.name == "*"
+                    || capability.name == ryeos_node_runtime::remote_delegation::DELEGATE_CAP
+            }) {
+                vec!["full".to_owned()]
+            } else {
+                Vec::new()
+            },
             capabilities: capabilities.to_vec(),
             conditions: Vec::new(),
         },
