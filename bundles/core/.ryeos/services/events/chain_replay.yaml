@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-20T15:31:33Z:ea5f4fc09b265011c6198ea7da0fa627c67fed4a0dc6777bb79cbea875823a7a:ed25519.cnKULPlHuMBI30l6EXt7Z/Vq7V1vy+ENXLnyMuxq0JiKWKKPTrcBhUMYM0prx1c+Y2vaEOqaPOP/sN3F8pMyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:46:20Z:23d909d49f1a8da204c4d6f38fae163231e2e576f15d3f904ef720eba8b71db4:ed25519.pkTuKqVtGUsTI+4U8G4SdkcvtaowSkTteovgkIJ+cwgKZJCwAwqpwnkwN1oZbf44oYzOFb33MwbnPuikEGj0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "chain_replay"
 kind: service
@@ -17,6 +17,7 @@ schema:
   after_chain_seq: integer?
   limit: integer?
 limits:
+  max_replay_bytes: 6291456
   max_scanned_events: 4096
 description: "Replay events for a chain (by chain_root_id)"
 disclosure:
