@@ -156,7 +156,12 @@ mod native_startup_probe {
         let outcome = composition.prepare_live_native(&config, &identity, &policy);
         match &outcome {
             Ok(_) => eprintln!("PROBE prepare_live_native: ok"),
-            Err(error) => eprintln!("PROBE prepare_live_native refused: {error:#}"),
+            Err(error) => {
+                eprintln!("PROBE prepare_live_native refused: {error:#}");
+                if let Some(retained) = &composition.native_failure {
+                    eprintln!("PROBE retained refusal: {retained:#}");
+                }
+            }
         }
         std::process::exit(if outcome.is_ok() { 0 } else { 3 })
     }
