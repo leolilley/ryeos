@@ -1,0 +1,64 @@
+# ryeos:signed:2026-12-22T06:26:55Z:36cd6f07a7de8731401a131e7cfe5b3ca9410a3a8119ca1b33e9b9b07acc68ef:ed25519.5e5YQcesS133P9u9EALP6OKE9rIwry84E+Z1VZtSkQYyWlX1s8wn1uHgbXlaMAtRRJVglH3B2fbjj1hRXfihAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [init]
+description: Initialize ryeos with an interactive first-contact ceremony
+help:
+  usage: "ryeos init [--non-interactive | --json] [--confirm-plan] [--node-profile <NAME>] [--host-class <NAME>] [--source <DIR>] [--trust-file <FILE>]... [--app-root <DIR>] [OPTIONS]"
+  examples:
+    - "ryeos init"
+    - "ryeos init --non-interactive --confirm-plan"
+    - "ryeos init --node-profile standard --host-class local --non-interactive --confirm-plan"
+  options:
+    - flag: --non-interactive
+      summary: "Run without onboarding prompts; installers and automation pass this or --json"
+    - flag: --confirm-plan
+      summary: "Confirm a first initialization's plan without being asked; with no terminal, a first initialization is refused init_plan_unconfirmed without it"
+    - flag: --json
+      summary: "Emit the structured initialization report, with no prompts"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+    - flag: --bind
+      summary: "TCP endpoint written into the node's bootstrap configuration"
+    - flag: --uds-path
+      summary: "Local lifecycle endpoint written with the TCP endpoint"
+    - flag: --source
+      summary: "Bundle source directory (default: the init item's bundle_source, the share/ryeos tree beside the running binary)"
+    - flag: --trust-file
+      summary: "Another publisher trust document to pin before bundles are verified (repeatable)"
+    - flag: --node-profile
+      summary: "Publisher-signed init profile for a new node (default: the init item's profile)"
+    - flag: --host-class
+      summary: "Kind of host the node runs on, one the profile declares, such as local or hosted (default: the class the profile names for this machine); goes with --node-profile. local enforces the sandbox and init refuses if the host cannot prove it; local_unconfined is the explicit opt-out that runs jobs as the daemon user"
+    - flag: --substrate-image-digest
+      summary: "Immutable OCI digest of the substrate image running this node; goes with --substrate-protocol"
+    - flag: --substrate-protocol
+      summary: "Nonzero bundle compatibility protocol that substrate implements; goes with --substrate-image-digest"
+    - flag: --replace-node-policy-generation
+      summary: "Replace the node's complete policy generation from --node-profile in this stopped-node init"
+    - flag: --keep-section
+      summary: "Keep this section's installed policy during the replacement (repeatable)"
+    - flag: --reset-section
+      summary: "Take this section from the new profile even if an operator applied it (repeatable)"
+    - flag: --confirm-node-policy-generation-replacement
+      summary: "Required acknowledgement for --replace-node-policy-generation"
+    - flag: --replace-substrate-identity
+      summary: "Move the recorded substrate identity to the image --substrate-image-digest names, during that replacement"
+    - flag: --confirm-substrate-identity-replacement
+      summary: "Required acknowledgement for --replace-substrate-identity"
+    - flag: --invalidate-binding
+      summary: "An installed binding (<section>/<id>) the bundle replacement may leave pinning an artifact it removes (repeatable)"
+    - flag: --operator-key
+      summary: "An operator key you already hold: an absolute path outside the app root to an owner-only (0600) PKCS#8 file; it becomes the node's operator and is never written into the app root"
+    - flag: --operator-custody
+      summary: "Where the --operator-key key is held: file or hardware_store; required with --operator-key"
+    - flag: --holder
+      summary: "Another identity to hold the first grant, as <public key file>=<custody> (repeatable; read only by a first initialization)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_init
+  resolve: package
+  no_node_tokens:
+    - []
+  settings:
+    profile: standard
+    bundle_source:
+      beside_binary: share/ryeos

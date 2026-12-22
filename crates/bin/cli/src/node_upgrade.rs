@@ -561,13 +561,12 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
         .map(|part| (*part).to_owned())
         .collect();
     argv.push(app.to_owned());
-    let mut missing = Vec::new();
+    // A value not given is derived by host setup from the node's profile.
     let mut value = |flag: &str, given: Option<String>| {
-        if given.is_none() {
-            missing.push(flag.to_owned());
+        if let Some(given) = given {
+            argv.push(flag.to_owned());
+            argv.push(given);
         }
-        argv.push(flag.to_owned());
-        argv.push(given.unwrap_or_else(|| MISSING.to_owned()));
     };
     value(
         "--node-memory-bytes",
@@ -587,7 +586,6 @@ fn host_setup_step(app: &str, values: &HostValues) -> Step {
     );
     let mut setup = step("host_setup", "set up the host association again", argv);
     setup.administrator = true;
-    setup.missing = missing;
     setup
 }
 
@@ -3559,6 +3557,20 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
         anyhow::bail!("the step has no command line");
     };
+    // A verb that is a package command item (init, start, stop, node host
+    // setup) runs through its item, as the dispatcher would run it on a node.
+    if crate::package_dispatch::run_package_resolved(
+        verb_argv,
+        &crate::help_source::load_installed_package_commands(),
+        crate::package_dispatch::NodePresence::Present,
+        crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        console,
+    )
+    .map_err(anyhow::Error::new)?
+    .is_some()
+    {
+        return Ok(());
+    }
     // The dispatcher reaches this verb again, so the future is boxed.
     match Box::pin(crate::lifecycle_commands::try_dispatch(verb_argv, console)).await {
         Ok(true) => Ok(()),
@@ -4169,7 +4181,7 @@ mod tests {
     }
 
     #[test]
-    fn host_setup_prints_missing_for_each_unsupplied_value() {
+    fn host_setup_leaves_each_unsupplied_value_to_the_profile() {
         let mut facts = settled();
         facts.host_binding = HostBinding::Stale;
         facts.host_flags = HostValues {
@@ -4182,12 +4194,9 @@ mod tests {
         assert_eq!(
             setup.argv.join(" "),
             "ryeos node host setup --confirm --app-root /srv/node --node-memory-bytes 1024 \
-             --node-processes 8 --controller-reserve-bytes MISSING --controller-oom-score-adj MISSING"
+             --node-processes 8"
         );
-        assert_eq!(
-            setup.missing,
-            ["--controller-reserve-bytes", "--controller-oom-score-adj"]
-        );
+        assert!(setup.missing.is_empty(), "{:?}", setup.missing);
     }
 
     #[test]

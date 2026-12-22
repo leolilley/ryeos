@@ -287,6 +287,11 @@ paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml", "crates/dae
 [tests.node_status_exit_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
 
+[tests.opencode_session_e2e]
+covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session"]
+paths = ["bundles/opencode/.ryeos/config/opencode/environments/default.yaml", "bundles/opencode/.ryeos/worker-executions/opencode/session.yaml", "bundles/opencode/.ryeos/workers/opencode/**", "crates/tools/structured-session/fixtures/opencode/server_double.py", "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/source_closure_admission.rs"]
+isolation = "process_scope"
+
 [tests.published_directive_caller_e2e]
 covers = ["ryeos-accounting", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-executor/src/execution/limits.rs", "crates/daemon/ryeos-app/src/runtime_capability_admission.rs"]
@@ -938,6 +943,7 @@ paths = [
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
+    "crates/bin/daemon/tests/opencode_session_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/launch_thread_acts_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
