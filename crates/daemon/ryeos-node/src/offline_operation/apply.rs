@@ -1594,12 +1594,28 @@ pub fn apply_local_judged(
         .into_values()
         .map(|bytes| (lillux::sha256_hex(&bytes), bytes))
         .collect();
+    // The request names the grant its signer holds on this node. A key with
+    // no usable grant is refused here, typed, before anything is signed.
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&operator.public_key());
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &signer_fingerprint,
+        &super::envelope::authorized_keys_dir(app_root),
+        &node,
+    );
+    let grant = match grant {
+        Ok(Some(grant)) => grant,
+        Ok(None) => anyhow::bail!("{}", super::sign::signer_ungranted(&signer_fingerprint, "")),
+        Err(error) => anyhow::bail!(
+            "{}",
+            super::sign::signer_ungranted(&signer_fingerprint, &format!(" ({error:#})"))
+        ),
+    };
     let request = SignedRequest::sign(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.public_key()),
-            signer_grant_digest: None,
+            signer_fingerprint,
+            signer_grant_digest: Some(grant.source_file_hash.clone()),
             signer_origin_site_id: None,
             operation: draft.operation,
             arguments: draft.arguments,

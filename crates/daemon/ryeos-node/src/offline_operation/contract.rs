@@ -94,6 +94,9 @@ impl CanonicalInstant {
     }
 }
 
+/// The refusal code of a request that names no grant digest.
+pub const GRANT_MISSING: &str = "offline_request_grant_missing";
+
 /// The body of a request: everything the signer commits to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,12 +105,12 @@ pub struct RequestBody {
     /// The node this request is for.
     pub node_fingerprint: String,
     pub signer_fingerprint: String,
-    /// Digest of the signer's grant file as it stood at signing time. Present
-    /// for a remote operator, who signs under that grant; absent for a signer
-    /// on the node's own machine, whose grant is judged as it stands.
+    /// Digest of the signer's grant file as it stood at signing time. Every
+    /// request names it; the field is optional on the wire only so a request
+    /// signed without one is refused with `offline_request_grant_missing`.
     pub signer_grant_digest: Option<String>,
-    /// The origin site the signer's grant is bound to. Present exactly when
-    /// the grant digest is.
+    /// The origin site the signer's grant is bound to. Present only for a
+    /// request signed for delivery from outside the node's own machine.
     pub signer_origin_site_id: Option<String>,
     pub operation: String,
     pub arguments: Value,
@@ -134,14 +137,17 @@ impl RequestBody {
             is_digest(&self.node_fingerprint) && is_digest(&self.signer_fingerprint),
             "request fingerprints are not SHA-256 digests"
         );
-        match (&self.signer_grant_digest, &self.signer_origin_site_id) {
-            (Some(digest), Some(site)) => {
-                ensure!(is_digest(digest), "signer grant digest is not a digest");
-                ryeos_node_runtime::identity::validate_canonical_site_id(site)
-                    .context("signer origin site id is not canonical")?;
-            }
-            (None, None) => {}
-            _ => bail!("signer grant digest and origin site are given together or not at all"),
+        let Some(digest) = &self.signer_grant_digest else {
+            bail!(
+                "{GRANT_MISSING}: the request names no grant digest; every request names the \
+                 grant its signer holds on the node. Read the signer's grant with `ryeos node \
+                 offline-operation facts --json` and sign the request again with this build"
+            );
+        };
+        ensure!(is_digest(digest), "signer grant digest is not a digest");
+        if let Some(site) = &self.signer_origin_site_id {
+            ryeos_node_runtime::identity::validate_canonical_site_id(site)
+                .context("signer origin site id is not canonical")?;
         }
         ensure!(
             self.arguments.is_object(),
@@ -371,6 +377,8 @@ pub enum RefusalReason {
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
     BadSignature,
+    /// The request names no grant digest.
+    GrantMissing,
     /// The grant on disk is not the one the request was signed under.
     GrantChanged,
     /// The grant names another origin site than the request.
@@ -414,6 +422,7 @@ impl RefusalReason {
             Self::UnknownSigner => "unknown_signer",
             Self::SignerClassNotPermitted => "signer_class_not_permitted",
             Self::BadSignature => "bad_signature",
+            Self::GrantMissing => "grant_missing",
             Self::GrantChanged => "grant_changed",
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",

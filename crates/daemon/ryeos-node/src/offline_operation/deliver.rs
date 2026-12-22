@@ -346,7 +346,6 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
 
 /// The closed codes of `signer.grant_error_code`: lowercase letters, digits
 /// and `_` only, never message text, since a non-operator reads them.
-pub const GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE: &str = "operator_identity_unreadable";
 pub const GRANT_ERROR_CODE_GRANT_UNVERIFIABLE: &str = "grant_unverifiable";
 
 /// Under what authority the key `fingerprint` signs a request for this node,
@@ -362,32 +361,16 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
     let ungranted = |code: Option<&str>, error: Option<String>| {
         json!({
             "fingerprint": fingerprint,
-            "local_operator": false,
             "grant_digest": Value::Null,
             "grant_error": error,
             "grant_error_code": code,
         })
     };
-    match super::envelope::local_operator(app_root) {
-        Ok(Some((local, _))) if local == fingerprint => {
-            return json!({ "fingerprint": fingerprint, "local_operator": true });
-        }
-        Ok(_) => {}
-        Err(error) => {
-            return ungranted(
-                Some(GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE),
-                Some(format!(
-                    "the local operator identity cannot be read: {error:#}"
-                )),
-            );
-        }
-    }
     let directory = super::envelope::authorized_keys_dir(app_root);
     match ryeos_node_runtime::identity::load_verified_authorized_key(fingerprint, &directory, node)
     {
         Ok(Some(grant)) => json!({
             "fingerprint": fingerprint,
-            "local_operator": false,
             "principal_class": grant.principal_class.as_str(),
             "grant_digest": grant.source_file_hash,
             "origin_site_id": grant.configured_origin_site_id,
@@ -1128,13 +1111,14 @@ mod tests {
         let operator = fingerprint(&fx.operator);
         let local = facts_report(fx.path(), &fx.node, Some(&operator)).unwrap();
         assert_eq!(local["signer"]["fingerprint"], operator.as_str());
-        assert_eq!(local["signer"]["local_operator"], true);
-        assert!(local["signer"].get("grant_digest").is_none());
+        assert!(local["signer"].get("local_operator").is_none());
+        assert_eq!(local["signer"]["principal_class"], "local_client");
+        assert!(local["signer"]["grant_digest"].is_string());
 
         let key = lillux::crypto::generate_signing_key();
         let grant = fx.grant(&key, &[RESTART_SCOPE], WildcardPolicy::Reject);
         let remote = signer_report(fx.path(), &fx.node, &fingerprint(&key));
-        assert_eq!(remote["local_operator"], false);
+        assert!(remote.get("local_operator").is_none());
         assert_eq!(remote["grant_digest"], grant.as_str());
         assert_eq!(remote["origin_site_id"], SITE);
         assert_eq!(remote["principal_class"], "remote_principal");
@@ -1147,10 +1131,7 @@ mod tests {
 
     #[test]
     fn the_grant_error_codes_are_closed_identifiers() {
-        for code in [
-            GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE,
-            GRANT_ERROR_CODE_GRANT_UNVERIFIABLE,
-        ] {
+        for code in [GRANT_ERROR_CODE_GRANT_UNVERIFIABLE] {
             assert!(
                 !code.is_empty()
                     && code.bytes().all(|byte| byte.is_ascii_lowercase()

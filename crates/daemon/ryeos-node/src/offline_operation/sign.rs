@@ -20,13 +20,14 @@ use super::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
 use super::facts::MANDATORY_FACTS;
 use super::table::lookup;
 
-/// The grant a remote operator signs under.
+/// The grant a request is signed under: every request names its signer's.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteSigner {
+pub struct SignerGrant {
     /// Digest of the signer's grant file on the node.
     pub grant_digest: String,
-    /// The origin site the grant is bound to.
-    pub origin_site_id: String,
+    /// The origin site the grant is bound to. Present only for a request
+    /// signed for delivery from outside the node's own machine.
+    pub origin_site_id: Option<String>,
 }
 
 /// Facts that name no signer: read before signers were reported, or taken
@@ -37,20 +38,18 @@ pub const FACTS_FOR_ANOTHER_SIGNER: &str = "offline_operation_facts_for_another_
 /// The node holds no usable grant for the signing key.
 pub const SIGNER_UNGRANTED: &str = "offline_operation_signer_ungranted";
 
-/// The authority the signing key `fingerprint` holds on the node, from the
-/// facts `report` read for it, decided by the grant alone: a grant bound to
-/// an origin site is a remote signer's, and the request names it; a key the
-/// node reports as its own (its local operator, or a grant bound to no
-/// origin site) names no grant. Anything else is refused with its code and
-/// cure; nothing is assumed, and the node's one check still judges the
-/// request either way.
-pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<RemoteSigner>> {
+/// The grant the signing key `fingerprint` holds on the node, from the facts
+/// `report` read for it, which every request names. A grant bound to an origin
+/// site names the site too. A key the node holds no usable grant for is
+/// refused with its code and cure before anything is signed; nothing is
+/// assumed, and the node's one check still judges the request.
+pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<SignerGrant> {
     let read_again = "read them again for this key: `ryeos node offline-operation facts --json \
                       [--signing-key <key>]` on the node's machine, or `ryeos node \
                       offline-operation facts --remote <name> --json` through your own node";
     let Some(signer) = report.get("signer").filter(|value| value.is_object()) else {
         bail!(
-            "{FACTS_WITHOUT_SIGNER}: the facts do not say what authority the signing key holds on the node; {read_again}"
+            "{FACTS_WITHOUT_SIGNER}: the facts do not say what grant the signing key holds on the node; {read_again}"
         );
     };
     let text = |field: &str| signer.get(field).and_then(Value::as_str);
@@ -60,9 +59,6 @@ pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<Remo
             text("fingerprint").unwrap_or("no key")
         );
     }
-    if signer.get("local_operator") == Some(&Value::Bool(true)) {
-        return Ok(None);
-    }
     let Some(grant_digest) = text("grant_digest") else {
         // The free-text reason reaches only the operator; any other reader
         // gets the closed code.
@@ -70,14 +66,19 @@ pub fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<Remo
             .or_else(|| text("grant_error_code"))
             .map(|error| format!(" ({error})"))
             .unwrap_or_default();
-        bail!(
-            "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
-        );
+        bail!("{}", signer_ungranted(fingerprint, &reason));
     };
-    Ok(text("origin_site_id").map(|origin_site_id| RemoteSigner {
+    Ok(SignerGrant {
         grant_digest: grant_digest.to_owned(),
-        origin_site_id: origin_site_id.to_owned(),
-    }))
+        origin_site_id: text("origin_site_id").map(str::to_owned),
+    })
+}
+
+/// The refusal text of a signing key the node holds no usable grant for.
+pub fn signer_ungranted(fingerprint: &str, reason: &str) -> String {
+    format!(
+        "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it one with the exact `ryeos.offline.<operation>` scope (from outside the node, a grant bound to your origin site)"
+    )
 }
 
 pub struct SignDraft {
@@ -96,8 +97,8 @@ pub struct SignDraft {
     /// limits' default lifetime. The clock is the library's: a caller never
     /// reasons about time.
     pub lifetime_minutes: Option<u32>,
-    /// Absent for the node's local operator.
-    pub remote: Option<RemoteSigner>,
+    /// The grant the signing key holds on the node.
+    pub grant: SignerGrant,
 }
 
 /// A request with the input bytes it names, as a delivery carries them.
@@ -174,16 +175,12 @@ pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) ->
             base64::engine::general_purpose::STANDARD.encode(bytes),
         );
     }
-    let (signer_grant_digest, signer_origin_site_id) = match draft.remote {
-        Some(remote) => (Some(remote.grant_digest), Some(remote.origin_site_id)),
-        None => (None, None),
-    };
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
         signer_fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
-        signer_grant_digest,
-        signer_origin_site_id,
+        signer_grant_digest: Some(draft.grant.grant_digest),
+        signer_origin_site_id: draft.grant.origin_site_id,
         operation: draft.operation,
         arguments: draft.arguments,
         inputs: digests,
@@ -230,7 +227,10 @@ mod tests {
                 default_request_lifetime_secs: 60 * 60,
             },
             lifetime_minutes: None,
-            remote: None,
+            grant: SignerGrant {
+                grant_digest: "e".repeat(64),
+                origin_site_id: None,
+            },
         }
     }
 
@@ -319,10 +319,10 @@ mod tests {
     fn a_remote_signer_names_its_grant_and_site() {
         let key = lillux::crypto::generate_signing_key();
         let mut remote = draft();
-        remote.remote = Some(RemoteSigner {
+        remote.grant = SignerGrant {
             grant_digest: "d".repeat(64),
-            origin_site_id: "site:origin-a".to_owned(),
-        });
+            origin_site_id: Some("site:origin-a".to_owned()),
+        };
         let delivery = sign_request(remote, &key, NOW).unwrap();
         assert_eq!(
             delivery.request.body.signer_grant_digest.as_deref(),
