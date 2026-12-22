@@ -26,7 +26,7 @@ fn first_run_argv(tail: &[&str], profile: &str) -> Vec<String> {
     let trust = workspace().join("bundles/.ryeos/PUBLISHER_TRUST.toml");
     let mut tail = words(tail);
     tail.extend(["--trust-file".to_owned(), trust.display().to_string()]);
-    init_argv(&tail, &settings(profile), &source, &|_| false).unwrap()
+    init_argv(&tail, &settings(profile), &source, true, &|_| false).unwrap()
 }
 
 fn value_of(argv: &[String], flag: &str) -> Option<String> {
@@ -86,7 +86,7 @@ fn flags_the_command_names_win_over_the_item_and_the_profile() {
 #[test]
 fn with_a_node_the_item_adds_no_profile() {
     let source = workspace().join("bundles");
-    let argv = init_argv(&[], &settings("standard"), &source, &|_| true).unwrap();
+    let argv = init_argv(&[], &settings("standard"), &source, true, &|_| true).unwrap();
     assert!(
         !argv.iter().any(|word| word == "--node-profile"),
         "{argv:?}"
@@ -100,6 +100,7 @@ fn a_tree_the_rule_finds_absent_is_not_named() {
         &[],
         &settings("standard"),
         Path::new("/nonexistent-tree"),
+        true,
         &|_| true,
     )
     .unwrap();
@@ -114,4 +115,43 @@ fn the_stop_wait_comes_from_the_item_unless_the_command_names_one() {
         stop_argv(&words(&["--timeout-secs=5"]), &item),
         words(&["--timeout-secs=5"])
     );
+}
+
+#[test]
+fn with_and_without_a_host_service_only_the_class_differs() {
+    let source = workspace().join("bundles");
+    let trust = workspace().join("bundles/.ryeos/PUBLISHER_TRUST.toml");
+    let tail = words(&["--trust-file", &trust.display().to_string()]);
+    let supervised = init_argv(&tail, &settings("standard"), &source, true, &|_| false).unwrap();
+    let container = init_argv(&tail, &settings("standard"), &source, false, &|_| false).unwrap();
+    assert_eq!(
+        value_of(&supervised, "--node-profile"),
+        value_of(&container, "--node-profile")
+    );
+    assert_eq!(
+        value_of(&supervised, "--host-class").as_deref(),
+        Some("local")
+    );
+    assert_eq!(
+        value_of(&container, "--host-class").as_deref(),
+        Some("hosted")
+    );
+    let differing: Vec<_> = supervised
+        .iter()
+        .zip(&container)
+        .filter(|(a, b)| a != b)
+        .collect();
+    assert_eq!(differing.len(), 1, "{supervised:?} / {container:?}");
+    // A profile that states one class gives it either way.
+    for has_host_service in [true, false] {
+        let argv = init_argv(
+            &tail,
+            &settings("release-authority"),
+            &source,
+            has_host_service,
+            &|_| false,
+        )
+        .unwrap();
+        assert_eq!(value_of(&argv, "--host-class").as_deref(), Some("local"));
+    }
 }

@@ -15,16 +15,20 @@ fn shipped_trust() -> Vec<PathBuf> {
 #[test]
 fn each_shipped_profile_names_the_host_class_a_first_init_takes() {
     let source = workspace().join("bundles");
-    for (profile, class) in [
-        ("standard", "local"),
-        ("hosted-node", "hosted"),
-        ("member", "hosted"),
+    for (profile, with, without) in [
+        ("standard", "local", "hosted"),
+        ("hosted-node", "hosted", "hosted"),
+        ("release-authority", "local", "local"),
     ] {
-        assert_eq!(
-            profile_host_class(&source, profile, &shipped_trust()).unwrap(),
-            class,
-            "{profile}"
-        );
+        for (has_host_service, class) in [(true, with), (false, without)] {
+            assert_eq!(
+                profile_host_class(&source, profile, &shipped_trust(), has_host_service)
+                    .unwrap()
+                    .0,
+                class,
+                "{profile} with a host service: {has_host_service}"
+            );
+        }
     }
 }
 
@@ -67,9 +71,9 @@ fn standard_body() -> String {
 
 #[test]
 fn a_profile_that_names_no_host_class_is_refused_typed() {
-    let body = standard_body().replace("host_class: local\n", "");
+    let body = strip_host_class(&standard_body());
     let (dir, trust) = planted("bare", &body);
-    let error = profile_host_class(dir.path(), "bare", &[trust]).unwrap_err();
+    let error = profile_host_class(dir.path(), "bare", &[trust], true).unwrap_err();
     assert!(
         format!("{error:#}").contains("profile_host_class_missing"),
         "{error:#}"
@@ -78,11 +82,53 @@ fn a_profile_that_names_no_host_class_is_refused_typed() {
 
 #[test]
 fn a_profile_that_names_a_class_it_does_not_declare_is_refused() {
-    let body = standard_body().replace("host_class: local\n", "host_class: edge\n");
+    let body = format!("host_class: edge\n{}", strip_host_class(&standard_body()));
     let (dir, trust) = planted("odd", &body);
-    let error = profile_host_class(dir.path(), "odd", &[trust]).unwrap_err();
+    let error = profile_host_class(dir.path(), "odd", &[trust], true).unwrap_err();
     assert!(
         format!("{error:#}").contains("does not declare"),
         "{error:#}"
     );
+}
+
+/// `body` with its top-level `host_class` mapping removed.
+fn strip_host_class(body: &str) -> String {
+    let mut out = Vec::new();
+    let mut skipping = false;
+    for line in body.lines() {
+        if line.starts_with("host_class:") {
+            skipping = true;
+            continue;
+        }
+        if skipping && line.starts_with("  ") {
+            continue;
+        }
+        skipping = false;
+        out.push(line);
+    }
+    out.join("\n") + "\n"
+}
+
+#[test]
+fn a_host_class_rule_with_an_unknown_or_missing_key_is_refused_typed() {
+    let missing = format!(
+        "host_class:\n  with_host_service: local\n{}",
+        strip_host_class(&standard_body())
+    );
+    let (dir, trust) = planted("half", &missing);
+    let error = format!(
+        "{:#}",
+        profile_host_class(dir.path(), "half", &[trust], true).unwrap_err()
+    );
+    assert!(error.contains("profile_host_class_rule_missing"), "{error}");
+    let unknown = format!(
+        "host_class:\n  with_host_service: local\n  without_host_service: hosted\n  on_tuesdays: local\n{}",
+        strip_host_class(&standard_body())
+    );
+    let (dir, trust) = planted("extra", &unknown);
+    let error = format!(
+        "{:#}",
+        profile_host_class(dir.path(), "extra", &[trust], true).unwrap_err()
+    );
+    assert!(error.contains("profile_host_class_rule_unknown"), "{error}");
 }

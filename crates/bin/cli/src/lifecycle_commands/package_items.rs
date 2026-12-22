@@ -153,7 +153,8 @@ fn run_init_item(
             reason,
         })?;
     crate::client_key::require_operator_key(&default_app_root())?;
-    let argv = init_argv(tail, &settings, &source, &|app_root| {
+    let has_host_service = lillux::host_floor::init_system().has_host_service_adapter();
+    let argv = init_argv(tail, &settings, &source, has_host_service, &|app_root| {
         crate::package_dispatch::node_presence(app_root, &crate::package_dispatch::FsReads)
             .map(|presence| presence == crate::package_dispatch::NodePresence::Present)
             .unwrap_or(true)
@@ -172,12 +173,16 @@ fn run_init_item(
 /// that is not is left to `init` to report, which it does only when it would
 /// install from it), and, for a first initialization only (no node at the
 /// app root, which `node_present` answers), the item's profile and the host
-/// class that profile names. Arguments that do not parse are passed on
+/// class that profile names for a machine with a host service or without
+/// (`has_host_service`). The class is chosen once, here, and sealed into
+/// the node by init; a later change of the machine does not move it.
+/// Arguments that do not parse are passed on
 /// unchanged, for `init` to refuse or to show its help.
 pub(super) fn init_argv(
     tail: &[String],
     settings: &InitSettings,
     source: &Path,
+    has_host_service: bool,
     node_present: &dyn Fn(&Path) -> bool,
 ) -> anyhow::Result<Vec<String>> {
     let Ok(args) = InitArgs::try_parse_from(tail) else {
@@ -197,11 +202,13 @@ pub(super) fn init_argv(
     if args.node_profile.is_none() && !node_present(&app_root) {
         added.extend(["--node-profile".to_owned(), settings.profile.clone()]);
         if args.host_class.is_none() {
-            let class =
-                ryeos_node::init::profile_host_class(&source, &settings.profile, &args.trust_files)
-                    .with_context(|| {
-                        format!("read the host class of node profile {}", settings.profile)
-                    })?;
+            let (class, _field) = ryeos_node::init::profile_host_class(
+                &source,
+                &settings.profile,
+                &args.trust_files,
+                has_host_service,
+            )
+            .with_context(|| format!("read the host class of node profile {}", settings.profile))?;
             added.extend(["--host-class".to_owned(), class]);
         }
     }
