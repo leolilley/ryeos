@@ -576,6 +576,14 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## A publication is signed by the identity that owns what it covers
+
+A publication of a frozen bundle export is now signed by a key of the identity that froze the export, and the node checks that, not a signer role. `publication/freeze` records the freezing identity beside the export (the first identity to freeze a manifest owns it; another identity freezing the same bytes is refused), `publication/publish` takes the signing key's fingerprint in a new required `signer` field (`fp:` and 64 lowercase hex digits) because the submitter need not be the signer, and `publication/retire` records who retired a publication. The four services are judged by the one gate: a holder at scope own publishes for its own exports and retires its own publications, a holder at scope any does so for anyone's, and another identity's export or publication is answered as one that does not exist. A key the owning identity has retired no longer signs a publication, and a stored publication whose signing key was retired stops being served until its owner signs again. The refusal codes are `publication_signer_not_owner`, `publication_signer_key_not_active`, `publication_root_unknown`, `publication_root_unowned` and `publication_frozen_by_another`; `publication_signer_not_operator` is gone. A retirement reason reads `retired`, `expired` or `version_cut` (was `operator`). The fixed statement now says the owner published it, so records signed before this release no longer match it and are refused; sign them again. `publication/list` now reports `signer_not_owner` where it said `signer_not_operator`.
+
+Detector: D7
+Operator steps:
+- Freeze each export again and publish it again; the cut entry below gives the steps.
+
 ## Cuts
 
 ### clean-cut
@@ -1738,10 +1746,6 @@ A graph run now records its state variables beside each checkpoint, and the new 
 Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
-
-
-
-A publication of a frozen bundle export is now signed by a key of the identity that froze the export, and the node checks that, not a signer role. `publication/freeze` records the freezing identity beside the export (the first identity to freeze a manifest owns it; another identity freezing the same bytes is refused), `publication/publish` takes the signing key's fingerprint in a new required `signer` field (`fp:` and 64 lowercase hex digits) because the submitter need not be the signer, and `publication/retire` records who retired a publication. The four services are judged by the one gate: a holder at scope own publishes for its own exports and retires its own publications, a holder at scope any does so for anyone's, and another identity's export or publication is answered as one that does not exist. A key the owning identity has retired no longer signs a publication, and a stored publication whose signing key was retired stops being served until its owner signs again. The refusal codes are `publication_signer_not_owner`, `publication_signer_key_not_active`, `publication_root_unknown`, `publication_root_unowned` and `publication_frozen_by_another`; `publication_signer_not_operator` is gone. A retirement reason reads `retired`, `expired` or `version_cut` (was `operator`). The fixed statement now says the owner published it, so records signed before this release no longer match it and are refused; sign them again. `publication/list` now reports `signer_not_owner` where it said `signer_not_operator`.
 
 ### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::STORE_SCHEMA_VERSION
 
