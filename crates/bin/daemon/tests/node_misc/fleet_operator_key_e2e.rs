@@ -73,6 +73,7 @@ fn init_stating(app_root: &Path, home: &Path, key: &Path, custody: Option<&str>)
     let digest = format!("sha256:{}", "a".repeat(64));
     let mut args = vec![
         "init",
+        "--confirm-plan",
         "--app-root",
         text(app_root),
         "--source",

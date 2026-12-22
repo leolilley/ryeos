@@ -3465,7 +3465,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e opencode_session_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -3632,6 +3632,11 @@ jobs:
         # enclosure placement, the shipped image's shape).
         run: |
           "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
+
+      - name: OpenCode session (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'opencode_session_e2e') }}
+        run: |
+          "$RUNNER_TEMP/run-suite" opencode_session_e2e 2 0
 
       - name: Launch thread acts (real isolation)
         if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
@@ -3934,7 +3939,7 @@ jobs:
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
           digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
-          timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
+          timeout 120 ryeos init --non-interactive --confirm-plan --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
             --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)

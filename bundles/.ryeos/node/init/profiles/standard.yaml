@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T18:46:36Z:6b64c35013b7136f4e66a2ebed52aa1578cc320ebd94a8aad975cab839ea68c8:ed25519.exqhY51dGhMtdDUATSgGCbm92Zci8NsLpxjxsFf8rZApbtKwfr6onENHpcz1IWJ7BP25mLOQZF3qFRjIA978Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:40:25Z:785a53c02b7472df53b5d772d19f02739aea0f9ddfab00618bfbda97c425840d:ed25519.Ni9psf/pv50OqiA0TbY8jXqPgeGJWsG6E1/d2R9/FIAuNRAjZapRykjoFc3rfWUqjsU4zyUgeI/d8UNEg8dfCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -23,6 +23,22 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named, by
+# whether the machine has a host service (runit or systemd) to supervise the
+# sandboxed class under; an explicit --host-class overrides it.
+host_class:
+  with_host_service: local
+  without_host_service: hosted
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), a share of the node memory ceiling
+# (for the daemon's reserve), or a stated value. A flag overrides its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 1, denominator: 2}}
+  node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
+  controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
+  controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
@@ -660,6 +676,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

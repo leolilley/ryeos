@@ -320,6 +320,7 @@ async fn probe_node_start() {
             let t = Instant::now();
             let out = std::process::Command::new(cli)
                 .arg("init")
+                .arg("--confirm-plan")
                 .arg("--app-root")
                 .arg(app_root.path())
                 .arg("--source")
