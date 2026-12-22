@@ -1898,11 +1898,11 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     // The URL is fetched by the node, so the service is the operator's alone,
-    // judged before anything is fetched; `operator_caller` then also refuses a
-    // forwarded request, which a publication pull never accepts.
+    // judged before anything is fetched; a forwarded request is then also
+    // refused, which a publication pull never accepts.
     ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
         .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
-    super::publication::operator_caller(&ctx, &state)?;
+    refuse_forwarded(&ctx)?;
     let refuse = PullRefusal::into_handler_error;
 
     match req.form().map_err(refuse)? {
@@ -2286,3 +2286,16 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests;
+
+/// Refuse a request another node forwarded: pulling a bundle is done from
+/// this node by the identity holding the capability, never on behalf of a
+/// remote caller.
+fn refuse_forwarded(ctx: &HandlerContext) -> HandlerResult<()> {
+    ctx.require_verified()?;
+    if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
+        return Err(HandlerError::Forbidden(
+            "a bundle is pulled only from this node, not by a forwarded request".into(),
+        ));
+    }
+    Ok(())
+}

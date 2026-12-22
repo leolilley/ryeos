@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:32Z:b4c4e77b716973bd1718f96a7774773edfdc587fc94c4c05527c4ae828f0aea2:ed25519.kzgllohsYPoNnQipzgK11WDEI7H+6S6is7oGnDNM0cqitUsuEdVU2NgQ9Gqih859SFlpM1v9waJ77qssuN+IDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:5f7b98fe2dd9f807e58adf82c7b429efc46b91f77ee2750f6e725ba5f5407b61:ed25519.IHffbpB8nLIludFJH8uKNK7w8Om7fxkXe1s1uHwUVhpnxipbCZXrjHyd3v9E2bdeGZtxuN2eqGzEt4Q+gx8uCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [artifact, export]
 description: Export one retained artifact blob to a new local file
 help:
@@ -13,4 +13,4 @@ forms:
 dispatch:
   kind: local_handler
   handler: artifact_export
-  bootstrap: false
+  resolve: node

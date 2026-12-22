@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:33Z:2a95715fdf7c4a9d5ebfcbaf12af032c0e6ca9cd3c87c5feafd7b9797e051a22:ed25519.uStXs2SP/ISRkYFUxaZVG+zqn/an+eidHV66szqyMmLw7MUdrsnUmFfGqtZoZKBB0xOSjmKaqso23W+NBhJZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:5f3938cac5db634c0281edc6d79c3b4df2ce14648588514e5b8c9195f7a0a127:ed25519.ALtoOVU3zG/pA88yItpW7J3g7Zk3pHQFfQmImH8kuo2C4J3jvXsWMDf9cYO44T7Se8LpM6yeQz3UBPaD+8PJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - endorse
 description: Endorse items the node's authoring key signed so the node trusts them, signing with your operator key in this CLI
@@ -17,4 +17,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: endorse_items
-  bootstrap: false
+  resolve: node

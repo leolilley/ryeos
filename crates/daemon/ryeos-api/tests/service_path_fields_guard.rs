@@ -643,6 +643,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "owner_principal(",
     ),
     (
+        "project/restore",
+        "project",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/project_restore.rs",
+        "owner_principal(",
+    ),
+    (
         "tool/env-check",
         "project_path",
         Class::Admitted,
@@ -684,6 +691,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "publication/publish",
+        "signer",
+        "the fingerprint of the key that signed the publication, a canonical `fp:` value checked before use; the verifier requires that key to be active and to resolve to the owner of the content, and the handler only reads its signer record to take the public key, never a path of that key's data",
+    ),
     (
         "external-content/product",
         "producing_key",
