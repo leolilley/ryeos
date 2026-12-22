@@ -4,14 +4,16 @@
 use super::*;
 
 /// The host class the publisher-signed profile `name` under `source_dir`
-/// names for a first initialization. The profile verifies under the same
-/// keys a fresh init pins: the official publisher's and `trust_files`.
-/// A profile that names none is refused `profile_host_class_missing`.
+/// gives a first initialization on a machine that has a host service or not,
+/// with the profile field it came from. The profile verifies under the same
+/// keys a fresh init pins: the official publisher's and `trust_files`. A
+/// profile that names none is refused `profile_host_class_missing`.
 pub fn profile_host_class(
     source_dir: &Path,
     name: &str,
     trust_files: &[PathBuf],
-) -> Result<String> {
+    has_host_service: bool,
+) -> Result<(String, &'static str)> {
     let mut publishers = vec![(
         decode_official_publisher_pubkey()?,
         "ryeos-official".to_owned(),
@@ -24,12 +26,14 @@ pub fn profile_host_class(
     }
     let trust = bootstrap_trust_store(None, &publishers)?;
     let profile = load_trusted_init_node_profile(source_dir, name, &trust)?;
-    profile.host_class.ok_or_else(|| {
+    let rule = profile.host_class_rule()?.ok_or_else(|| {
         anyhow!(
             "profile_host_class_missing: node profile {name} names no host class; name one \
              with --host-class"
         )
-    })
+    })?;
+    let (class, field) = rule.select(has_host_service);
+    Ok((class.to_owned(), field))
 }
 
 #[cfg(test)]

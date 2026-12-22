@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T02:14:31Z:4a456fa2b2502b1ec9ef6ceea9937df469b30e597db0dac343bcd4c3a564912e:ed25519.83KIp1a8+s+TtpsipuvxvjWrP/rivJptDZhvg7PhYAUQFAzFgLpa/QD7AVsWQtFOFy92VaSK2ivTK8EUq7elBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T02:34:42Z:277be51ba94a011b6d7df8b66cd971658836ec427f6a818ffdc717867095cee1:ed25519.hQ/GcnK+hHlWQroAnCkI9e0ZITwUHEN2wKXHlQNANjbY7u+G+MNeATDfQV+cB8TIOE5CcAl4ggNmZI5jZ5/UBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -15,9 +15,12 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
-# The host class a first initialization takes when none is named; an
-# explicit --host-class overrides it.
-host_class: local
+# The host class a first initialization takes when none is named, by
+# whether the machine has a host service (runit or systemd) to supervise the
+# sandboxed class under; an explicit --host-class overrides it.
+host_class:
+  with_host_service: local
+  without_host_service: hosted
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
