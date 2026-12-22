@@ -31,7 +31,7 @@
 //! needs an external witness (a third replica or remote anchor), which this
 //! design intentionally does not require.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -263,18 +263,21 @@ impl AccountingAnchor {
             bail!("anchor site id must be 1..={SITE_ID_MAX} bytes");
         }
         let path = dir.join(ACCOUNTING_ANCHOR_FILENAME);
-        let lock = lillux::ExclusiveFileLock::acquire(&path)
+        // One pinned directory serves the lock, the open and the sync, so the file opened is the
+        // one in the directory that was locked: a path swapped in after this line is never read.
+        let pinned = lillux::PinnedDirectory::open(dir)
+            .with_context(|| format!("open financial anchor directory {}", dir.display()))?
+            .ok_or_else(|| {
+                anyhow::anyhow!("financial anchor directory is missing: {}", dir.display())
+            })?;
+        let name = std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME);
+        let lock = lillux::ExclusiveFileLock::acquire_in(&pinned, name)
             .with_context(|| format!("lock financial anchor {}", path.display()))?;
 
-        let mut open_existing = OpenOptions::new();
-        open_existing.read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            open_existing.custom_flags(libc::O_NOFOLLOW);
-        }
-        let mut file = match open_existing.open(&path) {
-            Ok(file) => {
+        // A link at the anchor's path, dangling or not, is an open error here and never "missing":
+        // the open does not follow it, so the anchor is not initialised through it.
+        let mut file = match pinned.open_regular(name, true) {
+            Ok(Some(file)) => {
                 let metadata = file
                     .metadata()
                     .with_context(|| format!("stat financial anchor {}", path.display()))?;
@@ -294,7 +297,7 @@ impl AccountingAnchor {
                 }
                 file
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None) => {
                 if !allow_initialize {
                     bail!(
                         "financial anchor is missing for established active epoch {epoch} of \
@@ -303,16 +306,8 @@ impl AccountingAnchor {
                         path.display()
                     );
                 }
-                let mut create = OpenOptions::new();
-                create.read(true).write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    create.mode(0o600);
-                    create.custom_flags(libc::O_NOFOLLOW);
-                }
-                let mut file = create
-                    .open(&path)
+                let mut file = pinned
+                    .open_regular_create(name, true, true, 0o600)
                     .with_context(|| format!("create financial anchor {}", path.display()))?;
                 let genesis = AnchorRecord {
                     slot_generation: 1,
@@ -327,8 +322,8 @@ impl AccountingAnchor {
                 }
                 file.sync_all()
                     .with_context(|| format!("fsync new financial anchor {}", path.display()))?;
-                File::open(dir)
-                    .and_then(|d| d.sync_all())
+                pinned
+                    .sync()
                     .with_context(|| format!("fsync financial anchor parent {}", dir.display()))?;
                 file
             }
@@ -574,6 +569,70 @@ mod tests {
         assert_eq!(record.financial_chain_digest, digest_of("c1"));
         std::fs::write(dir.path().join(ACCOUNTING_ANCHOR_FILENAME), [0_u8; 512]).unwrap();
         assert_eq!(read_last_valid_record(&runtime).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_anchor_is_an_error_and_is_never_initialised_through() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let anchor_dir = dir.path().join("run");
+        std::fs::create_dir(&anchor_dir).unwrap();
+        // A dangling link: the old open saw `NotFound` through it and would have created the target.
+        symlink(&elsewhere, anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        assert!(AccountingAnchor::open_or_init(&anchor_dir, SITE, EPOCH).is_err());
+        assert!(!elsewhere.exists(), "the anchor was created through the link");
+        // A link to a real, valid anchor is refused as well.
+        std::fs::remove_file(anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        drop(open(&real));
+        symlink(
+            real.join(ACCOUNTING_ANCHOR_FILENAME),
+            anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME),
+        )
+        .unwrap();
+        assert!(AccountingAnchor::open_or_init(&anchor_dir, SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_directory_or_a_directory_at_the_anchor_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        drop(open(&real));
+        let linked = dir.path().join("linked");
+        symlink(&real, &linked).unwrap();
+        assert!(AccountingAnchor::open_or_init(&linked, SITE, EPOCH).is_err());
+        let held = dir.path().join("held");
+        std::fs::create_dir_all(held.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        assert!(AccountingAnchor::open_or_init(&held, SITE, EPOCH).is_err());
+        assert!(AccountingAnchor::open_or_init(&dir.path().join("missing"), SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_anchor_is_private_and_a_second_genesis_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()));
+        let mode = std::fs::metadata(dir.path().join(ACCOUNTING_ANCHOR_FILENAME))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let pinned = lillux::PinnedDirectory::open(dir.path()).unwrap().unwrap();
+        let again = pinned.open_regular_create(
+            std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME),
+            true,
+            true,
+            0o600,
+        );
+        assert!(again.is_err(), "a second create_new must not succeed");
     }
 
     #[test]
