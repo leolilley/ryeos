@@ -2227,9 +2227,10 @@ impl SealedRootExecutionRequest {
             runtime_ref: Some(capsule.runtime_ref.clone()),
             // The adopting node records its own directory: the source's
             // device, inode and boot say nothing about this host.
-            live_root_identity: crate::launch_metadata::ResumeContext::live_root_identity_for(
-                &rebind.target_project_authority,
-            )?,
+            // `validate_target_project_authority` above admits only a pinned
+            // generation target, so there is no live root to record.
+            live_root_identity: None,
+            confined_workspace: None,
         };
         target_resume.authoritative_project_identity()?;
 
@@ -3358,6 +3359,7 @@ mod authority_tests {
             executor_ref: Some("native:storage-fixture".to_string()),
             runtime_ref: Some("runtime:storage-fixture".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

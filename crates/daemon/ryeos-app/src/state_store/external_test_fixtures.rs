@@ -121,6 +121,7 @@ pub(crate) fn external_fixture_launch_metadata(
             dev: 1,
             ino: 1,
         }),
+        confined_workspace: None,
     };
     let runtime_key = lillux::crypto::Ed25519SigningKey::from_seed(&[21; 32]);
     let runtime_document =

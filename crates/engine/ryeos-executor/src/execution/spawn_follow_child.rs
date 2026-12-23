@@ -1326,7 +1326,8 @@ async fn prepare_follow_children(
                 ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
-            let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+            let live_root_identity =
+                ResumeContext::live_root_identity_for_child(&project_authority, &cap.provenance)?;
             let mut meta = RuntimeLaunchMetadata::admitted(format!(
                 "sha256:{}",
                 state.node_policy.generation_digest()
@@ -1370,6 +1371,10 @@ async fn prepare_follow_children(
                 executor_ref: Some(child_execution.executor_ref.clone()),
                 runtime_ref: Some(runtime_ref),
                 live_root_identity,
+                confined_workspace: cap
+                    .provenance
+                    .confined_workspace()
+                    .map(std::path::Path::to_path_buf),
             });
             if let Some(sealed) = finalized_sealed {
                 meta.set_sealed_root_request(sealed);
