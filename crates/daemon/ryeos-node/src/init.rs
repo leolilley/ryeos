@@ -63,6 +63,7 @@ use zeroize::Zeroizing;
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
+mod bundle_admit;
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
@@ -2042,6 +2043,17 @@ fn run_init_under_lock_on_storage(
             state_lock,
             log_retention: genesis::profile_log_retention(&profile.policies)?,
         })?;
+    }
+    if let Some(profile) = selected_node_profile.as_ref() {
+        let holder = ryeos_node_runtime::identity::identity_of_key(&post_trust, &user_fp)?;
+        bundle_admit::admit_installed_bundles(
+            &opts.app_root,
+            state_lock,
+            &node_key,
+            &genesis::profile_log_retention(&profile.policies)?,
+            &holder,
+            &plan.bundles.keys().cloned().collect::<Vec<_>>(),
+        )?;
     }
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
