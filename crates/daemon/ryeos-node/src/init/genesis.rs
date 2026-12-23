@@ -676,6 +676,18 @@ pub(super) fn require_caller_roles_installed(
             caller_roles::FIELD_MISSING
         )
     })?;
+    require_caller_roles_body_installed(app_root, body)
+}
+
+/// [`require_caller_roles_installed`] for one `caller_roles` body: also run
+/// before a policy apply publishes the section, so a body naming a role the
+/// node lacks is refused with nothing written and the node keeps starting on
+/// the policy it has.
+pub(crate) fn require_caller_roles_body_installed(
+    app_root: &Path,
+    body: &serde_json::Value,
+) -> Result<()> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
     let policy = caller_roles::read(body)?;
     for (field, role) in policy.named_roles() {
         if installed_role_path(app_root, role)?.is_none() {
