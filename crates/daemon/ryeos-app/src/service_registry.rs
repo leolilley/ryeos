@@ -321,6 +321,10 @@ impl std::fmt::Display for RequiresFreshActRefusal {
 
 impl std::error::Error for RequiresFreshActRefusal {}
 
+/// Code of the refusal a service that requires a fresh act answers with when
+/// the call is not itself the act of the person it acts for.
+pub const FRESH_REQUEST_REQUIRED: &str = "fresh_request_required";
+
 /// Whether the service may be reached only by a call that is itself the act
 /// of the person it acts for (`true`), not by a call made from inside a run.
 /// The item's own field is the only source; absent values are refused.

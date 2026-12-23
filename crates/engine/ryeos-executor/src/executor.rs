@@ -1132,7 +1132,7 @@ pub async fn execute_service_verified(
     // 5a. A service that must be the person's own act is refused, before
     // anything is recorded, when the call is not one: a run's callback, a
     // detached child and a followed child carry no fresh act.
-    if ryeos_app::service_fresh_act::extract_requires_fresh_act(&verified.resolved.metadata.extra)
+    if ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
         .map_err(|error| anyhow::anyhow!("{service_ref}: {error}"))?
         && !local_handler_context
             .as_ref()
@@ -1140,7 +1140,7 @@ pub async fn execute_service_verified(
     {
         return Err(
             crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
-                code: ryeos_app::service_fresh_act::FRESH_REQUEST_REQUIRED.to_owned(),
+                code: ryeos_app::service_registry::FRESH_REQUEST_REQUIRED.to_owned(),
                 message: format!(
                     "refusing to run `{service_ref}`: it is only the person's own signed request, \
                  not a call made from inside a run"
