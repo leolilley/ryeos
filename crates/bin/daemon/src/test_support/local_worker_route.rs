@@ -93,7 +93,7 @@ source:
 external_content: []
 config:
   command: "bin:{BUNDLE}/local-route-worker"
-  args: []
+  args: ["${{source.entry}}"]
   env:
     PATH: ""
     LANG: "C"
