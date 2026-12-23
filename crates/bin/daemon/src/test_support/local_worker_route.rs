@@ -191,6 +191,10 @@ schemas:
       finish_reason_path: finish_reason
       response_id_path: response_id
   output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
+  reasoning:
+    mode:
+      path: enable_thinking
+      values: {{enabled: true, disabled: false}}
 body_template:
   model: "{{model}}"
   messages: "{{messages}}"
