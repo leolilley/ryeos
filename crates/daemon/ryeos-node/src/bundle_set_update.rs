@@ -241,7 +241,19 @@ pub fn prepare_offline_deployment_selection(
     require_explicit_private_key(operator_key_path)?;
     let signer = ryeos_node_runtime::identity::NodeIdentity::load(operator_key_path)
         .context("load explicit offline deployment-selection signer")?;
-    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&signer);
+    sign_deployment_selection(&signer, coordinate, input, None)
+}
+
+/// The selection and its authorization, signed by `signer`. `applied_update`
+/// is the evidence a node-signed selection carries to name the request that
+/// stands behind it; the operator's own carries none.
+pub(crate) fn sign_deployment_selection(
+    signer: &ryeos_node_runtime::identity::NodeIdentity,
+    coordinate: &ResolvedSetCoordinate,
+    input: OfflineDeploymentSelectionInput,
+    applied_update: Option<serde_json::Value>,
+) -> anyhow::Result<OfflineDeploymentSelection> {
+    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(signer);
     let selection = NodeBundleSelection {
         schema: NODE_BUNDLE_SELECTION_SCHEMA.to_owned(),
         kind: NODE_BUNDLE_SELECTION_KIND.to_owned(),
@@ -260,23 +272,27 @@ pub fn prepare_offline_deployment_selection(
     let selection_hash =
         lillux::cas::sha256_hex(lillux::canonical_json(&selection_value)?.as_bytes());
     let catalog_rollback = serde_json::to_value(&input.catalog_rollback)?;
+    let mut evidence = serde_json::json!({
+        "catalog_publication_attestation_hash": coordinate.catalog_publication_attestation_hash,
+        "catalog_publication_hash": coordinate.catalog_publication_hash,
+        "catalog_publication_sequence": input.catalog_publication_sequence,
+        "catalog_snapshot_hash": coordinate.catalog_snapshot_hash,
+        "set_attestation_hash": coordinate.set_attestation_hash,
+        "set_hash": coordinate.set_hash,
+        // The signature over an allowed rollback is its durable record; the
+        // transaction journal is consumed on commit.
+        "catalog_rollback": catalog_rollback,
+    });
+    if let Some(applied) = applied_update {
+        evidence[ryeos_app::bundle_publication::consumer::APPLIED_UPDATE_EVIDENCE_KEY] = applied;
+    }
     let authorization = Attestation::unsigned(
         selection_hash.clone(),
         ryeos_app::bundle_publication::consumer::DEPLOYMENT_SELECTION_CLAIM.to_owned(),
         ryeos_app::bundle_publication::consumer::BUNDLE_DEPLOYMENT_POLICY.to_owned(),
         input.issued_at,
         None,
-        serde_json::json!({
-            "catalog_publication_attestation_hash": coordinate.catalog_publication_attestation_hash,
-            "catalog_publication_hash": coordinate.catalog_publication_hash,
-            "catalog_publication_sequence": input.catalog_publication_sequence,
-            "catalog_snapshot_hash": coordinate.catalog_snapshot_hash,
-            "set_attestation_hash": coordinate.set_attestation_hash,
-            "set_hash": coordinate.set_hash,
-            // The operator's signature over an allowed rollback is its
-            // durable record; the transaction journal is consumed on commit.
-            "catalog_rollback": catalog_rollback,
-        }),
+        evidence,
     )
     .sign(&signer)?;
     let authorization_value = serde_json::to_value(&authorization)?;
@@ -288,6 +304,27 @@ pub fn prepare_offline_deployment_selection(
         authorization,
         authorization_hash,
     })
+}
+
+/// Sign the deployment decision of an update the person asked for with a
+/// signed request. The node signs it, and the evidence names the request and
+/// its signer so a verifier can ask whether that request was applied.
+pub fn prepare_request_signed_deployment_selection(
+    node: &ryeos_node_runtime::identity::NodeIdentity,
+    request_digest: &str,
+    signer_fingerprint: &str,
+    coordinate: &ResolvedSetCoordinate,
+    input: OfflineDeploymentSelectionInput,
+) -> anyhow::Result<OfflineDeploymentSelection> {
+    sign_deployment_selection(
+        node,
+        coordinate,
+        input,
+        Some(serde_json::json!({
+            "request_digest": request_digest,
+            "signer_fingerprint": signer_fingerprint,
+        })),
+    )
 }
 
 pub trait StoppedBundleSetUpdateAuthority {

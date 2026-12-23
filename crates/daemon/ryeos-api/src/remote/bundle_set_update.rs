@@ -276,7 +276,7 @@ impl RemoteAuthority {
 /// the request arrived.
 pub(super) struct CasPrepareInput<'a> {
     pub catalog_namespace: &'a str,
-    pub operator_signing_key: &'a Path,
+    pub signing: super::bundle_set_update_start::Signing<'a>,
 }
 
 type ActivePublishedSet = Option<(
@@ -360,23 +360,22 @@ impl RemoteAuthority {
         let expected_active = active
             .as_ref()
             .map(|(value, _, _)| value.selection_hash.clone());
-        let offline = ryeos_node::bundle_set_update::prepare_offline_deployment_selection(
-            request.operator_signing_key,
-            &coordinate,
-            OfflineDeploymentSelectionInput {
-                target_identity: self.completion.node_fingerprint.clone(),
-                substrate_image_digest: self.substrate.image_digest.clone(),
-                substrate_protocol: self.substrate.protocol,
-                bundle_publication_policy_section_digest: binding
-                    .bundle_publication_policy_section_digest
-                    .clone(),
-                node_policy_generation_digest: self.completion.policy_generation_digest.clone(),
-                expected_active_selection: expected_active.clone(),
-                catalog_publication_sequence: resolution.catalog_publication_sequence,
-                catalog_rollback: catalog_rollback.clone(),
-                issued_at: lillux::time::iso8601_now(),
-            },
-        )?;
+        let selection_input = OfflineDeploymentSelectionInput {
+            target_identity: self.completion.node_fingerprint.clone(),
+            substrate_image_digest: self.substrate.image_digest.clone(),
+            substrate_protocol: self.substrate.protocol,
+            bundle_publication_policy_section_digest: binding
+                .bundle_publication_policy_section_digest
+                .clone(),
+            node_policy_generation_digest: self.completion.policy_generation_digest.clone(),
+            expected_active_selection: expected_active.clone(),
+            catalog_publication_sequence: resolution.catalog_publication_sequence,
+            catalog_rollback: catalog_rollback.clone(),
+            issued_at: lillux::time::iso8601_now(),
+        };
+        let offline = request
+            .signing
+            .sign_selection(&coordinate, selection_input)?;
         let selection_stored = cas.put_object(&offline.selection.to_value()?)?;
         let authorization_stored =
             cas.put_object(&serde_json::to_value(&offline.authorization)?)?;
@@ -519,19 +518,11 @@ impl RemoteAuthority {
         }
         let new_installed_set_digest =
             ryeos_app::bundle_set_transaction::installed_set_digest(future.values().cloned())?;
-        let operator_pem =
-            lillux::read_regular_file_bounded_no_follow(request.operator_signing_key, 64 * 1024)?;
-        let signer = ryeos_node::OfflineInitCompletionSigner::from_pkcs8_pem(std::str::from_utf8(
-            &operator_pem,
-        )?)?;
-        let next_completion = ryeos_node::prepare_bundle_set_init_completion(
-            app_root,
-            &signer,
-            self.completion.node_fingerprint.clone(),
-            self.completion.vault_fingerprint.clone(),
-            self.completion.policy_generation_digest.clone(),
-            &actions,
-        )?;
+        request.signing.check_set(&new_installed_set_digest)?;
+        let next_completion =
+            request
+                .signing
+                .successor_completion(app_root, &self.completion, &actions)?;
         let old_completion_bytes = lillux::read_regular_file_bounded_no_follow(
             &ryeos_app::bundle_set_transaction::init_completion_path(app_root),
             256 * 1024,
@@ -594,7 +585,9 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             app_root,
             &CasPrepareInput {
                 catalog_namespace: &request.catalog_namespace,
-                operator_signing_key: &request.operator_signing_key,
+                signing: super::bundle_set_update_start::Signing::Operator {
+                    key_path: &request.operator_signing_key,
+                },
             },
             cas,
             active,

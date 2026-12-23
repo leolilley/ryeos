@@ -6,6 +6,7 @@
 
 pub mod bundle_set_stage;
 pub mod bundle_set_update;
+pub mod bundle_set_update_start;
 pub mod client;
 pub mod config;
 pub mod descriptor;
