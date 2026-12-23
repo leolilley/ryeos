@@ -171,6 +171,31 @@ pub fn standing_at(
     Ok(Standing::Leaver(content))
 }
 
+/// Refuse a recorded end that gives less notice than a role the grant names
+/// requires. `roles` are the grant's roles as read now; a role whose
+/// `allow_short_notice_end` is true never refuses. Zero days of notice means
+/// no notice is needed.
+pub fn ensure_end_notice(
+    roles: &[Role],
+    ends_at: u64,
+    now: u64,
+) -> Result<(), crate::identity::AuthorizedKeyEndError> {
+    let away = ends_at.saturating_sub(now);
+    for role in roles {
+        if role.allow_short_notice_end {
+            continue;
+        }
+        if away < role.notice_before_end_days.saturating_mul(86_400) {
+            return Err(crate::identity::AuthorizedKeyEndError::NoticeTooShort {
+                role: role.name.clone(),
+                notice_days: role.notice_before_end_days,
+                days_away: away / 86_400,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Why a grant's content at an instant cannot be had.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StandingRefusal {

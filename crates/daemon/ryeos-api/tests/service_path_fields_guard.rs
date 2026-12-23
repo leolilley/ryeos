@@ -372,6 +372,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "caller_authorized_by(",
     ),
     (
+        "identity/end-grant",
+        "fingerprint",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/end_grant.rs",
+        "owner_for(",
+    ),
+    (
         "identity/renew-key",
         "fingerprint",
         Class::OwnerFiltered,

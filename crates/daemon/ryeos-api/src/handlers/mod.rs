@@ -40,6 +40,7 @@ pub mod commands_submit;
 pub mod commands_wait;
 pub mod credential_profiles;
 pub mod dedicated_sessions;
+pub mod end_grant;
 pub mod endorsements;
 pub mod events_chain_replay;
 pub mod events_replay;
@@ -427,6 +428,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
+    end_grant::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,

@@ -1202,6 +1202,10 @@ fn verify_delegated(
 mod condition_tests;
 
 #[cfg(test)]
+#[path = "auth_end_tests.rs"]
+mod end_tests;
+
+#[cfg(test)]
 #[path = "auth_issuer_tests.rs"]
 mod issuer_tests;
 

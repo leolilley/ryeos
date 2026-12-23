@@ -381,3 +381,30 @@ fn a_role_naming_no_leaver_role_or_a_grant_naming_no_role_keeps_nothing_after_th
         Standing::Over
     );
 }
+
+fn noticed(name: &str, notice_days: u64, allow_short: bool) -> Role {
+    role(
+        name,
+        &format!(
+            "capabilities: []\nexpiry_required: false\nnotice_before_end_days: {notice_days}\ndata_period_days: 0\nallow_short_notice_end: {allow_short}\nleaver_role: none\n"
+        ),
+    )
+}
+
+#[test]
+fn an_end_with_less_notice_than_a_role_requires_is_refused_naming_role_and_days() {
+    let day = 86_400;
+    let roles = [noticed("lenient", 30, true), noticed("strict", 14, false)];
+    let refused = ensure_end_notice(&roles, 1_000 + 13 * day, 1_000).unwrap_err();
+    assert_eq!(refused.code(), "grant_end_notice_too_short");
+    let text = refused.to_string();
+    assert!(text.contains("strict") && text.contains("14"), "{text}");
+    assert!(ensure_end_notice(&roles, 1_000 + 14 * day, 1_000).is_ok());
+}
+
+#[test]
+fn zero_notice_and_a_role_allowing_short_notice_never_refuse() {
+    assert!(ensure_end_notice(&[noticed("none", 0, false)], 1_000, 1_000).is_ok());
+    assert!(ensure_end_notice(&[noticed("lenient", 30, true)], 1_000, 1_000).is_ok());
+    assert!(ensure_end_notice(&[], 1_000, 1_000).is_ok());
+}

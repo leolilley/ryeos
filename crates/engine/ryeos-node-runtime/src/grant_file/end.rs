@@ -35,6 +35,15 @@ pub enum AuthorizedKeyEndError {
         fingerprint: String,
         ended_at: String,
     },
+    #[error(
+        "the end of this grant is {days_away} days away, and role `{role}` requires at least \
+         {notice_days} days of notice before a grant ends"
+    )]
+    NoticeTooShort {
+        role: String,
+        notice_days: u64,
+        days_away: u64,
+    },
 }
 
 impl AuthorizedKeyEndError {
@@ -44,6 +53,7 @@ impl AuthorizedKeyEndError {
             Self::NotFound { .. } => "grant_not_found",
             Self::NeverExpires => "grant_never_expires",
             Self::AlreadyEnded { .. } => "grant_already_ended",
+            Self::NoticeTooShort { .. } => "grant_end_notice_too_short",
         }
     }
 }
