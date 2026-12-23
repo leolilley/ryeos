@@ -106,9 +106,11 @@ async fn check_the_refusal() {
         .expect_err("a testimony signed by another key is refused");
     let text = format!("{refused:#}");
     println!("{text}");
+    // The verification of the issuer's signature is the first thing the
+    // handler does with the body, and its refusal is this exact text.
     assert!(
-        text.contains("signature") || text.contains("fingerprint"),
-        "the refusal names the signature: {text}"
+        text.starts_with("signature verification failed"),
+        "the refusal is the issuer-signature failure: {text}"
     );
 
     // Nothing of the testimony reached the content store.
@@ -122,6 +124,17 @@ async fn check_the_refusal() {
             .is_none(),
         "a refused testimony is not stored"
     );
+    // Nor did an acceptance of it: the lookup the selection checks use reads
+    // the published acceptance heads, and there are none.
+    let heads = state
+        .state_store
+        .with_state_db(|db| {
+            db.list_generic_head_refs(
+                ryeos_state::external_content::products::qualification_testimony::REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
+            )
+        })
+        .unwrap();
+    assert!(heads.is_empty(), "a refused testimony is not accepted");
 }
 
 #[test]
