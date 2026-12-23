@@ -229,3 +229,61 @@ fn re_issuing_checks_only_the_shape_of_the_target_and_admits_nothing() {
         "re-issue wrote nothing into the bundle"
     );
 }
+
+#[test]
+fn a_planted_bundle_that_is_re_pointed_is_still_not_admitted_when_the_node_loads() {
+    // Load the registrations the way boot does (the bootstrap loader, then the
+    // manifest planner over what it returned). The planted bundle holds an
+    // unsigned item and no signed manifest, as a bundle placed by someone who
+    // is not an installer would.
+    let node = renamed_node(&["planted"]);
+    let item = node
+        .root
+        .join(".ryeos/bundles/planted/.ryeos/tools/planted.yaml");
+    std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+    std::fs::write(&item, b"kind: tool\nname: planted\n").unwrap();
+
+    // The real loader refuses unknown registration fields, so this registration
+    // carries only the fields boot reads.
+    write_registration(
+        &node.root,
+        "planted",
+        &node.identity,
+        serde_json::json!({
+            "kind": "node",
+            "path": node.root.join(".ai/bundles/planted"),
+        }),
+    );
+    reissue_with_trust(&node.root, &node.identity, &node.trust, false).unwrap();
+
+    let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root: &node.root,
+        trust_store: &node.trust,
+    };
+    let (records, skipped) = loader.load_bundle_section_reporting_skipped().unwrap();
+    assert!(skipped.is_empty());
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].path,
+        std::fs::canonicalize(node.root.join(".ryeos/bundles/planted")).unwrap(),
+        "the registration now points at the new directory"
+    );
+    let registered: Vec<_> = records
+        .into_iter()
+        .map(|record| ryeos_bundle::installed::RegisteredBundle {
+            name: record.name,
+            registration_path: record.source_file,
+            bundle_root: record.path,
+        })
+        .collect();
+    let planned = ryeos_bundle::installed::plan_inputs_from_registrations(&registered, &node.trust);
+    assert!(
+        planned.is_err(),
+        "a bundle no installer signed contributes no item and is refused: {planned:?}"
+    );
+    assert_eq!(
+        std::fs::read(&item).unwrap(),
+        b"kind: tool\nname: planted\n",
+        "the item was not touched"
+    );
+}
