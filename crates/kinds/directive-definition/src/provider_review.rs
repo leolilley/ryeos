@@ -42,6 +42,8 @@ pub struct ReviewedPrices {
 pub enum ReviewNotice {
     /// The record's prices were never reviewed.
     NotReviewed,
+    /// The review is dated after today: the record's date cannot be right.
+    ReviewedInTheFuture { reviewed_on: String },
     /// The review is older than the record says it stands.
     OlderThanReview {
         reviewed_on: String,
@@ -54,6 +56,9 @@ impl ReviewNotice {
     pub fn line(&self) -> String {
         match self {
             Self::NotReviewed => "prices not reviewed".to_string(),
+            Self::ReviewedInTheFuture { reviewed_on } => {
+                format!("prices review dated {reviewed_on}, which is in the future")
+            }
             Self::OlderThanReview {
                 reviewed_on,
                 valid_for_days,
@@ -72,6 +77,11 @@ impl ProviderReview {
             Self::Reviewed(block) => {
                 let reviewed = days_from_date(&block.reviewed_on)?;
                 let now = days_from_date(today)?;
+                if reviewed > now {
+                    return Ok(Some(ReviewNotice::ReviewedInTheFuture {
+                        reviewed_on: block.reviewed_on.clone(),
+                    }));
+                }
                 if now - reviewed > i64::from(block.valid_for_days) {
                     Ok(Some(ReviewNotice::OlderThanReview {
                         reviewed_on: block.reviewed_on.clone(),
@@ -200,16 +210,20 @@ impl Serialize for ProviderReview {
     }
 }
 
-/// Refuse a provider record that has no `reviewed` field, naming the record
-/// and the exact line to add. Run on the composed value before it is read as
-/// a provider, so the person sees what to write and not a bare schema error.
-pub fn require_reviewed_field(record: &str, value: &Value) -> Result<(), String> {
+/// Refuse a provider record that has no `reviewed` field, naming the record,
+/// where it was read from, and the exact line to add. Run on the composed
+/// value before it is read as a provider, so the person sees what to write
+/// and not a bare schema error. `location` names the file or the space and
+/// root of every source that contributed: a record's id can exist in the
+/// node's config and in a project at once.
+pub fn require_reviewed_field(record: &str, location: &str, value: &Value) -> Result<(), String> {
     if value.get("reviewed").is_some() {
         return Ok(());
     }
     Err(format!(
-        "provider record {record} has no `reviewed` field: add the line `reviewed: {UNREVIEWED_WORD}` \
-         to it (or a reviewed block after checking its prices against the provider's page), then sign it again"
+        "provider record {record} ({location}) has no `reviewed` field: add the line \
+         `reviewed: {UNREVIEWED_WORD}` to it (or a reviewed block after checking its prices \
+         against the provider's page), then sign it again"
     ))
 }
 

@@ -126,6 +126,7 @@ fn the_notice_names_a_bad_today() {
 fn a_missing_reviewed_field_names_the_record_and_the_line_to_add() {
     let error = require_reviewed_field(
         "ryeos-runtime/model-providers/mine",
+        "node space, root node-config",
         &json!({"family": "x"}),
     )
     .unwrap_err();
@@ -133,8 +134,9 @@ fn a_missing_reviewed_field_names_the_record_and_the_line_to_add() {
         error.contains("ryeos-runtime/model-providers/mine"),
         "{error}"
     );
+    assert!(error.contains("node space, root node-config"), "{error}");
     assert!(error.contains("`reviewed: unreviewed`"), "{error}");
-    assert!(require_reviewed_field("x", &json!({"reviewed": "unreviewed"})).is_ok());
+    assert!(require_reviewed_field("x", "y", &json!({"reviewed": "unreviewed"})).is_ok());
 }
 
 #[test]
@@ -157,4 +159,19 @@ fn a_unix_time_becomes_its_utc_date_and_back() {
             "{date}"
         );
     }
+}
+
+#[test]
+fn a_review_dated_after_today_gets_a_notice() {
+    let notice = block(30).notice("2026-12-22").unwrap().unwrap();
+    assert_eq!(
+        notice,
+        ReviewNotice::ReviewedInTheFuture {
+            reviewed_on: "2026-12-23".to_string()
+        }
+    );
+    assert_eq!(
+        notice.line(),
+        "prices review dated 2026-12-23, which is in the future"
+    );
 }

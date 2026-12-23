@@ -2739,7 +2739,19 @@ pub fn prepare_directive_launch(
         validate_digest("provider config content", &source.content_digest)?;
     }
 
-    require_reviewed_field(&config_id, &provider_entry.value).map_err(|message| {
+    let location = provider_entry
+        .contributors
+        .iter()
+        .map(|source| {
+            let space = serde_json::to_value(source.space)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            format!("{space} space, root {}", source.root_label)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    require_reviewed_field(&config_id, &location, &provider_entry.value).map_err(|message| {
         DirectivePreparationError::configuration("provider_config_invalid", message)
     })?;
     let provider: ProviderConfig =

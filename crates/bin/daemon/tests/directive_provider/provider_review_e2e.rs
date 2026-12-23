@@ -91,11 +91,16 @@ async fn validate(h: &DaemonHarness, project: &Path) -> (reqwest::StatusCode, se
         .expect("validate-only /execute send failed")
 }
 
-fn assert_refused_naming_the_line(status: reqwest::StatusCode, body: &serde_json::Value) {
+fn assert_refused_naming_the_line(
+    status: reqwest::StatusCode,
+    body: &serde_json::Value,
+    space: &str,
+) {
     let text = body.to_string();
     assert_ne!(status, reqwest::StatusCode::OK, "body={body:#}");
     assert!(
         text.contains("ryeos-runtime/model-providers/mine")
+            && text.contains(&format!("({space} space, root"))
             && text.contains("has no `reviewed` field")
             && text.contains("reviewed: unreviewed"),
         "the refusal must name the record and the line to add; body={body:#}"
@@ -132,7 +137,7 @@ async fn project_space_run(reviewed: bool) -> (reqwest::StatusCode, serde_json::
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_record_without_the_reviewed_field_is_refused_naming_the_line() {
     let (status, body) = node_space_run(false).await;
-    assert_refused_naming_the_line(status, &body);
+    assert_refused_naming_the_line(status, &body, "node");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,7 +150,7 @@ async fn a_node_record_with_the_reviewed_line_prepares() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_record_without_the_reviewed_field_is_refused_naming_the_line() {
     let (status, body) = project_space_run(false).await;
-    assert_refused_naming_the_line(status, &body);
+    assert_refused_naming_the_line(status, &body, "project");
 }
 
 #[tokio::test(flavor = "multi_thread")]

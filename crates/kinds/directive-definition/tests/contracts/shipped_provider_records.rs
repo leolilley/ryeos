@@ -98,6 +98,7 @@ fn a_record_without_the_reviewed_field_refuses_to_load_and_names_the_line() {
     value.as_object_mut().expect("mapping").remove("reviewed");
     let message = ryeos_directive_definition::require_reviewed_field(
         "ryeos-runtime/model-providers/x",
+        "bundle",
         &value,
     )
     .expect_err("a record without the field is refused");
