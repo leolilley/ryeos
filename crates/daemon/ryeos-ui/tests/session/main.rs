@@ -1,6 +1,7 @@
 //! The `session` family of ryeos-ui integration tests: one binary, one module per former file.
 
 mod resume_readmission;
+mod seat_run_authority;
 mod session_surface_policy;
 mod thread_reader_origin;
 mod ui_attention_acknowledge;
