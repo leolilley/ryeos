@@ -107,6 +107,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names the key class `answer-table`, which the claim refuses as input, so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the keyless pass and the claim itself are tested in service_recording_authority and the admission tests'
 - kind: service
   id: admission/status
   gap: none
@@ -3189,6 +3190,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
 - kind: service
   id: external-execution/channel-exchange
   gap: none
@@ -3217,6 +3219,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
 - kind: service
   id: external-execution/provider-inventory
   gap: none
@@ -7517,6 +7520,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names no launch token the node minted, so every shape that passes the gate stops in the token lookup (typed `internal` for the full grant, `service_failed` for the others), an answer the caller could act on; the token''s own refusals are tested in the ui_launch session tests'
 - kind: service
   id: ui/launch/mint
   gap: none

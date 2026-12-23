@@ -965,7 +965,10 @@ impl HandlerContext {
             || self.authenticated_origin_site_id.is_some()
             || self.authenticated_grant_authority.is_some()
             || self.identity.is_some()
-            || self.caller_grant.is_some()
+            || self
+                .caller_grant
+                .as_ref()
+                .is_some_and(|grant| !is_keyless_role_grant(grant))
             || self.facts != unverified_facts
     }
 
@@ -1554,6 +1557,20 @@ pub mod budget_test_support {
     }
 }
 
+/// Whether `grant` is what a caller with no key holds: no identity, and every
+/// entry from a role (the node's no-key role, read live by the `none`
+/// verifier). It is the one grant an unverified context may carry; it names
+/// no owner, so it earns nothing a verified key does.
+fn is_keyless_role_grant(grant: &ryeos_runtime::grant_check::CallerGrant) -> bool {
+    grant.identity.is_none()
+        && grant.entries.iter().all(|entry| {
+            matches!(
+                entry.source,
+                ryeos_runtime::grant_check::EntrySource::Role { .. }
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1814,9 +1831,42 @@ mod tests {
         let mut with_class = bare.clone();
         with_class.authorized_key_class =
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+        // A keyless caller's grant (no identity, every entry from a role) is
+        // the one grant an unverified context may carry.
+        let entry = |source| ryeos_runtime::grant_check::GrantEntry {
+            capability: "cap".into(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source,
+        };
+        let role = || ryeos_runtime::grant_check::EntrySource::Role {
+            name: "no-key".into(),
+        };
+        let mut keyless = bare.clone();
+        keyless.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![entry(role())],
+        });
+        assert!(
+            keyless
+                .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_ok()
+        );
         let mut with_grant = bare.clone();
-        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant::default());
-        let mut planted = vec![with_identity, with_class, with_grant];
+        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![
+                entry(role()),
+                entry(ryeos_runtime::grant_check::EntrySource::Direct),
+            ],
+        });
+        let mut with_owned_grant = bare.clone();
+        with_owned_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: Some(format!("pid:v1:{}", "cd".repeat(32)).parse().unwrap()),
+            entries: vec![entry(role())],
+        });
+        let mut planted = vec![with_identity, with_class, with_grant, with_owned_grant];
         let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
             |facts| facts.local_socket = true,
             |facts| facts.origin_site = Some("site:other".into()),
