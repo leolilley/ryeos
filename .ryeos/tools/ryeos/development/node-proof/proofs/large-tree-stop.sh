@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T23:12:00Z:c24cb78ea1032e0dfdc5e18495da58a7ea1d849563b25ed664c56184a19e1b6b:ed25519.EiTQ+x2Ysyshkk89mcVz3aTkkykhQuC0ecl/d/zesTZae0A8lU6ow/69wfSfazhlJx0WtzNka4/tQxz7SGKAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T00:17:28Z:fe09fbda75399d1493c3e4c742c66e185e48aa35474463e23fd331e45dae84f5:ed25519.j6fHVXFlDwXpjpaxyc+mciEQPHFTpdnsxb4P3Nu7G5O5ZdKrjS/K8lHBh3ebA1LXF1r3UFFo6lCjsJD1L019Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -72,6 +72,51 @@ def find(v, key):
     return None
 print(find(d, "pid"), find(d, "started_at"))
 PY
+}
+
+# What the node itself says about isolation: every scalar the doctor's answer
+# holds under a key with "isolation" in its name, as it prints them; or that
+# it names none. Nothing is inferred from the host class.
+isolation_report() {
+    run node doctor --json --no-bundles --app-root "$app_root" >"$work/doctor-isolation.out" 2>/dev/null || true
+    python3 -I - "$work/doctor-isolation.out" <<'PY'
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+except Exception as error:
+    print(f"the doctor's answer could not be read ({error.__class__.__name__})")
+    raise SystemExit
+found = []
+def walk(v, path):
+    if isinstance(v, dict):
+        for k, inner in v.items():
+            walk(inner, path + [str(k)])
+    elif isinstance(v, list):
+        for i, inner in enumerate(v):
+            walk(inner, path + [str(i)])
+    elif any("isolation" in p.lower() for p in path):
+        found.append(".".join(path) + "=" + json.dumps(v))
+walk(doc, [])
+print("; ".join(found[:12]) if found else "the doctor's answer names no isolation key")
+PY
+}
+
+# The node's own line for a run's private input materialization: the node log's
+# "private input materialization summary" event for one thread, as written
+# (reflinked_files, copied_files, copied_bytes), or why none was found.
+bind_line() {
+    local thread="$1" dir hit
+    dir="$(ls -dt /var/log/lillux-host-service/*/ 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$dir" ]]; then
+        printf 'no host-service log directory'
+        return
+    fi
+    hit="$( { cat "${dir}current" 2>/dev/null || sudo -n cat "${dir}current" 2>/dev/null; } | grep -F 'private input materialization summary' | grep -F "$thread" | tail -n 1 | cut -c1-500 || true)"
+    if [[ -n "$hit" ]]; then
+        printf '%s' "$hit"
+    else
+        printf 'no "private input materialization summary" line for %s in %scurrent' "$thread" "$dir"
+    fi
 }
 
 # The last recorded stop from doctor's node_journal check, or what could not
@@ -250,6 +295,9 @@ for n in $(seq 1 "$runs"); do
         tail -c 800 "$work/run.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
         unseen=$((unseen + 1))
     fi
+    seen_thread="$(printf '%s' "$seen_cwd" | grep -o 'T-[0-9a-f-]*' | head -n 1 || true)"
+    note "    run $n/$runs isolation (node doctor): $(isolation_report)"
+    note "    run $n/$runs bind line (node log, ${seen_thread:-no thread id in the child's cwd}): $(bind_line "$seen_thread")"
     after="$(daemon_identity)"
     if [[ "$after" == "$before" ]]; then
         if [[ "$held" == yes* ]]; then verdict=PASS; else verdict=FAIL; fi
