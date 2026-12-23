@@ -11,6 +11,7 @@ use ryeosd::test_support as common;
 
 mod host_backed_qualification;
 
+#[cfg(all(unix, feature = "handoff-test-support"))]
 #[path = "../../../../tests/e2e/external-execution/support/guest_runtime_flow.rs"]
 mod guest_runtime_flow;
 #[path = "../../../../tests/e2e/external-execution/support/guest_runtime_producer.rs"]
@@ -31,6 +32,7 @@ mod runtime_qualification;
 
 use anyhow::Result;
 use common::DaemonHarness;
+#[cfg(all(unix, feature = "handoff-test-support"))]
 use guest_runtime_flow::GuestFlow;
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
