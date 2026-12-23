@@ -357,6 +357,22 @@ jobs:
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
             check --to HEAD --version "$version"
 
+      # The stable range above starts at the previous stable tag, where one clean-cut entry covers
+      # every cut, so it never asks whether each cut has its own entry. The next rc starts at the
+      # newest rc tag and does ask. Report only until next carries every entry; the follow-up
+      # change turns it into `check`.
+      - name: Every cut since the newest rc tag has its own entry (report only)
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
+          rc="$(python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            next-rc --to HEAD --version "$version")"
+          if [ -n "$rc" ]; then
+            python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+              report --to HEAD --version "$rc"
+          else
+            echo "no rc tag of $version is reachable: nothing to check"
+          fi
+
       - name: The official publisher claims check refuses unverifiable documents (planted trees)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
 
