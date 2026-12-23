@@ -858,9 +858,11 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
         None,
     );
     // The handler holds no caller check: the gate judges whose product this
-    // is, so an import by another identity's context reaches it and stages the
-    // witness in that caller's own stage, and the witness stays the remote
-    // owner's.
+    // is (another identity's scope-own caller is turned away there, proved
+    // through the route in `authority_family_real_product_witness`). A caller
+    // the gate admitted, which is all that reaches this call, gets a stage of
+    // its own, and the witness stays the remote owner's.
+    let foreign_key = ryeos_app::operator_external_content::acting_key(&foreign).unwrap();
     let foreign_import = external_content_import::handle(
         ImportRequest::RetainedProduct(RetainedProductImportRequest {
             witness_hash: fixture.witness_hash.clone(),
@@ -873,6 +875,19 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     .await
     .unwrap();
     assert_ne!(foreign_import["staging_id"], imported["staging_id"]);
+    assert_eq!(
+        fixture
+            .state
+            .state_store
+            .pinned_state_authority()
+            .unwrap()
+            .require_recovery()
+            .unwrap()
+            .durable_cas_upload_owner(foreign_import["staging_id"].as_str().unwrap())
+            .unwrap(),
+        Some(foreign_key),
+        "the new stage belongs to the caller"
+    );
     assert_eq!(
         ryeos_app::operator_external_content::product_witness_key(
             &fixture.state,
