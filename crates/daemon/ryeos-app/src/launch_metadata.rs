@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 43;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -608,21 +608,81 @@ pub struct ResumeContext {
     /// continuation copies it from its source unchanged.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub live_root_identity: Option<lillux::DirectoryIdentity>,
+    /// The workspace a fixed route confined the launch to, when its live root
+    /// was admitted through the confined walk below that workspace instead of
+    /// a registration. Present only for a live project. Resume admits the
+    /// root the same way against this workspace, and never falls back to a
+    /// registration. A continuation and a spawned child copy it from the run
+    /// they continue or belong to.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub confined_workspace: Option<PathBuf>,
 }
 
 impl ResumeContext {
-    /// The live root identity a launch under `project_authority` records:
-    /// the identity of the live project directory, read from an open
-    /// descriptor of it, and nothing for any other authority. A continuation
+    /// The live root identity a launch records: the identity of the directory
+    /// its admission opened, read from the descriptor the provenance holds,
+    /// and nothing for any authority that is not a live project. A live
+    /// authority whose provenance holds no admitted directory is refused: the
+    /// identity is never taken from a second open of the path. A continuation
     /// copies its source's value instead of calling this.
-    ///
-    /// The identity is read by opening the canonical root now, not taken from
-    /// the pinned directory the launch admitted, so a directory replaced
-    /// between admission and this open would be recorded as the admitted one.
-    /// That is the window the run already has, since it reads the root by
-    /// path. It closes when the admitted pinned directory reaches
-    /// `root_live_fs` and the identity is taken from it.
     pub fn live_root_identity_for(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+        provenance: &crate::execution_provenance::ExecutionProvenance,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        if !matches!(
+            project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        ) {
+            return Ok(None);
+        }
+        provenance
+            .admitted_live_root_identity()?
+            .map(Some)
+            .ok_or_else(|| {
+                anyhow::anyhow!("a live project launch holds no admitted directory of its root")
+            })
+    }
+
+    /// The live root identity a spawned child records. A child borrows its
+    /// parent's workspace and shares the parent's admitted directory, so the
+    /// identity is read from that held directory. The child is refused when
+    /// the path its authority names no longer opens that same directory: a
+    /// folder replaced between the parent's launch and the child's is not the
+    /// project the parent was admitted on, and nothing runs in it.
+    pub fn live_root_identity_for_child(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+        provenance: &crate::execution_provenance::ExecutionProvenance,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        let Some(held) = Self::live_root_identity_for(project_authority, provenance)? else {
+            return Ok(None);
+        };
+        let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
+            project_authority
+        else {
+            return Ok(None);
+        };
+        let now = lillux::PinnedDirectory::open(canonical_root)
+            .with_context(|| {
+                format!(
+                    "open live project root {} to check it is still the admitted directory",
+                    canonical_root.display()
+                )
+            })?
+            .map(|directory| lillux::DirectoryIdentity::of(&directory))
+            .transpose()?;
+        if now != Some(held.clone()) {
+            anyhow::bail!(
+                "live_root_replaced: the live project root {} is no longer the directory its launch was admitted on",
+                canonical_root.display()
+            );
+        }
+        Ok(Some(held))
+    }
+
+    /// A fixture's live root identity, read by opening the root now. Tests
+    /// only: a launch takes it from the directory its admission held.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn live_root_identity_for_test(
         project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
     ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
         let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
@@ -630,19 +690,8 @@ impl ResumeContext {
         else {
             return Ok(None);
         };
-        let directory = lillux::PinnedDirectory::open(canonical_root)
-            .with_context(|| {
-                format!(
-                    "open live project root {} to record its identity",
-                    canonical_root.display()
-                )
-            })?
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "live project root {} is not a directory",
-                    canonical_root.display()
-                )
-            })?;
+        let directory = lillux::PinnedDirectory::open(canonical_root)?
+            .ok_or_else(|| anyhow::anyhow!("fixture root is not a directory"))?;
         Ok(Some(lillux::DirectoryIdentity::of(&directory)?))
     }
 
@@ -847,6 +896,11 @@ impl ResumeContext {
                         "projectless execution authority cannot carry a live root identity"
                     );
                 }
+                if self.confined_workspace.is_some() {
+                    anyhow::bail!(
+                        "projectless execution authority cannot be confined to a workspace"
+                    );
+                }
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!(
                         "projectless execution authority cannot carry a project snapshot"
@@ -902,6 +956,9 @@ impl ResumeContext {
                 }
                 if self.live_root_identity.is_some() {
                     anyhow::bail!("pinned project authority cannot carry a live root identity");
+                }
+                if self.confined_workspace.is_some() {
+                    anyhow::bail!("pinned project authority cannot be confined to a workspace");
                 }
                 Ok((display_path.clone(), Some(snapshot_hash.clone())))
             }
@@ -1934,6 +1991,7 @@ mod tests {
             executor_ref: Some("native:test".to_string()),
             runtime_ref: None,
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
@@ -2035,7 +2093,11 @@ mod tests {
                 .live_root_identity
                 .is_none()
         );
-        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
+        // A stored context must also state its confined workspace, even null.
+        let mut value = serde_json::to_value(&live).unwrap();
+        value.as_object_mut().unwrap().remove("confined_workspace");
+        assert!(serde_json::from_value::<ResumeContext>(value).is_err());
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 43);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {
@@ -2775,7 +2837,10 @@ mod tests {
         .unwrap()
         .project;
         let live_root = ExecutionProvenance::root_live_fs(
-            live_dir.path().canonicalize().unwrap(),
+            crate::live_project_path::AdmittedLiveProject::for_test(
+                &live_dir.path().canonicalize().unwrap(),
+            )
+            .unwrap(),
             engine(),
             live_authority,
         )
@@ -2909,6 +2974,7 @@ mod tests {
             executor_ref: Some("native:test-runtime".to_string()),
             runtime_ref: Some("runtime:test".to_string()),
             live_root_identity: None,
+            confined_workspace: None,
         };
         let m = RuntimeLaunchMetadata::default().with_resume_context(ctx);
         let json = serde_json::to_string(&m).unwrap();
