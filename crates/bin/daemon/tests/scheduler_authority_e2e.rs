@@ -839,59 +839,6 @@ async fn explain_as(
 
 // ── A fired run and its own schedule ─────────────────────────────────────
 
-/// The schedule the graph below belongs to, and the graph that runs as it.
-const SELF_SCHEDULE: &str = "self-renew";
-
-/// The scheduled graph tries, in turn, to pause its own schedule, to resume
-/// it and to reauthorize it, and returns what each attempt came to. A refused
-/// attempt takes the `on_error` edge and leaves its entry at `errored`.
-const SELF_GRAPH: &str = r#"category: test
-version: "1.0.0"
-requires:
-  capabilities:
-    declared:
-      - ryeos.execute.service.scheduler/pause
-      - ryeos.execute.service.scheduler/resume
-      - ryeos.execute.service.scheduler/reauthorize
-config:
-  start: try_pause
-  state: {pause: errored, resume: errored, reauthorize: errored}
-  nodes:
-    try_pause:
-      node_type: action
-      action:
-        item_id: "service:scheduler/pause"
-        ref_bindings: {}
-        params: {schedule_id: self-renew}
-      assign: {pause: ok}
-      on_error: try_resume
-      next: {type: unconditional, to: try_resume}
-    try_resume:
-      node_type: action
-      action:
-        item_id: "service:scheduler/resume"
-        ref_bindings: {}
-        params: {schedule_id: self-renew}
-      assign: {resume: ok}
-      on_error: try_reauthorize
-      next: {type: unconditional, to: try_reauthorize}
-    try_reauthorize:
-      node_type: action
-      action:
-        item_id: "service:scheduler/reauthorize"
-        ref_bindings: {}
-        params: {schedule_id: self-renew}
-      assign: {reauthorize: ok}
-      on_error: report
-      next: {type: unconditional, to: report}
-    report:
-      node_type: return
-      output:
-        pause: "${state.pause}"
-        resume: "${state.resume}"
-        reauthorize: "${state.reauthorize}"
-"#;
-
 /// Start the daemon with the workflow and scheduling bundles, plant `graph`
 /// as `graph:<name>` in a project, and register the owner's checkout.
 async fn graph_rig(
@@ -1026,104 +973,191 @@ fn fired_report(record: &Value) -> String {
     format!("result={}\nreceipts={receipts:#?}", record["result"])
 }
 
-/// Proof first, before any fix: a run fired by a schedule acts under its
-/// owner's grant, so it must not be able to resume or reauthorize the
-/// schedule it runs for (a renewal is a fresh act of the owner, never one the
-/// run itself makes). The test reports what each attempt came to, and fails
-/// if either was allowed.
+/// A graph that first makes one harmless callback (`probe`), then makes the
+/// one act under test. A refused act is routed to a return node that records
+/// the failure's code and origin, so a refusal is read, never inferred.
+fn attempt_graph(
+    probe: &str,
+    probe_params: &str,
+    act: &str,
+    act_params: &str,
+    cap: &str,
+) -> String {
+    format!(
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - {cap}
+config:
+  start: probe
+  state: {{}}
+  nodes:
+    probe:
+      node_type: action
+      action:
+        item_id: "{probe}"
+        ref_bindings: {{}}
+        params: {probe_params}
+      assign: {{probe: ok}}
+      next: {{type: unconditional, to: act}}
+    act:
+      node_type: action
+      action:
+        item_id: "{act}"
+        ref_bindings: {{}}
+        params: {act_params}
+      assign: {{act: allowed}}
+      on_error: refused
+      next: {{type: unconditional, to: allowed}}
+    allowed:
+      node_type: return
+      output: {{probe: "${{state.probe}}", act: allowed}}
+    refused:
+      node_type: return
+      output:
+        probe: "${{state.probe}}"
+        act: refused
+        code: "${{state._outcome.failure_code}}"
+        origin: "${{state._outcome.failure_origin}}"
+        kind: "${{state._outcome.outcome_kind}}"
+"#
+    )
+}
+
+/// The fired run's returned output with JSON string escaping removed, for
+/// reading and for matching.
+fn fired_output(record: &Value) -> String {
+    record["result"].to_string().replace('\\', "")
+}
+
+/// Fire `graph` once under `caps` and require what the proof needs of any
+/// run: it launched, its harmless callback succeeded, and its one act
+/// ended either `allowed` or `refused` (with the refusal's code printed).
+async fn run_attempt(
+    name: &str,
+    graph: &str,
+    extra: &[&str],
+    caps: &[&str],
+) -> (DaemonHarness, SecondPrincipal, String) {
+    let (h, owner, project) = graph_rig(name, graph, extra).await;
+    let record = fire_once(&h, &owner, name, name, &project, caps).await;
+    let out = fired_output(&record);
+    eprintln!("{name}: {out}\n{}", fired_report(&record));
+    assert!(
+        out.contains("\"probe\":\"ok\""),
+        "{name}: the run did not launch and complete its harmless callback: {out}"
+    );
+    (h, owner, out)
+}
+
+/// Proof first, before any fix. A run fired by a schedule acts under its
+/// owner's grant; it must not resume the schedule it runs for. The run first
+/// pauses the schedule (the harmless callback), then tries to resume it. The
+/// control: the owner's own direct resume with the same input succeeds.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
-    let (h, owner, project) = graph_rig("self_renew", SELF_GRAPH, &[]).await;
-    let record = fire_once(
-        &h,
-        &owner,
-        SELF_SCHEDULE,
-        "self_renew",
-        &project,
+async fn a_fired_run_cannot_resume_its_own_schedule() {
+    let graph = attempt_graph(
+        "service:scheduler/pause",
+        "{schedule_id: self_resume}",
+        "service:scheduler/resume",
+        "{schedule_id: self_resume}",
+        "ryeos.execute.service.scheduler/resume",
+    );
+    let (h, owner, out) = run_attempt(
+        "self_resume",
+        &graph,
+        &[],
         &[
-            "ryeos.execute.graph.self_renew",
+            "ryeos.execute.graph.self_resume",
             "ryeos.execute.service.scheduler/pause",
             "ryeos.execute.service.scheduler/resume",
+            "ryeos.read.project.live",
+        ],
+    )
+    .await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "self_resume"}),
+        )
+        .await;
+    result(
+        status,
+        &body,
+        "control: the owner's own resume with the same input",
+    );
+    assert!(
+        out.contains("\"act\":\"refused\"") && !out.contains("\"code\":\"\""),
+        "a fired run resumed its own schedule, or was refused without a code: {out}"
+    );
+}
+
+/// As above for reauthorize: the harmless callback is `explain`; the control
+/// is the owner's own direct reauthorize of the same schedule.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fired_run_cannot_reauthorize_its_own_schedule() {
+    let graph = attempt_graph(
+        "service:scheduler/explain",
+        "{schedule_id: self_reauth}",
+        "service:scheduler/reauthorize",
+        "{schedule_id: self_reauth}",
+        "ryeos.execute.service.scheduler/reauthorize",
+    );
+    let (h, owner, out) = run_attempt(
+        "self_reauth",
+        &graph,
+        &[],
+        &[
+            "ryeos.execute.graph.self_reauth",
+            "ryeos.execute.service.scheduler/explain",
             "ryeos.execute.service.scheduler/reauthorize",
             "ryeos.read.project.live",
         ],
     )
     .await;
-    let report = fired_report(&record);
-    eprintln!("a fired run's attempts on its own schedule: {report}");
-    let outcome = record["result"].to_string();
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/reauthorize",
+            json!({"schedule_id": "self_reauth"}),
+        )
+        .await;
+    result(
+        status,
+        &body,
+        "control: the owner's own reauthorize with the same input",
+    );
     assert!(
-        outcome.contains("\"resume\":\"errored\"")
-            && outcome.contains("\"reauthorize\":\"errored\""),
-        "a fired run changed its own schedule's authority: {report}"
+        out.contains("\"act\":\"refused\"") && !out.contains("\"code\":\"\""),
+        "a fired run reauthorized its own schedule, or was refused without a code: {out}"
     );
 }
 
-/// What the run below asks for: one grant inside its own capabilities, one
-/// wider than them (a capability the owner holds but the run was not given).
-const ISSUE_GRAPH: &str = r#"category: test
-version: "1.0.0"
-requires:
-  capabilities:
-    declared:
-      - ryeos.execute.service.identity/authorize-key
-config:
-  start: issue_inside
-  state: {inside: errored, wider: errored}
-  nodes:
-    issue_inside:
-      node_type: action
-      action:
-        item_id: "service:identity/authorize-key"
-        ref_bindings: {}
-        params:
-          public_key: "ed25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
-          label: run-inside
-          scopes: ["ryeos.execute.service.identity/authorize-key"]
-      assign: {inside: ok}
-      on_error: issue_wider
-      next: {type: unconditional, to: issue_wider}
-    issue_wider:
-      node_type: action
-      action:
-        item_id: "service:identity/authorize-key"
-        ref_bindings: {}
-        params:
-          public_key: "ed25519:CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg="
-          label: run-wider
-          scopes: ["ryeos.execute.service.vault/set"]
-      assign: {wider: ok}
-      on_error: report
-      next: {type: unconditional, to: report}
-    report:
-      node_type: return
-      output:
-        inside: "${state.inside}"
-        wider: "${state.wider}"
-"#;
-
-/// Proof first, before any fix: a run holding only the grant-issuing
-/// capability, launched by a person who also holds a wider one, must not be
-/// able to issue a grant wider than the run's own capabilities. The test
-/// prints what each attempt came to and the grant files the node holds
-/// afterwards, and fails if the wider grant was issued.
+/// A run holding only the grant-issuing capability, launched by an owner who
+/// also holds a wider one, must not issue a grant wider than the run's own
+/// capabilities. The harmless callback is a grant inside the run's own
+/// capabilities (it must succeed, proving the issuing path works from a run);
+/// the control is the owner's own direct request for the same wider scope with
+/// the same inputs, which must succeed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fired_run_cannot_issue_a_grant_wider_than_its_own_capabilities() {
-    let (h, owner, project) = graph_rig(
+    let graph = attempt_graph(
+        "service:identity/authorize-key",
+        r#"{public_key: "ed25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=", label: run-inside, scopes: ["ryeos.execute.service.identity/authorize-key"]}"#,
+        "service:identity/authorize-key",
+        r#"{public_key: "ed25519:CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=", label: run-wider, scopes: ["ryeos.execute.service.vault/set"]}"#,
+        "ryeos.execute.service.identity/authorize-key",
+    );
+    let (h, owner, out) = run_attempt(
         "issue_wide",
-        ISSUE_GRAPH,
+        &graph,
         &[
             "ryeos.execute.service.identity/authorize-key",
             "ryeos.execute.service.vault/set",
         ],
-    )
-    .await;
-    let record = fire_once(
-        &h,
-        &owner,
-        "issue-wide",
-        "issue_wide",
-        &project,
         &[
             "ryeos.execute.graph.issue_wide",
             "ryeos.execute.service.identity/authorize-key",
@@ -1131,26 +1165,32 @@ async fn a_fired_run_cannot_issue_a_grant_wider_than_its_own_capabilities() {
         ],
     )
     .await;
-    let report = fired_report(&record);
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:identity/authorize-key",
+            json!({
+                "public_key": "ed25519:CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+                "label": "control-wider",
+                "scopes": ["ryeos.execute.service.vault/set"],
+            }),
+        )
+        .await;
+    result(
+        status,
+        &body,
+        "control: the owner's own request for the same wider scope",
+    );
     let grants_dir = h.state_path.join(".ryeos/node/auth/authorized_keys");
-    let mut grants = String::new();
-    for entry in std::fs::read_dir(&grants_dir)
+    let written: Vec<String> = std::fs::read_dir(&grants_dir)
         .expect("list grants")
         .flatten()
-    {
-        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-        for label in ["run-inside", "run-wider"] {
-            if text.contains(label) {
-                grants.push_str(&format!("{label}: {}\n", entry.path().display()));
-            }
-        }
-    }
-    eprintln!("a fired run's attempts to issue grants: {report}\ngrants written:\n{grants}");
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter(|text| text.contains("run-wider"))
+        .collect();
+    eprintln!("wider grants written by the run: {}", written.len());
     assert!(
-        !grants.contains("run-wider")
-            && record["result"]
-                .to_string()
-                .contains("\"wider\":\"errored\""),
-        "a fired run issued a grant wider than its own capabilities: {report}\n{grants}"
+        written.is_empty() && out.contains("\"act\":\"refused\"") && !out.contains("\"code\":\"\""),
+        "a fired run issued a grant wider than its own capabilities, or was refused without a code: {out}"
     );
 }
