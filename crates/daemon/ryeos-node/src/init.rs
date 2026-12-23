@@ -64,6 +64,7 @@ use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
 mod bundle_admit;
+pub use bundle_admit::BundleNotAdmitted;
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
@@ -288,6 +289,11 @@ pub struct InitReport {
     pub vault_pubkey_fingerprint: String,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
+    /// Installed bundles whose commands init could not admit, each with its
+    /// typed code and the step that repairs it; their commands do not
+    /// register until then.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundles_not_admitted: Vec<BundleNotAdmitted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2104,7 +2110,8 @@ fn run_init_under_lock_on_storage(
     for left in &unadmitted {
         tracing::warn!(
             bundle = %left.bundle,
-            refusal = %left.refusal,
+            code = %left.code,
+            reason = %left.reason,
             "init left a bundle's commands unadmitted"
         );
     }
@@ -2135,6 +2142,7 @@ fn run_init_under_lock_on_storage(
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
         bundles_installed,
+        bundles_not_admitted: unadmitted,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,

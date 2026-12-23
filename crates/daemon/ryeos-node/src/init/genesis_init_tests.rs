@@ -914,10 +914,9 @@ fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_comma
     assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
     assert_eq!(unadmitted[0].bundle, "core");
     assert!(
-        unadmitted[0]
-            .refusal
-            .contains("bundle_command_capability_missing")
-            && unadmitted[0].refusal.contains("ryeos.register.command."),
+        unadmitted[0].code == "bundle_command_capability_missing"
+            && unadmitted[0].reason.contains("ryeos.register.command.")
+            && unadmitted[0].repair.contains("ryeos bundle install"),
         "{unadmitted:?}"
     );
     assert!(!record.exists(), "a refused bundle writes no record");
@@ -936,6 +935,65 @@ fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_comma
     .unwrap();
     assert!(admitted.is_empty(), "{admitted:?}");
     assert!(record.exists());
+}
+
+#[test]
+fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    fs::remove_file(
+        state
+            .join(".ryeos/node/auth/authorized_keys")
+            .join(format!("{}.toml", report.user_key_fingerprint)),
+    )
+    .unwrap();
+    let authority = init_policy_authority(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    let applier = ryeos_node_runtime::act_applier::Applier {
+        app_root: &state,
+        held: &lock,
+        node_key: &node,
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    };
+    let head_before = applier.head().unwrap();
+    let unadmitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        &report.user_key_fingerprint,
+        &authority,
+    )
+    .unwrap();
+    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
+    assert_eq!(unadmitted[0].bundle, "core");
+    assert_eq!(
+        unadmitted[0].code,
+        bundle_admit::INSTALLER_GRANT_UNAVAILABLE
+    );
+    assert!(
+        unadmitted[0].reason.contains("holds no grant")
+            && unadmitted[0].repair.contains("ryeos init"),
+        "{unadmitted:?}"
+    );
+    assert!(!record.exists(), "no record is written");
+    assert_eq!(
+        applier.head().unwrap(),
+        head_before,
+        "the authority log is unchanged"
+    );
 }
 
 #[test]

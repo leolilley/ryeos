@@ -1462,19 +1462,37 @@ fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
                 app_root, &node,
             )?
             .runtime_policy();
-        let holder = ryeos_node_runtime::bundle_admission::installer_for_key(
-            app_root,
-            &node,
-            &ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?,
-            true,
-        )?;
+        use ryeos_node_runtime::bundle_admission::{
+            AdmissionStatus, InstallerGrant, admission_status, command_items, installer_if_granted,
+            record_is_current,
+        };
+        let holder_key = ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?;
+        let holder = match installer_if_granted(app_root, &node, &holder_key, true)? {
+            InstallerGrant::Held(holder) => holder,
+            InstallerGrant::Unavailable(reason) => {
+                // No init admits anything as that key until it holds a grant
+                // again; each bundle whose commands are unlisted says so.
+                let mut found = UnadmittedBundles::default();
+                for name in ryeos_node::init::installed_bundle_names(app_root)? {
+                    let root = app_root
+                        .join(ryeos_engine::AI_DIR)
+                        .join("bundles")
+                        .join(&name);
+                    if !command_items(&root)?.is_empty()
+                        && !record_is_current(app_root, &name, &root, &key)?
+                    {
+                        found.not_named.push((name, reason.clone()));
+                    }
+                }
+                return Ok(found);
+            }
+        };
         let mut found = UnadmittedBundles::default();
         for name in ryeos_node::init::installed_bundle_names(app_root)? {
             let root = app_root
                 .join(ryeos_engine::AI_DIR)
                 .join("bundles")
                 .join(&name);
-            use ryeos_node_runtime::bundle_admission::{AdmissionStatus, admission_status};
             match admission_status(&policy, &holder, app_root, &name, &root, &key)? {
                 AdmissionStatus::NoCommands | AdmissionStatus::Current => {}
                 AdmissionStatus::WouldAdmit => found.admitted_by_init.push(name),

@@ -215,22 +215,45 @@ pub fn installer_for_key(
     key: &str,
     local_socket: bool,
 ) -> Result<Installer> {
-    installer_if_granted(app_root, node, key, local_socket)?
-        .with_context(|| format!("{key} holds no grant on this node"))
+    match installer_if_granted(app_root, node, key, local_socket)? {
+        InstallerGrant::Held(installer) => Ok(installer),
+        InstallerGrant::Unavailable(reason) => Err(anyhow::anyhow!(reason)),
+    }
 }
 
-/// Like [`installer_for_key`], but a key the node holds no grant for is `None`
-/// rather than an error, for a caller that reports it instead of stopping.
+/// What the node holds for a key that would install: its grant, or the
+/// reason it holds none now (absent, lapsed or revoked).
+#[derive(Debug)]
+pub enum InstallerGrant {
+    Held(Installer),
+    Unavailable(String),
+}
+
+/// Like [`installer_for_key`], but a key whose grant is absent, lapsed or
+/// revoked is [`InstallerGrant::Unavailable`] rather than an error, for a
+/// caller that reports it instead of stopping. A grant that is corrupt or
+/// does not verify still fails.
 pub fn installer_if_granted(
     app_root: &Path,
     node: &crate::identity::NodeIdentity,
     key: &str,
     local_socket: bool,
-) -> Result<Option<Installer>> {
+) -> Result<InstallerGrant> {
     let keys_dir =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
-    let Some(grant) = crate::identity::load_verified_authorized_key(key, &keys_dir, node)? else {
-        return Ok(None);
+    let grant = match crate::identity::load_verified_authorized_key(key, &keys_dir, node) {
+        Ok(Some(grant)) => grant,
+        Ok(None) => {
+            return Ok(InstallerGrant::Unavailable(format!(
+                "{key} holds no grant on this node"
+            )));
+        }
+        Err(error) => {
+            return match error.downcast_ref::<crate::identity::AuthorizedKeyError>() {
+                Some(refusal) => Ok(InstallerGrant::Unavailable(refusal.to_string())),
+                None => Err(error),
+            };
+        }
     };
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
@@ -244,7 +267,7 @@ pub fn installer_if_granted(
         local_socket,
     )
     .map_err(|refusal| anyhow::anyhow!("judge the installer's grant: {refusal:?}"))?;
-    Ok(Some(Installer {
+    Ok(InstallerGrant::Held(Installer {
         identity,
         grant: caller,
     }))
