@@ -947,10 +947,19 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         control_after - control_before
     );
 
-    // Authority restored: a covering grant, reauthorize, then resume.
+    // Authority restored: a grant that covers the schedule again, reauthorize,
+    // then resume. This grant still lacks `scheduler/pause`, a capability the
+    // earlier grant held and the schedule does not declare, so it shows that
+    // the capability that blocked reauthorize above was the read capability the
+    // schedule carries, not any removed scope.
     owner.revoke(&h);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    owner.grant(&h, OWNER_SCOPES).await;
+    let covering: Vec<&str> = OWNER_SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| *scope != "ryeos.execute.service.scheduler/pause")
+        .collect();
+    owner.grant(&h, &covering).await;
     let (status, body) = owner
         .exec(
             &h,
