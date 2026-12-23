@@ -181,6 +181,13 @@ fn every_executor_judge_call_passes_the_one_fresh_act_read_from_the_context() {
                     .any(|argument| matches!(*argument, "true" | "false")),
                 "{path}: a `judge` call passes a literal: {call}"
             );
+            // The value is bound once, from the call's own context, in the same
+            // file: a later `let fresh_act = true;` cannot shadow it.
+            assert_eq!(
+                text.matches("let fresh_act").count(),
+                1,
+                "{path}: `fresh_act` is bound more than once"
+            );
             // The value is bound from the call's own context, in the same file.
             assert!(
                 text.contains("let fresh_act = local_handler_context")
