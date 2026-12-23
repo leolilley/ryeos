@@ -25,6 +25,34 @@ class AuthorityCalibrationAssets(unittest.TestCase):
         self.assertIn("required: [project_path, source_snapshot_hash, execution_environment]", graph)
         self.assertIn('execution_environment: "${inputs.execution_environment}"', graph)
         self.assertIn("execution_environment: object", service)
+        # The release-authority node's first holder installs the bundle with
+        # its role's grant, which must cover each capability the calibration
+        # surface needs; narrowing the role later fails here.
+        profile = yaml.safe_load(
+            (ROOT / "bundles/.ryeos/node/init/profiles/release-authority.yaml").read_text()
+        )
+        role_name = profile["genesis_roles"]["first_holder"]
+        role = yaml.safe_load(
+            (ROOT / f"bundles/core/.ryeos/node/roles/{role_name}.yaml").read_text()
+        )
+        held = {
+            entry["name"]
+            for entry in role["capabilities"]
+            if entry.get("scope") == "any"
+        }
+        for capability in (
+            "ryeos.execute.config.bundle-release/execution-environment-products",
+            "ryeos.execute.config.release-execution/native-build-products",
+            "ryeos.execute.config.bundle-release/native-qualification",
+            "ryeos.execute.config.release-execution/portable-build-products",
+            "ryeos.execute.config.bundle-release/portable-qualification",
+            "ryeos.execute.config.release-execution/portable-signed-capture-products",
+            "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
+        ):
+            self.assertTrue(
+                "*" in held or capability in held,
+                f"the {role_name} role does not cover {capability}",
+            )
         self.assertNotIn("catalog_namespace", graph)
         self.assertNotIn("publisher_fingerprint:", graph)
         self.assertNotIn("catalog_namespace", service)
