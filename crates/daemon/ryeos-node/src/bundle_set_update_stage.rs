@@ -34,8 +34,6 @@ pub struct BundleSetUpdateStage {
     pub schema: String,
     /// Digest of the signed request this stage was made for; also the file name.
     pub request_digest: String,
-    /// Fingerprint of the key that signed the request, without `fp:`.
-    pub signer_fingerprint: String,
     pub catalog_remote: String,
     pub catalog_namespace: String,
     /// The coordinate submit resolved.
@@ -122,29 +120,51 @@ pub fn write(
     Ok(())
 }
 
-/// Read the record for a request: `Ok(None)` when there is none. A record
-/// that is not signed by this node, has another schema, or names another
-/// request is an error, never read as a stage.
+/// Why a stage record could not be read.
+#[derive(Debug)]
+pub enum StageReadError {
+    /// The disk could not be read (a fault of the environment, retried).
+    Io(anyhow::Error),
+    /// A record is there and is not signed by this node, has another schema,
+    /// does not parse, or names another request.
+    Unverified(anyhow::Error),
+}
+
+/// Read the record for a request: `Ok(None)` when there is none.
 pub fn read(
     app_root: &Path,
     request_digest: &str,
     node_key: &PublicKey,
-) -> Result<Option<BundleSetUpdateStage>> {
-    let path = record_path(app_root, request_digest)?;
+) -> Result<Option<BundleSetUpdateStage>, StageReadError> {
+    let path = record_path(app_root, request_digest).map_err(StageReadError::Unverified)?;
     let bytes = match lillux::read_regular_file_bounded_no_follow(&path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
-        Err(_) if !path.exists() => return Ok(None),
-        Err(error) => return Err(error).context("read the stage record"),
+        Err(error) => {
+            return match std::fs::symlink_metadata(&path) {
+                Err(probe) if probe.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(probe) => Err(StageReadError::Io(
+                    anyhow::Error::new(probe).context("probe the stage record"),
+                )),
+                // Present but not a readable regular file of the right size:
+                // a record that does not verify.
+                Ok(_) => Err(StageReadError::Unverified(
+                    error.context("the stage record is not a plain file"),
+                )),
+            };
+        }
     };
-    let body = ryeos_engine::trust::verify_node_signed_text(&path, &bytes, node_key)
-        .context("the stage record is not signed by this node")?;
-    let stage: BundleSetUpdateStage =
-        serde_json::from_str(&body).context("the stage record does not parse")?;
-    stage.validate()?;
-    if stage.request_digest != request_digest {
-        bail!("the stage record names another request");
-    }
-    Ok(Some(stage))
+    let parsed = (|| -> Result<BundleSetUpdateStage> {
+        let body = ryeos_engine::trust::verify_node_signed_text(&path, &bytes, node_key)
+            .context("the stage record is not signed by this node")?;
+        let stage: BundleSetUpdateStage =
+            serde_json::from_str(&body).context("the stage record does not parse")?;
+        stage.validate()?;
+        if stage.request_digest != request_digest {
+            bail!("the stage record names another request");
+        }
+        Ok(stage)
+    })();
+    parsed.map(Some).map_err(StageReadError::Unverified)
 }
 
 /// Remove the record for a request, applied or withdrawn. Nothing there is

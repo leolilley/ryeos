@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bundle_set_update::BundleSetUpdateSelection;
-use crate::bundle_set_update_stage::{self, BundleSetUpdateStage};
+use crate::bundle_set_update_stage::{self, BundleSetUpdateStage, StageReadError};
 
 use super::contract::is_digest;
 use super::table::HandlerContext;
@@ -133,8 +133,53 @@ pub(super) fn bundle_set_update(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleSetUpdateArguments = ctx.arguments()?;
     arguments.validate()?;
     let node_key = ctx.node.signing_key().public_key();
-    let found = bundle_set_update_stage::read(ctx.app_root, ctx.request_digest, &node_key);
-    Ok(decide(&arguments, found.map_err(|_| ())))
+    settle(ctx.app_root, ctx.request_digest, &node_key, &arguments)
+}
+
+/// Look the stage up and decide. A disk fault is a handler failure: the request
+/// is not used up and the next start tries again. Every outcome so far refuses
+/// the request, so its record is of no further use and is removed with it.
+fn settle(
+    app_root: &std::path::Path,
+    request_digest: &str,
+    node_key: &lillux::crypto::PublicKey,
+    arguments: &BundleSetUpdateArguments,
+) -> Result<Value> {
+    let found = match bundle_set_update_stage::read(app_root, request_digest, node_key) {
+        Ok(found) => Ok(found),
+        Err(StageReadError::Unverified(_)) => Err(()),
+        Err(StageReadError::Io(error)) => return Err(error),
+    };
+    let outcome = decide(arguments, found);
+    bundle_set_update_stage::remove(app_root, request_digest)?;
+    Ok(outcome)
+}
+
+/// Whether the stage's resolved coordinate is the one the request selected:
+/// an exact selection names all five hashes; a channel selection that pinned
+/// an expected catalog head must resolve to that head.
+fn coordinate_matches(arguments: &BundleSetUpdateArguments, stage: &BundleSetUpdateStage) -> bool {
+    match &arguments.selection {
+        BundleSetUpdateSelection::Exact {
+            catalog_publication_attestation_hash,
+            catalog_publication_hash,
+            catalog_snapshot_hash,
+            set_attestation_hash,
+            set_hash,
+        } => {
+            catalog_publication_attestation_hash == &stage.catalog_publication_attestation_hash
+                && catalog_publication_hash == &stage.catalog_publication_hash
+                && catalog_snapshot_hash == &stage.catalog_snapshot_hash
+                && set_attestation_hash == &stage.set_attestation_hash
+                && set_hash == &stage.set_hash
+        }
+        BundleSetUpdateSelection::Channel {
+            expected_catalog_publication_attestation_hash,
+            ..
+        } => expected_catalog_publication_attestation_hash
+            .as_ref()
+            .is_none_or(|expected| expected == &stage.catalog_publication_attestation_hash),
+    }
 }
 
 /// What a request gets, from the stage lookup alone. `Err` is a record that
@@ -161,11 +206,12 @@ fn decide(
         || stage.catalog_namespace != arguments.catalog_namespace
         || stage.expected_bundle_set != arguments.expected_bundle_set
         || stage.allow_catalog_rollback != arguments.allow_catalog_rollback
+        || !coordinate_matches(arguments, &stage)
     {
         return refused(
             arguments,
             BUNDLE_SET_UPDATE_STAGE_MISMATCH,
-            "the stage was made for a different remote, namespace, expected set or rollback permission",
+            "the stage was made for a different remote, namespace, set, expected set or rollback permission",
         );
     }
     refused(

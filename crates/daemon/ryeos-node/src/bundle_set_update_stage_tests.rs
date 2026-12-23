@@ -12,7 +12,6 @@ fn stage(digest: &str) -> BundleSetUpdateStage {
     BundleSetUpdateStage {
         schema: STAGE_SCHEMA.to_owned(),
         request_digest: digest.to_owned(),
-        signer_fingerprint: "d".repeat(64),
         catalog_remote: "release".into(),
         catalog_namespace: "ryeos".into(),
         catalog_publication_attestation_hash: hash.clone(),
@@ -58,7 +57,10 @@ fn a_record_from_another_key_or_for_another_request_is_never_read() {
     let other = identity(&root.join("o"), "other.pem");
     let digest = "a".repeat(64);
     write(&root, other.signing_key(), &stage(&digest)).unwrap();
-    assert!(read(&root, &digest, &node.signing_key().public_key()).is_err());
+    assert!(matches!(
+        read(&root, &digest, &node.signing_key().public_key()),
+        Err(StageReadError::Unverified(_))
+    ));
 
     // A record copied under another request's name is refused.
     write(&root, node.signing_key(), &stage(&digest)).unwrap();
@@ -68,8 +70,14 @@ fn a_record_from_another_key_or_for_another_request_is_never_read() {
         record_path(&root, &wrong).unwrap(),
     )
     .unwrap();
-    assert!(read(&root, &wrong, &node.signing_key().public_key()).is_err());
-    assert!(read(&root, "not-a-digest", &node.signing_key().public_key()).is_err());
+    assert!(matches!(
+        read(&root, &wrong, &node.signing_key().public_key()),
+        Err(StageReadError::Unverified(_))
+    ));
+    assert!(matches!(
+        read(&root, "not-a-digest", &node.signing_key().public_key()),
+        Err(StageReadError::Unverified(_))
+    ));
 }
 
 #[test]
@@ -94,4 +102,24 @@ fn the_record_is_its_own_kind_outside_the_bundle_staging_store() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_directory_is_a_read_fault_and_not_an_unverified_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let node = identity(&root.join("k"), "node.pem");
+    let digest = "a".repeat(64);
+    write(&root, node.signing_key(), &stage(&digest)).unwrap();
+    let stage_dir = stage_root_for(&root);
+    std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A superuser reads through the mode, so only check where it holds.
+    let blocked = std::fs::read_dir(&stage_dir).is_err();
+    let result = read(&root, &digest, &node.signing_key().public_key());
+    std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if blocked {
+        assert!(matches!(result, Err(StageReadError::Io(_))), "{result:?}");
+    }
 }

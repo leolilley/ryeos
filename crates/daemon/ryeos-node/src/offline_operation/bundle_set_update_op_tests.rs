@@ -60,18 +60,16 @@ fn a_malformed_digest_is_refused() {
 }
 
 fn stage_for(arguments: &BundleSetUpdateArguments) -> BundleSetUpdateStage {
-    let hash = "c".repeat(64);
     BundleSetUpdateStage {
         schema: bundle_set_update_stage::STAGE_SCHEMA.to_owned(),
         request_digest: "a".repeat(64),
-        signer_fingerprint: "d".repeat(64),
         catalog_remote: arguments.catalog_remote.clone(),
         catalog_namespace: arguments.catalog_namespace.clone(),
-        catalog_publication_attestation_hash: hash.clone(),
-        catalog_publication_hash: hash.clone(),
-        catalog_snapshot_hash: hash.clone(),
-        set_attestation_hash: hash.clone(),
-        set_hash: hash,
+        catalog_publication_attestation_hash: "a".repeat(64),
+        catalog_publication_hash: "a".repeat(64),
+        catalog_snapshot_hash: "a".repeat(64),
+        set_attestation_hash: "a".repeat(64),
+        set_hash: "a".repeat(64),
         catalog_publication_sequence: 1,
         expected_bundle_set: arguments.expected_bundle_set.clone(),
         allow_catalog_rollback: arguments.allow_catalog_rollback,
@@ -102,5 +100,70 @@ fn a_request_with_no_stage_a_bad_stage_or_a_mismatched_stage_is_refused_with_its
     assert_eq!(
         code(decide(&arguments, Ok(Some(other)))),
         BUNDLE_SET_UPDATE_STAGE_MISMATCH
+    );
+}
+
+#[test]
+fn a_stage_that_resolved_another_set_than_the_request_selected_is_refused() {
+    let arguments = parse(exact()).unwrap();
+    let code = |value: Value| value["code"].as_str().unwrap().to_owned();
+    let mut other = stage_for(&arguments);
+    other.set_hash = "9".repeat(64);
+    assert_eq!(
+        code(decide(&arguments, Ok(Some(other)))),
+        BUNDLE_SET_UPDATE_STAGE_MISMATCH
+    );
+    // A channel that pinned a catalog head must resolve to it.
+    let mut channel = exact();
+    channel["selection"] = json!({
+        "mode": "channel",
+        "set_name": "core",
+        "channel": "stable",
+        "expected_catalog_publication_attestation_hash": "a".repeat(64),
+    });
+    let arguments = parse(channel).unwrap();
+    let mut other = stage_for(&arguments);
+    other.catalog_publication_attestation_hash = "9".repeat(64);
+    assert_eq!(
+        code(decide(&arguments, Ok(Some(other)))),
+        BUNDLE_SET_UPDATE_STAGE_MISMATCH
+    );
+    let agreeing = stage_for(&arguments);
+    assert_eq!(
+        code(decide(&arguments, Ok(Some(agreeing)))),
+        BUNDLE_SET_UPDATE_UNSTAGED
+    );
+}
+
+#[test]
+fn a_refused_request_leaves_no_record_behind() {
+    use ryeos_node_runtime::identity::NodeIdentity;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("k")).unwrap();
+    let node = NodeIdentity::create(&root.join("k/node.pem")).unwrap();
+    let key = node.signing_key().public_key();
+    let arguments = parse(exact()).unwrap();
+    let digest = "a".repeat(64);
+    let mut stage = stage_for(&arguments);
+    stage.request_digest = digest.clone();
+    bundle_set_update_stage::write(&root, node.signing_key(), &stage).unwrap();
+    let outcome = settle(&root, &digest, &key, &arguments).unwrap();
+    assert_eq!(outcome["outcome"], "refused");
+    assert!(
+        bundle_set_update_stage::read(&root, &digest, &key)
+            .unwrap()
+            .is_none(),
+        "the record went with the refused request"
+    );
+    // A record that does not verify is removed too.
+    let other = NodeIdentity::create(&root.join("k/other.pem")).unwrap();
+    bundle_set_update_stage::write(&root, other.signing_key(), &stage).unwrap();
+    let outcome = settle(&root, &digest, &key, &arguments).unwrap();
+    assert_eq!(outcome["code"], BUNDLE_SET_UPDATE_STAGE_UNVERIFIED);
+    assert!(
+        bundle_set_update_stage::read(&root, &digest, &key)
+            .unwrap()
+            .is_none()
     );
 }
