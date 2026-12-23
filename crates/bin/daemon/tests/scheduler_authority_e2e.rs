@@ -968,16 +968,17 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
     result(status, &body, "owner resumes once authority holds");
     await_dispatched_fire(&h, &owner, "narrowed-resume").await;
 
-    // The fire was admitted under the sealed grant: the schedule's authority
-    // still reads valid and is pinned to the hash reauthorize returned, and the
-    // new fire's outcome is not an authority refusal. (The fire record does
-    // not carry the grant hash, so this is the closest the API shows.)
+    // The fire was admitted under the sealed grant: a boundary refuses a
+    // schedule whose pinned generation is not the grant on disk, so a fire that
+    // went out was judged against the hash reauthorize returned. (Neither the
+    // fire record nor the explain view carries the grant hash, so this is the
+    // closest the API shows.) `sealed` must name a new hash.
+    assert_ne!(
+        sealed["principal_grant_hash"], sealed["previous_principal_grant_hash"],
+        "{sealed:#}"
+    );
     let explained = explain_as(&h, &owner, "narrowed-resume", |_| true).await;
     assert_eq!(explained["authority"]["valid"], true, "{explained:#}");
-    assert_eq!(
-        explained["authority"]["principal_grant_hash"], sealed["principal_grant_hash"],
-        "the schedule is pinned to the grant reauthorize sealed: {explained:#}"
-    );
     let (status, body) = owner
         .exec(
             &h,
