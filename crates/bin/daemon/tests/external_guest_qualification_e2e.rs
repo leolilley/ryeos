@@ -136,7 +136,7 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
     // The node account reads these trees in the real-isolation mode.
     common::process_scopes::hand_over(inputs.path())?;
     common::process_scopes::hand_over(guest_stage.path())?;
-    let (mut harness, fixture) = DaemonHarness::start_fast_with(
+    let (mut harness, fixture) = DaemonHarness::start_fast_standard_local_with(
         |state, _user, fixture| {
             common::fast_fixture::register_workflow_bundles(state, fixture)?;
             let identity = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(

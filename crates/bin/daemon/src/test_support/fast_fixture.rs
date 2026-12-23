@@ -157,6 +157,11 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The Standard composition initialized under its `local` host class, the
+    /// namespace sandbox with enforced filesystem isolation. The default
+    /// fixtures run `local_unconfined`, whose isolation is disabled and which
+    /// refuses a realization-member command. A test opts in to this one.
+    StandardLocal,
     /// The shipped `release-authority` composition: Core, the bundle-release
     /// bundle and the bundles its release graphs run.
     ReleaseAuthority,
@@ -171,7 +176,7 @@ impl FastFixtureProfile {
             Self::Core => "core",
             Self::CoreScheduling => "core-scheduling",
             Self::CoreKnowledge => "core-knowledge",
-            Self::Standard => "standard",
+            Self::Standard | Self::StandardLocal => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
             Self::ReleaseAuthority => "release-authority",
@@ -186,6 +191,7 @@ impl FastFixtureProfile {
             Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
             Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
             Self::Standard
+            | Self::StandardLocal
             | Self::StandardCentralAuth
             | Self::Development
             | Self::DevelopmentHosted
@@ -207,6 +213,15 @@ impl FastFixtureProfile {
                     declared.join(", ")
                 );
                 Ok("hosted")
+            }
+            Self::StandardLocal => {
+                anyhow::ensure!(
+                    declared.contains(&"local"),
+                    "profile {} declares no local host class; it declares {}",
+                    self.name(),
+                    declared.join(", ")
+                );
+                Ok("local")
             }
             _ => fixture_host_class(declared),
         }
@@ -1745,4 +1760,32 @@ fn fixture_substrate_digest() -> Result<String> {
     }
     ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
         .context("compute the fixture's native substrate digest")
+}
+
+#[cfg(test)]
+mod host_class_tests {
+    use super::FastFixtureProfile;
+
+    #[test]
+    fn selecting_local_from_a_profile_that_declares_it_gives_local() {
+        let class = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(class, "local");
+        // The default selection of the same profile stays unconfined.
+        let default = FastFixtureProfile::Standard
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(default, "local_unconfined");
+    }
+
+    #[test]
+    fn a_profile_that_does_not_declare_local_is_refused_naming_the_class() {
+        let error = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local_unconfined"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("declares no local host class"), "{error}");
+        assert!(error.contains("hosted, local_unconfined"), "{error}");
+    }
 }
