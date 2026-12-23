@@ -360,8 +360,8 @@ probes:
   setup: 'cases: the signer of a node.allow-restart request, applied; admit is the request applied'
   today:
     local_client: refuse:origin_mismatch
-    local_operator: admit
     local_key_naming_an_origin_site: refuse:origin_mismatch
+    local_operator: admit
     remote_node: refuse:signer_class_not_permitted
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -369,8 +369,8 @@ probes:
     unknown_key: refuse:unknown_signer
   after:
     local_client: admit
-    local_operator: admit
     local_key_naming_an_origin_site: refuse:origin_mismatch
+    local_operator: admit
     remote_node: admit
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -796,24 +796,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification.rs
   function: verify_current_product_qualification_for_export
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: prove
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: prove_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: qualify
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
