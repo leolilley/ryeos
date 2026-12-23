@@ -132,24 +132,36 @@ async fn rig_without_graphs<'a>(
     Ed25519SigningKey,
     PathBuf,
 ) {
-    let plant = |state_path: &std::path::Path,
-                 _user: &std::path::Path,
-                 fixture: &common::fast_fixture::FastFixture|
-     -> anyhow::Result<()> {
-        common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-        common::fast_fixture::register_scheduling_bundle(state_path, fixture)?;
-        common::fast_fixture::register_ryeos_ui_bundle(state_path, fixture)?;
-        Ok(())
-    };
-    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
-        .await
-        .expect("start the daemon with the workflow and scheduling bundles");
     let owner = Ed25519SigningKey::from_seed(&[0x7d; 32]);
     let mut scopes: Vec<String> = OWNER_SCOPES.iter().map(|s| s.to_string()).collect();
     for name in names {
         scopes.push(format!("ryeos.execute.graph.{name}"));
     }
-    issue(&h, &owner, "run-launcher", &scopes).await;
+    // The launcher's grant is planted at start with every capability at scope
+    // any, the way the other launch tests plant theirs; `issue` is for the
+    // keys the cases hand authority to.
+    let grant_key = Ed25519SigningKey::from_seed(&[0x7d; 32]);
+    let capabilities: Vec<ryeos_node_runtime::grant_body::GrantCapability> = scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(scope.clone()))
+        .collect();
+    let plant = move |state_path: &std::path::Path,
+                      _user: &std::path::Path,
+                      fixture: &common::fast_fixture::FastFixture|
+          -> anyhow::Result<()> {
+        common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
+        common::fast_fixture::register_scheduling_bundle(state_path, fixture)?;
+        common::fast_fixture::register_ryeos_ui_bundle(state_path, fixture)?;
+        common::fast_fixture::write_authorized_key_with_capabilities(
+            state_path,
+            &grant_key,
+            &fixture.node,
+            &capabilities,
+        )
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start the daemon with the workflow and scheduling bundles");
 
     let project = h.user_space.path().join("run-acts-project");
     std::fs::create_dir_all(project.join(".ryeos/graphs")).expect("create project");
@@ -170,7 +182,7 @@ fn plant_graph(
     name: &str,
     source: &str,
 ) {
-    let signed = lillux::signature::sign_content(source, &fixture.user, "#", None);
+    let signed = lillux::signature::sign_content(source, &fixture.publisher, "#", None);
     std::fs::write(project.join(format!(".ryeos/graphs/{name}.yaml")), signed)
         .expect("plant graph");
 }
@@ -294,6 +306,21 @@ async fn owner_issues(
         "the owner issues a direct grant: {status} {body:#}"
     );
     victim
+}
+
+/// The rig itself: a launch by the owner with a harmless act must run to its
+/// return with both steps `ok`. A gap in the launcher's capabilities shows
+/// here as one plain failure, before any refusal case is read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_launch_by_the_owner_runs_and_both_its_steps_succeed() {
+    let graph = one_act_graph("identity/public_key", &json!({}));
+    let (h, owner, project) = rig(&[("plain_run", graph)]).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:plain_run", json!({})).await;
+    let (act, errors) = run_report("a plain launch", status, &body);
+    assert_eq!(
+        act, "ok",
+        "the harmless act should succeed, errors: {errors}; body: {body:#}"
+    );
 }
 
 /// Issue inside the run's own capabilities: the passed-on capability is one
