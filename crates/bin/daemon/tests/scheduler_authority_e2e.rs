@@ -932,14 +932,14 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
     // Across at least two later boundaries nothing fires for it, and the
     // control proves the timer ran through the window.
     let fires_before = fire_count(&h, &owner, "narrowed-resume").await;
-    let control_before = fire_count(&h, &owner, "narrowed-control").await;
+    let control_before = operator_fire_count(&h, "narrowed-control").await;
     tokio::time::sleep(Duration::from_secs(12)).await;
     assert_eq!(
         fire_count(&h, &owner, "narrowed-resume").await,
         fires_before,
         "no fire after the refused resume"
     );
-    let control_after = fire_count(&h, &owner, "narrowed-control").await;
+    let control_after = operator_fire_count(&h, "narrowed-control").await;
     assert!(
         control_after >= control_before + 2,
         "the control schedule fired {} times in the window; the timer may have stalled",
@@ -958,6 +958,7 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         )
         .await;
     let sealed = result(status, &body, "owner reauthorizes under the covering grant");
+    let fire_ids_before = fire_ids(&h, &owner, "narrowed-resume").await;
     let (status, body) = owner
         .exec(
             &h,
@@ -989,12 +990,15 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
     let fires = result(status, &body, "owner reads fire history");
     assert!(
         fires["fires"].as_array().into_iter().flatten().any(|fire| {
-            matches!(fire["status"].as_str(), Some("dispatched" | "completed"))
+            fire["fire_id"]
+                .as_str()
+                .is_some_and(|id| !fire_ids_before.iter().any(|before| before == id))
+                && matches!(fire["status"].as_str(), Some("dispatched" | "completed"))
                 && !fire["outcome"]
                     .as_str()
                     .is_some_and(|o| o.starts_with("authority"))
         }),
-        "a fire ran after the resume: {fires:#}"
+        "no new fire went out after the resume: {fires:#}"
     );
 }
 
@@ -1066,6 +1070,36 @@ async fn fire_count(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &st
         )
         .await;
     result(status, &body, "owner reads fire history")["fires"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+/// The fire ids the owner's history shows for the schedule.
+async fn fire_ids(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) -> Vec<String> {
+    let (status, body) = owner
+        .exec(
+            h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+    result(status, &body, "owner reads fire history")["fires"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|fire| fire["fire_id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// How many fires the node's own caller sees for a schedule it registered.
+async fn operator_fire_count(h: &DaemonHarness, schedule_id: &str) -> usize {
+    let (status, body) = exec(
+        h,
+        "service:scheduler/show_fires",
+        json!({"schedule_id": schedule_id}),
+    )
+    .await;
+    result(status, &body, "operator reads fire history")["fires"]
         .as_array()
         .map_or(0, Vec::len)
 }
