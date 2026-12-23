@@ -23,6 +23,14 @@ pub fn memfd_seals(fd: i32) -> io::Result<u32> {
     }
 }
 
+/// True when `seals` holds all four: seal, shrink, grow and write.
+#[cfg(target_os = "linux")]
+pub fn is_fully_sealed(seals: u32) -> bool {
+    let all =
+        (libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE) as u32;
+    seals & all == all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -506,21 +506,17 @@ fn ensure_existing_projection_cleanup_lease_available(
     };
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        if unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                anyhow::bail!(
-                    "thread-history discard cannot remove projection still leased by another process: {}",
-                    directory.path().join(projection_name).display()
-                );
-            }
-            return Err(error).with_context(|| {
-                format!(
-                    "inspect projection cleanup lease {}",
-                    directory.path().join(lease_name).display()
-                )
-            });
+        let won = lillux::locks::try_lock_exclusive_nonblocking(&lease).with_context(|| {
+            format!(
+                "inspect projection cleanup lease {}",
+                directory.path().join(lease_name).display()
+            )
+        })?;
+        if !won {
+            anyhow::bail!(
+                "thread-history discard cannot remove projection still leased by another process: {}",
+                directory.path().join(projection_name).display()
+            );
         }
     }
     #[cfg(not(unix))]
