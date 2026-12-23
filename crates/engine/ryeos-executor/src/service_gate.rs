@@ -136,8 +136,16 @@ pub(crate) fn target_of(
     };
     let mut ids = Vec::new();
     for path in &fields {
-        if let Some(value) = field_at(params, path) {
-            ids.push(record_id(path, value)?);
+        match field_at(params, path) {
+            // A list of records: each is judged, and records of different
+            // owners reach only a scope-any entry.
+            Some(Value::Array(items)) => {
+                for item in items {
+                    ids.push(record_id(path, item)?);
+                }
+            }
+            Some(value) => ids.push(record_id(path, value)?),
+            None => {}
         }
     }
     if ids.is_empty() {
@@ -211,6 +219,7 @@ pub(crate) fn judge(
     ctx: &ExecutionContext,
     service_ref: &str,
     needed: &[String],
+    exact: bool,
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
     let mut proofs = Vec::new();
@@ -221,6 +230,7 @@ pub(crate) fn judge(
             &ctx.caller_scopes,
             service_ref,
             needed,
+            exact,
             target,
             acts.non_owner,
         )?);
@@ -236,11 +246,16 @@ fn judge_grant(
     caller_scopes: &[String],
     service_ref: &str,
     needed: &[String],
+    exact: bool,
     target: &Target,
     non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
-    let policy =
-        AuthorizationPolicy::require_all(&needed.iter().map(String::as_str).collect::<Vec<_>>());
+    let needed_refs = needed.iter().map(String::as_str).collect::<Vec<_>>();
+    let policy = if exact {
+        AuthorizationPolicy::require_all_exact(&needed_refs)
+    } else {
+        AuthorizationPolicy::require_all(&needed_refs)
+    };
     let grant = CallerGrant::at_gate(caller_grant, caller_scopes);
     authorizer
         .check(&grant, &policy, target)

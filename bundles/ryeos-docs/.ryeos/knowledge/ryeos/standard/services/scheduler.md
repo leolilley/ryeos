@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T08:17:08Z:ba00457cc125af9d96e201ca95053619d9e4781c34f64817bce326642a709d8d:ed25519.zBgInXt9gzrT93SOKzic5z2ymcNBrnutXRGpyh0/2w3RNaVNuIKbYHhVDJC2HtTdDSeM86iT6FKVpj3nkHo2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T03:08:39Z:a2333a3601b9f537336c57769dfd5d5c2d52cd0eba0632016bd6e3be96e9fbe8:ed25519.MZE3Zsyd44Tj79HAsj64fXVhpgnJ7ExiTJ2e9nIzvK5kMf8lM9Br/vHLHk6J/9DoQX+MxEqQRPPXMWm3mFmtDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -10,7 +10,7 @@ description: Scheduler service reference.
 
 Invariant: scheduler services manage one-shot and recurring specs for items that produce an admitted launch capsule (directives, graphs and subprocess tools), and their fire history, in daemon state.
 
-Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, and `scheduler/show_fires`.
+Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, `scheduler/show_fires`, and `scheduler/next_fires` (the next `count` fire times, at most the item's `max_count`).
 
 `scheduler/register` requires an explicit complete schedule contract:
 `schedule_id`, `item_ref`, `schedule_type`, `expression`, object `params`,

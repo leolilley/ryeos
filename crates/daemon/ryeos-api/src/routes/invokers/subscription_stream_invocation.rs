@@ -71,6 +71,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         let last_seen = last_event_id;
 
         let events_svc = ctx.state.events.clone();
+        let byte_budget = super::stream_helpers::shared_replay_budget(&ctx.state.events)?;
         let state_store_clone = ctx.state.state_store.clone();
         let keep_alive_secs = self.keep_alive_secs;
 
@@ -96,6 +97,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                     after_chain_seq: last_seen,
                     limit: replay_batch_size,
                     event_types: None,
+                    byte_budget,
                 })
                 .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")));
 
@@ -127,6 +129,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                 after_chain_seq: Some(max_seq),
                                 limit: replay_batch_size,
                                 event_types: None,
+                                byte_budget,
                             });
 
                         match page {
@@ -192,6 +195,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                             },
                                             limit: replay_batch_size,
                                             event_types: None,
+                                            byte_budget,
                                         });
 
                                     match page_result {

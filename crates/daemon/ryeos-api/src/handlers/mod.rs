@@ -85,6 +85,8 @@ pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
 pub mod model_providers_validate;
 pub mod models_options;
+pub mod models_routing;
+pub mod models_set_routing;
 pub mod node_journal;
 pub mod node_locality;
 pub mod node_locality_groups;
@@ -153,6 +155,8 @@ pub mod scheduler_explain_fire;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_next_fires;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_reauthorize;
@@ -209,9 +213,19 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         events_chain_replay::DESCRIPTOR.service_ref,
         events_chain_replay::LIMITS,
     ),
+    (events_replay::DESCRIPTOR.service_ref, events_replay::LIMITS),
     (
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
+    ),
+    (
+        models_set_routing::DESCRIPTOR.service_ref,
+        models_set_routing::LIMITS,
+    ),
+    #[cfg(feature = "scheduling")]
+    (
+        scheduler_next_fires::DESCRIPTOR.service_ref,
+        scheduler_next_fires::LIMITS,
     ),
 ];
 
@@ -282,6 +296,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     usage_summary::DESCRIPTOR,
     usage_window::DESCRIPTOR,
     models_options::DESCRIPTOR,
+    models_routing::DESCRIPTOR,
+    models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
     external_content_import::DESCRIPTOR,
@@ -453,6 +469,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_show_fires::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_next_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

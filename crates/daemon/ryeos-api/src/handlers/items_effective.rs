@@ -369,6 +369,7 @@ fn read_launch_digest(
         after_chain_seq: None,
         limit: 500,
         event_types: None,
+        byte_budget: state.events.shared_replay_budget()?,
     })?;
     let launch_type = RuntimeEventType::AsLaunchedResolution.as_str();
     for record in replay.events {
@@ -436,6 +437,17 @@ fn contract_violation_error(
 /// stable error codes. Renderers can branch on these instead of
 /// parsing error messages.
 fn map_engine_error(e: EngineError) -> HandlerError {
+    // An item a signer's standing refuses answers its own code and status
+    // and its own wording, as it does on a launch.
+    if let Some(trust) = e.trust_refusal()
+        && trust.is_signer_standing()
+    {
+        return HandlerError::Structured {
+            code: trust.code().to_owned(),
+            status: trust.signer_standing_status(),
+            body: serde_json::json!({ "code": trust.code(), "error": trust.to_string() }),
+        };
+    }
     match &e {
         EngineError::EffectiveItemNotFound { canonical_ref: _ } => HandlerError::NotFound,
         EngineError::EffectiveItemWrongKind {
@@ -489,6 +501,30 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_item_a_signers_standing_refuses_answers_its_code_status_and_wording() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let (code, status, wording) = (
+                refusal.code(),
+                refusal.signer_standing_status(),
+                refusal.to_string(),
+            );
+            let shared = EngineError::Shared(std::sync::Arc::new(EngineError::Trust(refusal)));
+            match map_engine_error(shared) {
+                super::HandlerError::Structured {
+                    code: got,
+                    status: got_status,
+                    body,
+                } => {
+                    assert_eq!(got, code);
+                    assert_eq!(got_status, status);
+                    assert_eq!(body["error"], wording);
+                }
+                _ => panic!("{code} did not answer a structured refusal"),
+            }
+        }
+    }
+
     use ryeos_engine::contracts::{
         InstanceValidationReport, InstanceViolation, InstanceViolationCode, ItemSourceRoot,
     };

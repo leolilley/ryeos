@@ -2226,8 +2226,14 @@ fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge:
 
 /// The signed `authorization` policy member a grant operation reads: the
 /// shipped standard lifetimes, signed by the node.
+/// The node's authorization and authority-log policy members, planted once:
+/// a second grant finds them as the node published them, so the start sees
+/// no policy file the log does not record.
 fn plant_authorization_policy(fx: &Fixture) {
     let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    if directory.join("authorization.yaml").exists() {
+        return;
+    }
     std::fs::create_dir_all(&directory).unwrap();
     let body = "schema: 3\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
                 remote_principal: 2592000\nwarn_before_secs: 1209600\n";
@@ -3232,6 +3238,7 @@ mod apply_staged {
             // Not the operator: nothing the record says about who asked may
             // matter to the decision.
             requested_by: "e".repeat(64),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets {
                 provides_kinds: vec!["anything".to_owned()],
@@ -4450,3 +4457,5 @@ mod gate_probe;
 mod admission;
 
 mod act_log;
+
+mod node_space_edit;
