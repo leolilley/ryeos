@@ -122,6 +122,7 @@ pub mod restart_skipped_report;
 mod retained_bundle_evidence;
 pub mod retained_operator_owners;
 pub mod retention_exclusion;
+pub mod root_fresh_act;
 pub mod route_diagnostics;
 pub mod route_handler_principal;
 pub mod run_deadline;

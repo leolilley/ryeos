@@ -110,3 +110,35 @@ fn a_run_launched_from_a_seat_keeps_its_session_and_holds_no_fresh_act_nested() 
         "the session grant is kept; the fresh-act fact is what the gate reads"
     );
 }
+
+#[test]
+fn the_requests_act_survives_narrowing_only_as_the_held_act_for_its_root_service() {
+    let request = retained_from_a_signed_request();
+    let act = request.request_fresh_act().expect("a signed request's act");
+    let narrowed = request
+        .narrowed_for_execution(request.scopes.clone(), SITE, SITE)
+        .expect("narrow")
+        .holding_root_fresh_act(Some(act));
+    // Held, not carried: nothing reads it as the call's own act.
+    assert!(!narrowed.is_fresh_act());
+    assert_eq!(narrowed.signed_request_digest, None);
+    // Nested work narrows again and holds none of it.
+    let nested = narrowed
+        .narrowed_for_execution(narrowed.scopes.clone(), SITE, SITE)
+        .expect("narrow");
+    let mut nested = nested;
+    assert!(nested.take_root_fresh_act().is_none());
+    // The root service step takes it back, with the digest the request carried.
+    let mut held = narrowed;
+    let act = held.take_root_fresh_act().expect("held act");
+    assert!(held.take_root_fresh_act().is_none());
+    let root = held.with_root_service_act(act);
+    assert!(root.is_fresh_act());
+    assert_eq!(root.signed_request_digest, Some("a".repeat(64)));
+}
+
+#[test]
+fn a_request_nothing_authenticated_holds_no_act() {
+    let context = HandlerContext::new(PRINCIPAL.to_owned(), Vec::new(), true);
+    assert!(context.request_fresh_act().is_none());
+}

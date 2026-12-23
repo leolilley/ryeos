@@ -13,6 +13,7 @@ mod narrowed_context_guard;
 mod node_secret_readers_guard;
 mod recording_depth_writer_guard;
 mod registered_project_outcome_guard;
+mod root_fresh_act_guard;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 mod seat_reader_guard;

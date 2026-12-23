@@ -1717,13 +1717,18 @@ async fn admit_execution_with_publication(
     // Narrowing to the caller's own scopes changes nothing they hold, so the
     // grant behind those scopes still stands beside them at the gate.
     let caller_grant = principal.caller_grant.clone();
+    // Narrowing is for what a run will carry, so it clears the request's own
+    // act. That act is read first and held beside the narrowed context: only
+    // the in-process service step of this request's root item takes it back.
+    let request_act = principal.request_fresh_act();
     let principal = principal
         .narrowed_for_execution(
             principal.scopes.clone(),
             state.threads.site_id(),
             &execution_origin_site_id,
         )
-        .map_err(|e| RouteDispatchError::Forbidden(format!("{e:#}")))?;
+        .map_err(|e| RouteDispatchError::Forbidden(format!("{e:#}")))?
+        .holding_root_fresh_act(request_act);
     let caller_principal_id = principal.fingerprint.clone();
     ryeos_app::project_owner::require_expected_owner(
         &state,
