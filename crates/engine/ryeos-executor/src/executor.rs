@@ -333,6 +333,21 @@ fn recording_integrity(detail: impl Into<String>) -> anyhow::Error {
     .into()
 }
 
+/// What the gate judged, handed to a service handler: its proof, where the
+/// caller's grant was declared, and the grant itself. A recorded call and a hot
+/// read build their handler context through this one step, so neither can
+/// leave a piece out.
+fn with_gate_judgement(
+    hctx: ryeos_app::handler_context::HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
+    declared_at: Option<String>,
+    grant: ryeos_runtime::grant_check::CallerGrant,
+) -> ryeos_app::handler_context::HandlerContext {
+    hctx.with_gate_proof(proof)
+        .with_declared_at(declared_at)
+        .with_gate_grant(grant)
+}
+
 fn select_service_handler_context(
     metadata: &std::collections::HashMap<String, Value>,
     local_handler_context: Option<ryeos_app::handler_context::HandlerContext>,
@@ -1459,9 +1474,12 @@ pub async fn execute_service_verified(
                 let scope = hctx.task_scope().cloned();
                 let call = handler(
                     task_params.clone(),
-                    hctx.with_gate_proof(task_proof.clone())
-                        .with_declared_at(task_declared_at)
-                        .with_gate_grant(task_gate_grant),
+                    with_gate_judgement(
+                        hctx,
+                        task_proof.clone(),
+                        task_declared_at,
+                        task_gate_grant,
+                    ),
                     task_proof,
                     Arc::new(task_state.clone()),
                 );
@@ -1567,12 +1585,15 @@ pub async fn execute_service_verified(
             .clone();
         let result = handler(
             params,
-            hctx.with_gate_proof(proof.clone())
-                .with_declared_at(declared_at)
-                .with_gate_grant(ryeos_runtime::grant_check::CallerGrant::at_gate(
+            with_gate_judgement(
+                hctx,
+                proof.clone(),
+                declared_at,
+                ryeos_runtime::grant_check::CallerGrant::at_gate(
                     ctx.caller_grant.as_ref(),
                     &ctx.caller_scopes,
-                )),
+                ),
+            ),
             proof,
             Arc::new(state.clone()),
         )
