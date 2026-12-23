@@ -38,7 +38,8 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     let project = common::process_scopes::tempdir().expect("project tempdir");
     local_worker_route::plant_directive(project.path(), "test/local_route", &fixture)
         .expect("plant directive");
-    adopt(project.path());
+    common::process_scopes::hand_over(project.path())
+        .expect("hand the project to the node account");
     let (status, body) = tokio::time::timeout(
         std::time::Duration::from_secs(60),
         h.post_execute(
@@ -120,19 +121,4 @@ fn modes_under(roots: &[&Path]) -> String {
         walk(root, &mut out);
     }
     out
-}
-
-/// In the real process-scope mode the test process is an administrator and the
-/// node runs as another account: hand it the project the test just filled in,
-/// so the node can write beside the planted items. Nothing without that mode.
-fn adopt(path: &Path) {
-    if let Some(account) = std::env::var_os(common::process_scopes::SCOPE_ACCOUNT_ENV) {
-        let status = std::process::Command::new("chown")
-            .arg("-R")
-            .arg(account)
-            .arg(path)
-            .status()
-            .expect("run chown");
-        assert!(status.success(), "chown of {} failed", path.display());
-    }
 }
