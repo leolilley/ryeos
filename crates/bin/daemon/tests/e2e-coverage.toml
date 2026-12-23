@@ -819,6 +819,11 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app
 covers = ["ryeos-api", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs"]
 
+[tests.set_aside_commands_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/init/bundle_admit.rs", "crates/engine/ryeos-node-runtime/src/bundle_admission/scan.rs"]
+authority = true
+
 [tests.state_span_tree]
 covers = ["ryeos-state", "ryeos-tracing"]
 paths = ["crates/daemon/ryeos-app/src/state_store/**"]
