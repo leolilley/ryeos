@@ -23,9 +23,14 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
             register_workflow_bundles(state_path, fixture)?;
             local_worker_route::plant(state_path, fixture, &counter_for_plant)
         };
-    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
-        .await
-        .expect("start daemon with the local worker route fixture");
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+        cmd.env(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_executor=debug,ryeos_app=debug",
+        );
+    })
+    .await
+    .expect("start daemon with the local worker route fixture");
     local_worker_route::assert_transport(&h.state_path).expect("signed record names a worker");
 
     let project = tempfile::tempdir().expect("project tempdir");
@@ -43,6 +48,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     .expect("the directive run answers within 60s")
     .expect("post /execute");
     if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         let stderr = h.drain_stderr_nonblocking().await;
         panic!("the run did not succeed: {status}\nbody={body:#}\n--- daemon stderr ---\n{stderr}");
     }
