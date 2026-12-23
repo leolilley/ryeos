@@ -150,7 +150,8 @@ pub struct StoredRecordFinding {
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
     /// `provider config charge cap`, `key link`, `registry pin`,
-    /// `remote pin`, `authorized-key grant` or `admission token`.
+    /// `remote pin`, `authorized-key grant`, `admission token` or
+    /// `node hook source`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -1909,23 +1910,24 @@ fn record_not_reapplied_sections(facts: &Facts) -> Result<()> {
 /// Record the operator sections `ryeos node reset policy-generation` takes
 /// from the new profile, as the upgrade apply does: each operator-applied
 /// section named in `--reset-section` and not in `--keep-section`, with the
-/// digest of the operator's value and of the profile's. Run before the reset
-/// operation; a reset the operation then refuses leaves a record the doctor
-/// row clears by itself, since the generation still holds the section.
-pub(crate) fn record_not_reapplied_for_reset(
+/// digest of the operator's value and of the profile's. Read before the
+/// reset operation, from the generation it replaces, and written only after
+/// the node has judged and applied the reset: a reset it refuses changes no
+/// node file.
+pub(crate) fn not_reapplied_for_reset(
     app_root: &Path,
     source: &Path,
     node_profile: &str,
     host_class: &str,
     keep: &[String],
     reset: &[String],
-) -> Result<()> {
+) -> Result<Vec<ryeos_node::unreapplied_sections::NotReappliedSection>> {
     let choices = SectionChoices {
         keep: keep.iter().cloned().collect(),
         reset: reset.iter().cloned().collect(),
     };
     if choices.reset.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .context("load the node signer registry")?;
@@ -1941,31 +1943,45 @@ pub(crate) fn record_not_reapplied_for_reset(
         ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
             .context("read the installed policy generation")?
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let own = own_sections(
         &installed.policies,
         installed.operator_sections.as_ref(),
         &shipped.policies,
     );
-    let entries = not_reapplied_entries(&own, &choices)?;
-    write_not_reapplied(app_root, entries)
+    not_reapplied_entries(&own, &choices)
 }
 
 /// Write recorded sections under the node's state lock.
-fn write_not_reapplied(
+pub(crate) fn write_not_reapplied(
     app_root: &Path,
     entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
 ) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
-    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),
     )
     .context(
         "recording the operator sections the replacement resets requires the daemon to be stopped",
     )?;
+    write_not_reapplied_locked(app_root, &state_lock, entries)
+}
+
+/// Write recorded sections by a caller that already holds the node's state
+/// lock; the guard is the proof, checked to be this node's, and the lock is
+/// not taken again.
+pub(crate) fn write_not_reapplied_locked(
+    app_root: &Path,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
+    state_lock.ensure_protects_app_root(app_root)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
     let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(app_root)?;
     ryeos_node::unreapplied_sections::record_not_reapplied(app_root, &node_key, entries)
 }
@@ -2339,6 +2355,7 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
+    found.extend(detect_renamed_node_hooks(app_root)?);
     found.extend(detect_registry_pin_fingerprints(app_root)?);
     found.extend(remote_pins::detect_remote_pins(app_root)?);
     found.extend(crate::node_upgrade_grants::detect_stale_grants(app_root)?);
@@ -2346,6 +2363,28 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
         app_root,
     )?);
     Ok(found)
+}
+
+/// The node's own hook source at the node hook layer's earlier item path.
+/// Nothing in the plan renames it (the owner signs it again), so it is a
+/// finding the owner cures by hand, with the text doctor and the launch
+/// refusal give.
+fn detect_renamed_node_hooks(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let file = ryeos_engine::hooks::renamed_node_hooks_file(app_root);
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) => Ok(vec![StoredRecordFinding {
+            record_kind: "node hook source",
+            file: file.display().to_string(),
+            found: "config:ryeos-runtime/hooks/operator".to_owned(),
+            expected: "config:ryeos-runtime/hooks/node".to_owned(),
+            cure: ryeos_engine::hooks::hook_layer_renamed_cure(
+                Some(app_root),
+                file.with_file_name("node.yaml").exists(),
+            ),
+        }]),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
 }
 
 /// Reader 7: every file left in `<app>/.ryeos/node/trust/links/`. Key links
@@ -6298,6 +6337,23 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.yaml"), "schema: ryeos/registry-pin/v1\n").unwrap();
         assert!(detect_stored_records(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_node_hook_source_at_the_earlier_path_is_a_finding_naming_the_rename() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        let file = ryeos_engine::hooks::renamed_node_hooks_file(app.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "category: ryeos-runtime/hooks\n").unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["node hook source"]);
+        assert!(
+            found[0].file.ends_with("hooks/operator.yaml"),
+            "{:?}",
+            found[0]
+        );
+        assert!(found[0].cure.contains("hooks/node.yaml"), "{:?}", found[0]);
     }
 
     #[test]

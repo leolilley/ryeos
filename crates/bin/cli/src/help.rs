@@ -1078,6 +1078,11 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "Retire predecessor external-content bindings",
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--json] [--app-root <DIR>]",
         ),
+        "node reset bundle-events" => (
+            "ryeos node reset bundle-events",
+            "Retire bundle-event chains written before they were keyed by owner",
+            "ryeos node reset bundle-events [--dry-run | --confirm] [--json] [--app-root <DIR>]",
+        ),
         "node large-objects purge-quarantine" => (
             "ryeos node large-objects purge-quarantine",
             "Discard the damaged large objects scrub quarantined",

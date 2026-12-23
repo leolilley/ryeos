@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:f34b77d181fe335eec9bf166d88daa5761e9eaf5a93c05022ac3ad5aedb6f93b:ed25519.kMhDh0ME8bKnM8cV01A00WdvitPe4lKxtg1eIEBbhCb3Bz34NwBNuIOlwePjJudLWlufKcUYMVvfmfHp6eOAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T09:45:17Z:1aabeee476f90f16db3816d100db2c0b1f725439139054ccba08c0dfb43719f8:ed25519.bsqPJSn7dIrgsl9Ds/ZthF5UR0cxsDhbaQm4opjxYu6ljV9OjMghDZQzYO4OuD4w+/9ERYqApjWTLTlUGIlHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -52,7 +52,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote doctor` | `ryeos.execute.service.remote/doctor` | signed auth probe; project status if `--project` is supplied, both only after the complete configured identity matches | `GET /health`, `GET /public-key`, then `GET /threads?limit=1` and optionally `POST /project/status` only on an exact identity match |
 | `ryeos remote authorize` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/authorize-key` | `POST /authorize-key` |
 | `ryeos remote revoke` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.identity/revoke-key` | `POST /revoke-key` |
-| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head` | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
+| `ryeos remote push` / `service:remote/push` | `ryeos.execute.service.remote/push` | `ryeos.execute.service.objects/has`, `ryeos.execute.service.objects/put`, `ryeos.execute.service.system/push-head`, `ryeos.execute.service.system/sync-table` | `GET /ingest-ignore`, `GET /sync-table`, `POST /objects/has`, `POST /objects/put`, `POST /push-head` |
 | `ryeos remote reconcile-project-head` | `ryeos.execute.service.remote/reconcile-project-head` | the delegating operator: push scopes; peer node: `ryeos.execute.service.objects/closure/get` | `POST /objects/put`, `POST /objects/closure/get`, `POST /objects/has`, `POST /push-head` |
 | `ryeos remote pull` | `ryeos.execute.service.remote/pull` | `ryeos.execute.service.objects/get` (reads are scoped to the `root` the command names; `objects/get-any` is operator-only and never granted to a peer) | `POST /objects/has`, `POST /objects/get` |
 | `ryeos remote execute` | `ryeos.execute.service.remote/admin` | push scopes + `ryeos.execute.service.objects/get` + caps required by the executed item | `GET /ingest-ignore`, `POST /objects/has`, `POST /objects/put`, `POST /push-head`, `POST /execute`, `POST /objects/get` |
@@ -93,6 +93,14 @@ Notes:
 - `remote.admin` is a **local** umbrella capability for high-impact
   remote orchestration commands. It is not automatically sent to the
   target daemon and does not replace remote authorized-key scopes.
+- `remote push` reads the remote's sync table first and sends only the roots of
+  this node's table the remote also has. Each root it drops is reported in the
+  result's `left_out` as `receiver_lacks_root` (the remote has no such root) or
+  `receiver_root_shape_differs` (it has the root as a file or directory the other
+  way). The optional `strict` argument (`true`) refuses the push instead, with
+  `remote_sync_root_missing` naming the roots, before anything is uploaded. A
+  remote that is outside its own table refuses a root at `push-head` with
+  `project_root_not_in_sync_table`.
 - `outbound_principal` on `service:remote/push` and `service:remote/run` is
   `delegated` (the caller under its signed delegation, the default) or `node`
   (the source node key alone, the default when the caller is the node itself).

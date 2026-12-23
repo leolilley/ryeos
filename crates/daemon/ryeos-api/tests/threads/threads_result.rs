@@ -137,6 +137,8 @@ async fn the_owner_gets_the_body_and_its_digest_matches_the_thread_read() {
     let read = threads_get::handle(
         threads_get::Request {
             thread_id: "T-body".to_owned(),
+            include: Vec::new(),
+            event_limit: None,
         },
         ctx(OWNER),
         state,

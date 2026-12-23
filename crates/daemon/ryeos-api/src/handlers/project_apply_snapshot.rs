@@ -306,7 +306,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         &ctx,
         Path::new(&req.project_path),
     )?;
-    let project_path = admitted.canonical;
+    let (project_path, project_directory) = admitted.into_parts();
     let canonical_project_path = project_path
         .to_str()
         .ok_or_else(|| {
@@ -317,7 +317,6 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             )
         })?
         .to_owned();
-    let project_directory = admitted.directory;
     project_directory.ensure_path_binding()?;
     let project_hash = ryeos_state::refs::deployed_project_key(&canonical_project_path);
     let apply_lock = project_apply_lock(&project_hash);
@@ -383,7 +382,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             req.project_name,
             declared.map_or_else(|| "no name".to_owned(), |name| name.to_string()))).into());
     }
-    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)?;
+    ryeos_state::project_sync::validate_project_tree_paths(&tree, &policy, &state.sync_include)
+        .map_err(crate::handlers::sync_table::typed_sync_table_refusal)?;
     ryeos_state::project_sync::validate_project_tree_against_target_ignore(
         &tree,
         &target_ignore.matcher,

@@ -57,13 +57,13 @@ pub(super) fn thread_detail_from_committed_snapshot(
 impl StateStore {
     /// Record why the thread's launch failed, once, at the same StateStore
     /// linearization point as the other runtime writes. Returns whether this
-    /// call wrote the document; see
+    /// call wrote the document, found one already held, or wrote nothing; see
     /// [`runtime_db::RuntimeDb::record_thread_failure_diagnostics`].
     pub fn record_thread_failure_diagnostics(
         &self,
         thread_id: &str,
         diagnostics: &runtime_db::ThreadFailureDiagnostics,
-    ) -> Result<bool> {
+    ) -> Result<runtime_db::FailureRecord> {
         let _permit = self.acquire_write_permit()?;
         self.lock()?
             .runtime_db

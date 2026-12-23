@@ -19,7 +19,7 @@ use ryeos_app::execution_history_reset::{
     ExecutionHistoryScratchRepairReport, SchedulerHistoryResetParticipant,
 };
 use ryeos_node::offline_operation::{
-    ImageSeed, LocalApplied, LocalDraft, OfflineHost, TypedReport, apply_local,
+    ImageSeed, LocalApplied, LocalDraft, OfflineHost, TypedReport, apply_local_judged,
 };
 use serde_json::Value;
 
@@ -84,27 +84,70 @@ impl CliHost {
         inputs: BTreeMap<String, Vec<u8>>,
         expected_result: BTreeMap<String, String>,
     ) -> Result<LocalApplied> {
-        // The operator's own process is where the operator key is read. An
-        // offline operation applies to the node's own files, so the key it is
-        // signed with must be the node's operator key, not another client key.
-        crate::client_key::require_operator_key(app_root)?;
         // Every local offline operation (policy apply, trust pin and retire,
         // resets and the rest) changes a stopped node's files, so none runs
         // between the steps of an upgrade apply by another process.
         ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(app_root)?;
         let key_path = crate::transport::signing::client_signing_key_path(app_root)?;
-        let operator = lillux::crypto::load_signing_key(&key_path)
-            .with_context(|| format!("load the operator key {}", key_path.display()))?;
-        apply_local(
+        let signer = lillux::crypto::load_signing_key(&key_path)
+            .with_context(|| format!("load the signing key {}", key_path.display()))?;
+        self.apply_signed(
+            app_root,
+            &signer,
+            operation,
+            arguments,
+            inputs,
+            expected_result,
+        )
+    }
+
+    /// Apply one operation signed by `signer`. The node judges the signer: a
+    /// key it holds no grant for is refused before any file changes.
+    pub(crate) fn apply_signed(
+        &self,
+        app_root: &Path,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        operation: &str,
+        arguments: Value,
+        inputs: BTreeMap<String, Vec<u8>>,
+        expected_result: BTreeMap<String, String>,
+    ) -> Result<LocalApplied> {
+        self.apply_signed_judged(
+            app_root,
+            signer,
+            operation,
+            arguments,
+            inputs,
+            expected_result,
+            &mut |_| Ok(()),
+        )
+    }
+
+    /// As `apply_signed`, running `after_judged` once the node has judged the
+    /// request ready and before it applies it. A refused request never runs it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_signed_judged(
+        &self,
+        app_root: &Path,
+        signer: &lillux::crypto::Ed25519SigningKey,
+        operation: &str,
+        arguments: Value,
+        inputs: BTreeMap<String, Vec<u8>>,
+        expected_result: BTreeMap<String, String>,
+        after_judged: &mut dyn FnMut(&ryeos_node_runtime::state_lock::StateLock) -> Result<()>,
+    ) -> Result<LocalApplied> {
+        apply_local_judged(
             app_root,
             self,
-            &operator,
+            signer,
             LocalDraft {
                 operation: operation.to_owned(),
                 arguments,
                 inputs,
                 expected_result,
             },
+            &ryeos_node::offline_operation::ApplyOptions::default(),
+            after_judged,
         )
         .with_context(|| format!("offline operation {operation}"))
     }
