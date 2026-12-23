@@ -20,7 +20,7 @@ fn install_relay_fixture(state: &ryeos_app::state::AppState) {
     test_state::write_fixture_bundle_item(
         state,
         "views/test/seat-run-relay.yaml",
-        "name: seat-run-relay\nversion: \"1.0.0\"\ndescription: Fixture view whose affordance invokes an authority act\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    collection: rows\nprojections:\n  primary: item_ref\naffordances:\n  - id: issue\n    label: Issue\n    invoke:\n      plane: rye\n      ref: service:identity/authorize-key\n      args:\n        public_key: \"{record.public_key}\"\n        label: \"{record.label}\"\n        scopes:\n          - ryeos.read.project.live\n",
+        "name: seat-run-relay\nversion: \"1.0.0\"\ndescription: Fixture view whose affordance invokes an authority act\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    collection: rows\nprojections:\n  primary: item_ref\naffordances:\n  - id: issue\n    label: Issue\n    invoke:\n      plane: rye\n      ref: service:identity/authorize-key\n      args:\n        public_key: \"{record.public_key}\"\n        label: \"{record.label}\"\n        scopes:\n          - ryeos.execute.service.identity/authorize-key\n",
     );
     test_state::write_fixture_bundle_item(
         state,
