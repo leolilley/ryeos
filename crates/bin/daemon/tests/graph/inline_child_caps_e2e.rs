@@ -104,39 +104,74 @@ fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
     nodes
 }
 
+/// The thread of the child graph the parent ran inline: the one created for
+/// `graph:child_inline`.
+fn child_thread(all: &[(String, String, Value)]) -> Option<String> {
+    all.iter()
+        .find(|(_, kind, payload)| {
+            kind == "thread_created" && payload["item_ref"] == "graph:child_inline"
+        })
+        .map(|(thread, _, _)| thread.clone())
+}
+
+/// Whether a thread started a step at `node`.
+fn thread_started_node(all: &[(String, String, Value)], thread: &str, node: &str) -> bool {
+    all.iter().any(|(owner, kind, payload)| {
+        owner == thread && kind == "graph_step_started" && payload["node"] == node
+    })
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_inline_child_declaring_a_capability_its_parent_lacks_is_refused_and_runs_nothing() {
     let (rig, events) = run(&[]).await;
     // The parent's own declaration, not the child's, is what the test varies.
     assert!(!parent(&[]).contains(CHILD_CAP));
     let all = rig.h.principal_events().await;
-    let text = serde_json::to_string(&(&events, &all)).expect("events serialise");
-    assert!(text.contains("caller_capability_not_covered"), "{all:#?}");
-    assert!(text.contains(CHILD_CAP), "{all:#?}");
-    // The parent took its error branch, and the child never ran its return
-    // node.
+    // One refusal event names the code, the child item and the uncovered
+    // capability together.
+    assert!(
+        all.iter().any(|(_, _, payload)| {
+            let text = payload.to_string();
+            text.contains("caller_capability_not_covered")
+                && text.contains("graph:child_inline")
+                && text.contains(CHILD_CAP)
+        }),
+        "{all:#?}"
+    );
+    // The parent took its error branch.
     assert_eq!(
         nodes_started(&events),
         ["call_child", "recover"],
         "{events:#?}"
     );
-    assert!(
-        !all.iter().any(|(_, kind, payload)| {
-            kind == "graph_step_started" && payload["node"] == "done"
-        }),
-        "{all:#?}"
-    );
+    // The child, whichever thread it left, started no step of its own; the
+    // parent's and the child's final nodes share the name `done`, so this is
+    // judged by thread.
+    if let Some(child) = child_thread(&all) {
+        assert!(
+            !all.iter()
+                .any(|(owner, kind, _)| *owner == child && kind == "graph_step_started"),
+            "{all:#?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_inline_child_whose_capabilities_the_parent_covers_runs() {
     let (rig, events) = run(&[CHILD_CAP]).await;
     let all = rig.h.principal_events().await;
-    let text = serde_json::to_string(&(&events, &all)).expect("events serialise");
-    assert!(!text.contains("caller_capability_not_covered"), "{all:#?}");
+    assert!(
+        !all.iter().any(|(_, _, payload)| payload
+            .to_string()
+            .contains("caller_capability_not_covered")),
+        "{all:#?}"
+    );
     assert_eq!(
         nodes_started(&events),
         ["call_child", "done"],
         "{events:#?}"
     );
+    // The child's own thread ran its return node.
+    let child = child_thread(&all).expect("the child left a thread");
+    assert!(thread_started_node(&all, &child, "done"), "{all:#?}");
 }
