@@ -689,7 +689,7 @@ pub async fn handle(
                 ryeos_executor::execution::project_source::resolve_project_context(
                     &state,
                     &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-                    &admitted_project.canonical,
+                    admitted_project.canonical(),
                     &ctx.fingerprint,
                     &format!("thread-input-{thread_id}"),
                     None,
@@ -707,7 +707,7 @@ pub async fn handle(
                 .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
             let launch_provenance =
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    project_ctx.effective_path.clone(),
+                    admitted_project,
                     project_ctx.request_engine.clone(),
                     resolved_authority.project.clone(),
                 )
@@ -1307,6 +1307,7 @@ mod tests {
             executor_ref: Some("executor:test/directive".to_string()),
             runtime_ref: Some("runtime:test/directive".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 

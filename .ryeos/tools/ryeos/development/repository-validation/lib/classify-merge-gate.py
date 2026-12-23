@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T00:42:36Z:aae6680576c6c2a64d01eb86a112ca701cdd3c0f9573071de424dfd96f6ce9c4:ed25519.EbcCVe4UIK+q2O6MHHWX7Qz/hJNTAM8x3s/02S9NKtoE2P+ozBZ/F1z+rgwGXJ/NzLhPfSeMLs1AmD/cB3lWAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T17:18:27Z:d4f23451c583fa3d2423ca6c4d4f0b6dea0c97d448704d6d392e2838d068c1a5:ed25519.Iw7mIRnv08m7gdsN6sPOB7QEgmyAf5cWJ2l0pneUeNYIe5b/ARepeILeTOyAtWVWc5q7LPCoIw+gxj9wlyNXCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -724,8 +724,8 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation"} or "covers" not in entry:
-            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set` and `isolation`, nothing else")
+        if not isinstance(entry, dict) or not set(entry) <= {"covers", "paths", "authority", "bundle_set", "isolation", "synthetic_bins"} or "covers" not in entry:
+            raise ValueError(f"[tests.{name}] needs `covers` and may have `paths`, `authority`, `bundle_set`, `isolation` and `synthetic_bins`, nothing else")
         lists = {}
         for key in ("covers", "paths"):
             value = entry.get(key, [])
@@ -741,8 +741,11 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         isolation = entry.get("isolation")
         if isolation is not None and isolation not in E2E_ISOLATIONS:
             raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
+        if "synthetic_bins" in entry and entry["synthetic_bins"] is not True:
+            raise ValueError(f"[tests.{name}].synthetic_bins must be true when present")
         lists["bundle_set"] = bundle_set
         lists["isolation"] = isolation
+        lists["synthetic_bins"] = entry.get("synthetic_bins") is True
         out[name] = lists
     return out
 
@@ -767,7 +770,8 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
     A test whose coverage entry names a bundle_set or an isolation does not run
     in the ordinary e2e shards: it runs in a job that populates that bundle set
     (development when unnamed) and, for isolation "process_scope", in the
-    process-scope e2e job, which provides the per-scope contract.
+    process-scope e2e job, which provides the per-scope contract. A group holding
+    a test whose entry says `synthetic_bins = true` carries that flag.
     """
     groups: dict[tuple[str, str], list[str]] = {}
     for name in sorted(names):
@@ -776,7 +780,14 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
             continue
         key = (entry.get("bundle_set") or "development", entry.get("isolation") or "none")
         groups.setdefault(key, []).append(name)
-    return [{"bundle_set": b, "isolation": i, "tests": t} for (b, i), t in sorted(groups.items())]
+    out = []
+    for (b, i), t in sorted(groups.items()):
+        group = {"bundle_set": b, "isolation": i, "tests": t}
+        if any(coverage[n].get("synthetic_bins") for n in t):
+            # The routed job builds the synthetic fixture executables first.
+            group["synthetic_bins"] = True
+        out.append(group)
+    return out
 
 
 def routed_names(coverage: dict[str, dict]) -> set[str]:

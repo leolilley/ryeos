@@ -1222,6 +1222,7 @@ fn projectless_resume() -> ResumeContext {
         executor_ref: Some("executor:test/runtime".to_string()),
         runtime_ref: Some("runtime:test/graph".to_string()),
         live_root_identity: None,
+        confined_workspace: None,
     }
 }
 
@@ -1240,7 +1241,7 @@ fn live_resume(project: &std::path::Path) -> ResumeContext {
         project_context: ProjectContext::LocalPath {
             path: project.clone(),
         },
-        live_root_identity: ResumeContext::live_root_identity_for(&authority).unwrap(),
+        live_root_identity: ResumeContext::live_root_identity_for_test(&authority).unwrap(),
         project_authority: authority,
         stable_project_identity: Some(
             ryeos_app::launch_metadata::StableProjectIdentity::from_path(&project, "site:test")
@@ -2106,6 +2107,7 @@ fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             stable_project_identity: None,
             live_root_identity: None,
+            confined_workspace: None,
             local_overlay_root: None,
             original_snapshot_hash: None,
             original_pushed_head_ref: None,

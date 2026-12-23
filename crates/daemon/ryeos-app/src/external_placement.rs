@@ -9475,6 +9475,9 @@ pub(crate) fn require_guest_package_artifact_floor_bytes(
 }
 
 #[cfg(test)]
+mod guest_selection_tests;
+
+#[cfg(test)]
 mod session_lease_tests;
 
 #[cfg(test)]

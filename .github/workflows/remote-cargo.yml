@@ -35,7 +35,7 @@ name: Remote cargo
 #   gh workflow run remote-cargo.yml --ref work/<branch> \
 #     -f workspace=rune -f command=clippy -f args="--all-targets -- -D warnings"
 #
-# synthetic_bins=true builds the five synthetic executables the fixtures name
+# synthetic_bins=true builds the seven synthetic executables the fixtures name
 # first and sets RYEOS_TEST_SYNTHETIC_BIN_DIR to target/debug for
 # the dispatched command, for the daemon tests that read it (they are ignored
 # by default, so pass -- --ignored with command=test):
@@ -109,7 +109,7 @@ on:
         default: ""
         type: string
       synthetic_bins:
-        description: "Build the five synthetic executables the daemon fixtures name (adapter, candidate supervisor, launcher, connector, codex configuration) and set RYEOS_TEST_SYNTHETIC_BIN_DIR to the directory they land in, for this dispatch's cargo command, e.g. for an ignored test that reads it"
+        description: "Build the seven synthetic executables the daemon fixtures name (adapter, candidate supervisor, launcher, connector, codex configuration, candidate runtime, provider runtime) and set RYEOS_TEST_SYNTHETIC_BIN_DIR to the directory they land in, for this dispatch's cargo command, e.g. for an ignored test that reads it"
         required: false
         default: false
         type: boolean
@@ -390,7 +390,7 @@ jobs:
             cargo build "${prebuild[@]}"
           fi
           if [[ "$SYNTHETIC_BINS" == true ]]; then
-            # The five executables the daemon tests' synthetic fixtures name;
+            # The seven executables the daemon tests' synthetic fixtures name;
             # the test selects them by this directory, never from PATH.
             synthetic=(
               ryeos-synthetic-external-lifecycle-adapter
@@ -398,6 +398,8 @@ jobs:
               ryeos-synthetic-external-candidate-launcher
               ryeos-synthetic-external-candidate-connector
               ryeos-synthetic-codex-external-configuration
+              ryeos-synthetic-external-candidate-runtime
+              ryeos-synthetic-external-provider-runtime
             )
             build=(-p ryeos-synthetic-external-lifecycle-adapter)
             for name in "${synthetic[@]}"; do build+=(--bin "$name"); done

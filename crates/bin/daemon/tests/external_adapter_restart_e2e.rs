@@ -11,6 +11,7 @@ use ryeosd::test_support as common;
 
 mod host_backed_qualification;
 
+#[cfg(all(unix, feature = "handoff-test-support"))]
 use host_backed_qualification::QualificationEndpoint;
 
 #[path = "../../../../tests/e2e/external-execution/support/signed_bundle.rs"]
@@ -61,6 +62,10 @@ mod admitted_worker_evidence;
 
 #[path = "../../../../tests/e2e/external-execution/support/ordinary_direct.rs"]
 mod ordinary_direct;
+
+#[path = "../../../../tests/e2e/external-execution/support/public_qualification.rs"]
+mod public_qualification;
+use public_qualification::production_service;
 
 #[path = "../../../../tests/e2e/external-execution/support/ordinary_evidence.rs"]
 mod ordinary_evidence;
@@ -499,7 +504,12 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
             &loader.load_bundle_section()?,
             policy.require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?,
             &table)?;
-        anyhow::ensure!(config.external_execution.len() == 1, "expected one installed fixture binding");
+        anyhow::ensure!(
+            config.external_execution.len() == 1,
+            "expected one installed fixture binding, found {}: {:?}",
+            config.external_execution.len(),
+            config.external_execution.iter().map(|binding| format!("{binding:?}").chars().take(200).collect::<String>()).collect::<Vec<_>>()
+        );
         ryeos_app::node_config::sections::external_execution::provision_installed_test_placement_credential(
             state, &config.external_execution[0], credential)
     }, |_| {}).await?;
@@ -905,53 +915,13 @@ fn admit_independent_verifier_input_root(
     keys: &common::fast_fixture::FastFixture,
     input_root: &Path,
 ) -> anyhow::Result<()> {
-    use anyhow::{Context as _, ensure};
-    use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-    };
-
-    ensure!(
-        input_root.is_absolute(),
-        "verifier input root must be absolute"
-    );
-    let root = lillux::PinnedDirectory::open(input_root)?
-        .context("exact independent verifier input root absent")?;
-    let root_identity = root.identity()?;
-    let path = state.join(".ryeos/node/policies/external_content.yaml");
-    let source = std::fs::read_to_string(&path)?;
-    let mut policy: ExternalContentImportPolicyRecord =
-        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&source))?;
-    ensure!(
-        policy
-            .roots
-            .keys()
-            .all(|id| id == codex_runtime_producer::IMPORT_ROOT),
-        "fixture has unrelated ambient import roots"
-    );
-    ensure!(
-        policy.limits.max_file_bytes >= 268_435_456 && policy.limits.max_total_bytes >= 268_435_456,
-        "current import policy cannot admit the bounded Codex executable"
-    );
-    policy.roots.insert(
-        "independent-verifier-inputs".into(),
-        ExternalContentImportRoot {
-            path: input_root.to_path_buf(),
-            root_identity,
-            in_place: None,
-        },
-    );
-    policy.validate()?;
-    std::fs::write(
-        path,
-        lillux::signature::sign_content_at(
-            &serde_yaml::to_string(&policy)?,
-            &keys.node,
-            "#",
-            None,
-            common::fast_fixture::FAST_FIXTURE_TIME,
-        ),
-    )?;
-    Ok(())
+    public_qualification::admit_import_root(
+        state,
+        keys,
+        "independent-verifier-inputs",
+        input_root,
+        &[codex_runtime_producer::IMPORT_ROOT],
+    )
 }
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
@@ -961,38 +931,21 @@ async fn import_independent_verifier_tree(
     storage: &str,
     maximum_bytes: u64,
 ) -> anyhow::Result<Value> {
-    use anyhow::{Context as _, ensure};
-
-    ensure!(
+    anyhow::ensure!(
         matches!(
             member,
             "subject" | "controller" | "tools" | "configurations"
-        ) && matches!(storage, "content" | "large_content")
-            && maximum_bytes > 0,
+        ),
         "unknown verifier import request"
     );
-    let imported = production_service(
+    public_qualification::import_tree(
         harness,
-        "service:external-content/import",
-        json!({
-            "source":"filesystem", "root":"independent-verifier-inputs",
-            "path":member, "shape":"tree", "storage":storage,
-            "maximum_bytes":maximum_bytes,
-        }),
+        "independent-verifier-inputs",
+        member,
+        storage,
+        maximum_bytes,
     )
-    .await?;
-    let manifest = imported["manifest_hash"]
-        .as_str()
-        .context("verifier import has no manifest hash")?;
-    ensure!(
-        lillux::valid_hash(manifest)
-            && imported["entry_count"].as_u64().is_some_and(|n| n > 0)
-            && imported["total_bytes"]
-                .as_u64()
-                .is_some_and(|n| n <= maximum_bytes),
-        "verifier import returned an invalid exact tree"
-    );
-    Ok(imported)
+    .await
 }
 
 /// The public service, not fixture-side hashing, produces the four identities
@@ -1043,27 +996,13 @@ async fn bind_independent_verifier_tree(
     imported: &Value,
     expected_publisher: &str,
 ) -> anyhow::Result<Value> {
-    use anyhow::ensure;
-
-    let bound = production_service(
+    public_qualification::bind_tree(
         harness,
-        "service:external-content/bind",
-        json!({
-            "staging_id":imported["staging_id"],
-            "request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"],
-            "consumer_ref":independent_verifier_scenario::TOOL_REF,
-            "consumer_kind":"installed_bundle",
-        }),
+        imported,
+        independent_verifier_scenario::TOOL_REF,
+        expected_publisher,
     )
-    .await?;
-    ensure!(
-        bound["manifest_hash"] == imported["manifest_hash"]
-            && bound["consumer_ref"] == independent_verifier_scenario::TOOL_REF
-            && bound["publisher_fingerprint"] == expected_publisher,
-        "verifier tree binding changed its signed consumer or manifest"
-    );
-    Ok(bound)
+    .await
 }
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
@@ -2096,64 +2035,15 @@ async fn observe_direct_codex_diagnostic(
     scenario: &independent_verifier_scenario::IndependentVerifierScenario,
     captured_subject: &Value,
 ) -> anyhow::Result<DirectDiagnosticLive> {
-    use anyhow::{Context as _, ensure};
+    use anyhow::ensure;
 
-    let launch_id = format!("L-{:032x}", rand::random::<u128>());
-    eprintln!("direct Codex diagnostic launch_id={launch_id}; do not relaunch on uncertainty");
-    let accepted = production_service(
+    let verifier = public_qualification::launch_verifier(
         harness,
-        "service:external-content/launch-product-qualification",
-        json!({
-            "launch_id":launch_id,
-            "witness_hash":captured_subject["witness_hash"],
-            "witness_source":{"kind":"local_capture"},
-            "relationship_name":"runtime_to_external_authoring_worker",
-            "project_context":null,
-        }),
+        &captured_subject["witness_hash"],
+        "runtime_to_external_authoring_worker",
     )
     .await?;
-    ensure!(
-        accepted["status"] == "accepted" && accepted["launch_id"] == launch_id,
-        "qualification launch did not return an exact accepted coordinate: {accepted}"
-    );
-    let root = accepted["thread_id"]
-        .as_str()
-        .context("accepted direct verifier root absent")?
-        .to_owned();
-    let terminal = tokio::time::timeout(std::time::Duration::from_secs(330), async {
-        loop {
-            let detail =
-                production_service(harness, "service:threads/get", json!({"thread_id":root}))
-                    .await?;
-            ensure!(
-                detail.pointer("/thread/thread_id") == Some(&json!(root)),
-                "qualification point read changed root identity"
-            );
-            let status = detail
-                .pointer("/thread/status")
-                .and_then(Value::as_str)
-                .context("qualification root status absent")?;
-            if ryeos_state::objects::ThreadStatus::from_str_lossy(status)
-                .is_some_and(|status| status.is_terminal())
-            {
-                return Ok::<_, anyhow::Error>(detail);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .context("accepted qualification observation timed out; do not relaunch")??;
-    ensure!(
-        terminal.pointer("/thread/status") == Some(&json!("completed"))
-            && terminal.pointer("/result/outcome_code") == Some(&json!("exit:0"))
-            && terminal.pointer("/result/error") == Some(&Value::Null),
-        "direct verifier did not complete successfully: {terminal}"
-    );
-    let result = ryeos_state::external_content::products::qualification::ProductQualificationResult::from_value(
-        terminal
-            .pointer("/result/result")
-            .with_context(|| format!("direct verifier has no qualification result: {terminal}"))?,
-    )?;
+    let result = public_qualification::proposed_result(&verifier)?;
     ensure!(
         result.claims
             == independent_verifier_scenario::CLAIMS
@@ -2163,34 +2053,19 @@ async fn observe_direct_codex_diagnostic(
             && result.subject_manifest_hash == scenario.subject_manifest_hash,
         "direct verifier did not propose the exact signed diagnostic claims"
     );
-    let published = production_service(
+    let (qualification_hash, evidence) = public_qualification::publish_qualification(
         harness,
-        "service:external-content/qualify-product",
-        json!({
-            "witness_hash":captured_subject["witness_hash"],
-            "witness_source":{"kind":"local_capture"},
-            "relationship_name":"runtime_to_external_authoring_worker",
-            "verifier_chain_root_id":root,
-            "verifier_thread_id":root,
-        }),
+        &captured_subject["witness_hash"],
+        "runtime_to_external_authoring_worker",
+        &verifier,
     )
     .await?;
-    let qualification_hash = published["qualification_hash"]
-        .as_str()
-        .filter(|hash| lillux::valid_hash(hash))
-        .context("direct diagnostic qualification was not published")?;
-    let cas = lillux::CasStore::new(harness.state_path().join(".ryeos/state/objects"));
-    let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
-        cas.get_object(qualification_hash)?
-            .context("published direct diagnostic attestation is missing from CAS")?,
-    )?;
-    let evidence = ryeos_state::external_content::products::qualification::ProductQualificationEvidence::from_attestation(&attestation)?;
     Ok(DirectDiagnosticLive {
-        launch_id,
-        root,
-        terminal,
+        launch_id: verifier.launch_id,
+        root: verifier.root,
+        terminal: verifier.terminal,
         result,
-        qualification_hash: qualification_hash.to_owned(),
+        qualification_hash,
         evidence,
     })
 }
@@ -2586,11 +2461,25 @@ async fn ordinary_recorded_pass(
     Value,
     String,
 )> {
-    let mut request = ordinary_direct::recorded_request(
+    let request = ordinary_direct::recorded_request(
         fixture.project.path(),
         &fixture.snapshot_hash,
         ExecutionResponse::Accepted,
     )?;
+    ordinary_recorded_pass_of(fixture, launch_id, request).await
+}
+
+/// The same observation for any recorded graph launch request.
+async fn ordinary_recorded_pass_of(
+    fixture: &OrdinaryPublicFixture,
+    launch_id: &str,
+    mut request: Value,
+) -> anyhow::Result<(
+    Value,
+    ryeos_runtime::callback_contract::RuntimeDispatchEvidence,
+    Value,
+    String,
+)> {
     request["launch_id"] = json!(launch_id);
     // Ingress observation is never retried, including timeout or lost ACK.
     let (status, accepted) = tokio::time::timeout(
@@ -2649,6 +2538,74 @@ async fn ordinary_recorded_pass(
             "launch_id":launch_id,"detail":detail,"receipts":receipts,"chain":chain,
         })
     );
+    if detail["thread"]["status"] != "completed" {
+        // The root only says its child failed; the child's own thread carries
+        // the reason, so print every thread the node knows.
+        let children = production_service(
+            &fixture.harness,
+            "service:threads/children",
+            json!({"thread_id": root}),
+        )
+        .await
+        .unwrap_or(Value::Null);
+        eprintln!("recorded external children of {root}: {children}");
+        let stderr = fixture.harness.stderr_so_far();
+        let noteworthy: Vec<&str> = stderr
+            .lines()
+            .filter(|line| {
+                line.contains(" ERROR ")
+                    || line.contains(" WARN ")
+                    || line.to_ascii_lowercase().contains("refus")
+                    || line.to_ascii_lowercase().contains("failed")
+                    || line.contains("ordinary-direct")
+            })
+            .collect();
+        let tail: Vec<&str> = stderr.lines().collect();
+        eprintln!(
+            "recorded external daemon stderr, unfiltered tail:\n{}",
+            tail[tail.len().saturating_sub(50)..].join("\n")
+        );
+        eprintln!(
+            "recorded external daemon stderr, {} noteworthy lines (last 60):\n{}",
+            noteworthy.len(),
+            noteworthy[noteworthy.len().saturating_sub(60)..].join("\n")
+        );
+        for child in children["children"].as_array().into_iter().flatten() {
+            if let Some(id) = child["thread_id"].as_str() {
+                let diagnostics = production_service(
+                    &fixture.harness,
+                    "service:threads/diagnostics",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external child diagnostics {id}: {diagnostics}");
+            }
+        }
+        let listed = production_service(&fixture.harness, "service:threads/list", json!({}))
+            .await
+            .unwrap_or(Value::Null);
+        for row in listed["rows"].as_array().into_iter().flatten() {
+            if let Some(id) = row["thread_id"].as_str() {
+                let thread = production_service(
+                    &fixture.harness,
+                    "service:threads/get",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external thread {id}: {thread}");
+                let diagnostics = production_service(
+                    &fixture.harness,
+                    "service:threads/diagnostics",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external diagnostics {id}: {diagnostics}");
+            }
+        }
+    }
     anyhow::ensure!(
         detail["thread"]["status"] == "completed",
         "recorded graph did not complete: {detail}"
@@ -2681,6 +2638,13 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     use ryeos_runtime::callback_contract::{
         RuntimeDispatchEffectClass, RuntimeDispatchPublication, RuntimeDispatchSource,
     };
+    // SAFETY: set before any thread of this test runs; this test is run alone.
+    unsafe {
+        std::env::set_var(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_executor=debug,ryeos_graph_runtime=debug",
+        );
+    }
     let mut fixture = prepare_public_ordinary_fixture(true).await?;
     let (first, executed, first_chain, first_root) =
         ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444501").await?;
@@ -2755,6 +2719,7 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     assert_eq!(replayed.record_hash, executed.record_hash);
     assert_eq!(replayed.replayed_from, executed.record_hash);
     assert_eq!(second.pointer("/result/result/result"), Some(first_result));
+
     fixture.harness.kill_daemon().await?;
     let replay_children = ordinary_linked_children(&fixture.harness.state_path, &second_root);
     verify_ordinary_chain(&second_chain, &second_root, &replay_children)?;
@@ -2764,6 +2729,73 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
         contacts,
         "effect replay contacted provider lifecycle"
     );
+
+    // The checks above are over. The varied launches below execute and so
+    // contact the provider; they come after the replay's own no-contact claim.
+    fixture.harness.respawn_with(|_| {}).await?;
+    // The replay report and `ryeos node doctor`'s graph_replay row, read on
+    // this recorded graph. The graph above ran twice: a Miss, then a Replay.
+    // Any replay among a node's newest observed runs clears it, so neither
+    // names the node.
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    assert_eq!(report["never_replayed_after_runs"], 3, "{report:#}");
+    assert_eq!(
+        report["nodes"],
+        json!([]),
+        "replayed node named: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "ok", "{row:#}");
+    assert_eq!(row["detail"]["nodes"], json!([]), "{row:#}");
+
+    // A second recorded graph whose one action carries a different marker on
+    // each run, so its effect identity is new every time: three Misses and no
+    // Replay. The never-replayed finding comes from the varied marker, so a
+    // later change to what the effect identity covers fails this test on
+    // purpose. The report and doctor name its node `run` by id.
+    for (launch, marker) in [
+        ("L-f87889391aeb628e19d2cf0ab3444503", "first"),
+        ("L-f87889391aeb628e19d2cf0ab3444504", "second"),
+        ("L-f87889391aeb628e19d2cf0ab3444505", "third"),
+    ] {
+        let request = ordinary_direct::varied_request(
+            fixture.project.path(),
+            &fixture.snapshot_hash,
+            ExecutionResponse::Accepted,
+            marker,
+        )?;
+        let (_, miss, _, _) = ordinary_recorded_pass_of(&fixture, launch, request).await?;
+        assert_eq!(miss.source, RuntimeDispatchSource::Executed, "{marker}");
+        assert_eq!(
+            miss.publication,
+            RuntimeDispatchPublication::Inserted,
+            "{marker}"
+        );
+    }
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    let named = report["nodes"].as_array().context("report nodes")?;
+    assert_eq!(
+        named.len(),
+        1,
+        "exactly the varied graph's node: {report:#}"
+    );
+    assert_eq!(named[0]["node"], "run", "{report:#}");
+    assert_eq!(named[0]["runs_observed"], 3, "{report:#}");
+    assert_eq!(named[0]["misses"], 3, "{report:#}");
+    assert!(
+        named[0]["graph"]
+            .as_str()
+            .is_some_and(|graph| graph.contains("ordinary-direct/varied")),
+        "the finding names the varied graph, not the replayed one: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "warn", "{row:#}");
+    let doctor_nodes = row["detail"]["nodes"].as_array().context("doctor nodes")?;
+    assert_eq!(doctor_nodes.len(), 1, "{row:#}");
+    assert_eq!(doctor_nodes[0]["node"], "run", "{row:#}");
+    assert_eq!(doctor_nodes[0]["graph"], named[0]["graph"], "{row:#}");
     eprintln!(
         "recorded external replay summary: {}",
         json!({
@@ -3178,27 +3210,38 @@ async fn public_retained_runtime_capture_uses_real_pinned_producer() -> anyhow::
     Ok(())
 }
 
-async fn production_service(
-    harness: &impl QualificationEndpoint,
-    item_ref: &str,
-    parameters: Value,
-) -> anyhow::Result<Value> {
-    let (status, response) = tokio::time::timeout(
-        std::time::Duration::from_secs(120),
-        harness.post_execute(item_ref, parameters),
-    )
-    .await
-    .with_context(|| {
-        format!("{item_ref} observation timed out; retain state, do not relaunch")
-    })??;
-    anyhow::ensure!(
-        status.is_success(),
-        "{item_ref} failed: {status}: {response}"
-    );
-    response
-        .get("result")
-        .cloned()
-        .context("public service result")
+/// The `graph_replay` row of the real `ryeos node doctor` for this daemon's
+/// node, the check an operator runs.
+fn doctor_graph_replay_row(harness: &DaemonHarness) -> Value {
+    let output = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "node",
+            "doctor",
+            "--no-bundles",
+            "--json",
+            "--app-root",
+            harness.state_path.to_str().expect("utf-8 app root"),
+        ])
+        .env("RYEOS_APP_ROOT", &harness.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", harness.user_space.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn ryeos node doctor");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "doctor printed no JSON ({error}): stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    report["checks"]
+        .as_array()
+        .expect("doctor checks")
+        .iter()
+        .find(|row| row["name"] == "graph_replay")
+        .unwrap_or_else(|| panic!("doctor has no graph_replay row: {report:#}"))
+        .clone()
 }
 
 /// Exercise realization admission before managed effect lookup on an actual

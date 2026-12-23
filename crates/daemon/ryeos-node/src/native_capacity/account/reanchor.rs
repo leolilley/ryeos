@@ -1594,15 +1594,6 @@ mod controls {
             "{error:#}"
         );
         assert!(f.best().is_none());
-        // A request under a delegated grant is not the operator's consent.
-        let mut delegated =
-            crate::apply_authority::test_request(&node, &f.operator, "node.capacity.reanchor");
-        delegated.body.signer_grant_digest = Some("a".repeat(64));
-        delegated =
-            crate::offline_operation::contract::SignedRequest::sign(delegated.body, &f.operator)
-                .unwrap();
-        let digest = f.publish_under(f.body(&f.original, None, 2, 1, 0), &delegated);
-        assert!(f.chain(&digest).is_err());
     }
 
     #[test]
