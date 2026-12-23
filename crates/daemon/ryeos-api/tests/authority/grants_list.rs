@@ -588,6 +588,32 @@ async fn a_row_states_the_notice_the_data_period_and_the_recorded_end() {
 }
 
 #[tokio::test]
+async fn a_grant_past_its_end_still_lists_as_current_with_its_end_and_the_data_date() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ended = key(65);
+    grant(&state, &ended, "ended");
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&ended),
+        Some(1_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, operator_context(&state), json!({}))
+        .await
+        .unwrap();
+    // The row is present and its state stays `current` (a grant past its end
+    // holds only its leaver roles; the end and the data date say so).
+    let ended_row = row(&answer, &ended);
+    assert_eq!(ended_row["state"], "current");
+    assert_eq!(ended_row["ends_at"], "2001-09-09T01:46:40Z");
+    assert_eq!(ended_row["data_kept_until"], "2001-09-09T01:46:40Z");
+}
+
+#[tokio::test]
 async fn a_row_reads_the_notice_and_the_data_period_from_the_roles_now() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
