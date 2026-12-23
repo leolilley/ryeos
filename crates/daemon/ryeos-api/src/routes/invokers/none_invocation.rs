@@ -62,9 +62,9 @@ pub fn keyless_principal(
 /// record; the role's capabilities that reach any owner are its scopes, and
 /// the grant rides in the principal's metadata. There is no caller that holds
 /// nothing: a role that does not read refuses the request.
-pub(crate) fn no_key_holding(
+pub(crate) fn no_key_grant_now(
     state: &ryeos_app::state::AppState,
-) -> Result<(Vec<String>, String), RouteDispatchError> {
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RouteDispatchError> {
     let unavailable =
         |cause: String| RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"));
     let policy = state
@@ -77,6 +77,17 @@ pub(crate) fn no_key_holding(
         state.identity.fingerprint(),
     )
     .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    Ok(grant)
+}
+
+/// [`no_key_grant_now`] as a principal carries it: the role's capabilities
+/// that reach any owner as scopes, and the grant encoded for its metadata.
+pub(crate) fn no_key_holding(
+    state: &ryeos_app::state::AppState,
+) -> Result<(Vec<String>, String), RouteDispatchError> {
+    let unavailable =
+        |cause: String| RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"));
+    let grant = no_key_grant_now(state)?;
     let scopes = grant.unnarrowed_names();
     let grant = serde_json::to_string(&grant)
         .map_err(|error| unavailable(format!("encode the no-key grant: {error}")))?;

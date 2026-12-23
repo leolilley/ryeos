@@ -189,3 +189,34 @@ fn only_the_named_files_name_the_node_role_directory() {
         .collect();
     assert_eq!(found, named, "a new file names the node role directory");
 }
+
+/// A grant with no identity built from a role the caller chooses is a test
+/// fixture's tool: product code holds a keyless grant only through
+/// `no_key_grant`, which reads the role the live policy names. No product
+/// file outside the role gate names the fixture builder.
+#[test]
+fn no_product_file_builds_a_keyless_grant_from_a_role_it_chooses() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    assert!(files.len() > 500, "the sweep found {} files", files.len());
+    let found: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .unwrap_or_default()
+                .contains("keyless_grant_for_test(")
+        })
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec!["crates/engine/ryeos-node-runtime/src/role_gate.rs".to_owned()],
+        "a product file builds a keyless grant from a role it chooses"
+    );
+}

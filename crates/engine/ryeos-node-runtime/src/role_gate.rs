@@ -97,8 +97,10 @@ pub fn no_key_grant(
 }
 
 /// The grant of a caller that carries no key and holds the role `name`:
-/// no identity, the role's entries judged on no request facts.
-pub fn keyless_grant_of(name: &str, role: &Role) -> CallerGrant {
+/// no identity, the role's entries judged on no request facts. Product code
+/// reaches it only through [`no_key_grant`], which reads the role the live
+/// policy names.
+fn keyless_grant_of(name: &str, role: &Role) -> CallerGrant {
     CallerGrant {
         identity: None,
         entries: role_entries(name, role, &RequestFacts::default()).collect(),
@@ -120,6 +122,13 @@ fn role_entries<'a>(
             name: name.to_owned(),
         },
     })
+}
+
+/// [`keyless_grant_of`] for a test fixture that holds a shipped role's item
+/// without an engine that installs it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn keyless_grant_for_test(name: &str, role: &Role) -> CallerGrant {
+    keyless_grant_of(name, role)
 }
 
 /// The refusal for a `caller_roles` field naming a role the node does not

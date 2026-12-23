@@ -239,17 +239,32 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
     }
 }
 
-/// Whether a keyless principal's grant (its no-key role) covers every one of
-/// `required_caps` at some owner, judged by the one check.
+/// Whether `principal` came from the `none` verifier: a request that
+/// carries no key and no session. Every other unverified principal (a browser
+/// session, a hand-built anonymous one) is not keyless here.
+fn is_keyless(principal: &crate::routes::invocation::RoutePrincipal) -> bool {
+    principal.verifier_key == "none" && principal.minted_session_grant.is_none()
+}
+
+/// Whether a keyless principal reaches every one of `required_caps` at some
+/// owner through the node's no-key role, read live now rather than taken from
+/// the principal, judged by the one check.
 fn keyless_holds(
     state: &ryeos_app::state::AppState,
     principal: &crate::routes::invocation::RoutePrincipal,
     required_caps: &[String],
 ) -> bool {
+    if !is_keyless(principal) {
+        return false;
+    }
+    let Ok(grant) = super::none_invocation::no_key_grant_now(state) else {
+        return false;
+    };
     let names: Vec<&str> = required_caps.iter().map(String::as_str).collect();
-    crate::routes::caller_check::check_principal(
+    crate::routes::caller_check::check_caller(
         &state.authorizer,
-        principal,
+        Some(&grant),
+        &grant.unnarrowed_names(),
         &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&names),
         &ryeos_runtime::grant_check::Target::reachable(),
     )
@@ -307,6 +322,26 @@ mod tests {
             context.authenticated_origin_site_id,
             principal.authenticated_origin_site_id
         );
+    }
+
+    #[test]
+    fn only_a_principal_from_the_none_verifier_is_keyless() {
+        let keyless =
+            crate::routes::invocation::RoutePrincipal::anonymous("route:probe".into(), "none");
+        assert!(is_keyless(&keyless));
+        let mut session = keyless.clone();
+        session.verifier_key = "browser_session";
+        session.minted_session_grant = Some(ryeos_app::handler_context::MintedSessionGrant {
+            session_id: "s-1".to_owned(),
+            granted_caps: vec!["ryeos.execute.service.admission/claim".to_owned()],
+        });
+        assert!(!is_keyless(&session));
+        let mut minted = keyless.clone();
+        minted.minted_session_grant = session.minted_session_grant.clone();
+        assert!(!is_keyless(&minted));
+        let other =
+            crate::routes::invocation::RoutePrincipal::anonymous("route:probe".into(), "webhook");
+        assert!(!is_keyless(&other));
     }
 
     #[test]
