@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:57Z:6041a886caacb2d22f2e17da0a484e6045520dfbc0a40e7e23f4e9511b1e2b90:ed25519.XFPdfJELhp+YXx6EbSGqJ2AjMHD+8VLTHXFAC1pROhpxomImZ4Wj88hJFe7FskJSNCPi423SgnZjVubZjbXiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T03:23:08Z:d91d4a6c9a27719548d4ebe623a82c5b4a6e285598e6c2aa75bf6a040dc7187f:ed25519.sGJx8/MG6bpCGEZy2ILK/8Yi+dfHC+gcGSi+0at0E4jQmgJciKZNlTYmUdI9syPgVghAbDQanAi1NouLO+wGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: opencode
 tags: [opencode, hosted-worker, activation, runbook]
@@ -52,9 +52,13 @@ flow of the Codex bundle README; only the opencode-specific facts live here.
   mechanism: a worker environment may name a `delivered_secret`, read at
   session start under the root's sealed environment authority and installed
   only in the workload's environment, with only the name retained in durable
-  testimony. OpenCode's own environment and credential profile are not yet
-  wired to it; that needs a slot-backed credential profile, which is not
-  built. Until then no OpenCode turn is credentialed.
+  testimony. OpenCode's shipped environment now names two such secrets,
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (the same names the
+  claude-code environments deliver; the entry is one line to change for
+  another provider). It names them and nothing else: no key is stored in
+  the bundle, and a live session still needs a slot-backed credential
+  profile activated with those names by the node's owner, which is not
+  shipped.
 - Account facts are not projected: `credential_subject` is null because
   API-key providers expose no account identity through the server API.
 - Session state lives in the credential-bearing unified `opencode.db`;
