@@ -3336,9 +3336,14 @@ class MergeGateJob(unittest.TestCase):
 
     CI = TOP / ".github/workflows/ci.yml"
 
-    @staticmethod
-    def job_ids(text: str) -> list[str]:
-        return re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M)
+    # Jobs that only cancel the run after a red policy job. They are not in the gate's needs on purpose:
+    # the gate already fails on the red job they react to, and a cancelled stopper must not add a second
+    # reason. `ci_permissions_check.py` holds what they may do.
+    STOPPERS = {"stop-after-static-policy", "stop-after-rust-policy"}
+
+    @classmethod
+    def job_ids(cls, text: str) -> list[str]:
+        return [j for j in re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M) if j not in cls.STOPPERS]
 
     @staticmethod
     def gate_needs(text: str) -> set[str]:
@@ -3356,6 +3361,28 @@ class MergeGateJob(unittest.TestCase):
         text = text.replace("\n  merge-gate:\n", "\n  planted-job:\n    runs-on: ubuntu-latest\n\n  merge-gate:\n", 1)
         missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
         self.assertEqual(missing, ["planted-job"])
+
+    def test_the_aggregators_do_not_outlive_a_cancel(self):
+        """A cancelled run must not wait for a runner to start an aggregating job (a cancelled queued gate
+        stayed `queued` for 45 minutes behind `always()`); a failure still runs them."""
+        text = self.CI.read_text()
+        for job in ("merge-gate", "test", "crash-qualification", "process-scope-e2e"):
+            block = text[text.index(f"\n  {job}:\n"):]
+            condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
+            self.assertTrue(condition.startswith("${{ !cancelled() &&"), f"{job}: {condition[:60]}")
+            self.assertNotIn("always()", condition, job)
+
+    def test_a_skipped_merge_gate_is_never_read_as_passed(self):
+        """merge-one.sh land and promote need the run's conclusion `success`; a cancelled run (the only
+        way the Merge gate job is skipped under its `if`) concludes `cancelled`. The job's own `if` can
+        skip it for no other reason than not being a merge_gates dispatch or a reuse skip."""
+        text = self.CI.read_text()
+        block = text[text.index("\n  merge-gate:\n"):]
+        condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
+        self.assertEqual(
+            condition,
+            "${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}",
+        )
 
     def test_the_gate_fails_on_failed_cancelled_or_unrun_required_jobs(self):
         text = self.CI.read_text()
