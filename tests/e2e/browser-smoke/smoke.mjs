@@ -167,6 +167,15 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 // keeps drawing is named by a number.
 await page.addInitScript(() => {
   window.__frames = 0;
+  // The bridge builds each message for Rust with JSON.stringify just before it hands it over, so
+  // the accessibility presses and link presses that reach Rust are read off here.
+  window.__rustPresses = [];
+  const stringify = JSON.stringify;
+  JSON.stringify = function (...args) {
+    const text = stringify.apply(this, args);
+    if (typeof text === 'string' && /^\{"kind":"a11y_(press|link)"/.test(text)) window.__rustPresses.push(text);
+    return text;
+  };
   window.__draws = 0;
   // The draw or upload calls made between one animation frame and the next, at most, since the last
   // `__resetFrameMax()`: what the busiest single frame of a measured redraw cost.
@@ -430,26 +439,30 @@ else {
     // is pressed, among the links with the same key (the nth of them, as it was listed).
     const key = JSON.stringify([link.href, link.target, link.label]);
     const nth = links.slice(0, position).filter((other) => JSON.stringify([other.href, other.target, other.label]) === key).length;
+    await page.evaluate(() => { window.__rustPresses.length = 0; });
     const outcome = await page.evaluate(([wanted, nthLink]) => {
       const matches = [...document.querySelectorAll('[data-rune-a11y] a')].filter((a) => JSON.stringify([
         a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('aria-label') || a.textContent || '',
       ]) === wanted);
       const el = matches[nthLink];
       if (!el) return { found: false };
-      let prevented = false;
-      const watch = (event) => { prevented = event.defaultPrevented; };
-      document.addEventListener('click', watch, { once: true });
       el.click();
-      document.removeEventListener('click', watch);
-      return { found: true, prevented, sameOrigin: el.href !== '' && new URL(el.href, location.href).origin === location.origin };
+      return { found: true, sameOrigin: el.href !== '' && new URL(el.href, location.href).origin === location.origin };
     }, [key, nth]);
     if (!outcome.found) { failures.push(`mirror link ${JSON.stringify(link)} was gone just before it was pressed`); continue; }
     await page.waitForTimeout(500);
+    const toRust = await page.evaluate(() => window.__rustPresses.slice());
+    // A link that asks for a new tab (`target=_blank`: web and mail links, and a same-origin link
+    // written as an absolute address) is the browser's to open and needs no message to Rust. Any
+    // other link to this origin stays in the page, and its press must be the message Rust gets.
     const asksForTab = link.href !== null && link.target === '_blank';
     if (page.url() !== here) failures.push(`pressing mirror link ${JSON.stringify(link)} moved the page from ${here} to ${page.url()}`);
     if (popups.length > 0 && !asksForTab) failures.push(`pressing mirror link ${JSON.stringify(link)} opened a window it did not ask for`);
     if (popups.length > 1) failures.push(`pressing mirror link ${JSON.stringify(link)} opened ${popups.length} windows`);
-    if (outcome.sameOrigin && link.href !== null && !link.opaque && !outcome.prevented) failures.push(`pressing the link to this origin ${JSON.stringify(link)} left the browser's own navigation running: the press did not reach Rust`);
+    if (!asksForTab && outcome.sameOrigin && link.href !== null && !link.opaque && toRust.length === 0) {
+      failures.push(`pressing the link to this origin ${JSON.stringify(link)} sent no a11y_press or a11y_link message to Rust`);
+    }
+    console.log(`mirror link ${JSON.stringify(link.href)}: ${asksForTab ? 'new tab' : outcome.sameOrigin ? 'this origin' : 'other'}, ${popups.length} windows, sent ${JSON.stringify(toRust)}`);
     for (const opened of popups) await opened.close().catch(() => {});
   }
   page.context().off('page', onPage);
