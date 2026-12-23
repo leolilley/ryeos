@@ -42,9 +42,9 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
-/// `ryeos init`; the operator key and the second holder are named on the
-/// first run only, a later run over the finished node names neither.
-fn init(app_root: &Path, home: &Path, named: Option<(&Path, &str)>) -> Output {
+/// `ryeos init`; the operator key is named on every run, the second holder
+/// on the first run only.
+fn init(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     let digest = format!("sha256:{}", "a".repeat(64));
@@ -64,23 +64,20 @@ fn init(app_root: &Path, home: &Path, named: Option<(&Path, &str)>) -> Output {
         &digest,
         "--substrate-protocol",
         "1",
+        "--operator-key",
+        text(key),
+        "--operator-custody",
+        "file",
         "--json",
     ];
-    if let Some((key, holder)) = named {
-        args.extend([
-            "--operator-key",
-            text(key),
-            "--operator-custody",
-            "file",
-            "--holder",
-            holder,
-        ]);
+    if let Some(holder) = holder {
+        args.extend(["--holder", holder]);
     }
     ryeos(app_root, home, &args)
 }
 
-fn init_report(app_root: &Path, home: &Path, named: Option<(&Path, &str)>) -> Value {
-    let output = init(app_root, home, named);
+fn init_report(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Value {
+    let output = init(app_root, home, key, holder);
     assert!(output.status.success(), "init failed: {}", printed(&output));
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(&output)))
@@ -125,7 +122,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
     let (app, home) = (app_root.path(), home.path());
-    let report = init_report(app, home, Some((&key_path, &holder)));
+    let report = init_report(app, home, &key_path, Some(&holder));
     assert_eq!(
         report["user_key_fingerprint"],
         first_fingerprint.as_str(),
@@ -172,7 +169,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
         .join(format!("{first_fingerprint}.toml"));
     let saved = std::fs::read(&grant).expect("the first holder's grant");
     std::fs::remove_file(&grant).unwrap();
-    let report = init_report(app, home, None);
+    let report = init_report(app, home, &key_path, None);
     let left = report["bundles_not_admitted"]
         .as_array()
         .and_then(|left| left.iter().find(|item| item["bundle"] == "core"))
@@ -187,7 +184,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
 
     // The grant is back: init admits the commands and the command resolves.
     std::fs::write(&grant, saved).unwrap();
-    let report = init_report(app, home, None);
+    let report = init_report(app, home, &key_path, None);
     assert!(report.get("bundles_not_admitted").is_none(), "{report}");
     assert!(record.exists(), "init admitted core again");
     let dispatch = ryeos(app, home, &["bundle", "list"]);
