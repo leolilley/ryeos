@@ -896,8 +896,7 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
     journal_records(&h, "narrowed-resume", "authority_changed").await;
     explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
 
-    // Reauthorize under the narrowed grant: refused for coverage, naming the
-    // capability the grant lacks.
+    // Reauthorize under the narrowed grant: refused for coverage, typed.
     let (status, body) = owner
         .exec(
             &h,
