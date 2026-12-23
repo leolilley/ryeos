@@ -145,6 +145,36 @@ pub fn read_record(app_root: &Path, bundle: &str, node_key: &PublicKey) -> Resul
     Ok(record)
 }
 
+/// Whether `bundle`'s record under `app_root` lists exactly the command items
+/// the bundle at `bundle_root` carries now.
+pub fn record_is_current(
+    app_root: &Path,
+    bundle: &str,
+    bundle_root: &Path,
+    node_key: &PublicKey,
+) -> Result<bool> {
+    let current = read_record(app_root, bundle, node_key)
+        .ok()
+        .map(|record| record.commands);
+    Ok(current == Some(command_items(bundle_root)?))
+}
+
+/// Whether an init would admit `bundle`'s commands now: the bundle carries a
+/// command item, the policy names it, and its record is missing or lists
+/// other items. A bundle the policy does not name is not counted, because no
+/// init can admit it.
+pub fn init_would_admit(
+    authority: &CommandRegistrationAuthority,
+    app_root: &Path,
+    bundle: &str,
+    bundle_root: &Path,
+    node_key: &PublicKey,
+) -> Result<bool> {
+    Ok(!command_items(bundle_root)?.is_empty()
+        && authority.bundle_source_caps.contains_key(bundle)
+        && !record_is_current(app_root, bundle, bundle_root, node_key)?)
+}
+
 /// The act that admits every command item `bundle_root` carries for
 /// `bundle`, as installed by `installer`; `capabilities` are the ones the
 /// install was judged against, kept in the log entry.

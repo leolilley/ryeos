@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::act_applier::{ActRefusal, Admission, Applier};
-use ryeos_node_runtime::bundle_admission::{admit_installed_bundle, command_items, read_record};
+use ryeos_node_runtime::bundle_admission::{admit_installed_bundle, record_is_current};
 use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority;
 use ryeos_node_runtime::state_lock::StateLock;
 
@@ -49,12 +49,7 @@ pub(super) fn admit_installed_bundles(
             .join(ryeos_engine::AI_DIR)
             .join("bundles")
             .join(&name);
-        // A bundle whose record already lists exactly these command items is
-        // admitted; a rerun writes nothing for it.
-        let current = read_record(app_root, &name, &node_key.public_key())
-            .ok()
-            .map(|record| record.commands);
-        if current == Some(command_items(&root)?) {
+        if record_is_current(app_root, &name, &root, &node_key.public_key())? {
             continue;
         }
         match admit_installed_bundle(
