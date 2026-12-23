@@ -321,3 +321,15 @@ fn a_first_holder_holds_the_role_change_scope_exactly_and_kept() {
             .starts_with(ryeos_node_runtime::identity::OFFLINE_OPERATION_SCOPE_PREFIX)
     );
 }
+
+#[test]
+fn a_fresh_first_holder_holds_the_bundle_event_reset_scope_without_a_condition() {
+    let entry = super::first_holder_offline_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "ryeos.offline.node.reset.bundle-events")
+        .expect("a first holder holds the bundle-event reset");
+    assert!(
+        entry.conditions.is_empty(),
+        "the reset is not local-socket-only, so its entry carries no condition"
+    );
+}

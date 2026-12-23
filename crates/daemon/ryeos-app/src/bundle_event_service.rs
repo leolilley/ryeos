@@ -137,9 +137,11 @@ impl BundleEventService {
             &params.event_kind,
         )?;
         let actor = resolve_acting_principal(state_store, cap)?;
+        let owner = run_owner(state_store, cap)?;
         let attachments = capture_attachment_sources(&cap.project_path, &params.attachments)?;
         let result = state_store.append_bundle_event_with_attachments(
             BundleEventAppendRequest {
+                owner,
                 effective_bundle_id,
                 bundle_id: None,
                 event_kind: params.event_kind,
@@ -175,7 +177,9 @@ impl BundleEventService {
             &effective_bundle_id,
             &params.event_kind,
         )?;
+        let owner = run_owner(state_store, cap)?;
         let page = state_store.read_bundle_event_chain_page(
+            &owner,
             &effective_bundle_id,
             &params.event_kind,
             &params.chain_id,
@@ -205,7 +209,9 @@ impl BundleEventService {
             &effective_bundle_id,
             &params.event_kind,
         )?;
+        let owner = run_owner(state_store, cap)?;
         let page = state_store.scan_bundle_events_page(
+            &owner,
             &effective_bundle_id,
             &params.event_kind,
             params.cursor.as_ref(),
@@ -466,6 +472,24 @@ pub struct BundleEventActorUnresolved {
 /// Resolve the acting principal for the capability's thread from the daemon's
 /// own thread row (written at launch from the authenticated caller). Nothing
 /// in the request body can influence it.
+/// The identity the run belongs to: the owner stamped on its own thread. A
+/// request cannot name another, so a holder at any scope reaches the chains
+/// of its own run's owner only. A thread with no stamp is refused.
+fn run_owner(
+    state_store: &StateStore,
+    cap: &CallbackCapability,
+) -> anyhow::Result<ryeos_state::BundleEventOwner> {
+    state_store
+        .thread_owner(&cap.chain_root_id, &cap.thread_id)?
+        .map(ryeos_state::BundleEventOwner::Principal)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "bundle_event_owner_missing: thread {} carries no owner stamp",
+                cap.thread_id
+            )
+        })
+}
+
 fn resolve_acting_principal(
     state_store: &StateStore,
     cap: &CallbackCapability,
@@ -546,6 +570,151 @@ mod tests {
             scoped_producer_grant: None,
             remote_consumer_grant: None,
         }
+    }
+
+    fn plant(
+        state: &crate::state::AppState,
+        thread_id: &str,
+        chain_root_id: &str,
+        owner: Option<ryeos_state::principal_id::PrincipalId>,
+    ) {
+        let mut record = crate::state_store::tests::thread_record(thread_id, chain_root_id);
+        record.owner = owner;
+        state.state_store.create_thread_for_test(&record).unwrap();
+    }
+
+    fn person(name: &str) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", lillux::cas::sha256_hex(name.as_bytes()))
+            .parse()
+            .unwrap()
+    }
+
+    fn run_cap(thread_id: &str, chain_root_id: &str) -> CallbackCapability {
+        let mut cap = cap(
+            vec![
+                "ryeos.append.bundle-events.example-bundle/example_event".into(),
+                "ryeos.scan.bundle-events.example-bundle/example_event".into(),
+            ],
+            Some("example-bundle"),
+        );
+        cap.thread_id = thread_id.into();
+        cap.chain_root_id = chain_root_id.into();
+        cap
+    }
+
+    fn append_params(thread_id: &str, text: &str) -> BundleEventAppendParams {
+        serde_json::from_value(serde_json::json!({
+            "thread_id": thread_id,
+            "event_kind": "example_event",
+            "chain_id": "chain_1",
+            "event_type": "noted",
+            "payload": { "text": text },
+        }))
+        .unwrap()
+    }
+
+    fn read_params() -> BundleEventReadChainParams {
+        serde_json::from_value(serde_json::json!({
+            "thread_id": "T-any",
+            "event_kind": "example_event",
+            "chain_id": "chain_1",
+            "limit": 10,
+        }))
+        .unwrap()
+    }
+
+    fn texts(response: &BundleEventReadChainResponse) -> Vec<String> {
+        response
+            .events
+            .iter()
+            .map(|record| record.event.payload["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_stamped_run_appends_and_reads_under_its_owner_and_another_owner_sees_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = crate::state::test_support::build(root.path()).unwrap();
+        plant(&state, "T-a", "T-a", Some(person("a")));
+        plant(&state, "T-b", "T-b", Some(person("b")));
+        let authorizer = Authorizer::new();
+        let (cap_a, cap_b) = (run_cap("T-a", "T-a"), run_cap("T-b", "T-b"));
+
+        BundleEventService::append(
+            &state.state_store,
+            &authorizer,
+            &cap_a,
+            append_params("T-a", "a-event"),
+        )
+        .unwrap();
+
+        let as_a =
+            BundleEventService::read_chain(&state.state_store, &authorizer, &cap_a, read_params())
+                .unwrap();
+        assert_eq!(texts(&as_a), ["a-event"]);
+        // Same bundle, kind and chain id, another identity's run: an absent chain.
+        let as_b =
+            BundleEventService::read_chain(&state.state_store, &authorizer, &cap_b, read_params())
+                .unwrap();
+        assert!(as_b.events.is_empty());
+    }
+
+    #[test]
+    fn a_child_thread_of_a_stamped_root_appends_under_the_roots_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = crate::state::test_support::build(root.path()).unwrap();
+        plant(&state, "T-root", "T-root", Some(person("a")));
+        plant(&state, "T-child", "T-root", None);
+        let authorizer = Authorizer::new();
+        BundleEventService::append(
+            &state.state_store,
+            &authorizer,
+            &run_cap("T-child", "T-root"),
+            append_params("T-child", "from-the-child"),
+        )
+        .unwrap();
+        let as_root = BundleEventService::read_chain(
+            &state.state_store,
+            &authorizer,
+            &run_cap("T-root", "T-root"),
+            read_params(),
+        )
+        .unwrap();
+        assert_eq!(texts(&as_root), ["from-the-child"]);
+    }
+
+    #[test]
+    fn an_unstamped_run_is_refused_and_nothing_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = crate::state::test_support::build(root.path()).unwrap();
+        plant(&state, "T-node", "T-node", None);
+        let authorizer = Authorizer::new();
+        let cap = run_cap("T-node", "T-node");
+        let error = BundleEventService::append(
+            &state.state_store,
+            &authorizer,
+            &cap,
+            append_params("T-node", "never"),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("bundle_event_owner_missing"),
+            "{error:#}"
+        );
+        let error =
+            BundleEventService::read_chain(&state.state_store, &authorizer, &cap, read_params())
+                .unwrap_err();
+        assert!(format!("{error:#}").contains("bundle_event_owner_missing"));
+        // Nothing was written under any owner a stamped run could read.
+        plant(&state, "T-a", "T-a", Some(person("a")));
+        let as_a = BundleEventService::read_chain(
+            &state.state_store,
+            &authorizer,
+            &run_cap("T-a", "T-a"),
+            read_params(),
+        )
+        .unwrap();
+        assert!(as_a.events.is_empty());
     }
 
     #[test]
