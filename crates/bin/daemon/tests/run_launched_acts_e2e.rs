@@ -316,6 +316,34 @@ async fn assert_refused_as_not_fresh(
     }
 }
 
+/// A run's act that reaches a service through the dispatch is refused at that
+/// service, but the dispatch answers the run's act with a failed outcome and
+/// keeps the service's own refusal out of it (a non-operator caller is not
+/// told why a service failed). So the refusal is read from the node's log,
+/// which names the service and the rule.
+fn assert_relayed_act_refused_as_not_fresh(
+    h: &DaemonHarness,
+    what: &str,
+    status: reqwest::StatusCode,
+    body: &Value,
+    service: &str,
+) {
+    let (act, _errors) = run_report(what, status, body);
+    assert_eq!(
+        act, "errored",
+        "{what}: a run the person launched made the person's own act: {body:#}"
+    );
+    let log = h.stderr_tail(2000);
+    let refusal = log.lines().find(|line| {
+        line.contains("fresh_request_required")
+            && line.contains(&format!("refusing to run `{service}`"))
+    });
+    assert!(
+        refusal.is_some(),
+        "{what}: the node did not refuse {service} as not the person's own request\ndaemon log tail:\n{log}"
+    );
+}
+
 /// The owner issues a grant of `scopes` to a new key by a direct signed
 /// request, so the owner is the grant's granter.
 async fn owner_issues(
@@ -893,15 +921,13 @@ async fn a_launched_run_cannot_relay_a_protected_act_through_command_dispatch() 
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:relay_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
-    assert_refused_as_not_fresh(
+    assert_relayed_act_refused_as_not_fresh(
         &h,
-        &owner,
-        &project,
         "a launched run relays a renew through dispatch",
         status,
         &body,
-    )
-    .await;
+        "service:identity/renew-key",
+    );
     assert_eq!(before, after, "the run renewed the grant through dispatch");
     let (status, direct) = post_as(&h, &owner, &project, "service:commands/dispatch", params).await;
     assert!(
