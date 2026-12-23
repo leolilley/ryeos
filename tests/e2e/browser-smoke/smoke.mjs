@@ -45,7 +45,11 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on('pageerror', (error) => failures.push(`page error: ${error.message}`));
+// The renderer the idle-draw limit below was measured on: the CPU renderer a runner without a
+// WebGPU adapter gets. Rune says so once, when it picks it.
+let rendererLine = null;
 page.on('console', (message) => {
+  if (/^rune: the page draws on the CPU/.test(message.text())) rendererLine = message.text();
   if (message.type() !== 'error') return;
   // The browser reports a refused picture fetch as a console error; the flat
   // phase refuses them on purpose.
@@ -164,6 +168,9 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 await page.addInitScript(() => {
   window.__frames = 0;
   window.__draws = 0;
+  window.__drawsLast = 0;
+  // The most draw or upload calls between two animation frames: what one frame costs this page.
+  window.__drawsPerFrame = 0;
   // Every way Rune puts pixels on the canvas: WebGL draws and texture uploads, a WebGPU queue
   // submit, and the CPU renderer's canvas 2d uploads and draws. Which of them a runner takes
   // depends on its browser; the count is their sum, and the boot check below fails if it saw none.
@@ -184,6 +191,8 @@ await page.addInitScript(() => {
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (callback) => raf((time) => {
     window.__frames += 1;
+    window.__drawsPerFrame = Math.max(window.__drawsPerFrame, window.__draws - window.__drawsLast);
+    window.__drawsLast = window.__draws;
     return callback(time);
   });
 });
@@ -211,17 +220,30 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   }
 }
 {
-  const counts = () => page.evaluate(() => [window.__frames, window.__draws]);
-  const [frames, draws] = await counts();
+  const counts = () => page.evaluate(() => [window.__frames, window.__draws, window.__drawsPerFrame]);
+  const [frames, draws, perFrame] = await counts();
+  // The limit is measured here, not set: what one frame cost since the page loaded, times the
+  // frames an idle window may take, with no headroom. A page that draws another way than the
+  // renderer this was measured on is refused, not compared.
+  const drawLimit = IDLE_FRAME_LIMIT * perFrame;
+  if (process.env.RYEOS_SMOKE_PLANT_IDLE_DRAW === '1') {
+    console.log('PLANT ON: the idle window gets an extra canvas 2d upload every 100 ms, so the idle-draw check must fail');
+    await page.evaluate(() => {
+      const scratch = document.createElement('canvas').getContext('2d');
+      setInterval(() => scratch.putImageData(scratch.createImageData(1, 1), 0, 0), 100);
+    });
+  }
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
   const [framesAfter, drawsAfter] = await counts();
   const idle = framesAfter - frames;
   const drawCalls = drawsAfter - draws;
-  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} since the page loaded)`);
+  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} draw calls and ${framesAfter} frames since the page loaded, at most ${perFrame} draw calls in one frame; limit ${drawLimit})`);
+  if (!rendererLine) failures.push('the page did not draw on the CPU renderer this idle-draw limit was measured on; it draws another way, so the limit says nothing about it');
   // A counter that saw nothing on first load is blind, and a zero while idle would mean nothing.
+  if (perFrame === 0) failures.push('no animation frame since the page loaded made a draw or upload call, so there is no per-frame figure to limit the idle window by');
   if (drawsAfter === 0) failures.push('the draw counter saw no draw or upload at all since the page loaded: it is not measuring the renderer this browser uses');
-  // The count is printed, not limited: the first run on a runner gives the figure a limit would be set from.
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
+  if (drawCalls > drawLimit) failures.push(`the idle page made ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${drawLimit} (${IDLE_FRAME_LIMIT} frames at ${perFrame} calls a frame)`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
 // The view set the seat opened, read from the accessibility mirror's selected
