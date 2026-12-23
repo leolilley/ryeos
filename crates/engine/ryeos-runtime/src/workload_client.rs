@@ -274,6 +274,9 @@ pub struct WorkloadClientNodePolicy {
     pub max_invocations_per_boot: u32,
     pub max_lifetime_seconds: u64,
     pub max_request_bytes: u32,
+    /// Most bytes of a collected child's result and error together; the
+    /// fixed collect ceiling bounds it.
+    pub max_collect_result_bytes: u32,
 }
 
 impl WorkloadClientRequestContract {
@@ -432,6 +435,8 @@ impl WorkloadClientNodePolicy {
             || self.max_calls_per_execution > MAX_WORKLOAD_CLIENT_CALLS
             || self.max_request_bytes == 0
             || self.max_request_bytes as usize > MAX_WORKLOAD_CLIENT_FRAME_BYTES
+            || self.max_collect_result_bytes == 0
+            || self.max_collect_result_bytes as usize > MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES
         {
             anyhow::bail!("node workload-client structural bounds are not canonical");
         }
@@ -828,20 +833,20 @@ pub struct WorkloadClientCollectedResult {
 }
 
 impl WorkloadClientCollectedChild {
-    /// Whether the child's result and error fit the per-call byte cap.
-    pub fn result_within_cap(&self) -> anyhow::Result<bool> {
+    /// Whether the child's result and error fit `limit` bytes.
+    pub fn result_within_cap(&self, limit: usize) -> anyhow::Result<bool> {
         let Some(result) = &self.result else {
             return Ok(true);
         };
         let size =
             serde_json::to_vec(&result.result)?.len() + serde_json::to_vec(&result.error)?.len();
-        Ok(size <= MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES)
+        Ok(size <= limit)
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
         crate::callback::validate_runtime_thread_id(&self.thread_id)
             .map_err(|error| anyhow::anyhow!("workload-client collected child: {error}"))?;
-        if !self.result_within_cap()? {
+        if !self.result_within_cap(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES)? {
             anyhow::bail!("workload-client collected result exceeds its byte cap");
         }
         Ok(())
@@ -1477,6 +1482,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         let requested = request(vec![execution("tool:project/check")]);
         assert!(policy.admit_request(&requested).is_err());
@@ -1498,6 +1504,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         let plain = request(vec![execution("tool:project/check")]);
         policy.admit_request(&plain).unwrap();
@@ -1505,6 +1512,78 @@ mod tests {
         opted_in.detached = true;
         let error = policy.admit_request(&request(vec![opted_in])).unwrap_err();
         assert!(error.to_string().contains("detached"), "{error:#}");
+    }
+
+    fn collect_cap_policy(
+        collect: serde_json::Value,
+    ) -> serde_json::Result<WorkloadClientNodePolicy> {
+        let mut value = serde_json::json!({
+            "protocol": WORKLOAD_CLIENT_PROTOCOL,
+            "delegation_cap_ceiling": ["ryeos.execute.*"],
+            "allowed_effect_classes": ["live"],
+            "allowed_workspace_access": ["immutable_current_generation"],
+            "max_executions": 1,
+            "max_ref_bindings_per_execution": 0,
+            "max_calls_per_execution": 1,
+            "max_in_flight": 2,
+            "max_invocations_per_boot": 8,
+            "max_lifetime_seconds": 300,
+            "max_request_bytes": 4096,
+        });
+        if !collect.is_null() {
+            value["max_collect_result_bytes"] = collect;
+        }
+        serde_json::from_value(value)
+    }
+
+    #[test]
+    fn a_policy_without_a_collect_cap_does_not_decode() {
+        let error = collect_cap_policy(serde_json::Value::Null).unwrap_err();
+        assert!(
+            error.to_string().contains("max_collect_result_bytes"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_collect_cap_is_positive_and_within_the_fixed_ceiling() {
+        let ceiling = MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES as u64;
+        collect_cap_policy(serde_json::json!(1))
+            .unwrap()
+            .validate()
+            .unwrap();
+        collect_cap_policy(serde_json::json!(ceiling))
+            .unwrap()
+            .validate()
+            .unwrap();
+        for refused in [0, ceiling + 1] {
+            let error = collect_cap_policy(serde_json::json!(refused))
+                .unwrap()
+                .validate()
+                .unwrap_err();
+            assert!(error.to_string().contains("structural bounds"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_result_is_measured_against_the_cap_the_grant_carries() {
+        let child = |text: &str| WorkloadClientCollectedChild {
+            thread_id: "T-child".to_owned(),
+            status: "completed".to_owned(),
+            kind: "tool".to_owned(),
+            item_ref: "tool:project/check".to_owned(),
+            created_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            result: Some(WorkloadClientCollectedResult {
+                outcome_code: None,
+                result: Some(serde_json::json!(text)),
+                error: None,
+            }),
+        };
+        let held = child(&"x".repeat(100));
+        assert!(held.result_within_cap(1024).unwrap());
+        assert!(!held.result_within_cap(64).unwrap());
     }
 
     #[test]
@@ -1605,7 +1684,11 @@ mod tests {
             )),
             error: None,
         }));
-        assert!(!oversize.result_within_cap().unwrap());
+        assert!(
+            !oversize
+                .result_within_cap(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES)
+                .unwrap()
+        );
         assert!(oversize.validate().is_err());
         // The cap covers the result and the error together.
         let split = child(Some(WorkloadClientCollectedResult {
@@ -1617,7 +1700,11 @@ mod tests {
                 "y".repeat(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES / 2)
             )),
         }));
-        assert!(!split.result_within_cap().unwrap());
+        assert!(
+            !split
+                .result_within_cap(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES)
+                .unwrap()
+        );
         let frame = WorkloadClientResponseFrame {
             protocol: WORKLOAD_CLIENT_PROTOCOL.to_owned(),
             request_id: "collect-1".to_owned(),
@@ -1670,6 +1757,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         let mut collecting = execution("tool:project/check");
         collecting.detached = true;

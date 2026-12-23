@@ -254,10 +254,13 @@ pub struct AdmittedWorkloadClientGrant {
     pub max_invocations_per_boot: u32,
     pub max_lifetime_seconds: u64,
     pub max_request_bytes: u32,
+    /// Most bytes of a collected child's result and error together, fixed
+    /// at admission from the node policy.
+    pub max_collect_result_bytes: u32,
 }
 
 impl AdmittedWorkloadClientGrant {
-    pub const SCHEMA: u32 = 3;
+    pub const SCHEMA: u32 = 4;
 
     pub fn validate(&self) -> Result<()> {
         ryeos_runtime::workload_client::validate_execution_presentation(
@@ -300,6 +303,9 @@ impl AdmittedWorkloadClientGrant {
             || self.max_request_bytes == 0
             || self.max_request_bytes as usize
                 > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_FRAME_BYTES
+            || self.max_collect_result_bytes == 0
+            || self.max_collect_result_bytes as usize
+                > ryeos_runtime::workload_client::MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES
         {
             bail!("admitted workload-client grant is outside its closed structural bounds");
         }
@@ -2852,6 +2858,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant

@@ -247,6 +247,7 @@ pub(super) fn prepare_for_dedicated_boot(
         max_invocations_per_boot: request.max_invocations_per_boot,
         max_lifetime_seconds: request.max_lifetime_seconds,
         max_request_bytes: node_policy.max_request_bytes,
+        max_collect_result_bytes: node_policy.max_collect_result_bytes,
     };
     let grant_digest = grant.digest()?;
 
@@ -1005,7 +1006,7 @@ fn collect_outcome<S: AsRef<str>>(
             record
         });
     }
-    if !child.result_within_cap()? {
+    if !child.result_within_cap(grant.max_collect_result_bytes as usize)? {
         return Ok(WorkloadClientOutcome::Failed {
             code: ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE.to_owned(),
             message: "the child's result exceeds the per-call collect byte cap".to_owned(),
@@ -1220,6 +1221,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         }
     }
 
@@ -1433,6 +1435,34 @@ mod tests {
             ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE
         );
         assert!(!retryable);
+    }
+
+    #[test]
+    fn a_result_is_held_to_the_cap_the_grant_carries() {
+        let mut grant = collect_grant(true, true);
+        grant.max_collect_result_bytes = 64;
+        let owner = grant.owner_principal.clone();
+        let collect = |text: &str| {
+            let text = text.to_owned();
+            collect_outcome(
+                &grant,
+                Some((SESSION, "dispatch")),
+                Some(owner.as_str()),
+                Some(child_row("completed")),
+                move || recorded_result(json!(text)),
+                no_secrets,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            collect(&"x".repeat(200)),
+            WorkloadClientOutcome::Failed { code, .. }
+                if code == ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE
+        ));
+        assert!(!matches!(
+            collect("small"),
+            WorkloadClientOutcome::Failed { .. }
+        ));
     }
 
     #[test]
