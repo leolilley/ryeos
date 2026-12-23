@@ -1897,11 +1897,10 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    // The URL is fetched by the node, so the service is the operator's alone,
-    // judged before anything is fetched; a forwarded request is then also
-    // refused, which a publication pull never accepts.
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
+    // The gate judged the capability before anything is fetched. A request
+    // another node forwarded is refused here: a bundle is pulled from this
+    // node by the identity holding the capability, which a publication pull
+    // never accepts on a remote caller's behalf.
     refuse_forwarded(&ctx)?;
     let refuse = PullRefusal::into_handler_error;
 

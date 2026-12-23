@@ -263,14 +263,14 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "source",
         Class::OperatorOnly,
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
-        "require_admitted_operator(",
+        "operator_caller(",
     ),
     (
         "bundle/verify",
         "registry_root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/bundle_verify.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "commands/dispatch",
@@ -445,6 +445,20 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     ),
     (
         "objects/has",
+        "root",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/objects_read_scope.rs",
+        "owner_principal(",
+    ),
+    (
+        "tree/list",
+        "root",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/objects_read_scope.rs",
+        "owner_principal(",
+    ),
+    (
+        "blob/read",
         "root",
         Class::OwnerFiltered,
         "crates/daemon/ryeos-api/src/objects_read_scope.rs",
@@ -656,13 +670,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/tool_env_check.rs",
         "admit_handler_live_path(",
     ),
-    (
-        "trust/show",
-        "fingerprint",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
-        "require_admitted_operator(",
-    ),
+    ("trust/show", "fingerprint", Class::ScopeAnyOnly, "", ""),
     ("verify", "project_path", Class::LocalOnly, "", ""),
     (
         "worker-placements/preflight",
@@ -735,6 +743,16 @@ const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
         "worker-executions/command",
         "idempotency_key",
         "an idempotency key is stored and looked up under the placement thread of a session the caller owns (unique per placement and key), so it names nothing outside the caller's own session",
+    ),
+    (
+        "tree/list",
+        "path",
+        "a project-relative path inside the captured tree of the caller's own project head: checked canonical (no `..`, no leading slash, no backslash) and used only as a key into the tree's map, never joined to a host path",
+    ),
+    (
+        "blob/read",
+        "path",
+        "a project-relative path inside the captured tree of the caller's own project head: checked canonical (no `..`, no leading slash, no backslash) and used only as a key into the tree's map, never joined to a host path",
     ),
 ];
 
@@ -814,6 +832,22 @@ const ORDER_PINS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "owned_session",
         "require_owner(",
         "Ok(session)",
+    ),
+    (
+        "tree/list",
+        "root",
+        "crates/daemon/ryeos-api/src/handlers/tree_list.rs",
+        "handle",
+        "project_head_snapshot(",
+        "tree_of_snapshot(",
+    ),
+    (
+        "blob/read",
+        "root",
+        "crates/daemon/ryeos-api/src/handlers/blob_read.rs",
+        "handle",
+        "project_head_snapshot(",
+        "open_blob(",
     ),
 ];
 

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T21:23:07Z:217b90b0b03ff2c6d4448e96b5145c72910e68f01fb078e4c9fb65393036ffa0:ed25519.YI14Yzn6JtMvMCkyH2aTkECZmEMeRSM6M/leA5+Dkrhk7ex4SKIeatpxxTR5jVpgUME/w/WUIl8EFb5AgNViCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:32:21Z:991762fbafc18fa3a1844df7df330d0e88983a27b7d066b9dfbaf7238528aa41:ed25519.Pbb+O7drZ8Xm9JS7ETNX8eS86xAQHAfLKUB2YFEkKqFQUSA4nYbdgOc10ncHG4kLE7eXerjkG5kST9sj5pjlBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "trace"
 name: "branch"
 kind: service
@@ -43,6 +43,9 @@ disclosure:
     - "/thread/pending"
     - "/thread/execution/supports_continuation"
     - "/thread/execution/supports_operator_followup"
+    - "/thread/acts/interrupt"
+    - "/thread/acts/followup"
+    - "/thread/acts/decline"
     - "/thread/follow/role"
     - "/thread/follow/display_state"
     - "/thread/follow/phase"

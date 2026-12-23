@@ -1907,23 +1907,24 @@ fn record_not_reapplied_sections(facts: &Facts) -> Result<()> {
 /// Record the operator sections `ryeos node reset policy-generation` takes
 /// from the new profile, as the upgrade apply does: each operator-applied
 /// section named in `--reset-section` and not in `--keep-section`, with the
-/// digest of the operator's value and of the profile's. Run before the reset
-/// operation; a reset the operation then refuses leaves a record the doctor
-/// row clears by itself, since the generation still holds the section.
-pub(crate) fn record_not_reapplied_for_reset(
+/// digest of the operator's value and of the profile's. Read before the
+/// reset operation, from the generation it replaces, and written only after
+/// the node has judged and applied the reset: a reset it refuses changes no
+/// node file.
+pub(crate) fn not_reapplied_for_reset(
     app_root: &Path,
     source: &Path,
     node_profile: &str,
     host_class: &str,
     keep: &[String],
     reset: &[String],
-) -> Result<()> {
+) -> Result<Vec<ryeos_node::unreapplied_sections::NotReappliedSection>> {
     let choices = SectionChoices {
         keep: keep.iter().cloned().collect(),
         reset: reset.iter().cloned().collect(),
     };
     if choices.reset.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .context("load the node signer registry")?;
@@ -1939,31 +1940,45 @@ pub(crate) fn record_not_reapplied_for_reset(
         ryeos_node_runtime::node_policy::generation::read_installed_policy_bodies(app_root, &trust)
             .context("read the installed policy generation")?
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let own = own_sections(
         &installed.policies,
         installed.operator_sections.as_ref(),
         &shipped.policies,
     );
-    let entries = not_reapplied_entries(&own, &choices)?;
-    write_not_reapplied(app_root, entries)
+    not_reapplied_entries(&own, &choices)
 }
 
 /// Write recorded sections under the node's state lock.
-fn write_not_reapplied(
+pub(crate) fn write_not_reapplied(
     app_root: &Path,
     entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
 ) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
-    let _state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),
     )
     .context(
         "recording the operator sections the replacement resets requires the daemon to be stopped",
     )?;
+    write_not_reapplied_locked(app_root, &state_lock, entries)
+}
+
+/// Write recorded sections by a caller that already holds the node's state
+/// lock; the guard is the proof, checked to be this node's, and the lock is
+/// not taken again.
+pub(crate) fn write_not_reapplied_locked(
+    app_root: &Path,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    entries: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<()> {
+    state_lock.ensure_protects_app_root(app_root)?;
+    if entries.is_empty() {
+        return Ok(());
+    }
     let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(app_root)?;
     ryeos_node::unreapplied_sections::record_not_reapplied(app_root, &node_key, entries)
 }
