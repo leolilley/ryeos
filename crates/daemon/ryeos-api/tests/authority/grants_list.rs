@@ -144,7 +144,7 @@ fn member_context(state: &AppState, subject: &Ed25519SigningKey) -> HandlerConte
     }))
 }
 
-/// A key that is not the operator and holds the capability at scope any.
+/// A key that holds the capability at scope any, whoever it is.
 fn holder_at_scope_any(subject: &Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         typed(subject),
@@ -278,7 +278,7 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
 }
 
 #[tokio::test]
-async fn a_key_that_is_not_the_operator_but_holds_the_capability_at_scope_any_lists_every_grant() {
+async fn a_key_that_holds_the_capability_at_scope_any_lists_every_grant() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (holder, second, third) = (key(41), key(42), key(43));
     for (subject, label) in [(&holder, "holder"), (&second, "second"), (&third, "third")] {
@@ -286,7 +286,7 @@ async fn a_key_that_is_not_the_operator_but_holds_the_capability_at_scope_any_li
     }
     let state = Arc::new(state);
 
-    // At scope any it reaches the grants of every owner, as the operator does.
+    // At scope any it reaches the grants of every owner.
     let answer = list(&state, holder_at_scope_any(&holder), json!({}))
         .await
         .unwrap();

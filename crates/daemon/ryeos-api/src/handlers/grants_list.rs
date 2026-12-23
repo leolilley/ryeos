@@ -69,7 +69,7 @@ fn bare(fingerprint: &str) -> &str {
 }
 
 /// The typed `fp:` form of a key fingerprint; anything else (a stray file
-/// name only the operator can see) is shown as it is.
+/// name only a holder at scope any can see) is shown as it is.
 fn typed(fingerprint: &str) -> String {
     key_id(fingerprint).unwrap_or_else(|_| fingerprint.to_owned())
 }
