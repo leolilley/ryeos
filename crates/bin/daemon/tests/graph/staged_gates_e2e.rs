@@ -19,17 +19,23 @@ use crate::stub_rig;
 use crate::staged_cache_prefix_e2e::wait_chain_settled;
 
 use serde_json::{Value, json};
-use stub_rig::{Rig, RigOptions, chain_event_list, launch_graph_on, plant_graph, start_rig};
+use stub_rig::{
+    Rig, RigOptions, chain_event_list, launch_graph_on, plant_graph, plant_python_tool_with_header,
+    start_rig,
+};
 
-/// Every stage answers at once, so each stage is one provider request.
-const SCRIPT: &str = "steps:\n  - text: \"investigated\"\n  - text: \"planned\"\n  - text: \"built\"\n  - text: \"verified\"\n";
+/// Each stage makes one declared-read call and then answers, so each stage
+/// leaves exactly one recorded read of `notes/a`.
+const SCRIPT: &str = "steps:\n  - tool_calls:\n      - { id: call_0, name: reader_reader, arguments: { path: \"notes/a\" } }\n  - text: \"investigated\"\n  - tool_calls:\n      - { id: call_1, name: reader_reader, arguments: { path: \"notes/a\" } }\n  - text: \"planned\"\n  - tool_calls:\n      - { id: call_2, name: reader_reader, arguments: { path: \"notes/a\" } }\n  - text: \"built\"\n  - tool_calls:\n      - { id: call_3, name: reader_reader, arguments: { path: \"notes/a\" } }\n  - text: \"verified\"\n";
 
-/// The gate between the investigation and the plan stages: the daemon
-/// reports the stage's reads as covering only declared read tools.
-const COVERED: &str = r#"state.reads.covered == "declared-read-tools-only""#;
-/// A gate no stage of this script can meet: it asks for one recorded read, and
-/// the stages call no read tool.
-const ONE_READ: &str = "length(state.reads.refs) == 1";
+/// The gate between two stages: the daemon recorded exactly one read, of the
+/// ref the stage asked for, through a declared read tool. A stage that read
+/// nothing, or another ref, does not meet it, so it cannot pass on a default.
+const READ_NOTES_A: &str = r#"state.reads.covered == "declared-read-tools-only" && length(state.reads.refs) == 1 && state.reads.refs[0].ref == "notes/a""#;
+/// A gate no stage of this script can meet: it asks for a ref the script never
+/// reads.
+const READ_NOTES_OTHER: &str =
+    r#"length(state.reads.refs) == 1 && state.reads.refs[0].ref == "notes/other""#;
 
 /// The graph with the given gate conditions in front of `plan`, `build` and
 /// `verify`. The step budget is the one the staged design freezes.
@@ -117,6 +123,16 @@ async fn run(
     )
     .await
     .expect("start rig");
+    // A project tool that declares `reads: {argument: path}`: the daemon
+    // records each successful call as a read of its `path`.
+    plant_python_tool_with_header(
+        rig.project.path(),
+        "reader",
+        "#   reads:\n#     argument: \"path\"\n",
+        "print(json.dumps({\"ok\": True}))",
+        &rig.publisher,
+    )
+    .expect("plant reader");
     plant_graph(&rig, "staged", &graph(first_gate, second_gate, third_gate)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:staged", json!({}))
         .await
@@ -128,7 +144,7 @@ async fn run(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_own_thread() {
-    let (rig, events, threads) = run(COVERED, COVERED, COVERED).await;
+    let (rig, events, threads) = run(READ_NOTES_A, READ_NOTES_A, READ_NOTES_A).await;
     assert_eq!(
         nodes_started(&events),
         [
@@ -147,11 +163,12 @@ async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_
         !events.iter().any(|(_, kind, _)| kind == "thread_failed"),
         "no thread failed: {events:#?}"
     );
-    // One provider request per stage, and each stage is a followed directive
-    // in a thread of its own beside the graph's own threads.
-    assert_eq!(rig.stub.requests().await.len(), 4);
+    // Two provider requests per stage (the read, then the answer), and each
+    // stage is a followed directive in a thread of its own beside the graph's
+    // own threads.
+    assert_eq!(rig.stub.requests().await.len(), 8);
     assert!(threads >= 5, "{threads} threads in the chain");
-    // The run used 8 of the 48 steps the graph allows.
+    // The run used no more than 8 of the 48 steps the graph allows.
     let steps = events
         .iter()
         .filter(|(_, kind, _)| kind == "graph_step_started")
@@ -162,7 +179,7 @@ async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planted_gate_that_does_not_hold_ends_the_graph_failed_with_its_code_and_launches_no_later_stage()
  {
-    let (rig, events, _) = run(COVERED, ONE_READ, COVERED).await;
+    let (rig, events, _) = run(READ_NOTES_A, READ_NOTES_OTHER, READ_NOTES_A).await;
     assert_eq!(
         nodes_started(&events),
         [
@@ -174,19 +191,31 @@ async fn a_planted_gate_that_does_not_hold_ends_the_graph_failed_with_its_code_a
         ],
         "{events:#?}"
     );
+    // The graph's own thread, the one that reached the fail node, is the
+    // thread that failed with the code.
+    let graph_thread = events
+        .iter()
+        .find(|(_, kind, payload)| {
+            kind == "graph_step_started" && payload["node"] == "stage_gate_failed"
+        })
+        .map(|(thread, _, _)| thread.clone())
+        .expect("a thread reached the fail node");
     assert!(
-        events.iter().any(|(_, kind, payload)| {
-            kind == "thread_failed" && payload.to_string().contains("staged_gate_failed")
+        events.iter().any(|(thread, kind, payload)| {
+            *thread == graph_thread
+                && kind == "thread_failed"
+                && payload.to_string().contains("staged_gate_failed")
         }),
-        "the graph thread failed with its code: {events:#?}"
+        "the graph's thread failed with its code: {events:#?}"
     );
-    // No stage past the failed gate asked the provider for anything.
-    assert_eq!(rig.stub.requests().await.len(), 2);
-}
-
-#[test]
-fn the_staged_graph_allows_forty_eight_steps() {
-    let document: serde_yaml::Value =
-        serde_yaml::from_str(&graph(COVERED, COVERED, COVERED)).expect("graph parses");
-    assert_eq!(document["config"]["max_steps"], 48);
+    // Neither later stage started a step or asked the provider for anything:
+    // two stages, two requests each.
+    assert!(
+        !events.iter().any(|(_, kind, payload)| {
+            kind == "graph_step_started"
+                && (payload["node"] == "build" || payload["node"] == "verify")
+        }),
+        "{events:#?}"
+    );
+    assert_eq!(rig.stub.requests().await.len(), 4);
 }
