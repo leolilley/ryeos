@@ -646,6 +646,17 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
         [&first_turn, &second_turn],
     );
 
+    // The depth the shipped item declares, and what the daemon counted when
+    // the session settled, from the events read back above.
+    let declared_depth = shipped_document(SHIPPED_WORKER)?["recording_depths"][0]["depth"]
+        .as_str()
+        .context("the shipped worker declares no recording depth")?
+        .to_owned();
+    let typed_read_back = events
+        .iter()
+        .filter(|(_, kind, _)| ryeos_app::recording_observation::is_typed_effect(kind))
+        .count() as u64;
+
     daemon.kill_daemon().await?;
     let store = open_daemon_state(&daemon.state_path)?;
     let session = store
@@ -684,6 +695,23 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
             ),
         ]
     );
+    let settled = store
+        .get_thread(&chain_root_id)?
+        .context("the session's thread is gone")?;
+    let recorded = settled
+        .recording_depth
+        .context("the settled session recorded no depth")?;
+    assert_eq!(recorded.declared, declared_depth, "{recorded:?}");
+    assert_eq!(recorded.declared, "structured");
+    // A structured depth is only honest if typed actions were counted: the
+    // three commands (start and two turns) each leave committed, contacting
+    // and settled, and the daemon counted at least what the chain read back.
+    assert!(
+        recorded.observed.typed_events >= typed_read_back && typed_read_back >= 9,
+        "declared structured but observed {:?}; read back {typed_read_back} typed events",
+        recorded.observed
+    );
+    assert!(recorded.observed.typed_events <= recorded.observed.stored_events);
     Ok(())
 }
 

@@ -932,13 +932,7 @@ impl<'a> Applier<'a> {
                 }
             },
             Err(error) => {
-                self.refuse_unparsed(
-                    name,
-                    name,
-                    Some(&bytes),
-                    Refusal::new(RefusalReason::Malformed, format!("{error:#}")),
-                    run,
-                );
+                self.refuse_unparsed(name, name, Some(&bytes), Refusal::unparsed(&error), run);
                 None
             }
         }
@@ -1505,6 +1499,23 @@ pub fn apply_local_with_options(
     draft: LocalDraft,
     options: &ApplyOptions,
 ) -> Result<LocalApplied> {
+    apply_local_judged(app_root, host, operator, draft, options, &mut |_| Ok(()))
+}
+
+/// As `apply_local_with_options`, with a step between the node's judgement and
+/// the application. `after_judged` runs once the node has judged the request
+/// ready and before anything is applied, under the same state lock, which it is handed so it writes under it
+/// rather than taking the lock again: a refused
+/// request never reaches it, and an error from it stops the operation before
+/// it changes the node.
+pub fn apply_local_judged(
+    app_root: &Path,
+    host: &dyn OfflineHost,
+    operator: &Ed25519SigningKey,
+    draft: LocalDraft,
+    options: &ApplyOptions,
+    after_judged: &mut dyn FnMut(&StateLock) -> Result<()>,
+) -> Result<LocalApplied> {
     validate_table().context("the compiled operation table is invalid")?;
     let spec = lookup(&draft.operation)
         .with_context(|| format!("this build has no offline operation `{}`", draft.operation))?;
@@ -1577,12 +1588,28 @@ pub fn apply_local_with_options(
         .into_values()
         .map(|bytes| (lillux::sha256_hex(&bytes), bytes))
         .collect();
+    // The request names the grant its signer holds on this node. A key with
+    // no usable grant is refused here, typed, before anything is signed.
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&operator.public_key());
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &signer_fingerprint,
+        &super::envelope::authorized_keys_dir(app_root),
+        &node,
+    );
+    let grant = match grant {
+        Ok(Some(grant)) => grant,
+        Ok(None) => anyhow::bail!("{}", super::sign::signer_ungranted(&signer_fingerprint, "")),
+        Err(error) => anyhow::bail!(
+            "{}",
+            super::sign::signer_ungranted(&signer_fingerprint, &format!(" ({error:#})"))
+        ),
+    };
     let request = SignedRequest::sign(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.public_key()),
-            signer_grant_digest: None,
+            signer_fingerprint,
+            signer_grant_digest: Some(grant.source_file_hash.clone()),
             signer_origin_site_id: None,
             operation: draft.operation,
             arguments: draft.arguments,
@@ -1610,6 +1637,7 @@ pub fn apply_local_with_options(
         }
         Verdict::Wait => anyhow::bail!("the ledger head moved while the request was built"),
     }
+    after_judged(&lock)?;
     match applier.attempt(
         &state,
         &candidate,

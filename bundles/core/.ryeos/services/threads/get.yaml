@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:14:47Z:45bd8d7887f2508e9db5412933441bf9f36de0c86254bd7f86e9493a5250eaa6:ed25519.von9xbPAX+fJUc5EqgjV/t86PqIvwl4f8ReiMVcWkC8Q+MLWd3gyd+74OtJJtxAkFhB0bh7gIuL5bKwERV0TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T03:31:40Z:062a692b98620eda054d131845f923735cc97df91c7a43922d12fee98946d560:ed25519.4kqBbBVlfMa4i/pa2xFnW45pC3T91V+44f8RcI87g05evJuaZKB+lzkZlMD788kEFQKQNpujDnDLceRahnMHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -12,7 +12,9 @@ record_thread: false
 required_caps: ["ryeos.execute.service.threads/get"]
 schema:
   thread_id: string
-description: "Get thread detail, result, artifacts, and facets"
+  include: array?
+  event_limit: integer?
+description: "Get thread detail, result, artifacts, and facets; with include [inspect], the thread's inspection too"
 disclosure:
   principal:
     - "/thread/thread_id"
@@ -34,6 +36,9 @@ disclosure:
     - "/thread/pending"
     - "/thread/execution/supports_continuation"
     - "/thread/execution/supports_operator_followup"
+    - "/thread/acts/interrupt"
+    - "/thread/acts/followup"
+    - "/thread/acts/decline"
     - "/thread/follow/role"
     - "/thread/follow/display_state"
     - "/thread/follow/phase"
@@ -50,6 +55,36 @@ disclosure:
     - "/artifacts/*/artifact_id"
     - "/artifacts/*/artifact_type"
     - "/artifacts/*/content_hash"
+    - "/inspect/schema_version"
+    - "/inspect/thread/thread_id"
+    - "/inspect/thread/chain_root_id"
+    - "/inspect/thread/kind"
+    - "/inspect/thread/status"
+    - "/inspect/thread/title"
+    - "/inspect/thread/item_ref"
+    - "/inspect/thread/executor_ref"
+    - "/inspect/thread/launch_mode"
+    - "/inspect/thread/current_site_id"
+    - "/inspect/thread/origin_site_id"
+    - "/inspect/thread/upstream_thread_id"
+    - "/inspect/thread/created_at"
+    - "/inspect/thread/updated_at"
+    - "/inspect/thread/started_at"
+    - "/inspect/thread/finished_at"
+    - "/inspect/thread/execution"
+    - "/inspect/outcome_coverage"
+    - "/inspect/artifacts/*/content_hash"
+    - "/inspect/events_truncated"
+    - "/inspect/pending"
+    - "/inspect/usage/*/label"
+    - "/inspect/usage/*/value"
+    - "/inspect/execution_meta/*/label"
+    - "/inspect/execution_meta/*/value"
+    - "/inspect/execution_coverage"
+    - "/inspect/launch_facts/*/state"
+    - "/inspect/launch_facts/*/reason"
+    - "/inspect/launch_facts/*/execution_realization_hash"
+    - "/inspect/evidence_coverage"
   free_text:
     - "/thread/requested_by"
     - "/thread/project_root"
@@ -66,3 +101,25 @@ disclosure:
     - "/artifacts/*/uri"
     - "/artifacts/*/metadata"
     - "/facets"
+    - "/inspect/thread/requested_by"
+    - "/inspect/thread/project_authority"
+    - "/inspect/thread/admitted_launch_capsule_hash"
+    - "/inspect/thread/result_project_snapshot_hash"
+    - "/inspect/thread/result_workspace_output_capture_hash"
+    - "/inspect/children"
+    - "/inspect/facets"
+    - "/inspect/events"
+    - "/inspect/follow"
+    - "/inspect/thread_meta"
+  interim_free_text:
+    - "/inspect/thread/project_root"  # removed by: m4
+    - "/inspect/result/outcome_code"  # removed by: per-chain publication
+    - "/inspect/result/error"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/artifact_id"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/artifact_type"  # removed by: per-chain publication
+    - "/inspect/artifacts/*/metadata"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_enforced"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_policy_digest"  # removed by: per-chain publication
+    - "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest"  # removed by: per-chain publication
+  max_items: 512
+  max_result_bytes: 2097152

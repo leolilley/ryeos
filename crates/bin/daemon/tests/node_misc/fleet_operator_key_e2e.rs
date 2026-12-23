@@ -354,7 +354,8 @@ fn a_stopped_node_command_signed_with_the_supplied_key_applies() {
         ],
     );
     assert!(
-        !refused.status.success() && printed(&refused).contains("operator_key_required"),
+        !refused.status.success()
+            && printed(&refused).contains("offline_operation_signer_ungranted"),
         "{}",
         printed(&refused)
     );
