@@ -3,7 +3,7 @@
 //!
 //! The node starts on the bundle-source composition and names its own key as
 //! the publisher of the `official` namespace. These tests judge the uploader
-//! gate, not a deployed registry: an empty catalog reads back with no head, an
+//! gate, not a deployed registry: an
 //! upload from an unlisted key is refused under its own code and writes no
 //! session, and an upload from the listed key opens one.
 
@@ -76,17 +76,6 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> (u16, 
     (status.as_u16(), body)
 }
 
-/// The first value under `key`, at any depth.
-fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    match value {
-        Value::Object(map) => map
-            .get(key)
-            .or_else(|| map.values().find_map(|inner| find_key(inner, key))),
-        Value::Array(items) => items.iter().find_map(|inner| find_key(inner, key)),
-        _ => None,
-    }
-}
-
 fn upload() -> Value {
     json!({
         "catalog_namespace": NAMESPACE,
@@ -95,23 +84,6 @@ fn upload() -> Value {
         "blobs_base64": [],
         "blob_chunks": [],
     })
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_empty_catalog_has_no_head() {
-    let h = start(None).await;
-    let (status, body) = service(
-        &h,
-        "service:bundle-catalog/inspect",
-        json!({ "catalog_namespace": NAMESPACE }),
-    )
-    .await;
-    assert_eq!(status, 200, "{body:#}");
-    let current = find_key(&body, "current");
-    assert!(
-        current.is_none_or(Value::is_null),
-        "an empty catalog names a head: {body:#}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

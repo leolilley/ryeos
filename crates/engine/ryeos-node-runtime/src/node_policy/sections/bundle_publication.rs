@@ -129,6 +129,9 @@ impl BundleCatalogPolicy {
 }
 
 fn require_authorized_uploader(uploaders: &[String], fingerprint: &str) -> anyhow::Result<()> {
+    // A caller's principal is written `fp:<digest>`; the policy lists the bare
+    // digest.
+    let fingerprint = fingerprint.strip_prefix("fp:").unwrap_or(fingerprint);
     validate_hash(fingerprint, "catalog uploader fingerprint")?;
     if !uploaders.iter().any(|allowed| allowed == fingerprint) {
         return Err(CatalogUploaderRefusal::NotListed.into());
@@ -505,6 +508,14 @@ mod tests {
         let uploader = "b".repeat(64);
         let allowed = vec![uploader.clone()];
         assert!(require_authorized_uploader(&allowed, &uploader).is_ok());
+        // A caller's principal is written `fp:<digest>`; it is the same key.
+        assert!(require_authorized_uploader(&allowed, &format!("fp:{uploader}")).is_ok());
+        let unlisted_principal =
+            require_authorized_uploader(&allowed, &format!("fp:{publisher}")).unwrap_err();
+        assert_eq!(
+            unlisted_principal.downcast_ref::<CatalogUploaderRefusal>(),
+            Some(&CatalogUploaderRefusal::NotListed)
+        );
         assert!(require_authorized_uploader(&allowed, &publisher).is_err());
         assert!(require_authorized_uploader(&[], &uploader).is_err());
         assert!(require_authorized_uploader(&allowed, "not-a-fingerprint").is_err());
