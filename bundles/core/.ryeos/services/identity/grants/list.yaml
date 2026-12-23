@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:46Z:a28a249de59d6b8321008ad80e9b54fe8b8043d46bc87b8feaf6382948e9c144:ed25519.BPHRhgrUcXNdAKYvVn8vKcd0ca5tGSeKdnkIb8kAVuakB6M3VezgEn6uVN73TCfI9iglUbU49cZXbV1XTxxvCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T05:50:25Z:cd4dd11d08432a706ad22fa51e5e8d3a914c8a42b965c69345ce50b77dadbf27:ed25519.v2CFuXbNbgEyXLroJH97iiVUADScZbCxo6x3hgfnWRe3BabANiHGsuL28123biJb8w8auExZQY88wkr6AsxuCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
 owner:
@@ -23,6 +23,10 @@ disclosure:
     - "/rows/*/scopes"
     - "/rows/*/created_at"
     - "/rows/*/expires_at"
+    - "/rows/*/notice_before_end_days"
+    - "/rows/*/data_period_days"
+    - "/rows/*/ends_at"
+    - "/rows/*/data_kept_until"
     - "/rows/*/state"
     - "/schema"
     - "/as_of"

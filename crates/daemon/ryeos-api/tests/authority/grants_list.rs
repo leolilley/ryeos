@@ -534,3 +534,103 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
         "{error:?}"
     );
 }
+
+#[tokio::test]
+async fn a_row_states_the_notice_the_data_period_and_the_recorded_end() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (plain, ending, unreadable) = (key(61), key(62), key(63));
+    grant(&state, &plain, "plain");
+    grant(&state, &ending, "ending");
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&ending),
+        Some(4_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "unreadable",
+        &["ryeos.execute.service.identity/grants/list".to_owned()],
+    );
+    content.roles = vec!["not-installed".to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&unreadable),
+        &encoded(&unreadable),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, operator_context(&state), json!({}))
+        .await
+        .unwrap();
+
+    // A grant naming no role asks for no notice and no data period; none is
+    // recorded as an end.
+    let plain_row = row(&answer, &plain);
+    assert_eq!(plain_row["notice_before_end_days"], 0);
+    assert_eq!(plain_row["data_period_days"], 0);
+    assert_eq!(plain_row["ends_at"], json!(null));
+    assert_eq!(plain_row["data_kept_until"], json!(null));
+    // A recorded end is shown, and its data is kept until it plus the period.
+    let ending_row = row(&answer, &ending);
+    assert_eq!(ending_row["ends_at"], "2096-10-02T07:06:40Z");
+    assert_eq!(ending_row["data_kept_until"], "2096-10-02T07:06:40Z");
+    // A role that cannot be read leaves the terms unknown, never a guess.
+    let unreadable_row = row(&answer, &unreadable);
+    assert_eq!(unreadable_row["notice_before_end_days"], json!(null));
+    assert_eq!(unreadable_row["data_period_days"], json!(null));
+}
+
+#[tokio::test]
+async fn a_row_reads_the_notice_and_the_data_period_from_the_roles_now() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let directory = state.config.app_root.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&directory).unwrap();
+    let body = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 14\ndata_period_days: 30\nallow_short_notice_end: false\nleaver_role: none\n";
+    std::fs::write(
+        directory.join("member.yaml"),
+        lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
+    )
+    .unwrap();
+    let holder = key(64);
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "holder",
+        &["ryeos.execute.service.identity/grants/list".to_owned()],
+    );
+    content.roles = vec!["member".to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&holder),
+        &encoded(&holder),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&holder),
+        Some(4_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, operator_context(&state), json!({}))
+        .await
+        .unwrap();
+    let holder_row = row(&answer, &holder);
+    assert_eq!(holder_row["notice_before_end_days"], 14);
+    assert_eq!(holder_row["data_period_days"], 30);
+    assert_eq!(holder_row["ends_at"], "2096-10-02T07:06:40Z");
+    assert_eq!(holder_row["data_kept_until"], "2096-11-01T07:06:40Z");
+}
