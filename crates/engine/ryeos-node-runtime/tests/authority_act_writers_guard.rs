@@ -60,12 +60,28 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "signer grants a trust change ends; moves with the live grant handlers",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
+        "defines the grant reconciler",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
+        "defines the grant renewal",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/revoke.rs",
+        "defines the grant revocation writers",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "defines the grant writers",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/grant_revocation.rs",
         "defines the tombstone writer",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
-        "defines the grant writers",
+        "its tests call the grant writers",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/node_policy/generation.rs",
