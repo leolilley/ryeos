@@ -400,7 +400,11 @@ const documentItem = await page.evaluate(() => {
   const named = [...(launcher ? launcher.querySelectorAll('*') : [])]
     .filter((el) => /New presentation document/.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`));
   // The innermost element that names it is the item itself.
-  const item = named.find((el) => !named.some((other) => other !== el && el.contains(other)));
+  const inner = named.find((el) => !named.some((other) => other !== el && el.contains(other)));
+  // The element a press goes through is the nearest one the bridge gave a path (a button or a link).
+  let item = inner;
+  while (item && item._a11yPath === undefined) item = item.parentElement;
+  if (!item) item = inner;
   if (!item) return { found: false, labels: [...(launcher ? launcher.querySelectorAll('*') : [])].map((el) => (el.getAttribute('aria-label') || el.textContent || '').trim()).filter(Boolean).slice(0, 40) };
   return { found: true, disabled: item.getAttribute('aria-disabled') === 'true' || item.disabled === true, role: item.getAttribute('role'), tag: item.tagName.toLowerCase() };
 });
@@ -414,8 +418,14 @@ if (!documentItem.found) {
     await page.evaluate(() => {
       const launcher = document.querySelector('[data-rune-a11y] [aria-label="Launch"]');
       const named = [...launcher.querySelectorAll('*')].filter((el) => /New presentation document/.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`));
-      named.find((el) => !named.some((other) => other !== el && el.contains(other))).click();
+      const inner = named.find((el) => !named.some((other) => other !== el && el.contains(other)));
+      let item = inner;
+      while (item && item._a11yPath === undefined) item = item.parentElement;
+      window.__rustPresses.length = 0;
+      (item ?? inner).click();
     });
+    await page.waitForTimeout(500);
+    console.log(`document offer: pressing the launcher item sent ${JSON.stringify(await page.evaluate(() => window.__rustPresses.slice()))}`);
     const offered = await settle(
       () => page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].some((a) => (a.textContent || '').trim() === 'Open Surface')),
       'the node confirms the document offer and the page offers an Open Surface link',
