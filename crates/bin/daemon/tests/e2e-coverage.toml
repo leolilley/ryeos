@@ -697,6 +697,10 @@ covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.remote_sync_table_e2e]
+covers = ["ryeos-api", "ryeos-project-capture", "ryeos-state"]
+paths = ["crates/daemon/ryeos-api/src/remote/push.rs", "crates/state/ryeos-state/src/project_sync_receiver.rs"]
+
 [tests.remote_worker_run_refusals_e2e]
 covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/handlers/remote_worker_workflows.rs", "crates/daemon/ryeos-api/src/remote/**"]
