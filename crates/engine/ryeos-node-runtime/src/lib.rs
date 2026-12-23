@@ -14,6 +14,7 @@ pub mod calibration_policy;
 pub mod act_applier;
 pub mod admission_token;
 pub mod authority_log;
+pub mod bundle_admission;
 pub mod bundle_bootstrap;
 pub mod node_config_source;
 pub mod node_document;
