@@ -248,12 +248,27 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
             );
         }
     }
+    // The capture itself refused the pipe: its own error is in the run's
+    // records or the daemon's log, so the failure is the snapshot's and not a
+    // tool that never ran.
+    const CAPTURE_REFUSAL: &str = "special file";
+    let mut records = rig.h.stderr_so_far();
     for (_, kind, payload) in chain_event_list(&rig.h, &id).await {
         assert!(
             !payload.to_string().contains("snapshot_in_progress"),
             "{kind} names an in-progress snapshot: {payload}"
         );
+        records.push_str(&payload.to_string());
     }
+    for thread in rig.h.list_threads(2000).await.unwrap_or_default() {
+        if let Ok(Some(record)) = rig.h.get_thread(&thread.thread_id).await {
+            records.push_str(&record.to_string());
+        }
+    }
+    assert!(
+        records.contains(CAPTURE_REFUSAL),
+        "the snapshot capture's own refusal ({CAPTURE_REFUSAL}) is nowhere in the run's records or the daemon log: {detail}"
+    );
     let log = snapshot_log(&rig.h, &rig.project_str()).await;
     assert!(
         !log.to_string().contains(MESSAGE),
