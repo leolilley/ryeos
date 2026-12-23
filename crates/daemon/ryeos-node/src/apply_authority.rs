@@ -179,11 +179,6 @@ pub fn verify(
                     == ryeos_engine::trust::compute_fingerprint(accept.node_key),
                 "apply_authority_request_node: the authorizing request is for another node"
             );
-            ensure!(
-                request.body.signer_grant_digest.is_none(),
-                "apply_authority_request_not_operator: the authorizing request is signed under \
-                 a delegated grant, not by the node's operator"
-            );
             if !accept.operations.contains(&request.body.operation.as_str()) {
                 bail!(
                     "apply_authority_request_operation: the authorizing request names operation \

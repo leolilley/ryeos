@@ -31,7 +31,7 @@
 //! needs an external witness (a third replica or remote anchor), which this
 //! design intentionally does not require.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -180,6 +180,13 @@ fn decode_slot(buf: &[u8; SLOT_SIZE]) -> Option<AnchorRecord> {
     })
 }
 
+/// Pin a directory by path, once, for the anchor's lock, open and sync.
+fn pin_directory(dir: &Path) -> Result<lillux::PinnedDirectory> {
+    lillux::PinnedDirectory::open(dir)
+        .with_context(|| format!("open financial anchor directory {}", dir.display()))?
+        .ok_or_else(|| anyhow::anyhow!("financial anchor directory is missing: {}", dir.display()))
+}
+
 fn read_slot(file: &mut File, index: usize) -> Result<[u8; SLOT_SIZE]> {
     let mut buf = [0u8; SLOT_SIZE];
     file.seek(SeekFrom::Start((index * SLOT_SIZE) as u64))
@@ -242,7 +249,17 @@ impl AccountingAnchor {
     /// AND its parent directory on first initialization. Holds an exclusive
     /// OS file lock for the lifetime of the returned value.
     pub fn open_or_init(dir: &Path, site_id: &str, epoch: u64) -> Result<Self> {
-        Self::open_with_policy(dir, site_id, epoch, true)
+        Self::open_with_policy(&pin_directory(dir)?, site_id, epoch, true)
+    }
+
+    /// As [`Self::open_or_init`], in a directory the caller already holds pinned, so the anchor
+    /// and the caller's own files cannot end up in different directories if the path moves.
+    pub fn open_or_init_in(
+        directory: &lillux::PinnedDirectory,
+        site_id: &str,
+        epoch: u64,
+    ) -> Result<Self> {
+        Self::open_with_policy(directory, site_id, epoch, true)
     }
 
     /// Open the anchor for an established active epoch. A missing anchor here
@@ -250,11 +267,20 @@ impl AccountingAnchor {
     /// could revive pre-issue holds or old execution allowances — so it fails
     /// closed permanently for the epoch.
     pub fn open_requiring_existing(dir: &Path, site_id: &str, epoch: u64) -> Result<Self> {
-        Self::open_with_policy(dir, site_id, epoch, false)
+        Self::open_with_policy(&pin_directory(dir)?, site_id, epoch, false)
+    }
+
+    /// As [`Self::open_requiring_existing`], in a directory the caller already holds pinned.
+    pub fn open_requiring_existing_in(
+        directory: &lillux::PinnedDirectory,
+        site_id: &str,
+        epoch: u64,
+    ) -> Result<Self> {
+        Self::open_with_policy(directory, site_id, epoch, false)
     }
 
     fn open_with_policy(
-        dir: &Path,
+        pinned: &lillux::PinnedDirectory,
         site_id: &str,
         epoch: u64,
         allow_initialize: bool,
@@ -262,19 +288,18 @@ impl AccountingAnchor {
         if site_id.is_empty() || site_id.len() > SITE_ID_MAX {
             bail!("anchor site id must be 1..={SITE_ID_MAX} bytes");
         }
+        let dir = pinned.path();
         let path = dir.join(ACCOUNTING_ANCHOR_FILENAME);
-        let lock = lillux::ExclusiveFileLock::acquire(&path)
+        // One pinned directory serves the lock, the open and the sync, so the file opened is the
+        // one in the directory that was locked: a path swapped in after the pin is never read.
+        let name = std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME);
+        let lock = lillux::ExclusiveFileLock::acquire_in(pinned, name)
             .with_context(|| format!("lock financial anchor {}", path.display()))?;
 
-        let mut open_existing = OpenOptions::new();
-        open_existing.read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            open_existing.custom_flags(libc::O_NOFOLLOW);
-        }
-        let mut file = match open_existing.open(&path) {
-            Ok(file) => {
+        // A link at the anchor's path, dangling or not, is an open error here and never "missing":
+        // the open does not follow it, so the anchor is not initialised through it.
+        let mut file = match pinned.open_regular(name, true) {
+            Ok(Some(file)) => {
                 let metadata = file
                     .metadata()
                     .with_context(|| format!("stat financial anchor {}", path.display()))?;
@@ -294,7 +319,7 @@ impl AccountingAnchor {
                 }
                 file
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(None) => {
                 if !allow_initialize {
                     bail!(
                         "financial anchor is missing for established active epoch {epoch} of \
@@ -303,16 +328,8 @@ impl AccountingAnchor {
                         path.display()
                     );
                 }
-                let mut create = OpenOptions::new();
-                create.read(true).write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    create.mode(0o600);
-                    create.custom_flags(libc::O_NOFOLLOW);
-                }
-                let mut file = create
-                    .open(&path)
+                let mut file = pinned
+                    .open_regular_create(name, true, true, 0o600)
                     .with_context(|| format!("create financial anchor {}", path.display()))?;
                 let genesis = AnchorRecord {
                     slot_generation: 1,
@@ -327,8 +344,8 @@ impl AccountingAnchor {
                 }
                 file.sync_all()
                     .with_context(|| format!("fsync new financial anchor {}", path.display()))?;
-                File::open(dir)
-                    .and_then(|d| d.sync_all())
+                pinned
+                    .sync()
                     .with_context(|| format!("fsync financial anchor parent {}", dir.display()))?;
                 file
             }
@@ -574,6 +591,90 @@ mod tests {
         assert_eq!(record.financial_chain_digest, digest_of("c1"));
         std::fs::write(dir.path().join(ACCOUNTING_ANCHOR_FILENAME), [0_u8; 512]).unwrap();
         assert_eq!(read_last_valid_record(&runtime).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_anchor_is_an_error_and_is_never_initialised_through() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let anchor_dir = dir.path().join("run");
+        std::fs::create_dir(&anchor_dir).unwrap();
+        // A dangling link: the old open saw `NotFound` through it and would have created the target.
+        symlink(&elsewhere, anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        assert!(AccountingAnchor::open_or_init(&anchor_dir, SITE, EPOCH).is_err());
+        assert!(
+            !elsewhere.exists(),
+            "the anchor was created through the link"
+        );
+        // A link to a real, valid anchor is refused as well.
+        std::fs::remove_file(anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        drop(open(&real));
+        symlink(
+            real.join(ACCOUNTING_ANCHOR_FILENAME),
+            anchor_dir.join(ACCOUNTING_ANCHOR_FILENAME),
+        )
+        .unwrap();
+        assert!(AccountingAnchor::open_or_init(&anchor_dir, SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_directory_or_a_directory_at_the_anchor_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        drop(open(&real));
+        let linked = dir.path().join("linked");
+        symlink(&real, &linked).unwrap();
+        assert!(AccountingAnchor::open_or_init(&linked, SITE, EPOCH).is_err());
+        let held = dir.path().join("held");
+        std::fs::create_dir_all(held.join(ACCOUNTING_ANCHOR_FILENAME)).unwrap();
+        assert!(AccountingAnchor::open_or_init(&held, SITE, EPOCH).is_err());
+        assert!(AccountingAnchor::open_or_init(&dir.path().join("missing"), SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_directory_keeps_the_anchor_in_its_own_directory_when_the_path_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = dir.path().join("held");
+        std::fs::create_dir(&held).unwrap();
+        let pinned = lillux::PinnedDirectory::open(&held).unwrap().unwrap();
+        drop(AccountingAnchor::open_or_init_in(&pinned, SITE, EPOCH).unwrap());
+        // The path now names another, empty directory.
+        std::fs::rename(&held, dir.path().join("moved")).unwrap();
+        std::fs::create_dir(&held).unwrap();
+        let anchor = AccountingAnchor::open_requiring_existing_in(&pinned, SITE, EPOCH).unwrap();
+        assert_eq!(anchor.read_valid().unwrap().ledger_epoch, EPOCH);
+        assert!(!held.join(ACCOUNTING_ANCHOR_FILENAME).exists());
+        assert!(AccountingAnchor::open_requiring_existing(&held, SITE, EPOCH).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_anchor_is_private_and_a_second_genesis_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()));
+        let mode = std::fs::metadata(dir.path().join(ACCOUNTING_ANCHOR_FILENAME))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let pinned = lillux::PinnedDirectory::open(dir.path()).unwrap().unwrap();
+        let again = pinned.open_regular_create(
+            std::ffi::OsStr::new(ACCOUNTING_ANCHOR_FILENAME),
+            true,
+            true,
+            0o600,
+        );
+        assert!(again.is_err(), "a second create_new must not succeed");
     }
 
     #[test]

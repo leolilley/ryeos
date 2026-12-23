@@ -141,6 +141,20 @@ async fn start_with_completed_genesis(
     .expect("start a node that serves bundle-release, with a completed genesis")
 }
 
+/// Whether `value` holds an `operation_id` field equal to `operation_id`, at
+/// any depth: a field of the answer, not a message that quotes the id.
+fn names_operation(value: &Value, operation_id: &str) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, inner)| {
+            (key == "operation_id" && inner == operation_id) || names_operation(inner, operation_id)
+        }),
+        Value::Array(items) => items
+            .iter()
+            .any(|inner| names_operation(inner, operation_id)),
+        _ => false,
+    }
+}
+
 fn records(h: &DaemonHarness) -> ReleaseRecordStore {
     ReleaseRecordStore::for_app_root(&h.state_path)
 }
@@ -181,6 +195,21 @@ async fn the_operators_bootstrap_of_a_fresh_catalog_writes_a_launch_record() {
         .as_str()
         .unwrap_or_else(|| panic!("no operation_id: {reply:#}"))
         .to_owned();
+
+    // The operation id the bootstrap answered is the one the status service
+    // reads: the caller can follow the release it started.
+    let (status, read) = execute_as(
+        &h,
+        &operator,
+        "service:bundle-release/status",
+        json!({"operation_id": operation_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{read:#}");
+    assert!(
+        names_operation(&read["result"], &operation_id),
+        "the status read names the operation in an `operation_id` field: {read:#}"
+    );
 
     let loaded = records(&h).load_all().expect("load release records");
     let run = loaded
@@ -256,6 +285,50 @@ async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_reache
     assert_eq!(status, 409, "{reply:#}");
     assert!(reply.to_string().contains(GENESIS_EXISTS_CODE), "{reply:#}");
     assert_eq!(records(&h).load_all().expect("load").len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_starts_the_first_release_and_reads_it()
+ {
+    let (h, _fixture) = DaemonHarness::start_fast_release_authority_with(
+        |state_path, _, fixture| {
+            plant_release_catalog(state_path, fixture, NAMESPACE)?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &holder_key(),
+                &fixture.node,
+                &[
+                    "ryeos.execute.service.bundle-release/bootstrap",
+                    "ryeos.execute.service.bundle-release/status",
+                ],
+            )?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node that serves bundle-release, with a holder");
+    let holder = holder_key();
+
+    let (status, reply) = execute_as(&h, &holder, SERVICE, request(&h)).await;
+    assert_eq!(status, 200, "{reply:#}");
+    let operation_id = reply["result"]["operation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no operation_id: {reply:#}"))
+        .to_owned();
+    let (status, read) = execute_as(
+        &h,
+        &holder,
+        "service:bundle-release/status",
+        json!({"operation_id": operation_id}),
+    )
+    .await;
+    assert_eq!(status, 200, "{read:#}");
+    assert!(names_operation(&read["result"], &operation_id), "{read:#}");
+    assert!(
+        !reply.to_string().contains("local_operator_required"),
+        "{reply:#}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

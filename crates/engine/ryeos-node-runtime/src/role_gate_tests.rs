@@ -207,3 +207,105 @@ fn a_genesis_grant_under_the_full_role_admits_a_capability_no_bundle_named_when_
         .unwrap_err();
     assert_eq!(refusal.code(), "condition_unmet");
 }
+
+/// A service item that declares an exact grant is met only by an entry that
+/// names it, and that entry's `local_socket` condition is judged by the grant.
+#[test]
+fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entry_has_no_condition()
+{
+    use crate::condition::Condition;
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::Target;
+
+    const STRANDED: &str = "ryeos.execute.service.external-content/stranded";
+    let star = role(
+        "star",
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+    );
+    let check = |grant: &GrantContent, local_socket: bool| {
+        let facts = RequestFacts {
+            local_socket,
+            ..RequestFacts::default()
+        };
+        let caller = caller_grant_from(grant, None, &facts, |_| Ok(star.clone())).unwrap();
+        Authorizer::new()
+            .check(
+                &caller,
+                &AuthorizationPolicy::require_all_exact(&[STRANDED]),
+                &Target::undeclared(),
+            )
+            .map(|_| ())
+            .map_err(|refusal| refusal.code())
+    };
+
+    let mut star_only = grant(&["star"], &[]);
+    star_only.capabilities.clear();
+    assert_eq!(check(&star_only, true), Err("capability_missing"));
+    let message = {
+        let facts = RequestFacts::default();
+        let caller = caller_grant_from(&star_only, None, &facts, |_| Ok(star.clone())).unwrap();
+        Authorizer::new()
+            .check(
+                &caller,
+                &AuthorizationPolicy::require_all_exact(&[STRANDED]),
+                &Target::undeclared(),
+            )
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        message.contains(STRANDED) && message.contains("names it exactly"),
+        "{message}"
+    );
+
+    let mut local = grant(&["star"], &[]);
+    local.capabilities = vec![
+        GrantCapability::any(STRANDED)
+            .kept()
+            .when(Condition::LocalSocket {}),
+    ];
+    assert_eq!(check(&local, true), Ok(()));
+    assert_eq!(check(&local, false), Err("condition_unmet"));
+
+    let mut anywhere = grant(&["star"], &[]);
+    anywhere.capabilities = vec![GrantCapability::any(STRANDED)];
+    assert_eq!(check(&anywhere, false), Ok(()));
+}
+
+/// `bundle/verify` reads host paths the request names, so it is an exact-grant
+/// service: the entry a first holder holds counts on the local socket and
+/// nowhere else, and a wildcard never meets it.
+#[test]
+fn bundle_verify_is_met_on_the_local_socket_by_its_named_entry_and_by_no_other() {
+    use crate::condition::Condition;
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::Target;
+
+    const VERIFY: &str = "ryeos.execute.service.bundle/verify";
+    let check = |grant: &GrantContent, local_socket: bool| {
+        let facts = RequestFacts {
+            local_socket,
+            ..RequestFacts::default()
+        };
+        let caller = caller_grant_from(grant, None, &facts, |_| unreachable!("no role")).unwrap();
+        Authorizer::new()
+            .check(
+                &caller,
+                &AuthorizationPolicy::require_all_exact(&[VERIFY]),
+                &Target::undeclared(),
+            )
+            .map(|_| ())
+            .map_err(|refusal| refusal.code())
+    };
+    let mut named = grant(&[], &[]);
+    named.capabilities = vec![
+        GrantCapability::any(VERIFY)
+            .kept()
+            .when(Condition::LocalSocket {}),
+    ];
+    assert_eq!(check(&named, true), Ok(()));
+    assert_eq!(check(&named, false), Err("condition_unmet"));
+    let mut wildcard = grant(&[], &[]);
+    wildcard.capabilities = vec![GrantCapability::any("*")];
+    assert_eq!(check(&wildcard, true), Err("capability_missing"));
+}

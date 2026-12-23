@@ -47,9 +47,11 @@ async fn signed_delivery(
         status.is_success(),
         "facts route answered {status}: {report}"
     );
-    // The route names the caller's authority: here the local operator, who
-    // signs without a grant.
-    assert_eq!(report["signer"]["local_operator"], true, "{report}");
+    // The route names the grant the caller holds: here the node's own
+    // client key, bound to no origin site.
+    assert!(report["signer"].get("local_operator").is_none(), "{report}");
+    assert!(report["signer"]["grant_digest"].is_string(), "{report}");
+    assert!(report["signer"]["origin_site_id"].is_null(), "{report}");
     assert_eq!(
         report["signer"]["fingerprint"],
         lillux::signature::compute_fingerprint(&key.public_key()).as_str(),
@@ -81,7 +83,11 @@ async fn signed_delivery(
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )

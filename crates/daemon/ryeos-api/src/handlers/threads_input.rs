@@ -654,11 +654,15 @@ pub async fn handle(
     // Full daemon-authored execution facts for a kind — every arm returns both
     // so the client gates the operator-input affordance on
     // `supports_operator_followup`, not on `supports_continuation` alone.
-    let exec_facts = |kind: &str| {
-        json!({
-            "supports_continuation": state.threads.supports_continuation_for_kind(kind),
-            "supports_operator_followup": state.threads.supports_operator_followup_for_kind(kind),
-        })
+    let exec_facts = |kind: &str, thread_id: &str| -> Result<Value, HandlerError> {
+        let facts = state
+            .threads
+            .execution_facts_for_thread(kind, thread_id)
+            .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+        Ok(json!({
+            "supports_continuation": facts.supports_continuation,
+            "supports_operator_followup": facts.supports_operator_followup,
+        }))
     };
 
     let (thread_id, rebind) = match target {
@@ -685,7 +689,7 @@ pub async fn handle(
                 ryeos_executor::execution::project_source::resolve_project_context(
                     &state,
                     &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-                    &admitted_project.canonical,
+                    admitted_project.canonical(),
                     &ctx.fingerprint,
                     &format!("thread-input-{thread_id}"),
                     None,
@@ -703,7 +707,7 @@ pub async fn handle(
                 .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
             let launch_provenance =
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    project_ctx.effective_path.clone(),
+                    admitted_project,
                     project_ctx.request_engine.clone(),
                     resolved_authority.project.clone(),
                 )
@@ -795,7 +799,7 @@ pub async fn handle(
                     "thread {} is kind '{}', which does not support continuation",
                     detail.thread_id, detail.kind
                 ),
-                "execution": exec_facts(&detail.kind),
+                "execution": exec_facts(&detail.kind, &detail.thread_id)?,
             }));
         }
         // A kind that reads its acts from the item answers with the same typed
@@ -821,7 +825,7 @@ pub async fn handle(
                      and does not accept operator follow-up",
                     detail.thread_id, detail.kind
                 ),
-                "execution": exec_facts(&detail.kind),
+                "execution": exec_facts(&detail.kind, &detail.thread_id)?,
             }));
         }
 
@@ -845,7 +849,7 @@ pub async fn handle(
                                  wait for them to fold",
                                 detail.thread_id, pending
                             ),
-                            "execution": exec_facts(&detail.kind),
+                            "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                         }));
                     }
                     EnqueueOutcome::Closed => {
@@ -860,7 +864,7 @@ pub async fn handle(
                                  resubmit to continue",
                                 detail.thread_id
                             ),
-                            "execution": exec_facts(&detail.kind),
+                            "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                         }));
                     }
                     EnqueueOutcome::TooLarge { bytes, max } => {
@@ -909,7 +913,7 @@ pub async fn handle(
                         "delivery": "submitted",
                         "notice": notice,
                         "pending": pending,
-                        "execution": exec_facts(&detail.kind),
+                        "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                     }),
                     rebind_report(&rebind, RebindOutcome::ThreadRunning),
                 ));
@@ -919,7 +923,7 @@ pub async fn handle(
                     "thread_id": Value::Null,
                     "delivery": "refused",
                     "notice": notice,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }));
             }
             FollowUpDecision::Continue => detail,
@@ -1005,7 +1009,7 @@ pub async fn handle(
                     "thread_id": successor.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&successor.kind),
+                    "execution": exec_facts(&successor.kind, &successor.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ));
@@ -1019,7 +1023,7 @@ pub async fn handle(
                      follow that thread or start a new chain",
                     previous.thread_id, successor.thread_id
                 ),
-                "execution": exec_facts(&successor.kind),
+                "execution": exec_facts(&successor.kind, &successor.thread_id)?,
             }),
             rebind_report(&rebind, RebindOutcome::Conflict),
         ));
@@ -1175,7 +1179,7 @@ pub async fn handle(
                     "thread_id": detail.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ))
@@ -1198,7 +1202,7 @@ pub async fn handle(
                     "thread_id": detail.thread_id,
                     "delivery": "launched",
                     "notice": Value::Null,
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Applied(&rebind_changes)),
             ))
@@ -1216,7 +1220,7 @@ pub async fn handle(
                          follow that thread or start a new chain",
                         previous.thread_id, detail.thread_id
                     ),
-                    "execution": exec_facts(&detail.kind),
+                    "execution": exec_facts(&detail.kind, &detail.thread_id)?,
                 }),
                 rebind_report(&rebind, RebindOutcome::Conflict),
             ))
@@ -1303,6 +1307,7 @@ mod tests {
             executor_ref: Some("executor:test/directive".to_string()),
             runtime_ref: Some("runtime:test/directive".to_string()),
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
