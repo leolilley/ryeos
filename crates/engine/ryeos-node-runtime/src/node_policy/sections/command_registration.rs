@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -13,26 +13,9 @@ pub const SECTION_NAME: &str = "command_registration";
 pub struct CommandRegistrationAuthority {
     pub claim_rules: Vec<ryeos_runtime::CommandRegistrationRule>,
     pub system_source_caps: Vec<String>,
-    pub bundle_source_caps: BTreeMap<String, Vec<String>>,
 }
 
 impl CommandRegistrationAuthority {
-    /// Every bundle selected for initialization must have an explicit entry,
-    /// even when that bundle receives no command-registration capabilities.
-    pub fn require_bundle_sources<'a>(
-        &self,
-        names: impl IntoIterator<Item = &'a str>,
-    ) -> Result<()> {
-        for name in names {
-            if !self.bundle_source_caps.contains_key(name) {
-                anyhow::bail!(
-                    "command registration policy has no explicit authority for active bundle `{name}`"
-                );
-            }
-        }
-        Ok(())
-    }
-
     /// Read the section from the node's signed policy generation on a
     /// stopped node.
     pub fn load_offline(
@@ -66,24 +49,9 @@ impl CommandRegistrationAuthority {
             canonical_system_caps == raw.system_source_caps,
             "command registration system_source_caps must be sorted and unique"
         );
-        for (bundle, caps) in &raw.bundle_source_caps {
-            crate::node_policy::generation::validate_policy_name("bundle policy", bundle)?;
-            let canonical = caps
-                .iter()
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            anyhow::ensure!(
-                &canonical == caps,
-                "command registration caps for bundle `{bundle}` must be sorted and unique"
-            );
-        }
-
         Ok(CommandRegistrationAuthority {
             claim_rules: raw.claim_rules,
             system_source_caps: raw.system_source_caps,
-            bundle_source_caps: raw.bundle_source_caps,
         })
     }
 
@@ -105,7 +73,6 @@ struct CommandRegistrationPolicyDocument {
     schema: u32,
     claim_rules: Vec<ryeos_runtime::CommandRegistrationRule>,
     system_source_caps: Vec<String>,
-    bundle_source_caps: BTreeMap<String, Vec<String>>,
 }
 
 pub struct CommandRegistrationPolicySection;
@@ -128,11 +95,8 @@ impl NodePolicySection for CommandRegistrationPolicySection {
     }
 }
 
-/// Whether `node` carries a grant that `shipped` does not: a claim rule, a
-/// system-source capability, a bundle entry absent from the shipped body
-/// (whatever its capabilities: the entry itself lets that bundle register
-/// commands that need no capability), or a bundle-source capability the
-/// shipped entry lacks. A body that does not read as the current schema of
+/// Whether `node` carries a grant that `shipped` does not: a claim rule or a
+/// system-source capability. A body that does not read as the current schema of
 /// this section is judged wider.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
     let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
@@ -145,23 +109,16 @@ pub fn widens(shipped: &Value, node: &Value) -> bool {
         schema: _,
         claim_rules: shipped_rules,
         system_source_caps: shipped_system,
-        bundle_source_caps: shipped_bundles,
     } = &shipped;
     let CommandRegistrationPolicyDocument {
         schema: _,
         claim_rules,
         system_source_caps,
-        bundle_source_caps,
     } = &node;
     claim_rules.iter().any(|rule| !shipped_rules.contains(rule))
         || system_source_caps
             .iter()
             .any(|cap| !shipped_system.contains(cap))
-        || bundle_source_caps.iter().any(|(name, caps)| {
-            shipped_bundles
-                .get(name)
-                .is_none_or(|known| caps.iter().any(|cap| !known.contains(cap)))
-        })
 }
 
 /// The body as the section's own document at a schema it accepts, or `None`.
@@ -175,8 +132,8 @@ fn read_current(body: &Value) -> Option<CommandRegistrationPolicyDocument> {
         })
 }
 
-/// Whether `body` is the current schema of this section with the three grant
-/// lists the judge compares.
+/// Whether `body` is the current schema of this section with the grant lists
+/// the judge compares.
 pub fn parses(body: &Value) -> bool {
     read_current(body).is_some()
 }
@@ -186,58 +143,29 @@ pub fn grants_nothing() -> Value {
     serde_json::json!({
         "schema": 1,
         "claim_rules": [],
-        "system_source_caps": [],
-        "bundle_source_caps": {}
+        "system_source_caps": []
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CommandRegistrationAuthority;
     use serde_json::json;
 
-    fn body(system: &[&str], bundle_caps: &[(&str, &[&str])]) -> serde_json::Value {
+    fn body(system: &[&str]) -> serde_json::Value {
         json!({
             "schema": 1,
             "claim_rules": [],
             "system_source_caps": system,
-            "bundle_source_caps": bundle_caps
-                .iter()
-                .map(|(name, caps)| ((*name).to_owned(), json!(caps)))
-                .collect::<serde_json::Map<_, _>>(),
         })
     }
 
     #[test]
     fn widening_is_an_added_grant() {
-        let shipped = body(&["a"], &[("core", &["x"])]);
-        assert!(super::widens(
-            &shipped,
-            &body(&["a", "b"], &[("core", &["x"])])
-        ));
-        assert!(super::widens(
-            &shipped,
-            &body(&["a"], &[("core", &["x", "y"])])
-        ));
-        assert!(super::widens(
-            &shipped,
-            &body(&["a"], &[("core", &["x"]), ("web", &[])])
-        ));
-        assert!(!super::widens(&shipped, &body(&[], &[("core", &[])])));
+        let shipped = body(&["a"]);
+        assert!(super::widens(&shipped, &body(&["a", "b"])));
+        assert!(!super::widens(&shipped, &body(&[])));
         assert!(!super::widens(&shipped, &shipped));
         assert!(super::widens(&shipped, &json!({"schema": 1})));
-    }
-
-    #[test]
-    fn a_bundle_entry_the_base_lacks_is_wider_even_with_no_capabilities() {
-        let base = body(&[], &[]);
-        let gained = body(&[], &[("x", &[])]);
-        assert!(super::widens(&base, &gained));
-        assert!(super::widens(
-            &super::grants_nothing(),
-            &json!({"schema": 1, "claim_rules": [], "system_source_caps": [], "bundle_source_caps": {"core": []}})
-        ));
-        assert!(!super::widens(&gained, &base));
     }
 
     #[test]
@@ -265,22 +193,5 @@ mod tests {
             &super::grants_nothing(),
             &super::grants_nothing()
         ));
-    }
-
-    #[test]
-    fn selected_bundle_requires_explicit_entry_even_when_caps_are_empty() {
-        let authority = CommandRegistrationAuthority {
-            claim_rules: Vec::new(),
-            system_source_caps: Vec::new(),
-            bundle_source_caps: [("core".to_owned(), Vec::new())].into(),
-        };
-        authority.require_bundle_sources(["core"]).unwrap();
-        let error = authority
-            .require_bundle_sources(["core", "test-bundle"])
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("active bundle `test-bundle`"),
-            "{error:#}"
-        );
     }
 }

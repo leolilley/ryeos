@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T14:58:21Z:8723803249953af720b3f7448a30a61fc65ff0bbdbd769dd2e6ccc13760d74fc:ed25519.y8e4yboIAxSJNfGKP3TgoGE4rfxnmfVVYdbrCRVgVTy46RolTAKF0+WVql9L4YIPbDZb4JlInnKK4mGIngMuDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:19Z:57f012158540b9df8b40c8cecc95ad63711825a697a2acb7bf24da2f8d728f0a:ed25519.IizK3bfP3jDSO2wDvlmu+x1vVN42GNaBySUxwCye8BkLT8v0pFhbRlf43kNjj/hHyvOJs4IcRlQFm4JocjOICA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -148,24 +148,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      codex:
-        - ryeos.register.command.root.codex
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      render-sandbox: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
   execution:
     schema: 4
     max_live_fanout: 8

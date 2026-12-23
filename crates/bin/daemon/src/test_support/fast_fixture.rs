@@ -847,7 +847,6 @@ pub fn register_presigned_fixture_bundle(
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
     admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
     Ok(())
 }
 
@@ -924,7 +923,6 @@ pub fn register_config_fixture_bundle(
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(registration_dir.join(format!("{bundle_name}.yaml")), signed)?;
     admit_fixture_bundle(state_path, bundle_name, &absolute_root, &fixture.node)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
     Ok(())
 }
 
@@ -1668,36 +1666,6 @@ pub fn admit_fixture_bundle(
         anyhow::bail!("an admission record is put");
     };
     fs::write(target, bytes).context("write the fixture admission record")
-}
-
-/// Grant `bundle_name` an explicit (empty) command-registration authority in
-/// the node policy. The policy generation is sealed by initialization, so a
-/// bundle a test installs later must be granted here, before the seal.
-pub fn authorize_fixture_bundle(
-    state_path: &Path,
-    bundle_name: &str,
-    node: &Ed25519SigningKey,
-) -> Result<()> {
-    let path = state_path
-        .join(AI_DIR)
-        .join("node")
-        .join("policies")
-        .join("command_registration.yaml");
-    let raw = fs::read_to_string(&path)
-        .with_context(|| format!("read test command-registration policy {}", path.display()))?;
-    let body = lillux::signature::strip_signature_lines(&raw);
-    let mut policy: serde_json::Value =
-        serde_yaml::from_str(&body).context("parse test command-registration policy")?;
-    let bundle_caps = policy
-        .get_mut("bundle_source_caps")
-        .and_then(serde_json::Value::as_object_mut)
-        .context("test command-registration policy has no bundle_source_caps mapping")?;
-    bundle_caps
-        .entry(bundle_name.to_owned())
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-    let body = serde_yaml::to_string(&policy).context("serialize test command policy")?;
-    let signed = lillux::signature::sign_content_at(&body, node, "#", None, FAST_FIXTURE_TIME);
-    fs::write(&path, signed).context("publish test command policy")
 }
 
 /// Narrow the `hosted` class floor to what a directly spawned test daemon can

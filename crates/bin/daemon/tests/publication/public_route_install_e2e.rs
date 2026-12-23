@@ -47,7 +47,7 @@ fn write_public_bundle_source_with_auth(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bundle_with_a_public_route_the_policy_does_not_name_is_refused() {
-    let harness = StandaloneHarness::new_initialized_authorizing(&[BUNDLE])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_public_bundle_source(&harness);
@@ -92,7 +92,7 @@ async fn a_bundle_with_a_public_route_the_policy_does_not_name_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bundle_whose_public_route_is_keyed_is_refused_by_name() {
-    let harness = StandaloneHarness::new_initialized_authorizing(&[BUNDLE])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_public_bundle_source_with_auth(&harness, "browser_session");

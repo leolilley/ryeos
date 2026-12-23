@@ -11,10 +11,12 @@ use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegi
 /// Write the admission record of `bundle`, just installed under the app
 /// root, as an act of the identity the gate judged for `ctx`.
 pub(crate) fn admit_installed(state: &AppState, ctx: &HandlerContext, bundle: &str) -> Result<()> {
-    let actor = ctx
-        .grant_at_gate()
+    let grant = ctx.grant_at_gate();
+    let identity = grant
         .identity
+        .clone()
         .context("bundle_install_no_installer: the call carries no identity to admit the bundle's commands as")?;
+    let installer = ryeos_node_runtime::bundle_admission::Installer { identity, grant };
     let app_root = &state.config.app_root;
     let retention = state
         .node_policy
@@ -34,10 +36,11 @@ pub(crate) fn admit_installed(state: &AppState, ctx: &HandlerContext, bundle: &s
     ryeos_node_runtime::bundle_admission::admit_installed_bundle(
         &applier,
         Admission::Gated,
-        actor,
-        state
+        &installer,
+        &state
             .node_policy
-            .require::<CommandRegistrationAuthority>()?,
+            .require::<CommandRegistrationAuthority>()?
+            .runtime_policy(),
         bundle,
         &bundle_root,
     )

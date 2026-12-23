@@ -732,11 +732,7 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
 /// the registered policy table. An explicitly selected schema cut instead
 /// proves only the complete node-signed predecessor occupant, because decoding
 /// retired section schemas is precisely what the cut must not require.
-pub fn preflight_existing_policy_generation(
-    app_root: &Path,
-    schema_cut: bool,
-    active_bundles: &[String],
-) -> Result<()> {
+pub fn preflight_existing_policy_generation(app_root: &Path, schema_cut: bool) -> Result<()> {
     let trust = TrustStore::load_node_registry(app_root)
         .context("load node trust for policy-generation preflight")?;
     if schema_cut {
@@ -745,16 +741,13 @@ pub fn preflight_existing_policy_generation(
         )
         .context("prove complete signed predecessor policy generation")
     } else {
-        let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
+        ryeos_node_runtime::node_policy::load_snapshot(
             app_root,
             &trust,
             &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
         )
-        .context("compile current signed node policy generation")?;
-        snapshot
-            .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
-            .require_bundle_sources(active_bundles.iter().map(String::as_str))
-            .context("check command authority for selected install bundles")
+        .map(|_| ())
+        .context("compile current signed node policy generation")
     }
 }
 
@@ -2101,7 +2094,7 @@ fn run_init_under_lock_on_storage(
         &opts.app_root,
         state_lock,
         &node_key,
-        &post_trust,
+        &node_identity,
         &user_fp,
         &ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
             &opts.app_root,

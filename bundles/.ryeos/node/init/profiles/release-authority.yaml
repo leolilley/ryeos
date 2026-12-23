@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T14:58:21Z:9e5d70acc40cd9beed7ff605fac6582ed1359ca241e652da64d0837a916d0c7d:ed25519.nFDW6jsrLVJZeyrxVfMKB5l98UoChGAeUzJbeHak1hGw1i5FLJg5KFzvsIi52qov2gouvTSzuaCFEhCkQ7gHAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:20Z:c2c76be56de98495f8cec33c152ec9729a7d076a0fca8e26f6bafab9d5e196fd:ed25519.jB3/BjfLVov2wQkJv04mkEjS8wU4T6wA2LrpBoWKpvaB8LEedu4lBjxA/5KLZ+BBqduhPLI7rqeb3OR9C7lFCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -144,68 +144,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      bundle-release:
-        - ryeos.execute.config.bundle-release/execution-environment-products
-        - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.release-execution/core-seed-build-products
-        - ryeos.execute.config.release-execution/core-seed-capture-products
-        - ryeos.execute.config.release-execution/native-build-products
-        - ryeos.execute.config.release-execution/portable-build-products
-        - ryeos.execute.config.release-execution/portable-signed-capture-products
-        - ryeos.execute.config.release-execution/signed-capture-products
-        - ryeos.execute.config.release-execution/substrate-build-products
-        - ryeos.execute.service.bundle-release/authority-calibrate
-        - ryeos.execute.service.bundle-release/authority-measure
-        - ryeos.execute.service.bundle-release/bootstrap
-        - ryeos.execute.service.bundle-release/catalog-remote-publish
-        - ryeos.execute.service.bundle-release/catalog-request-publication
-        - ryeos.execute.service.bundle-release/core-seed-build
-        - ryeos.execute.service.bundle-release/core-seed-capture
-        - ryeos.execute.service.bundle-release/core-seed-inspect
-        - ryeos.execute.service.bundle-release/core-seed-qualify
-        - ryeos.execute.service.bundle-release/generation-build
-        - ryeos.execute.service.bundle-release/generation-capture
-        - ryeos.execute.service.bundle-release/generation-finalize
-        - ryeos.execute.service.bundle-release/generation-qualify
-        - ryeos.execute.service.bundle-release/genesis-set-compose
-        - ryeos.execute.service.bundle-release/input-inspect
-        - ryeos.execute.service.bundle-release/request-authorization
-        - ryeos.execute.service.bundle-release/request-tree-signing
-        - ryeos.execute.service.bundle-release/set-compose
-        - ryeos.execute.service.bundle-release/status
-        - ryeos.execute.service.bundle-release/submit
-        - ryeos.execute.service.bundle-release/substrate-build
-        - ryeos.execute.service.bundle-release/substrate-qualify
-        - ryeos.execute.service.bundle-release/substrate-release-authorization
-        - ryeos.execute.service.bundle-release/substrate-release-finalize
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/native-build
-        - ryeos.execute.tool.ryeos/bundle-release/native-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-build
-        - ryeos.execute.tool.ryeos/bundle-release/portable-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-build
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-qualify
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      environment-qualification: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
   execution:
     schema: 4
     max_live_fanout: 8

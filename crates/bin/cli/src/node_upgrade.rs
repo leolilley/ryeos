@@ -699,7 +699,7 @@ pub fn build_plan(facts: &Facts) -> Plan {
             }
             for (bundle, refusal) in &found.not_named {
                 findings.push(format!(
-                    "installed bundle `{bundle}`: its commands are not admitted and the node policy does not name it, so they stay set aside ({refusal}); name it in the policy with `ryeos node policy-apply command_registration <source.yaml>`, then re-install it as an identity that holds the install capability"
+                    "installed bundle `{bundle}`: its commands are not admitted and stay set aside ({refusal}); give the identity that installs it the capability named, then re-install the bundle as that identity with `ryeos bundle install`"
                 ));
             }
         }
@@ -1439,10 +1439,11 @@ fn detect_host(app_root: &Path) -> (HostBinding, JournalState) {
 /// The installed bundles whose commands no current admission record lists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnadmittedBundles {
-    /// The policy names them: the init admits them.
+    /// The node's first holder holds what their commands need: the init
+    /// admits them.
     pub admitted_by_init: Vec<String>,
-    /// The policy does not name them: no init admits them. Each is the
-    /// bundle and the policy's refusal.
+    /// A command needs a capability the first holder lacks: no init admits
+    /// them. Each is the bundle and the refusal naming the capability.
     pub not_named: Vec<(String, String)>,
 }
 
@@ -1456,10 +1457,17 @@ fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
                 .join(ryeos_engine::AI_DIR)
                 .join("node/identity/private_key.pem"),
         )?;
-        let authority =
+        let policy =
             ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
                 app_root, &node,
-            )?;
+            )?
+            .runtime_policy();
+        let holder = ryeos_node_runtime::bundle_admission::installer_for_key(
+            app_root,
+            &node,
+            &ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?,
+            true,
+        )?;
         let mut found = UnadmittedBundles::default();
         for name in ryeos_node::init::installed_bundle_names(app_root)? {
             let root = app_root
@@ -1467,10 +1475,12 @@ fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
                 .join("bundles")
                 .join(&name);
             use ryeos_node_runtime::bundle_admission::{AdmissionStatus, admission_status};
-            match admission_status(&authority, app_root, &name, &root, &key)? {
+            match admission_status(&policy, &holder, app_root, &name, &root, &key)? {
                 AdmissionStatus::NoCommands | AdmissionStatus::Current => {}
                 AdmissionStatus::WouldAdmit => found.admitted_by_init.push(name),
-                AdmissionStatus::NotAuthorized(refusal) => found.not_named.push((name, refusal)),
+                AdmissionStatus::CapabilityMissing(refusal) => {
+                    found.not_named.push((name, refusal))
+                }
             }
         }
         Ok(found)
@@ -4108,19 +4118,19 @@ mod tests {
                 .iter()
                 .all(|step| step.kind != "init")
         );
-        // A bundle the policy does not name is a finding that says what to
-        // do; no init can admit it, so it plans none.
+        // A bundle whose command needs a capability the first holder lacks is a
+        // finding that says what to do; no init can admit it, so it plans none.
         let mut unnamed = settled();
         unnamed.unadmitted_bundles = Ok(UnadmittedBundles {
             admitted_by_init: Vec::new(),
-            not_named: vec![("extra".to_owned(), "not named".to_owned())],
+            not_named: vec![("extra".to_owned(), "needs a capability".to_owned())],
         });
         let plan = build_plan(&unnamed);
         assert!(plan.steps.iter().all(|step| step.kind != "init"));
         assert!(
             plan.findings
                 .iter()
-                .any(|finding| finding.contains("`extra`") && finding.contains("policy-apply")),
+                .any(|finding| finding.contains("`extra`") && finding.contains("bundle install")),
             "{:?}",
             plan.findings
         );
@@ -5718,19 +5728,18 @@ mod tests {
         );
     }
 
-    fn command_registration_body(bundles: serde_json::Value) -> serde_json::Value {
+    fn command_registration_body(system: serde_json::Value) -> serde_json::Value {
         json!({
             "schema": 1,
             "claim_rules": [],
-            "system_source_caps": [],
-            "bundle_source_caps": bundles
+            "system_source_caps": system
         })
     }
 
     #[test]
-    fn a_retaken_section_gaining_an_empty_bundle_entry_needs_a_choice() {
-        let node = command_registration_body(json!({}));
-        let shipped = command_registration_body(json!({"x": []}));
+    fn a_retaken_section_gaining_a_system_capability_needs_a_choice() {
+        let node = command_registration_body(json!([]));
+        let shipped = command_registration_body(json!(["x"]));
         let sections = one_section("command_registration", node, Some(shipped), false);
         assert_eq!(sections[0].judgement, Judgement::Wider);
         let plan = build_plan(&with_sections(sections, true));
@@ -5744,10 +5753,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
+    fn a_new_command_registration_section_with_any_capability_needs_a_reset() {
         let new = only_in_profile(
             "command_registration",
-            command_registration_body(json!({"core": []})),
+            command_registration_body(json!(["core"])),
         );
         assert_eq!(new[0].judgement, Judgement::Wider);
         let mut facts = with_sections(new, true);

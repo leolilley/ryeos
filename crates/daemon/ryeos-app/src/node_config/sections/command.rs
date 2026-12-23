@@ -65,6 +65,16 @@ impl CompiledNodeConfigItem for CommandRecord {
             return Ok(());
         }
         self.provenance = admission.command_provenance.clone();
+        if matches!(
+            admission.command_gate,
+            crate::node_config::loader::CommandGate::Bundle { .. }
+        ) {
+            // The install judged its installer against exactly these.
+            self.provenance.command_registration_caps = ryeos_runtime::required_registration_caps(
+                &self,
+                &target.command_registration_policy(),
+            );
+        }
         target.push_command(*self);
         Ok(())
     }

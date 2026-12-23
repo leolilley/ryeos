@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::act_applier::{Act, ActRefusal, Admission, Applier, FileWrite};
 use crate::authority_log::Envelope;
 use crate::grant_body::PrincipalId;
-use crate::node_policy::sections::command_registration::CommandRegistrationAuthority;
+use ryeos_runtime::CommandRegistrationPolicy;
+use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::grant_check::{CallerGrant, Scope, Target};
 
 /// The act kind an install's admission record is written under.
 pub const BUNDLE_INSTALL_KIND: &str = "bundle_install";
@@ -166,18 +168,19 @@ pub enum AdmissionStatus {
     NoCommands,
     /// The bundle's record lists exactly its command items.
     Current,
-    /// The record is missing or lists other items, and the policy names the
-    /// bundle: an init admits it.
+    /// The record is missing or lists other items, and the installer holds
+    /// every capability the commands' claims need: an init admits it.
     WouldAdmit,
-    /// The record is missing or lists other items, and the policy does not
-    /// name the bundle: no init admits it. Carries the policy's refusal.
-    NotAuthorized(String),
+    /// The record is missing or lists other items, and the installer lacks a
+    /// capability a command needs: no init admits it. Carries the refusal.
+    CapabilityMissing(String),
 }
 
 /// The one test init and the upgrade plan share to decide what happens to
-/// `bundle`'s commands.
+/// `bundle`'s commands when `installer` installs it.
 pub fn admission_status(
-    authority: &CommandRegistrationAuthority,
+    policy: &CommandRegistrationPolicy,
+    installer: &Installer,
     app_root: &Path,
     bundle: &str,
     bundle_root: &Path,
@@ -189,12 +192,129 @@ pub fn admission_status(
     if record_is_current(app_root, bundle, bundle_root, node_key)? {
         return Ok(AdmissionStatus::Current);
     }
-    Ok(
-        match require_registration_authority(authority, bundle, bundle_root) {
-            Ok(()) => AdmissionStatus::WouldAdmit,
-            Err(refusal) => AdmissionStatus::NotAuthorized(refusal.to_string()),
-        },
+    Ok(match judge_installer(policy, installer, bundle_root) {
+        Ok(_) => AdmissionStatus::WouldAdmit,
+        Err(refusal) => AdmissionStatus::CapabilityMissing(refusal.to_string()),
+    })
+}
+
+/// Who installs a bundle: the identity the act is logged under and what the
+/// node holds for it.
+#[derive(Debug, Clone)]
+pub struct Installer {
+    pub identity: PrincipalId,
+    pub grant: CallerGrant,
+}
+
+/// The installer acting through the key `key`: the identity it speaks for and
+/// what the node holds for its grant now, roles and conditions included.
+/// `local_socket` is whether the install arrives on this node's own machine.
+pub fn installer_for_key(
+    app_root: &Path,
+    node: &crate::identity::NodeIdentity,
+    key: &str,
+    local_socket: bool,
+) -> Result<Installer> {
+    let keys_dir =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
+    let grant = crate::identity::load_verified_authorized_key(key, &keys_dir, node)?
+        .with_context(|| format!("{key} holds no grant on this node"))?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let identity = crate::identity::identity_of_key(&trust, key)?;
+    let caller = crate::offline_admission::signer_caller_grant(
+        app_root,
+        &keys_dir,
+        node,
+        lillux::time::unix_secs_now(),
+        &grant,
+        local_socket,
     )
+    .map_err(|refusal| anyhow::anyhow!("judge the installer's grant: {refusal:?}"))?;
+    Ok(Installer {
+        identity,
+        grant: caller,
+    })
+}
+
+/// The key the node's first run named as its operator, from the operator
+/// genesis file.
+pub fn first_holder_key(app_root: &Path) -> Result<String> {
+    let path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
+    let bytes = lillux::read_regular_file_bounded_no_follow(&path, RECORD_MAX_BYTES)
+        .with_context(|| format!("read {}", path.display()))?;
+    let genesis: serde_json::Value =
+        serde_json::from_slice(&bytes).context("operator genesis does not parse")?;
+    genesis
+        .get("operator_fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .context("operator genesis names no operator_fingerprint")
+}
+
+/// The typed refusal of a bundle one of whose commands needs a capability the
+/// installer does not hold at scope any.
+pub const CAPABILITY_MISSING: &str = "bundle_command_capability_missing";
+
+/// The capabilities the commands of the bundle at `bundle_root` need, each
+/// with the command item that needs it, by the policy's claim rules.
+fn required_by_items(
+    policy: &CommandRegistrationPolicy,
+    bundle_root: &Path,
+) -> Result<Vec<(String, Vec<String>)>> {
+    let mut needed = Vec::new();
+    for command in command_items(bundle_root)? {
+        let path = bundle_root.join(COMMANDS_DIR).join(&command.item);
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("read command item {}", path.display()))?;
+        let body: serde_json::Value =
+            serde_yaml::from_str(&crate::node_config_source::strip_signature(&text))
+                .with_context(|| format!("parse command item `{}`", command.item))?;
+        let record: ryeos_runtime::CommandDef = serde_json::from_value(body)
+            .with_context(|| format!("parse command item `{}`", command.item))?;
+        needed.push((
+            command.item,
+            ryeos_runtime::required_registration_caps(&record, policy),
+        ));
+    }
+    Ok(needed)
+}
+
+/// Judge `installer` by the one check, at scope any, for every capability
+/// the commands of the bundle at `bundle_root` need. The first one the
+/// installer lacks is refused, naming the capability and the command item.
+/// Returns the capabilities the install was judged against.
+pub fn judge_installer(
+    policy: &CommandRegistrationPolicy,
+    installer: &Installer,
+    bundle_root: &Path,
+) -> Result<Vec<String>, ActRefusal> {
+    let mut judged = std::collections::BTreeSet::new();
+    for (item, caps) in required_by_items(policy, bundle_root)? {
+        for cap in caps {
+            let held = Authorizer::new()
+                .check(
+                    &installer.grant,
+                    &AuthorizationPolicy::require(&cap),
+                    &Target::undeclared(),
+                )
+                .ok()
+                .and_then(|proof| proof.scope_of(&cap).cloned());
+            if held != Some(Scope::Any) {
+                return Err(ActRefusal::Refused {
+                    code: CAPABILITY_MISSING,
+                    detail: format!(
+                        "command item `{item}` needs `{cap}` at scope any, which the installer \
+                         {} does not hold",
+                        installer.identity
+                    ),
+                });
+            }
+            judged.insert(cap);
+        }
+    }
+    Ok(judged.into_iter().collect())
 }
 
 /// The act that admits every command item `bundle_root` carries for
@@ -234,47 +354,26 @@ pub fn admission_act(
     })
 }
 
-/// The typed refusal of a bundle that carries commands where the node's
-/// command-registration policy has no entry for it.
-pub const NOT_AUTHORIZED: &str = "bundle_command_registration_not_authorized";
-
-/// Refuse a bundle that carries a command item where the policy has no entry
-/// for it.
-pub fn require_registration_authority(
-    authority: &CommandRegistrationAuthority,
-    bundle: &str,
-    bundle_root: &Path,
-) -> Result<(), ActRefusal> {
-    if command_items(bundle_root)?.is_empty() {
-        return Ok(());
-    }
-    authority
-        .require_bundle_sources([bundle])
-        .map_err(|error| ActRefusal::Refused {
-            code: NOT_AUTHORIZED,
-            detail: format!("{error:#}"),
-        })
-}
-
 /// Admit the command items of `bundle`, just installed at `bundle_root`, by
-/// writing its admission record as the act of `actor`. A bundle that carries
-/// a command the policy has no entry for is refused and nothing is written.
+/// writing its admission record as the act of `installer`. A bundle with a
+/// command whose claim needs a capability the installer does not hold is
+/// refused with [`CAPABILITY_MISSING`] and nothing is written.
 pub fn admit_installed_bundle(
     applier: &Applier<'_>,
     admission: Admission<'_>,
-    actor: PrincipalId,
-    authority: &CommandRegistrationAuthority,
+    installer: &Installer,
+    policy: &CommandRegistrationPolicy,
     bundle: &str,
     bundle_root: &Path,
 ) -> Result<Envelope, ActRefusal> {
-    require_registration_authority(authority, bundle, bundle_root)?;
+    let capabilities = judge_installer(policy, installer, bundle_root)?;
     let act = admission_act(
         applier.app_root,
         applier.node_key,
         bundle,
         bundle_root,
-        actor,
-        &[],
+        installer.identity.clone(),
+        &capabilities,
     )?;
     applier.apply(admission, act)
 }

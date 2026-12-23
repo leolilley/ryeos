@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T14:58:21Z:7b6a2d5980e5681633220abb5ec84077f944999389ed13eeb160668ddea941bf:ed25519.yy1Bw2bpUYwn0TKVHwulf4JQhosnW16KuxTZjj/q6M82TFD1hOms4y3Xg4+4pHTY6963bt9yuCAuFNF2ZjlxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:20Z:77a67c1b88a12cc41c3d1f3855968304870c20d4455092de1c3e0423b9cc6922:ed25519.3sfeEKxchUglYM5VjWJoXzEz5QIAlqefiQvb5bcsBjWairvtd0zCU+Y7+d/ygowOXZsOg+jyLlmBueoy4f40Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -155,31 +155,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      browser: []
-      codex:
-        - ryeos.register.command.root.codex
-      opencode: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      ryeos-ui: []
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
-      web: []
   execution:
     schema: 4
     max_live_fanout: 8

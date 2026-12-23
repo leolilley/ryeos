@@ -93,11 +93,11 @@ fn a_bundle_with_no_command_item_admits_an_empty_list() {
 }
 
 mod install {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::authority_log::trim::Retention;
     use crate::state_lock::{StateLock, default_lock_path};
+    use ryeos_runtime::command::CommandRegistrationRule;
+    use ryeos_runtime::grant_check::{EntrySource, GrantEntry, Judged};
 
     const RETENTION: Retention = Retention {
         body_retention_secs: 1_000,
@@ -105,14 +105,40 @@ mod install {
         max_bytes: 1 << 30,
     };
 
-    fn authority(named: &[&str]) -> CommandRegistrationAuthority {
-        CommandRegistrationAuthority {
-            claim_rules: Vec::new(),
+    const DEMO: &str = "tokens: [\"demo\"]\ndescription: A demo command\ndispatch:\n  kind: execute_ref\n  execute: service:demo\n";
+    const PLAIN: &str = "tokens: [\"plain\"]\ndescription: A plain command\ndispatch:\n  kind: execute_ref\n  execute: service:plain\n";
+    const NEEDED: &str = "test.register.command.root.demo";
+
+    /// A policy that protects the claim to the root token `demo`.
+    fn policy() -> CommandRegistrationPolicy {
+        CommandRegistrationPolicy {
+            claim_rules: vec![CommandRegistrationRule {
+                claim: ryeos_runtime::command::CommandRegistrationClaimPattern {
+                    kind: "command.root".to_owned(),
+                    value: "demo".to_owned(),
+                },
+                required_caps: vec![NEEDED.to_owned()],
+            }],
             system_source_caps: Vec::new(),
-            bundle_source_caps: named
-                .iter()
-                .map(|name| ((*name).to_owned(), Vec::new()))
-                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    fn installer_holding(entries: &[(&str, Scope)]) -> Installer {
+        Installer {
+            identity: installer(),
+            grant: CallerGrant {
+                identity: Some(installer()),
+                entries: entries
+                    .iter()
+                    .map(|(name, scope)| GrantEntry {
+                        capability: (*name).to_owned(),
+                        scope: scope.clone(),
+                        resources: None,
+                        conditions: Judged::Met,
+                        source: EntrySource::Direct,
+                    })
+                    .collect(),
+            },
         }
     }
 
@@ -133,11 +159,7 @@ mod install {
     }
 
     impl Node {
-        fn admit(
-            &self,
-            authority: &CommandRegistrationAuthority,
-            bundle: &Path,
-        ) -> Result<Envelope, ActRefusal> {
+        fn admit(&self, installer: &Installer, bundle: &Path) -> Result<Envelope, ActRefusal> {
             let applier = Applier {
                 app_root: self.dir.path(),
                 held: &self.lock,
@@ -148,8 +170,8 @@ mod install {
             admit_installed_bundle(
                 &applier,
                 Admission::Gated,
-                installer(),
-                authority,
+                installer,
+                &policy(),
                 "core",
                 bundle,
             )
@@ -161,33 +183,90 @@ mod install {
     }
 
     #[test]
-    fn a_named_bundle_is_admitted_by_one_logged_act() {
+    fn an_installer_holding_what_a_command_needs_admits_it_by_one_logged_act() {
         let node = node();
-        let bundle = bundle_with(&[("a.yaml", "one")]);
-        let envelope = node.admit(&authority(&["core"]), bundle.path()).unwrap();
+        let bundle = bundle_with(&[("a.yaml", DEMO)]);
+        let installer = installer_holding(&[(NEEDED, Scope::Any)]);
+        let envelope = node.admit(&installer, bundle.path()).unwrap();
         assert_eq!(envelope.kind, BUNDLE_INSTALL_KIND);
-        assert!(node.digests().contains(&lillux::cas::sha256_hex(b"one")));
-    }
-
-    #[test]
-    fn a_bundle_with_a_command_the_policy_does_not_name_writes_nothing() {
-        let node = node();
-        let bundle = bundle_with(&[("a.yaml", "one")]);
-        let refusal = node.admit(&authority(&[]), bundle.path()).unwrap_err();
         assert!(
-            matches!(&refusal, ActRefusal::Refused { code, .. } if *code == NOT_AUTHORIZED),
-            "{refusal:?}"
+            node.digests()
+                .contains(&lillux::cas::sha256_hex(DEMO.as_bytes()))
         );
-        assert!(node.digests().is_empty());
-        assert!(!node.dir.path().join(record_relative_path("core")).exists());
     }
 
     #[test]
-    fn a_bundle_with_no_command_installs_whether_or_not_the_policy_names_it() {
+    fn an_installer_lacking_a_capability_is_refused_naming_it_and_the_item_and_nothing_is_written()
+    {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", DEMO)]);
+        for held in [
+            installer_holding(&[]),
+            installer_holding(&[("test.register.command.root.other", Scope::Any)]),
+            installer_holding(&[(NEEDED, Scope::Own)]),
+        ] {
+            let refusal = node.admit(&held, bundle.path()).unwrap_err();
+            let ActRefusal::Refused { code, detail } = &refusal else {
+                panic!("{refusal:?}");
+            };
+            assert_eq!(*code, CAPABILITY_MISSING);
+            assert!(
+                detail.contains(NEEDED) && detail.contains("a.yaml"),
+                "{detail}"
+            );
+            assert!(node.digests().is_empty());
+            assert!(!node.dir.path().join(record_relative_path("core")).exists());
+        }
+    }
+
+    #[test]
+    fn a_wildcard_entry_at_scope_any_holds_what_a_command_needs() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", DEMO)]);
+        let installer = installer_holding(&[("*", Scope::Any)]);
+        node.admit(&installer, bundle.path()).unwrap();
+    }
+
+    #[test]
+    fn a_command_whose_claims_no_rule_protects_installs_for_an_installer_holding_nothing() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", PLAIN)]);
+        node.admit(&installer_holding(&[]), bundle.path()).unwrap();
+        assert!(!node.digests().is_empty());
+    }
+
+    #[test]
+    fn a_bundle_with_no_command_installs_for_an_installer_holding_nothing() {
         let node = node();
         let bundle = tempfile::tempdir().unwrap();
-        node.admit(&authority(&[]), bundle.path()).unwrap();
+        node.admit(&installer_holding(&[]), bundle.path()).unwrap();
         assert!(node.digests().is_empty());
         assert!(node.dir.path().join(record_relative_path("core")).is_file());
+    }
+
+    #[test]
+    fn the_status_names_what_an_init_would_do() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", DEMO)]);
+        let key = node.key.public_key();
+        let status = |holder: &Installer| {
+            admission_status(
+                &policy(),
+                holder,
+                node.dir.path(),
+                "core",
+                bundle.path(),
+                &key,
+            )
+            .unwrap()
+        };
+        let holder = installer_holding(&[(NEEDED, Scope::Any)]);
+        assert_eq!(status(&holder), AdmissionStatus::WouldAdmit);
+        assert!(matches!(
+            status(&installer_holding(&[])),
+            AdmissionStatus::CapabilityMissing(detail) if detail.contains(NEEDED)
+        ));
+        node.admit(&holder, bundle.path()).unwrap();
+        assert_eq!(status(&installer_holding(&[])), AdmissionStatus::Current);
     }
 }

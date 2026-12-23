@@ -61,11 +61,6 @@ enum NodeConfigSource {
     },
     Bundle {
         name: String,
-        command_registration_caps: Vec<String>,
-        /// False when the node policy has no entry for this bundle. An
-        /// unnamed bundle holds no command-registration authority at all and
-        /// may register no command; the policy entry `[]` is not the same.
-        named: bool,
         /// The digests of the command items the bundle's admission record
         /// lists. A command item registers only when it is one of these.
         admitted: std::collections::BTreeSet<String>,
@@ -76,16 +71,11 @@ impl NodeConfigSource {
     fn command_gate(&self, signed_source: &str) -> CommandGate {
         match self {
             Self::Node { .. } => CommandGate::Open,
-            Self::Bundle {
-                name,
-                named,
-                admitted,
-                ..
-            } => {
+            Self::Bundle { name, admitted } => {
                 let digest = lillux::cas::sha256_hex(signed_source.as_bytes());
                 CommandGate::Bundle {
                     bundle: name.clone(),
-                    admitted: *named && admitted.contains(&digest),
+                    admitted: admitted.contains(&digest),
                     digest,
                 }
             }
@@ -100,17 +90,13 @@ impl NodeConfigSource {
                 origin: ryeos_runtime::CommandOrigin::SystemSpace,
                 command_registration_caps: command_registration_caps.clone(),
             }),
-            Self::Bundle {
-                name,
-                command_registration_caps,
-                ..
-            } => {
+            Self::Bundle { name, .. } => {
                 if name.is_empty() {
                     bail!("bundle source coordinate has an empty name");
                 }
                 Ok(ryeos_runtime::CommandProvenance {
                     origin: ryeos_runtime::CommandOrigin::InstalledBundle,
-                    command_registration_caps: command_registration_caps.clone(),
+                    command_registration_caps: Vec::new(),
                 })
             }
         }
@@ -126,8 +112,7 @@ pub(crate) enum CommandGate {
     Bundle {
         bundle: String,
         digest: String,
-        /// The node policy names the bundle and its admission record lists
-        /// the item's digest.
+        /// The bundle's admission record lists the item's digest.
         admitted: bool,
     },
 }
@@ -440,19 +425,13 @@ fn system_scan_root(app_root: &Path, policy: &CommandRegistrationAuthority) -> N
 
 fn bundle_scan_root(
     bundle: &BundleRecord,
-    policy: &CommandRegistrationAuthority,
     app_root: &Path,
     node_key: &lillux::crypto::PublicKey,
 ) -> Result<NodeConfigScanRoot> {
-    // No entry means no authority, and no command item the bundle carries
-    // registers. Init still requires an entry for the bundles it selects.
-    let named_caps = policy.bundle_source_caps.get(&bundle.name);
     Ok(NodeConfigScanRoot {
         path: bundle.path.clone(),
         source: NodeConfigSource::Bundle {
             name: bundle.name.clone(),
-            command_registration_caps: named_caps.cloned().unwrap_or_default(),
-            named: named_caps.is_some(),
             admitted: ryeos_node_runtime::bundle_admission::admitted_digests(
                 app_root,
                 &bundle.name,
@@ -474,7 +453,7 @@ fn section_scan_roots(
         roots.extend(
             bundles
                 .iter()
-                .map(|bundle| bundle_scan_root(bundle, policy, app_root, node_key))
+                .map(|bundle| bundle_scan_root(bundle, app_root, node_key))
                 .collect::<Result<Vec<_>>>()?,
         );
     }
@@ -657,7 +636,7 @@ mod tests {
             loader.load_full(
                 &NodeConfigTable::new(),
                 &[],
-                &command_policy([]),
+                &command_policy(),
                 &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
             )
         };
@@ -862,7 +841,7 @@ mod tests {
         };
         assert!(verify_section_signer(&section, &verified, &"f".repeat(64), &source).is_err());
         let record = section.parse(verified.context(), verified.body()).unwrap();
-        let mut builder = NodeConfigSnapshotBuilder::new(&[], command_policy([])).unwrap();
+        let mut builder = NodeConfigSnapshotBuilder::new(&[], command_policy()).unwrap();
         builder.admit(record, &verified, &source).unwrap();
         assert!(
             builder
@@ -891,7 +870,7 @@ mod tests {
                 .load_full(
                     &NodeConfigTable::new(),
                     &[contributed],
-                    &command_policy([("test", Vec::new())]),
+                    &command_policy(),
                     &ryeos_node_runtime::node_policy::NodePolicyTable::new()
                 )
                 .is_err()
@@ -1047,7 +1026,6 @@ mod tests {
             CommandRegistrationAuthority {
                 claim_rules: Vec::new(),
                 system_source_caps: Vec::new(),
-                bundle_source_caps: Default::default(),
             },
         )
         .unwrap();
@@ -1376,7 +1354,7 @@ mod tests {
             path: ryeos_ui.path().to_path_buf(),
             source_file: workspace.join("bundles/core/.ryeos/node/bundles/ryeos-ui.yaml"),
         }];
-        let command_policy = command_policy([("ryeos-ui", Vec::new())]);
+        let command_policy = command_policy();
 
         let loader = NodeConfigLoader {
             app_root: system.path(),
@@ -1476,7 +1454,7 @@ mod tests {
             .load_full(
                 &NodeConfigTable::new(),
                 &[],
-                &command_policy([]),
+                &command_policy(),
                 &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
             )
         }
@@ -1623,16 +1601,10 @@ mod tests {
         dir
     }
 
-    fn command_policy<const N: usize>(
-        bundles: [(&str, Vec<String>); N],
-    ) -> CommandRegistrationAuthority {
+    fn command_policy() -> CommandRegistrationAuthority {
         CommandRegistrationAuthority {
             claim_rules: Vec::new(),
             system_source_caps: Vec::new(),
-            bundle_source_caps: bundles
-                .into_iter()
-                .map(|(name, caps)| (name.to_owned(), caps))
-                .collect(),
         }
     }
 
@@ -1730,17 +1702,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_bundle_without_commands_loads() {
-        let snapshot = load_one_bundle("ryeos-ui", "routes", &command_policy([]))
-            .expect("an unnamed bundle with no command registration loads");
+    fn a_bundle_without_commands_loads() {
+        let snapshot = load_one_bundle("ryeos-ui", "routes", &command_policy())
+            .expect("a bundle with no command registration loads");
         assert!(snapshot.commands.is_empty());
         assert!(snapshot.routes.iter().any(|route| route.path == "/ui"));
     }
 
     #[test]
-    fn an_unnamed_bundle_with_a_command_registers_none_and_the_node_loads() {
-        let snapshot = load_one_bundle_admitted("knowledge", "commands", &command_policy([]), true)
-            .expect("an unnamed bundle's commands are set aside, not fatal");
+    fn a_bundle_with_no_admission_record_registers_none_and_the_node_loads() {
+        let snapshot = load_one_bundle("knowledge", "commands", &command_policy())
+            .expect("a bundle with no record loads without its commands");
         assert!(snapshot.commands.is_empty());
         assert!(!snapshot.unadmitted_commands.is_empty());
         assert!(
@@ -1753,55 +1725,24 @@ mod tests {
     }
 
     #[test]
-    fn a_named_bundle_with_no_admission_record_registers_none_and_the_node_loads() {
-        let snapshot = load_one_bundle(
-            "knowledge",
-            "commands",
-            &command_policy([("knowledge", Vec::new())]),
-        )
-        .expect("a bundle with no record loads without its commands");
-        assert!(snapshot.commands.is_empty());
-        assert!(!snapshot.unadmitted_commands.is_empty());
+    fn a_bundle_registers_the_commands_its_record_lists() {
+        let snapshot = load_one_bundle_admitted("knowledge", "commands", &command_policy(), true)
+            .expect("a bundle loads the commands its record lists");
+        assert!(!snapshot.commands.is_empty());
+        assert!(snapshot.unadmitted_commands.is_empty());
     }
 
     #[test]
-    fn a_named_bundle_registers_the_commands_its_record_lists() {
-        for caps in [Vec::new(), vec!["ryeos.register.command.*".to_owned()]] {
-            let snapshot = load_one_bundle_admitted(
-                "knowledge",
-                "commands",
-                &command_policy([("knowledge", caps)]),
-                true,
-            )
-            .expect("a named bundle loads its commands");
-            assert!(!snapshot.commands.is_empty());
-            assert!(snapshot.unadmitted_commands.is_empty());
-        }
-    }
-
-    #[test]
-    fn command_registration_caps_follow_policy_and_registration_not_bundle_name() {
+    fn a_node_space_command_holds_the_policy_system_caps_and_a_bundle_command_none_of_its_own() {
         let system = std::path::PathBuf::from("/system");
         let node_key = lillux::crypto::signing_key_from_seed(&[3; 32]).public_key();
-        let mut policy = command_policy([
-            ("core", Vec::new()),
-            (
-                "knowledge",
-                vec!["ryeos.register.command.root.knowledge".into()],
-            ),
-        ]);
+        let mut policy = command_policy();
         policy.system_source_caps = vec!["ryeos.register.command.root.execute".into()];
         let core = BundleRecord {
             name: "core".into(),
             lane: None,
             path: std::path::PathBuf::from("/system/.ryeos/bundles/core"),
             source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/core.yaml"),
-        };
-        let knowledge = BundleRecord {
-            name: "knowledge".into(),
-            lane: None,
-            path: std::path::PathBuf::from("/system/.ryeos/bundles/knowledge"),
-            source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/knowledge.yaml"),
         };
 
         assert_eq!(
@@ -1813,22 +1754,13 @@ mod tests {
             vec!["ryeos.register.command.root.execute"]
         );
         assert_eq!(
-            bundle_scan_root(&core, &policy, &system, &node_key)
+            bundle_scan_root(&core, &system, &node_key)
                 .unwrap()
                 .source
                 .command_provenance()
                 .unwrap()
                 .command_registration_caps,
             Vec::<String>::new()
-        );
-        assert_eq!(
-            bundle_scan_root(&knowledge, &policy, &system, &node_key)
-                .unwrap()
-                .source
-                .command_provenance()
-                .unwrap()
-                .command_registration_caps,
-            vec!["ryeos.register.command.root.knowledge"]
         );
     }
 }

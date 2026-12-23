@@ -883,7 +883,7 @@ fn init_policy_authority(
 }
 
 #[test]
-fn init_leaves_a_bundle_the_policy_does_not_name_unadmitted() {
+fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_command_needs() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let report = run_init(&make_opts(&state)).expect("init");
@@ -893,19 +893,21 @@ fn init_leaves_a_bundle_the_policy_does_not_name_unadmitted() {
         "core",
     ));
     fs::remove_file(&record).unwrap();
-    let mut authority = init_policy_authority(&state);
-    authority.bundle_source_caps.remove("core");
+    let authority = init_policy_authority(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&state),
     )
     .unwrap();
-    let trust = TrustStore::load_node_registry(&state).unwrap();
+    // The node's own grant holds the node-own role, which carries no
+    // command-registration capability.
     let unadmitted = bundle_admit::admit_installed_bundles(
         &state,
         &lock,
         &node,
-        &trust,
-        &report.user_key_fingerprint,
+        &identity,
+        identity.fingerprint(),
         &authority,
     )
     .unwrap();
@@ -914,13 +916,26 @@ fn init_leaves_a_bundle_the_policy_does_not_name_unadmitted() {
     assert!(
         unadmitted[0]
             .refusal
-            .contains("bundle_command_registration_not_authorized"),
+            .contains("bundle_command_capability_missing")
+            && unadmitted[0].refusal.contains("ryeos.register.command."),
         "{unadmitted:?}"
     );
     assert!(!record.exists(), "a refused bundle writes no record");
     assert!(
         ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
     );
+    // The first holder's grant covers them, so the same call admits.
+    let admitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        &report.user_key_fingerprint,
+        &authority,
+    )
+    .unwrap();
+    assert!(admitted.is_empty(), "{admitted:?}");
+    assert!(record.exists());
 }
 
 #[test]

@@ -124,10 +124,6 @@ class AuthorityCalibrationAssets(unittest.TestCase):
             with self.subTest(profile=path.name):
                 policy = yaml.safe_load(path.read_text())["policies"]["bundle_publication"]
                 self.assertEqual(policy["schema"], 2)
-        profile = yaml.safe_load((profiles / "release-authority.yaml").read_text())
-        caps = profile["policies"]["command_registration"]["bundle_source_caps"]["bundle-release"]
-        self.assertIn("ryeos.execute.config.bundle-release/native-qualification", caps)
-        self.assertEqual(caps, sorted(set(caps)))
 
     def test_calibration_build_capture_consumers_match_portable_and_native_surfaces(self) -> None:
         bundle = ROOT / "bundles/bundle-release/.ryeos"

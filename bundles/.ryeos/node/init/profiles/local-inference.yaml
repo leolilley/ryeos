@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T14:58:21Z:1960c9153d1f7cb868596ec2081a5c368c674a8200bea896644c53cb789234ee:ed25519.bfMH5xGm3k+w/rXbLqfAyDWee0MvhjLJ5nTtUOfNVYpeNOCHkYkOBy1jpH6I527dJ/tqxTtYhZTKrEsn56rKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:20Z:fa779b126bf908dc4de2aab127b4c00d13f24b25a07da3f704350dcf178a3d34:ed25519.RxHCQNCqhRrQmna4idQbYmfDYViP+HIv5kkxI4m6OZ7rzxpmw41IEib4X6x0Dk7rPV6gmZmRrzRG3Fa7Fw4WCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -143,26 +143,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      local-inference: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
   execution:
     schema: 4
     max_live_fanout: 8
