@@ -402,6 +402,22 @@ fn effect_step(
     })
 }
 
+/// Whether every prepared source the record names is still on disk.
+fn prepared_sources_present(
+    apply: &ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest,
+) -> bool {
+    apply.actions.iter().all(|action| {
+        action
+            .new_tree_source
+            .as_ref()
+            .is_none_or(|path| path.exists())
+            && action
+                .new_registration_source
+                .as_ref()
+                .is_none_or(|path| path.exists())
+    })
+}
+
 /// Apply the prepared record the receipt names, and nothing else. The record
 /// is the one `prepare` signed; one that no longer matches the receipt is
 /// refused, never overwritten.
@@ -428,10 +444,15 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
             ctx.app_root,
             &record.apply.new_completion_hash,
         )?;
-        ensure!(
-            settled != OwnRecovery::RestoredOld,
-            "the interrupted update was put back to the old set and its prepared sources went with it; submit the update again"
-        );
+        // After its own restore the update applies again below from the same
+        // record and sources. They are gone when the kill came after they
+        // were copied into the transaction.
+        if settled == OwnRecovery::RestoredOld {
+            ensure!(
+                prepared_sources_present(&record.apply),
+                "the interrupted update was put back to the old set and its prepared sources were already consumed"
+            );
+        }
     }
     let completion_path = ryeos_app::bundle_set_transaction::init_completion_path(ctx.app_root);
     let head =

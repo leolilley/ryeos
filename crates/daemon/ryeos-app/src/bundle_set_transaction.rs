@@ -368,8 +368,15 @@ pub fn prepared_sources_root(app_root: &Path, transaction_id: &str) -> PathBuf {
 }
 
 pub fn consume_journal(app_root: &Path) -> anyhow::Result<()> {
+    consume_journal_with(app_root, true)
+}
+
+/// Close the journal. `remove_prepared_sources` false leaves the caller's
+/// prepared sources where they are, for an update that applies again from the
+/// same record after its own restore.
+fn consume_journal_with(app_root: &Path, remove_prepared_sources: bool) -> anyhow::Result<()> {
     let journal = load_journal(app_root)?;
-    if let Some(journal) = &journal {
+    if remove_prepared_sources && let Some(journal) = &journal {
         // Recovery never reads the caller's prepared sources: materialisation
         // copies them into the transaction root, and restoring old ignores
         // them. So they go before the journal, the only record naming them; a
@@ -1637,6 +1644,15 @@ pub fn recover_for_bootstrap(
     registry_lock: &BundleRegistryMutationLock,
     executor: &dyn BundleSetRecoveryExecutor,
 ) -> anyhow::Result<Option<RecoveryDecision>> {
+    recover_with(app_root, registry_lock, executor, true)
+}
+
+fn recover_with(
+    app_root: &Path,
+    registry_lock: &BundleRegistryMutationLock,
+    executor: &dyn BundleSetRecoveryExecutor,
+    remove_prepared_sources: bool,
+) -> anyhow::Result<Option<RecoveryDecision>> {
     registry_lock.ensure_protects_app_root(app_root)?;
     let Some(journal) = load_journal(app_root)? else {
         return Ok(None);
@@ -1647,7 +1663,7 @@ pub fn recover_for_bootstrap(
         RecoveryDecision::RestoreExactOld => {
             authorize_restore_old(&journal)?;
             executor.restore_exact_old(&journal)?;
-            consume_journal(app_root)?;
+            consume_journal_with(app_root, remove_prepared_sources)?;
         }
         RecoveryDecision::CompleteExactNew => executor.complete_exact_new(&journal)?,
         RecoveryDecision::RefuseOperatorRepair => {
@@ -1687,10 +1703,13 @@ pub fn recover_own_transaction(
     }
     let lock = BundleRegistryMutationLock::acquire(app_root)?;
     Ok(
-        match recover_for_bootstrap(
+        // The update applies again from its own record after a restore, so the
+        // prepared sources stay until its clean-up removes them.
+        match recover_with(
             app_root,
             &lock,
             &BootstrapBundleSetRecoveryExecutor::new(app_root),
+            false,
         )? {
             Some(RecoveryDecision::CompleteExactNew) => OwnRecovery::CompletedNew,
             Some(RecoveryDecision::RestoreExactOld) => OwnRecovery::RestoredOld,
@@ -2569,8 +2588,31 @@ mod tests {
         consume_journal(app).unwrap();
         assert_transaction_consumed(&set);
 
-        // Killed before it: the old set is back, the journal is closed, and
-        // the prepared sources are gone with it.
+        // Killed before the completion write and before the sources were
+        // copied in: the old set is back, the journal is closed, and the
+        // prepared sources are still there for the update to apply again.
+        let set = stopped_set();
+        let app = set.root.path();
+        let (journal, _sources) = prepare_journal_layout(app, set.request.clone()).unwrap();
+        store_journal(app, &journal).unwrap();
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            OwnRecovery::RestoredOld
+        );
+        assert_old_generation(&set);
+        assert!(load_journal(app).unwrap().is_none());
+        assert!(set.sources.iter().all(|source| source.exists()));
+        // The same sources then apply the update in the same start.
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, None);
+        }
+        assert_new_generation(&set);
+        assert_transaction_consumed(&set);
+
+        // Killed after the sources were copied in (they are consumed then):
+        // the old set is back and the sources are gone, so the same record
+        // cannot apply again.
         let set = stopped_set();
         let app = set.root.path();
         {
