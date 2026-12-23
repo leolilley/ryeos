@@ -6,4 +6,4 @@ After the upgrade the chains written before it are no longer visible to any call
 
 Detector: none: a chain that was written before reads as an empty chain
 Operator steps:
-- With the node stopped, after the upgrade, run `ryeos node reset bundle-events --dry-run` for the count and `ryeos node reset bundle-events --confirm` to retire the older chains; heads of any other shape are left in place and counted as unrecognised. Until then they only occupy space.
+- With the node stopped, after the upgrade, run `ryeos node reset bundle-events --dry-run` for the count and `ryeos node reset bundle-events --confirm` to retire the older chains; heads of any other shape are left in place and counted as unrecognised. Until then they only occupy space. A node set up before this release holds no scope for the command, because a first holder's stopped-node scopes are written when the node is set up, so on such a node the reset cannot be run until a later release lets an existing first holder gain new stopped-node scopes; a node set up from this release on holds it.
