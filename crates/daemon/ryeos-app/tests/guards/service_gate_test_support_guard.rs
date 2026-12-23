@@ -4,6 +4,12 @@
 //! refuse. So no test-support source holds a capability check of its own: the
 //! one that exists today, a proof made for a test that calls a handler
 //! directly, is named here with a ceiling that only goes down.
+//!
+//! The same scan pins who may reach a service handler at all: the executor,
+//! through the registry, and the one helper in `state.rs`, which calls
+//! `decide` before it enters the handler. A test that looked a handler up
+//! itself, in a crate's `tests` or in the workspace's `tests/common`, would
+//! skip the gate; this fails it.
 
 use std::path::{Path, PathBuf};
 
@@ -68,6 +74,7 @@ fn workspace_sources() -> Vec<(String, String)> {
     let root = workspace_root();
     let mut files = Vec::new();
     sources(&root.join("crates"), &mut files);
+    sources(&root.join("tests"), &mut files);
     assert!(files.len() > 100, "the scan reached the workspace's crates");
     files
         .into_iter()
@@ -105,5 +112,57 @@ fn a_planted_check_in_test_support_is_found() {
     assert_eq!(
         checks_in_test_support(&planted),
         vec![("crates/daemon/ryeos-api/src/test_support.rs".to_owned(), 1)]
+    );
+}
+
+const HANDLER_CALL: &str = concat!(".handler", ")(");
+const REGISTRY_LOOKUP: &str = concat!(".services", ".get(&");
+
+/// The sources' lookups of a handler through the registry, counted per file:
+/// `.services` followed, across any whitespace, by `.get(&`.
+fn registry_lookups(sources: &[(String, String)]) -> Vec<(String, usize)> {
+    sources
+        .iter()
+        .filter_map(|(relative, text)| {
+            let squeezed: String = text.split_whitespace().collect();
+            let count = squeezed.matches(REGISTRY_LOOKUP).count();
+            (count > 0).then(|| (relative.clone(), count))
+        })
+        .collect()
+}
+
+#[test]
+fn only_the_executor_and_the_state_helper_reach_a_service_handler() {
+    let sources = workspace_sources();
+    let lookups: Vec<(String, usize)> = registry_lookups(&sources)
+        .into_iter()
+        .filter(|(file, _)| file.starts_with("crates/") || file.starts_with("tests/"))
+        .collect();
+    assert_eq!(
+        lookups,
+        vec![("crates/engine/ryeos-executor/src/executor.rs".to_owned(), 2)],
+        "the executor is the one caller that looks a handler up in the registry"
+    );
+    let direct: Vec<&str> = sources
+        .iter()
+        .filter(|(_, text)| text.contains(HANDLER_CALL))
+        .map(|(file, _)| file.as_str())
+        .collect();
+    assert_eq!(
+        direct,
+        vec!["crates/daemon/ryeos-app/src/state.rs"],
+        "the state helper is the one place a descriptor's handler is called"
+    );
+    let state = sources
+        .iter()
+        .find(|(file, _)| file == "crates/daemon/ryeos-app/src/state.rs")
+        .map(|(_, text)| text.as_str())
+        .expect("state.rs");
+    let call = state.find(HANDLER_CALL).expect("the helper's call");
+    let before = &state[..call];
+    let function = &before[before.rfind("pub fn call_service").expect("call_service")..];
+    assert!(
+        function.contains("service_gate::decide("),
+        "call_service judges the call with service_gate::decide before it enters the handler"
     );
 }

@@ -448,6 +448,11 @@ pub mod test_support {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
     {
         let terms = shipped_gate_terms(descriptor.service_ref);
+        // The undeclared target is stricter than the gate's on purpose: the
+        // gate judges the target its item declares, so a grant narrowed to
+        // some of a service's records may meet it there, and here only a grant
+        // that holds the capability for any record does. A test that needs
+        // the narrower case goes through the gate.
         match crate::service_gate::decide(
             &ryeos_runtime::authorizer::Authorizer::new(),
             &ctx.grant_at_gate(),
