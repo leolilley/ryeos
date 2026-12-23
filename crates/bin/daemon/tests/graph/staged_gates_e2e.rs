@@ -142,6 +142,25 @@ fn graph_steps(events: &[(String, String, Value)]) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// Exactly `count` threads ran the followed stage directive, and none of them
+/// started a graph step: a stage is one thread of its own, not graph work.
+async fn assert_stage_threads(rig: &Rig, count: usize) {
+    let all = rig.h.principal_events().await;
+    let stages: Vec<&String> = all
+        .iter()
+        .filter(|(_, kind, payload)| {
+            kind == "thread_created" && payload["item_ref"] == "directive:probe/run"
+        })
+        .map(|(thread, _, _)| thread)
+        .collect();
+    assert_eq!(stages.len(), count, "{all:#?}");
+    assert!(
+        !all.iter()
+            .any(|(thread, kind, _)| { kind == "graph_step_started" && stages.contains(&thread) }),
+        "a stage thread started a graph step: {all:#?}"
+    );
+}
+
 async fn run(
     first_gate: &str,
     second_gate: &str,
@@ -177,7 +196,7 @@ async fn run(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_own_thread() {
-    let (rig, events, threads) = run(READ_NOTES_A, READ_NOTES_A, READ_NOTES_A).await;
+    let (rig, events, _) = run(READ_NOTES_A, READ_NOTES_A, READ_NOTES_A).await;
     assert_eq!(
         nodes_started(&events),
         [
@@ -200,7 +219,7 @@ async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_
     // stage is a followed directive in a thread of its own beside the graph's
     // own threads.
     assert_eq!(rig.stub.requests().await.len(), 8);
-    assert!(threads >= 5, "{threads} threads in the chain");
+    assert_stage_threads(&rig, 4).await;
     // Each graph thread holds exactly the steps it ran, in order, with no
     // de-duplication: a thread that follows a stage ends on the node that
     // followed it, and the thread that resumes begins on that same node, so
@@ -269,5 +288,6 @@ async fn a_planted_gate_that_does_not_hold_ends_the_graph_failed_with_its_code_a
         ],
         "{events:#?}"
     );
+    assert_stage_threads(&rig, 2).await;
     assert_eq!(rig.stub.requests().await.len(), 4);
 }
