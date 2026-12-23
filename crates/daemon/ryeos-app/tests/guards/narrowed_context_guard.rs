@@ -41,6 +41,26 @@ const RAW_READERS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The production sites that give a context the fresh-act fact, as
+/// `(file, function)`: where a request enters (a signed invoker, the stopped
+/// node's host) and the UI dispatch, which keeps or drops it and never creates
+/// it. Nested work never appears here.
+const FRESH_ACT_SETTERS: [(&str, &str); 3] = [
+    (
+        "crates/bin/daemon/src/main.rs",
+        "standalone_operator_handler_context",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/routes/invocation.rs",
+        "handler_context",
+    ),
+    (
+        "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs",
+        "select_trusted_handler_context",
+    ),
+];
+
+const FRESH_ACT_SET: &str = concat!(".with_fresh_", "act(");
 const NARROWING_CALL: &str = concat!(".narrowed_handler_", "context(");
 const RAW_READ: &str = concat!(".handler_", "context()");
 
@@ -177,6 +197,20 @@ fn nested_work_takes_its_context_only_from_the_narrowing_accessor() {
         pinned(&NARROWING_CALLERS),
         "a run's nested work (service callback, detached child, followed child) takes its \
          context from the narrowing accessor, and from nowhere else"
+    );
+}
+
+#[test]
+fn the_fresh_act_fact_is_given_only_where_a_request_enters() {
+    let sites: Vec<_> = production_sites(&workspace_sources(), FRESH_ACT_SET, None)
+        .into_iter()
+        .filter(|(file, _)| file != "crates/daemon/ryeos-app/src/handler_context.rs")
+        .collect();
+    assert_eq!(
+        sites,
+        pinned(&FRESH_ACT_SETTERS),
+        "only a request's entry gives a context the fact; nested work receives it through the \
+         narrowing accessor, which clears it"
     );
 }
 

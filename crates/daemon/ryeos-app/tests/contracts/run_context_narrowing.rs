@@ -15,7 +15,8 @@ fn retained_from_a_signed_request() -> HandlerContext {
         vec!["ryeos.execute.service.identity/renew-key".to_owned()],
         true,
     )
-    .with_signed_request_digest(Some("a".repeat(64)));
+    .with_signed_request_digest(Some("a".repeat(64)))
+    .with_fresh_act(true);
     context.authenticated_origin_site_id = Some(SITE.to_owned());
     context
 }
@@ -35,6 +36,12 @@ fn nested_work_does_not_hold_the_launching_requests_signature_digest() {
             Duration::from_secs(300),
         )
         .expect("mint the run's thread authority");
+    assert!(
+        state
+            .handler_context()
+            .is_some_and(HandlerContext::is_fresh_act),
+        "the run itself retains the fact from the request that launched it"
+    );
     assert_eq!(
         state
             .handler_context()
@@ -46,6 +53,10 @@ fn nested_work_does_not_hold_the_launching_requests_signature_digest() {
         .narrowed_handler_context(state.caller_scopes.clone(), SITE, SITE)
         .expect("narrow for nested work")
         .expect("a retained context to narrow");
+    assert!(
+        !nested.is_fresh_act(),
+        "nested work never holds the fresh-act fact"
+    );
     assert_eq!(
         nested.signed_request_digest, None,
         "a run's service callback, detached child or followed child holds no digest of the \
