@@ -3667,6 +3667,20 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         }
     }
 
+    // 1b2. How the head completion was authorized: the operator's own key, or
+    //      the node under a person's signed request (a bundle-set update). It
+    //      is information only; whether the chain verifies is the init check.
+    if initialized
+        && let Ok(Some(authority)) =
+            ryeos_node::init::update_completion::head_completion_authority(&config.app_root)
+    {
+        checks.push(check(
+            "active_selection_authority",
+            OK,
+            serde_json::json!({ "authorized_by": authority }),
+        ));
+    }
+
     // 1c. The control directory. A root with only the superseded name never
     //     reaches here (the CLI refuses it at start); with both, the current
     //     one is the node's and the old one is ignored, never renamed.

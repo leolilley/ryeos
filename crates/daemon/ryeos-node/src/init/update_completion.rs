@@ -35,6 +35,36 @@ pub struct UpdateSuccessorInput<'a> {
     pub actions: &'a [PreparedBundleSetAction],
 }
 
+/// How the head completion was authorized, in words for `ryeos node doctor`:
+/// `operator` for a completion the operator signed, `node under request
+/// <digest>` for one the node signed under a person's request, with
+/// `, with an update proof` when the request was a bundle-set update.
+pub fn describe_authority(authority: &Authority) -> String {
+    match authority {
+        Authority::Operator => "operator".to_owned(),
+        Authority::Node => "node".to_owned(),
+        Authority::NodeUnderRequest {
+            request_digest,
+            proof_digest,
+        } => {
+            let proof = if proof_digest.is_some() {
+                ", with an update proof"
+            } else {
+                ""
+            };
+            format!("node under request {request_digest}{proof}")
+        }
+    }
+}
+
+/// How the head completion on disk was authorized, or none for an
+/// uninitialized node. It reads the sealed record only; `verify_init_completion`
+/// is what judges it.
+pub fn head_completion_authority(app_root: &Path) -> Result<Option<String>> {
+    Ok(read_sealed_completion(app_root)?
+        .map(|sealed| describe_authority(&sealed.document.body.authority)))
+}
+
 /// Build, but do not publish, the successor completion's exact bytes.
 pub fn prepare_bundle_set_update_completion(
     app_root: &Path,

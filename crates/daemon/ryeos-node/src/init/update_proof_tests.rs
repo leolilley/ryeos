@@ -333,3 +333,26 @@ fn the_update_builders_and_judges_read_no_operator_fingerprint() {
         }
     }
 }
+
+#[test]
+fn the_doctor_row_says_who_authorized_the_head_completion() {
+    use crate::apply_authority::Authority;
+    use crate::init::update_completion::describe_authority;
+    assert_eq!(describe_authority(&Authority::Operator), "operator");
+    assert_eq!(describe_authority(&Authority::Node), "node");
+    let digest = "d".repeat(64);
+    assert_eq!(
+        describe_authority(&Authority::NodeUnderRequest {
+            request_digest: digest.clone(),
+            proof_digest: None,
+        }),
+        format!("node under request {digest}")
+    );
+    assert_eq!(
+        describe_authority(&Authority::NodeUnderRequest {
+            request_digest: digest.clone(),
+            proof_digest: Some("p".repeat(64)),
+        }),
+        format!("node under request {digest}, with an update proof")
+    );
+}
