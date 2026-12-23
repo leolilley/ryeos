@@ -21,6 +21,7 @@
 //! signs what the operation produces. Receipts are signed with the node key.
 
 mod act;
+pub mod applied_update;
 pub mod apply;
 pub mod bundle_apply;
 pub mod bundle_set_update_op;
