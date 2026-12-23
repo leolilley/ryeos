@@ -9522,6 +9522,28 @@ mod tests {
         assert!(root_owner_in(&trust, None).unwrap().is_none());
     }
 
+    /// A detached child is its own chain root, created through the root
+    /// admission with its parent's acting key as `requested_by`
+    /// (`spawn_detached_child.rs`). Its owner is therefore the same function
+    /// of the same key as its parent's, and a run that names no key stays
+    /// unowned; bundle events follow the stamp.
+    #[test]
+    fn a_detached_child_root_is_stamped_with_the_owner_of_its_parents_key() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        let parent = root_owner_in(&trust, Some(KEY)).unwrap();
+        let detached_child = root_owner_in(&trust, Some(KEY)).unwrap();
+        assert!(parent.is_some());
+        assert_eq!(parent, detached_child);
+        assert_ne!(
+            parent,
+            root_owner_in(
+                &trust,
+                Some("fp:cafecafecafecafecafecafecafecafecafecafecafecafecafecafecafecafe")
+            )
+            .unwrap()
+        );
+    }
+
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };

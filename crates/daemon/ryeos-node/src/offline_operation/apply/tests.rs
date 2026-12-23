@@ -1661,7 +1661,7 @@ fn install_full_role(app_root: &Path) {
     std::fs::create_dir_all(&roles).unwrap();
     std::fs::write(
         roles.join("full.yaml"),
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     )
     .unwrap();
 }

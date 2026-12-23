@@ -201,7 +201,7 @@ fn role(yaml: &str) -> Role {
 #[test]
 fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
     let one = role(
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     assert_eq!(
         first_holder_custody_rule(&one).unwrap(),
@@ -209,10 +209,12 @@ fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
             accepted: vec![KeyCustody::HardwareStore]
         })
     );
-    let none = role("capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n");
+    let none = role(
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+    );
     assert_eq!(first_holder_custody_rule(&none).unwrap(), None);
     let two = role(
-        "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     let error = first_holder_custody_rule(&two).unwrap_err();
     assert_eq!(code(&error), "profile_genesis_role_custody_ambiguous");
@@ -342,4 +344,16 @@ fn the_registration_reissue_scope_is_kept_by_the_first_holder_and_never_passed_o
         .expect("a first holder holds the registration re-issue");
     assert!(!entry.pass_on, "the entry is kept: it cannot be passed on");
     assert_eq!(entry.conditions, vec![Condition::LocalSocket {}]);
+}
+
+#[test]
+fn a_fresh_first_holder_holds_the_bundle_event_reset_scope_without_a_condition() {
+    let entry = super::first_holder_offline_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "ryeos.offline.node.reset.bundle-events")
+        .expect("a first holder holds the bundle-event reset");
+    assert!(
+        entry.conditions.is_empty(),
+        "the reset is not local-socket-only, so its entry carries no condition"
+    );
 }

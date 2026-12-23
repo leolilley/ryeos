@@ -1826,6 +1826,18 @@ pub(super) fn reissue_registrations(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(report)?)
 }
 
+pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let _: EmptyArguments = ctx.arguments()?;
+    let config = config(ctx)?;
+    let reset = ryeos_app::offline_native::reset_bundle_events(&config, ctx.state_lock, false)
+        .context("reset bundle events through the offline native host")?;
+    Ok(json!({
+        "heads": reset.heads,
+        "unrecognised": reset.unrecognised,
+        "native_connections": reset.facts.tickets_issued,
+    }))
+}
+
 pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;

@@ -148,6 +148,7 @@ fn append(
     }
     state_store.append_daemon_bundle_event_at_current_head(
         ryeos_state::BundleEventAppendRequest {
+            owner: ryeos_state::BundleEventOwner::Daemon,
             effective_bundle_id: ADMISSION_BUNDLE_ID.to_string(),
             bundle_id: None,
             event_kind: ADMISSION_EVENT_KIND.to_string(),
@@ -252,6 +253,7 @@ pub fn append_retained_operator_owners_observed(
     }
     state_store.append_daemon_bundle_event_at_current_head(
         ryeos_state::BundleEventAppendRequest {
+            owner: ryeos_state::BundleEventOwner::Daemon,
             effective_bundle_id: ADMISSION_BUNDLE_ID.to_string(),
             bundle_id: None,
             event_kind: NODE_START_EVENT_KIND.to_string(),
@@ -309,6 +311,7 @@ pub fn read_admission_events_for_principal(
     while scanned < MAX_SCANNED && records.len() < limit {
         let page_limit = PAGE_SIZE.min(MAX_SCANNED - scanned);
         let page = state_store.read_bundle_event_chain_page(
+            &ryeos_state::BundleEventOwner::Daemon,
             ADMISSION_BUNDLE_ID,
             ADMISSION_EVENT_KIND,
             &chain_id,
