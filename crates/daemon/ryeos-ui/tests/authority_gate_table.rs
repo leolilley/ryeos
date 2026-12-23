@@ -121,7 +121,6 @@ fn callee_of(term: &str) -> Option<&'static str> {
         "operator_authorized(" => "offline_operation::HandlerContext::operator_authorized",
         "capability_refusal(" => "compiled_binding::capability_refusal",
         "admit_signer(" => "offline_operation::envelope::admit_signer",
-        "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
         "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "service_gate::judge(" => "service_gate::judge",
         "require_surface_admitted(" => "session_surface_policy::require_surface_admitted",

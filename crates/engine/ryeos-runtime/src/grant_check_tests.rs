@@ -351,10 +351,14 @@ fn the_grants_refusal_and_the_nodes_refusal_are_two_variants_naming_their_cause(
 }
 
 #[test]
-fn a_public_service_needs_nothing_and_every_clause_must_be_met() {
+fn a_service_that_requires_nothing_needs_nothing_and_every_clause_must_be_met() {
     let none = grant(None, vec![]);
     assert_eq!(
-        Authorizer::new().check(&none, &AuthorizationPolicy::public(), &Target::undeclared()),
+        Authorizer::new().check(
+            &none,
+            &AuthorizationPolicy::require_all(&[]),
+            &Target::undeclared()
+        ),
         Ok(Proof::empty())
     );
     let caller = grant(Some(a()), vec![entry(LIST, Scope::Any)]);
