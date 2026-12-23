@@ -471,6 +471,7 @@ config:
                 dev: 1,
                 ino: 1,
             }),
+            confined_workspace: None,
         };
         let mut metadata = RuntimeLaunchMetadata {
             sealed_root_request: Some(sealed),

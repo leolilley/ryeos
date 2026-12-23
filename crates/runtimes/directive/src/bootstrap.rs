@@ -679,7 +679,7 @@ mod tests {
             builtin: empty.clone(),
             infrastructure: empty.clone(),
             context: empty.clone(),
-            operator: empty.clone(),
+            node: empty.clone(),
             project: empty,
             sources: Vec::new(),
         }

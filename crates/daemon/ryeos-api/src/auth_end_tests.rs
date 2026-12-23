@@ -39,10 +39,9 @@ fn grant_ended(state: &AppState, key: &Ed25519SigningKey, ended_ago: Option<u64>
     let mut content =
         ryeos_node_runtime::identity::GrantContent::for_tests("leaver", &[VAULT.to_owned()]);
     content.roles = vec!["member".to_owned()];
-    let terms = ryeos_node_runtime::identity::GrantTerms {
-        issued: crate::test_support::operator_passes_on(state),
-        ..ryeos_node_runtime::identity::GrantTerms::for_tests()
-    };
+    // A grant that names a role stands on its own: a passed-on one gives only
+    // capabilities its issuer holds.
+    let terms = ryeos_node_runtime::identity::GrantTerms::for_tests();
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
