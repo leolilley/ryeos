@@ -319,8 +319,8 @@ fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let subjects: Vec<_> = log
         .entries()
         .iter()
+        .filter(|entry| entry.envelope.kind == genesis::GENESIS_GRANT_KIND)
         .map(|entry| {
-            assert_eq!(entry.envelope.kind, genesis::GENESIS_GRANT_KIND);
             let body = entry.body.as_ref().expect("a kept body");
             assert_eq!(body.actor, genesis.node.identity);
             body.subject.clone().expect("a subject")
@@ -329,7 +329,14 @@ fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let mut expected = vec![genesis.node.identity.clone()];
     expected.extend(genesis.holders.iter().map(|holder| holder.identity.clone()));
     assert_eq!(subjects, expected);
-    assert_eq!(log.head().unwrap().body.seq, expected.len() as u64);
+    // The grants come first; what follows is init's admission of the bundles.
+    assert!(
+        log.entries()[expected.len()..]
+            .iter()
+            .all(|entry| entry.envelope.kind
+                == ryeos_node_runtime::bundle_admission::BUNDLE_INSTALL_KIND)
+    );
+    assert_eq!(log.head().unwrap().body.seq, log.entries().len() as u64);
     // Each entry's after is the digest of the grant file it issued.
     let keys = std::iter::once(&genesis.node.key).chain(genesis.holders.iter().map(|h| &h.key));
     for (entry, key) in log.entries().iter().zip(keys) {
@@ -371,6 +378,16 @@ fn cut_authority_log(state: &Path, keep: usize) {
 /// before completing leaves it: genesis is admitted only then.
 fn as_if_first_run_crashed(state: &Path) {
     fs::remove_file(state.join(".ryeos/config/onboarding/init-completion.json")).unwrap();
+    // The crash came before init admitted any bundle, so the log holds only
+    // the genesis grants.
+    let dir = ryeos_node_runtime::authority_log::authority_log_dir(state);
+    let log = fs::read_to_string(dir.join("log.jsonl")).unwrap();
+    let genesis = log
+        .lines()
+        .take_while(|line| line.contains(genesis::GENESIS_GRANT_KIND))
+        .count();
+    cut_authority_log(state, genesis);
+    rewrite_genesis_log(state).unwrap();
 }
 
 fn rewrite_genesis_log(state: &Path) -> Result<()> {

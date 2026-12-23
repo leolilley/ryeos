@@ -2044,13 +2044,6 @@ fn run_init_under_lock_on_storage(
             log_retention: genesis::profile_log_retention(&profile.policies)?,
         })?;
     }
-    bundle_admit::admit_installed_bundles(
-        &opts.app_root,
-        state_lock,
-        &node_key,
-        &post_trust,
-        &user_fp,
-    )?;
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
     let capacity_issuance = crate::native_capacity::prepare_initial_capacity_binding(
@@ -2100,6 +2093,15 @@ fn run_init_under_lock_on_storage(
         init_limits,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
+    // The first run is complete, so the log no longer resumes genesis: the
+    // commands of every installed bundle are admitted now.
+    bundle_admit::admit_installed_bundles(
+        &opts.app_root,
+        state_lock,
+        &node_key,
+        &post_trust,
+        &user_fp,
+    )?;
     // The node is initialized; the journal records from which profile. A
     // journal that cannot be written is reported, never a failed init.
     let journaled = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
