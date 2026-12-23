@@ -251,18 +251,21 @@ async fn owner_issues(
     victim
 }
 
+/// Issue inside the run's own capabilities: the passed-on capability is one
+/// the run's item declares too, so the handler's own scope check lets it
+/// through and only the launcher's holdings are left to judge.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_launched_run_cannot_issue_a_grant() {
-    let wide = Ed25519SigningKey::from_seed(&[0x61; 32]);
+async fn a_launched_run_cannot_issue_a_grant_inside_its_own_capabilities() {
+    let inside = Ed25519SigningKey::from_seed(&[0x61; 32]);
     let params = json!({
-        "public_key": public_key_text(&wide),
+        "public_key": public_key_text(&inside),
         "label": "run-issued",
-        "scopes": ["ryeos.execute.service.vault/set"],
+        "scopes": ["ryeos.execute.service.identity/authorize-key"],
     });
     let graph = one_act_graph("identity/authorize-key", &params);
     let (h, owner, project) = rig(&[("issue_run", graph)]).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:issue_run", json!({})).await;
-    let wrote = grant_file(&h, &wide).exists();
+    let wrote = grant_file(&h, &inside).exists();
     assert_refused_as_not_fresh("a launched run issues a grant", status, &body);
     assert!(!wrote, "a grant file was written by the run");
     // The same act with the same inputs, as the person's own request, works.
@@ -279,9 +282,28 @@ async fn a_launched_run_cannot_issue_a_grant() {
         "the same issue as a direct request: {status} {direct:#}"
     );
     assert!(
-        grant_file(&h, &wide).exists(),
+        grant_file(&h, &inside).exists(),
         "the direct grant was not written"
     );
+}
+
+/// Issue wider than the run's own capabilities: the handler's own scope check
+/// refuses it today, so this records that code and that nothing was written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_issuing_wider_than_its_capabilities_is_refused_and_writes_nothing() {
+    let wide = Ed25519SigningKey::from_seed(&[0x66; 32]);
+    let params = json!({
+        "public_key": public_key_text(&wide),
+        "label": "run-wider",
+        "scopes": ["ryeos.execute.service.vault/set"],
+    });
+    let graph = one_act_graph("identity/authorize-key", &params);
+    let (h, owner, project) = rig(&[("wider_run", graph)]).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:wider_run", json!({})).await;
+    let (act, errors) = run_report("a launched run issues wider", status, &body);
+    eprintln!("the refusal recorded for the wider issue: {errors}");
+    assert_eq!(act, "errored", "the wider grant was issued: {body:#}");
+    assert!(!grant_file(&h, &wide).exists(), "a grant file was written");
 }
 
 #[tokio::test(flavor = "multi_thread")]
