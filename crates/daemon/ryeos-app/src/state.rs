@@ -444,7 +444,8 @@ pub mod test_support {
             state.identity.fingerprint(),
         )
         .expect("the no-key role reads");
-        let mut context = crate::handler_context::HandlerContext::anonymous();
+        let mut context =
+            crate::handler_context::HandlerContext::anonymous().arriving_without_a_key();
         context.scopes = grant.unnarrowed_names();
         context.caller_grant = Some(grant);
         context

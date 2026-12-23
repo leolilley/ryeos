@@ -12,6 +12,7 @@ mod disclosure_session_class;
 mod endorsements_list_owner;
 mod grants_list;
 mod keyless_answers;
+mod keyless_claim;
 mod local_grant_reconciliation;
 mod local_only_services;
 mod node_secret_recipients;

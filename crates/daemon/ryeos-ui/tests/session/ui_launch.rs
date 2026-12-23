@@ -202,3 +202,31 @@ async fn cookie_is_secure_for_an_https_public_origin() {
     assert_eq!(cookie["same_site"], "Strict");
     assert_eq!(cookie["http_only"], true);
 }
+
+/// A request that names no token is the caller's to fix: a keyless caller and
+/// the full grant get the same typed bad request, never an untyped failure.
+#[tokio::test]
+async fn a_request_naming_no_token_is_a_typed_bad_request_for_every_caller() {
+    let (_tmp, _state_owner, state) = build_test_state();
+    let state = Arc::new(state);
+    for context in [
+        test_state::keyless_ui_context(),
+        test_state::operator_launch_context(&state),
+    ] {
+        let error = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
+            serde_json::json!({}),
+            context,
+            state.clone(),
+        )
+        .await
+        .expect_err("a request with no token is refused");
+        assert!(
+            matches!(
+                ryeos_app::handler_error::extract_handler_error(&error),
+                Some(ryeos_app::handler_error::HandlerError::BadRequest(_))
+            ),
+            "not a typed bad request: {error:#}"
+        );
+    }
+}

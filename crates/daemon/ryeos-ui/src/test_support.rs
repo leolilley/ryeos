@@ -176,7 +176,8 @@ pub fn keyless_ui_context() -> ryeos_app::handler_context::HandlerContext {
     let role = ryeos_node_runtime::role::Role::parse("no-key-ui", &body)
         .expect("the shipped no-key-ui role reads");
     let grant = ryeos_node_runtime::role_gate::keyless_grant_for_test("no-key-ui", &role);
-    let mut context = ryeos_app::handler_context::HandlerContext::anonymous();
+    let mut context =
+        ryeos_app::handler_context::HandlerContext::anonymous().arriving_without_a_key();
     context.scopes = grant.unnarrowed_names();
     context.caller_grant = Some(grant);
     context

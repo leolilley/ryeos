@@ -137,7 +137,7 @@ impl RoutePrincipal {
                 self.authenticated_origin_site_id.clone(),
             ),
         };
-        context
+        let context = context
             .with_minted_session_grant(self.minted_session_grant.clone())
             .with_signed_request_digest(signed_request_digest)
             .with_delegated_via(self.metadata.get(DELEGATED_VIA_METADATA_KEY).cloned())
@@ -162,7 +162,14 @@ impl RoutePrincipal {
                 self.metadata
                     .get(CALLER_GRANT_METADATA_KEY)
                     .and_then(|encoded| serde_json::from_str(encoded).ok()),
-            )
+            );
+        // Only the `none` verifier's principal arrives without a key; the
+        // mark is refused to any context that carries a session.
+        if self.verifier_key == "none" && !self.verified {
+            context.arriving_without_a_key()
+        } else {
+            context
+        }
     }
 }
 
@@ -483,6 +490,23 @@ mod origin_tests {
 mod source_address_tests {
     use super::*;
     use ryeos_node_runtime::node_policy::sections::client_address::SourceAddress;
+
+    #[test]
+    fn only_the_none_verifiers_principal_arrives_without_a_key() {
+        let keyless = RoutePrincipal::anonymous("route:probe".into(), "none");
+        assert!(keyless.handler_context().arrived_without_a_key());
+        let mut session = RoutePrincipal::anonymous("session:s".into(), "browser_session");
+        session.minted_session_grant = Some(ryeos_app::handler_context::MintedSessionGrant {
+            session_id: "s".into(),
+            granted_caps: Vec::new(),
+        });
+        assert!(!session.handler_context().arrived_without_a_key());
+        let mut none_with_session = session.clone();
+        none_with_session.verifier_key = "none";
+        assert!(!none_with_session.handler_context().arrived_without_a_key());
+        let signed = RoutePrincipal::anonymous("fp:local".into(), "ryeos_signed");
+        assert!(!signed.handler_context().arrived_without_a_key());
+    }
 
     #[test]
     fn handler_context_carries_the_typed_source_address() {
