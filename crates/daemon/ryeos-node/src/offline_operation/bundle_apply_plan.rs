@@ -112,14 +112,21 @@ pub fn expected_bundle_set(
 ) -> Result<String> {
     match stages {
         [stage] => bundle_set_after(installed, &stage.name, &stage.staged_digest),
-        _ => {
-            let pairs: Vec<(&str, &str)> = stages
-                .iter()
-                .map(|stage| (stage.name.as_str(), stage.staged_digest.as_str()))
-                .collect();
-            bundle_set_after_plan(installed, &pairs)
-        }
+        _ => expected_bundle_set_of_plan(installed, stages),
     }
+}
+
+/// The digest a signed plan of several stages (`node.bundle.apply-staged-plan`)
+/// carries, whatever the count: the plan operation's own derivation.
+pub fn expected_bundle_set_of_plan(
+    installed: &BTreeSet<String>,
+    stages: &[PlannedStage],
+) -> Result<String> {
+    let pairs: Vec<(&str, &str)> = stages
+        .iter()
+        .map(|stage| (stage.name.as_str(), stage.staged_digest.as_str()))
+        .collect();
+    bundle_set_after_plan(installed, &pairs)
 }
 
 /// Plan an apply of `stages`. Reads the installed names and each stage; writes
@@ -205,6 +212,17 @@ pub fn apply_command(name: &str, staged_digest: &str, replace: bool) -> Vec<Stri
 
 impl super::bundle_apply::BundleApplyStagedArguments {
     /// The one stage this apply names.
+    pub fn stage(&self) -> PlannedStage {
+        PlannedStage {
+            name: self.name.clone(),
+            staged_digest: self.staged_digest.clone(),
+            replace: self.replace,
+        }
+    }
+}
+
+impl super::bundle_apply::PlanStage {
+    /// The stage this plan entry names.
     pub fn stage(&self) -> PlannedStage {
         PlannedStage {
             name: self.name.clone(),

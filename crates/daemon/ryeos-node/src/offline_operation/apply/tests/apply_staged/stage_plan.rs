@@ -90,3 +90,23 @@ fn a_node_with_no_staging_area_reads_stage_not_found() {
     assert_eq!(plan.refusal.unwrap().code, "stage_not_found");
     assert_eq!(tree(fx.path()), before);
 }
+
+#[test]
+fn the_read_of_several_stages_gives_the_plan_operations_expected_bundle_set() {
+    let fx = fixture();
+    let stages = stage_plan(&fx, &["site", "base"]);
+    let key = fx.node.signing_key().public_key();
+    let planned: Vec<PlannedStage> = stages
+        .iter()
+        .map(|(name, digest)| stage_of(name, digest))
+        .collect();
+    let plan = plan_staged_apply(fx.path(), &key, &planned).unwrap();
+    assert!(plan.refusal.is_none(), "{:?}", plan.refusal);
+    assert_eq!(plan.operation, PLAN_OPERATION);
+    let request = fx.sign(plan_body(&fx, &stages, Some(plan.expected_bundle_set)));
+    fx.drop_request(&request);
+    let host = StagingHost::new(Behaviour::Install);
+    run_with(&fx, &host);
+    assert_eq!(receipt_result(&fx, &request)["outcome"], "applied");
+    assert_eq!(host.calls.get(), 2);
+}

@@ -698,8 +698,8 @@ fn apply_plan(
 ) -> Result<Value> {
     let area = open_area(ctx.app_root)?;
     let installed = installed_bundle_names(ctx.app_root)?;
-    let pairs = plan_pairs(&arguments.bundles);
-    let after = bundle_set_after_plan(&installed, &pairs)?;
+    let stages: Vec<_> = arguments.bundles.iter().map(PlanStage::stage).collect();
+    let after = super::bundle_apply_plan::expected_bundle_set_of_plan(&installed, &stages)?;
     if after != arguments.expected_bundle_set {
         return Err(anyhow::Error::new(ApplyRefusal::new(
             ApplyRefusalCode::BundleSetMismatch,
