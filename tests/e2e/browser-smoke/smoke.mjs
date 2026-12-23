@@ -473,6 +473,18 @@ else {
   }, classify);
   const links = await mirrorLinks();
   console.log(`accessibility mirror: ${links.length} links; ${JSON.stringify(links.map((link) => [link.kind, link.href]))}`);
+  // What the mirror holds at this moment, so a page with no link says whether the mirror is empty
+  // (not built yet) or built without links.
+  const mirrorShape = await page.evaluate(() => {
+    const root = document.querySelector('[data-rune-a11y]');
+    const roles = {};
+    for (const el of root ? root.querySelectorAll('*') : []) {
+      const key = el.getAttribute('role') || el.tagName.toLowerCase();
+      roles[key] = (roles[key] ?? 0) + 1;
+    }
+    return { present: root !== null, roles };
+  });
+  console.log(`accessibility mirror shape: ${JSON.stringify(mirrorShape)}`);
   // A page with no link to press has checked nothing.
   if (links.length === 0) failures.push('the accessibility mirror carries no link: the press check measured nothing');
   const popups = [];
