@@ -19,6 +19,7 @@ use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const OWNER_SCOPES: &[&str] = &[
+    "ryeos.execute.service.identity/public_key",
     "ryeos.execute.service.identity/authorize-key",
     "ryeos.execute.service.identity/renew-key",
     "ryeos.execute.service.identity/revoke-key",
@@ -47,8 +48,9 @@ fn grant_file(h: &DaemonHarness, key: &Ed25519SigningKey) -> PathBuf {
         .join(format!("{}.toml", fingerprint(key)))
 }
 
-/// A graph whose single action calls `service` with `params` and reports
-/// whether the call went through.
+/// A graph with a control step (a harmless service the owner holds) and one
+/// act. Failures are kept in the run's result (`on_error: continue`), so the
+/// result carries the code of a refusal.
 fn one_act_graph(service: &str, params: &Value) -> String {
     format!(
         r#"category: test
@@ -56,24 +58,34 @@ version: "1.0.0"
 requires:
   capabilities:
     declared:
+      - ryeos.execute.service.identity/public_key
       - ryeos.execute.service.{service}
 config:
-  start: act
-  state: {{outcome: errored}}
+  start: control
+  on_error: continue
+  state: {{control: errored, act: errored}}
   nodes:
+    control:
+      node_type: action
+      action:
+        item_id: "service:identity/public_key"
+        ref_bindings: {{}}
+        params: {{}}
+      assign: {{control: ok}}
+      next: {{type: unconditional, to: act}}
     act:
       node_type: action
       action:
         item_id: "service:{service}"
         ref_bindings: {{}}
         params: {params}
-      assign: {{outcome: ok}}
-      on_error: report
+      assign: {{act: ok}}
       next: {{type: unconditional, to: report}}
     report:
       node_type: return
       output:
-        outcome: "${{state.outcome}}"
+        control: "${{state.control}}"
+        act: "${{state.act}}"
 "#
     )
 }
@@ -165,12 +177,49 @@ async fn post_as(
     (status, value)
 }
 
-/// Print the attempt and fail when the run's act went through.
-fn refused(what: &str, status: reqwest::StatusCode, body: &Value) {
+/// The first value under `key` anywhere in `value`.
+fn find<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => map
+            .get(key)
+            .or_else(|| map.values().find_map(|inner| find(inner, key))),
+        Value::Array(items) => items.iter().find_map(|inner| find(inner, key)),
+        _ => None,
+    }
+}
+
+/// What a launched run came to: the launch must have run to its return, and
+/// the control step (a harmless callback) must have succeeded. Returns the
+/// act's outcome and the refusal text the run recorded.
+fn run_report(what: &str, status: reqwest::StatusCode, body: &Value) -> (String, String) {
     eprintln!("{what}: launch {status}; body={body:#}");
-    assert!(
-        !body.to_string().contains("\"outcome\":\"ok\""),
+    assert!(status.is_success(), "{what}: the launch failed: {body:#}");
+    let control = find(body, "control").and_then(Value::as_str);
+    assert_eq!(
+        control,
+        Some("ok"),
+        "{what}: the run did not reach its return, or its harmless callback was refused: {body:#}"
+    );
+    let act = find(body, "act")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("{what}: the run returned no act outcome: {body:#}"))
+        .to_owned();
+    let errors = find(body, "errors")
+        .map(Value::to_string)
+        .unwrap_or_default();
+    (act, errors)
+}
+
+/// The run's act must have been refused for the one named reason.
+fn assert_refused_as_not_fresh(what: &str, status: reqwest::StatusCode, body: &Value) {
+    let (act, errors) = run_report(what, status, body);
+    assert_eq!(
+        act, "errored",
         "{what}: a run the person launched made the person's own act: {body:#}"
+    );
+    assert!(
+        errors.contains("fresh_request_required"),
+        "{what}: the run was refused for another reason: {errors}"
     );
 }
 
@@ -205,51 +254,72 @@ async fn owner_issues(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launched_run_cannot_issue_a_grant() {
     let wide = Ed25519SigningKey::from_seed(&[0x61; 32]);
-    let graph = one_act_graph(
-        "identity/authorize-key",
-        &json!({
-            "public_key": public_key_text(&wide),
-            "label": "run-issued",
-            "scopes": ["ryeos.execute.service.vault/set"],
-        }),
-    );
+    let params = json!({
+        "public_key": public_key_text(&wide),
+        "label": "run-issued",
+        "scopes": ["ryeos.execute.service.vault/set"],
+    });
+    let graph = one_act_graph("identity/authorize-key", &params);
     let (h, owner, project) = rig(&[("issue_run", graph)]).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:issue_run", json!({})).await;
-    refused("a launched run issues a grant", status, &body);
+    let wrote = grant_file(&h, &wide).exists();
+    assert_refused_as_not_fresh("a launched run issues a grant", status, &body);
+    assert!(!wrote, "a grant file was written by the run");
+    // The same act with the same inputs, as the person's own request, works.
+    let (status, direct) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:identity/authorize-key",
+        params,
+    )
+    .await;
     assert!(
-        !grant_file(&h, &wide).exists(),
-        "a grant file was written by the run"
+        status.is_success(),
+        "the same issue as a direct request: {status} {direct:#}"
+    );
+    assert!(
+        grant_file(&h, &wide).exists(),
+        "the direct grant was not written"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launched_run_cannot_renew_a_grant() {
     let victim = Ed25519SigningKey::from_seed(&[0x62; 32]);
-    let graph = one_act_graph(
-        "identity/renew-key",
-        &json!({"fingerprint": fingerprint(&victim), "lifetime_secs": 86400}),
-    );
+    let params = json!({"fingerprint": fingerprint(&victim)});
+    let graph = one_act_graph("identity/renew-key", &params);
     let (h, owner, project) = rig(&[("renew_run", graph)]).await;
     let victim = owner_issues(&h, &owner, &project, 0x62).await;
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:renew_run", json!({})).await;
-    refused("a launched run renews a grant", status, &body);
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
+    assert_refused_as_not_fresh("a launched run renews a grant", status, &body);
     assert_eq!(before, after, "the run rewrote the grant");
+    let (status, direct) =
+        post_as(&h, &owner, &project, "service:identity/renew-key", params).await;
+    assert!(
+        status.is_success(),
+        "the same renew as a direct request: {status} {direct:#}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launched_run_cannot_revoke_a_grant() {
     let victim = Ed25519SigningKey::from_seed(&[0x63; 32]);
-    let graph = one_act_graph(
-        "identity/revoke-key",
-        &json!({"fingerprint": fingerprint(&victim), "reason": "run"}),
-    );
+    let params = json!({"fingerprint": fingerprint(&victim), "reason": "run"});
+    let graph = one_act_graph("identity/revoke-key", &params);
     let (h, owner, project) = rig(&[("revoke_run", graph)]).await;
     let victim = owner_issues(&h, &owner, &project, 0x63).await;
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:revoke_run", json!({})).await;
-    refused("a launched run revokes a grant", status, &body);
     let after = std::fs::read_to_string(grant_file(&h, &victim)).unwrap_or_default();
+    assert_refused_as_not_fresh("a launched run revokes a grant", status, &body);
     assert_eq!(before, after, "the run revoked or rewrote the grant");
+    let (status, direct) =
+        post_as(&h, &owner, &project, "service:identity/revoke-key", params).await;
+    assert!(
+        status.is_success(),
+        "the same revoke as a direct request: {status} {direct:#}"
+    );
 }
