@@ -4934,9 +4934,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (_state_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let image = tempfile::tempdir().unwrap();
+        // Different bytes: the store keys content by hash, so a reference to
+        // bytes it already owns would resolve to the owned copy.
         write_executable(&image.path().join("harness"), &[5u8; 4096]);
+        write_executable(&image.path().join("harness-ref"), &[6u8; 4096]);
         let (owned, _) = large_file_realization(&state, image.path(), "harness", false);
-        let (referenced, _) = large_file_realization(&state, image.path(), "harness", true);
+        let (referenced, _) = large_file_realization(&state, image.path(), "harness-ref", true);
         let expected = owned.iter().next().unwrap().clone();
         for (set, binding, how) in [
             (
