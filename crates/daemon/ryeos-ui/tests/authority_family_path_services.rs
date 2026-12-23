@@ -33,6 +33,31 @@ const GUARD: &str = include_str!("../../ryeos-api/tests/service_path_fields_guar
 fn extras(service: &str) -> Value {
     match service {
         "project/snapshot-status" => json!({"time_budget_ms": 0}),
+        "items/effective" => json!({"canonical_ref": "tool:probe/none"}),
+        "revisions/list" => json!({"item_ref": "tool:probe/none"}),
+        "revisions/get" => json!({"item_ref": "tool:probe/none", "seq": 1}),
+        "project/apply-snapshot" => json!({
+            "project_name": "path-b",
+            "snapshot_hash": "a".repeat(64),
+            "expected_deployed_hash": null,
+        }),
+        "scheduler/register" => json!({
+            "schedule_id": "path-proof",
+            "item_ref": "service:project/status",
+            "ref_bindings": {},
+            "schedule_type": "interval",
+            "expression": "3600",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 0,
+            "enabled": false,
+            "capabilities": [],
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
         _ => json!({}),
     }
 }
@@ -42,7 +67,16 @@ fn extras(service: &str) -> Value {
 /// answer for every path, their own checkout included, before the handler
 /// reads the path. The handler's admission is proved for them by the guard's
 /// `Admitted` entry and the unit tests of the admission, not here.
-const GATED_AT_OWN: &[&str] = &[];
+const GATED_AT_OWN: &[&str] = &[
+    "bundle-release/bootstrap",
+    "bundle-release/submit",
+    "commands/dispatch",
+    "items/revised",
+    "remote/execute",
+    "remote/push",
+    "remote/run",
+    "tool/env-check",
+];
 
 /// Every `(service, field)` the guard classifies `Admitted`.
 fn admitted_services() -> Vec<(String, String)> {
@@ -125,6 +159,36 @@ async fn check() {
 
     let mut failures = Vec::new();
     for (service, field) in &services {
+        // `items/list` names a project by identity, never by path: each
+        // path is replaced by the identity the same checkout carries.
+        let identity_of = |name: &str, owner: &Ed25519SigningKey| -> String {
+            ryeos_state::project_identity::ProjectIdentity::new(
+                api.app
+                    .engine
+                    .trust_store
+                    .owner_for(&shapes::fingerprint(owner))
+                    .expect("the key's identity")
+                    .principal,
+                name.parse().unwrap(),
+            )
+            .to_string()
+        };
+        let by_identity = service == "items/list";
+        let (of_b, of_a, unregistered, missing) = if by_identity {
+            (
+                identity_of("path-b", &b),
+                identity_of("path-a", &a),
+                identity_of("never-registered", &b),
+                identity_of("no-such-project", &b),
+            )
+        } else {
+            (
+                of_b.clone(),
+                of_a.clone(),
+                unregistered.clone(),
+                missing.clone(),
+            )
+        };
         let own = answer(&api, &b, service, field, &of_b).await;
         let of_other = answer(&api, &b, service, field, &of_a).await;
         let nobody = answer(&api, &b, service, field, &unregistered).await;
@@ -137,6 +201,15 @@ async fn check() {
         if !alike {
             failures.push(format!(
                 "{service}: an unregistered folder, a missing one and another person's checkout are not refused alike"
+            ));
+        }
+        let malformed = !GATED_AT_OWN.contains(&service.as_str())
+            && (own.1.contains("method_invalid_arg")
+                || own.1.contains("request_field_missing")
+                || own.1.contains("not_identity"));
+        if malformed {
+            failures.push(format!(
+                "{service}: the request this test sends is malformed: {own:?}"
             ));
         }
         let own_refused = without(&of_b, &own) == refusal;
