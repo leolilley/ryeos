@@ -30,6 +30,7 @@ const PRIVATE_DIR_MODE: u32 = 0o700;
 /// Most records the node holds at once. Every record is made for a request in
 /// the offline inbox, so the inbox's own request limit bounds the number in
 /// practice; this is the hard bound on top of it.
+/// It is a backstop against a runaway, not a number an owner tunes.
 pub const MAX_RECORDS: usize = 64;
 
 /// The node-signed body of a stage record.
@@ -120,7 +121,10 @@ pub fn write(
             .context("create the stage directory")?;
     }
     if !path.exists() && record_files(&root)?.len() >= MAX_RECORDS {
-        bail!("the node already holds {MAX_RECORDS} bundle-set update stages");
+        bail!(
+            "the node already holds the most bundle-set update stages it keeps ({MAX_RECORDS}); \
+             withdraw a queued `node.bundle-set.update` request, or let one apply, to free a slot"
+        );
     }
     let body = serde_json::to_string(stage)?;
     let signed = lillux::signature::sign_content(&body, node_key, "#", None);
@@ -210,6 +214,16 @@ fn record_files(root: &Path) -> Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
+}
+
+/// The request digests that have a record, whether or not it verifies.
+pub fn record_digests(app_root: &Path) -> Result<Vec<String>> {
+    Ok(record_files(&stage_root_for(app_root))?
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str()?.strip_suffix(RECORD_SUFFIX))
+        .filter(|digest| lillux::valid_hash(digest))
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The object hashes the stage records keep alive: the catalog publication

@@ -180,3 +180,40 @@ fn the_records_are_the_roots_of_their_objects_and_the_number_is_bounded() {
     // A rerun for a request that already has a record still converges.
     write(&root, node.signing_key(), &stage(&format!("{:064x}", 0))).unwrap();
 }
+
+#[test]
+fn read_errors_are_sorted_by_their_own_kind() {
+    use std::io::{Error, ErrorKind};
+    let io = |error: Error| anyhow::Error::new(error).context("read the record");
+    // A fault of the environment is retried, never read as a bad record.
+    for fault in [
+        Error::from(ErrorKind::PermissionDenied),
+        Error::from_raw_os_error(libc::EIO),
+        Error::from(ErrorKind::Interrupted),
+        Error::from_raw_os_error(libc::EACCES),
+    ] {
+        let label = format!("{fault:?}");
+        assert!(
+            matches!(sort_read_error(io(fault)), StageReadError::Io(_)),
+            "{label}"
+        );
+    }
+    // A link, a directory or an invalid file is a record that does not verify.
+    for shape in [
+        Error::from_raw_os_error(libc::ELOOP),
+        Error::from_raw_os_error(libc::ENOTDIR),
+        Error::from_raw_os_error(libc::EISDIR),
+        Error::from(ErrorKind::InvalidData),
+    ] {
+        let label = format!("{shape:?}");
+        assert!(
+            matches!(sort_read_error(io(shape)), StageReadError::Unverified(_)),
+            "{label}"
+        );
+    }
+    // No operating-system error at all (not a regular file, over the size bound).
+    assert!(matches!(
+        sort_read_error(anyhow::anyhow!("secure file exceeds the bound")),
+        StageReadError::Unverified(_)
+    ));
+}

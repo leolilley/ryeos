@@ -1109,6 +1109,24 @@ impl<'a> Applier<'a> {
             }
             Err(error) => self.note(format!("counters could not be listed: {error:#}")),
         }
+        // A set staged for a request that never reached the inbox (a crash
+        // between the two) roots its fetched objects forever. Under the state
+        // lock nothing is submitting, so a record whose request is neither
+        // queued nor being applied is removed.
+        match crate::bundle_set_update_stage::record_digests(self.app_root) {
+            Ok(records) => {
+                for digest in records.iter().filter(|d| !in_use.requests.contains(*d)) {
+                    if let Err(error) =
+                        crate::bundle_set_update_stage::remove(self.app_root, digest)
+                    {
+                        self.note(format!(
+                            "orphan update stage {digest} not removed: {error:#}"
+                        ));
+                    }
+                }
+            }
+            Err(error) => self.note(format!("update stages could not be listed: {error:#}")),
+        }
     }
 
     // ── Applying one request ─────────────────────────────────────────────

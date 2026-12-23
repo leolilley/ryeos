@@ -1044,6 +1044,61 @@ mod tests {
         );
     }
 
+    /// The submit-time step of `node.bundle-set.update` reaches the network, so
+    /// it must never run for a signer without the exact scope, nor for one
+    /// that holds it without the local-socket condition arriving remotely.
+    #[test]
+    fn the_update_step_never_runs_for_a_signer_without_the_scope_or_off_the_local_socket() {
+        let fx = fixture();
+        let called = std::cell::Cell::new(0);
+        let spy = |_: &SignedRequest, _: &str| {
+            called.set(called.get() + 1);
+            Ok(())
+        };
+        let deliver = |key: &Ed25519SigningKey, grant: String, site: Option<&str>, local: bool| {
+            let mut body = fx.body();
+            body.operation = "node.bundle-set.update".to_owned();
+            body.signer_fingerprint = fingerprint(key);
+            body.signer_grant_digest = Some(grant);
+            body.signer_origin_site_id = site.map(str::to_owned);
+            let request = SignedRequest::sign(body, key).unwrap();
+            accept_with(
+                fx.path(),
+                &fx.node,
+                &request.body.signer_fingerprint,
+                &request,
+                &BTreeMap::new(),
+                lillux::time::unix_secs_now(),
+                local,
+                &spy,
+            )
+        };
+        // A validly signed request from a key whose grant lacks the scope.
+        let other = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &other,
+            &["ryeos.offline.node.allow-restart"],
+            WildcardPolicy::Reject,
+        );
+        assert_eq!(
+            refused(deliver(&other, grant, Some(SITE), false)),
+            RefusalReason::ScopeNotGranted
+        );
+        // The same scope granted without the local-socket condition and
+        // delivered from another machine is not enough either.
+        let holder = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &holder,
+            &["ryeos.offline.node.bundle-set.update"],
+            WildcardPolicy::Reject,
+        );
+        let outcome = deliver(&holder, grant, Some(SITE), false);
+        let reason = refused(outcome);
+        assert_eq!(reason, RefusalReason::NotDelegable, "off the local socket");
+        assert_eq!(called.get(), 0, "the step never ran");
+        assert!(fx.inbox().is_empty());
+    }
+
     #[test]
     fn a_forged_signature_is_refused_and_nothing_is_queued() {
         let fx = fixture();
