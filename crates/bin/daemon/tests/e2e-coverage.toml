@@ -148,6 +148,11 @@ paths = ["bundles/clients/.ryeos/tools/clients/typescript/lib/ryeos_client.ts", 
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/completion_chain.rs", "crates/daemon/ryeos-node/src/init.rs"]
 
+[tests.bundle_source_node_e2e]
+covers = ["ryeos-api", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_catalog.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/bundle_publication.rs"]
+bundle_set = "bundle-source"
+
 [tests.bundle_release_bootstrap_e2e]
 covers = ["ryeos-api", "ryeos-app"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs"]

@@ -19,6 +19,49 @@ use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection,
 pub const SECTION_NAME: &str = "bundle_publication";
 pub const MAX_CATALOGS: usize = 64;
 
+/// Why a catalog refused an uploader. Each case has its own stable code, and
+/// the caller gets that code and a fixed sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogUploaderRefusal {
+    /// The caller is not one of the catalog's listed uploaders.
+    NotListed,
+    /// The catalog is frozen: no uploader may change it.
+    Frozen,
+}
+
+impl CatalogUploaderRefusal {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NotListed => "catalog_uploader_not_authorized",
+            Self::Frozen => "catalog_namespace_frozen",
+        }
+    }
+
+    /// 403 for a caller the catalog does not list; 409 for a frozen catalog,
+    /// which refuses every uploader.
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::NotListed => 403,
+            Self::Frozen => 409,
+        }
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::NotListed => "the caller is not a listed uploader of this catalog",
+            Self::Frozen => "this catalog namespace is frozen",
+        }
+    }
+}
+
+impl std::fmt::Display for CatalogUploaderRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for CatalogUploaderRefusal {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleCatalogPolicy {
@@ -70,18 +113,26 @@ pub struct BundlePublicationPolicy {
 }
 
 impl BundleCatalogPolicy {
+    /// The caller may transport content into this catalog only if it is listed
+    /// and the catalog is not frozen. The list is policy data the node's signed
+    /// section carries for this namespace, not authority: it grants neither
+    /// signing authority nor service invocation capability, which the
+    /// services' own declared capabilities decide. A refusal is a
+    /// [`CatalogUploaderRefusal`] in the error chain, so every caller answers the
+    /// same code.
     pub fn require_uploader(&self, fingerprint: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.frozen, "catalog namespace is frozen");
+        if self.frozen {
+            return Err(CatalogUploaderRefusal::Frozen.into());
+        }
         require_authorized_uploader(&self.authorized_uploaders, fingerprint)
     }
 }
 
 fn require_authorized_uploader(uploaders: &[String], fingerprint: &str) -> anyhow::Result<()> {
     validate_hash(fingerprint, "catalog uploader fingerprint")?;
-    anyhow::ensure!(
-        uploaders.iter().any(|allowed| allowed == fingerprint),
-        "authenticated principal is not an authorized catalog uploader"
-    );
+    if !uploaders.iter().any(|allowed| allowed == fingerprint) {
+        return Err(CatalogUploaderRefusal::NotListed.into());
+    }
     Ok(())
 }
 
@@ -457,6 +508,26 @@ mod tests {
         assert!(require_authorized_uploader(&allowed, &publisher).is_err());
         assert!(require_authorized_uploader(&[], &uploader).is_err());
         assert!(require_authorized_uploader(&allowed, "not-a-fingerprint").is_err());
+
+        // An unlisted key is refused under its own code; a malformed
+        // fingerprint is not that refusal.
+        let unlisted = require_authorized_uploader(&allowed, &publisher).unwrap_err();
+        assert_eq!(
+            unlisted.downcast_ref::<CatalogUploaderRefusal>(),
+            Some(&CatalogUploaderRefusal::NotListed)
+        );
+        let malformed = require_authorized_uploader(&allowed, "not-a-fingerprint").unwrap_err();
+        assert!(malformed.downcast_ref::<CatalogUploaderRefusal>().is_none());
+    }
+
+    #[test]
+    fn each_uploader_refusal_has_its_own_code_and_status() {
+        use CatalogUploaderRefusal::{Frozen, NotListed};
+        assert_eq!(NotListed.code(), "catalog_uploader_not_authorized");
+        assert_eq!(NotListed.status(), 403);
+        assert_eq!(Frozen.code(), "catalog_namespace_frozen");
+        assert_eq!(Frozen.status(), 409);
+        assert_ne!(NotListed.message(), Frozen.message());
     }
 
     #[test]
