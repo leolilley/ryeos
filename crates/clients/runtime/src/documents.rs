@@ -324,6 +324,30 @@ mod tests {
     }
 
     #[test]
+    fn a_presentation_identity_that_is_not_a_lowercase_uuid_gets_no_address() {
+        let upper = "abcdef01-2345-4678-89ab-cdef01234567".to_uppercase();
+        assert!(document_path("abcdef01-2345-4678-89ab-cdef01234567").is_ok());
+        let query = format!("{PRESENTATION}&next=https://example.invalid/");
+        let traversal = format!("{PRESENTATION}/../..");
+        let short = PRESENTATION.replacen('-', "", 1);
+        for bad in [
+            "",
+            "not-an-id",
+            "../../ui/?presentation_id=x",
+            upper.as_str(),
+            query.as_str(),
+            traversal.as_str(),
+            short.as_str(),
+        ] {
+            assert!(
+                matches!(document_path(bad), Err(RuntimeError::BindingRequest(_))),
+                "{bad:?} must get no address"
+            );
+        }
+        assert!(document_path(PRESENTATION).is_ok());
+    }
+
+    #[test]
     fn a_prepared_document_is_offered_as_a_link_to_its_presentation() {
         let platform = FakePlatform::new();
         platform

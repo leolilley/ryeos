@@ -165,7 +165,7 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 
 // Every animation frame the page asks for is counted, so an idle page that
 // keeps drawing is named by a number.
-await page.addInitScript(() => {
+await page.addInitScript((pressOff) => {
   window.__frames = 0;
   // The bridge builds each message for Rust with JSON.stringify just before it hands it over, so
   // the accessibility presses and link presses that reach Rust are read off here.
@@ -173,7 +173,9 @@ await page.addInitScript(() => {
   const stringify = JSON.stringify;
   JSON.stringify = function (...args) {
     const text = stringify.apply(this, args);
-    if (typeof text === 'string' && /^\{"kind":"a11y_(press|link)"/.test(text)) window.__rustPresses.push(text);
+    // RYEOS_SMOKE_PLANT_PRESS=off drops the accessibility presses from this record, as if a press never
+    // reached Rust: the press check must then fail.
+    if (typeof text === 'string' && /^\{"kind":"a11y_(press|link)"/.test(text) && !(pressOff && text.startsWith('{"kind":"a11y_press"'))) window.__rustPresses.push(text);
     return text;
   };
   window.__draws = 0;
@@ -227,7 +229,7 @@ await page.addInitScript(() => {
     window.__drawsLast = window.__draws;
     return callback(time);
   });
-});
+}, process.env.RYEOS_SMOKE_PLANT_PRESS === 'off');
 // Long enough to hold at least one renewal of the seat, which must draw
 // nothing.
 const IDLE_FRAME_WINDOW_MS = 90000;
@@ -386,47 +388,42 @@ await settle(
 );
 await page.screenshot({ path: join(shots, 'launcher.png'), timeout: 90000 });
 
-// The same session reloaded with every picture fetch refused draws the Surface
-// flat; the grounded canvas must differ from it.
-phase = 'flat';
-await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
-await waitForIdleGpu('before the reload', RELOAD_IDLE_BOUND_MS);
-// A reload that does not finish is one more failure, not an end to the report.
-reloading = true;
-await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
-reloading = false;
-await settle(async () => (await page.evaluate(() => document.getElementById('ryeos-status')?.textContent || '')) === '', 'boot status cleared after reload');
-await settle(async () => art.flat.length > 0, 'a refused /ui/art fetch after reload');
-await page.waitForTimeout(4000);
-if (art.flat.some((entry) => entry.status !== 404)) failures.push('a picture fetch escaped the refusal after reload');
-const flatPng = await page.screenshot({ path: join(shots, 'flat.png'), timeout: 90000 });
-const groundPng = readFileSync(join(shots, 'shell.png'));
-const changed = await page.evaluate(async ([a, b]) => {
-  const decode = async (base64) => {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const context = canvas.getContext('2d');
-    context.drawImage(bitmap, 0, 0);
-    return context.getImageData(0, 0, bitmap.width, bitmap.height);
-  };
-  const [one, two] = [await decode(a), await decode(b)];
-  if (one.width !== two.width || one.height !== two.height) return { error: 'screenshot sizes differ' };
-  let differing = 0;
-  for (let i = 0; i < one.data.length; i += 4) {
-    const delta = Math.max(
-      Math.abs(one.data[i] - two.data[i]),
-      Math.abs(one.data[i + 1] - two.data[i + 1]),
-      Math.abs(one.data[i + 2] - two.data[i + 2]),
+// A document offer is prepared through the product: the launcher's "New presentation document"
+// sends the node one frozen request, and once the node confirms it the page offers an `Open Surface`
+// link (a block anchor to this origin). The offer lives in this page's runtime, so the press check
+// below runs before the reload. Whether the seat may open documents is printed on its own line.
+if (process.env.RYEOS_SMOKE_PLANT_PRESS === 'off') console.log('PLANT ON (press off): the accessibility presses are dropped from the record of what reaches Rust, so the press check must fail');
+const documentItem = await page.evaluate(() => {
+  const launcher = document.querySelector('[data-rune-a11y] [aria-label="Launch"]');
+  const named = [...(launcher ? launcher.querySelectorAll('*') : [])]
+    .filter((el) => /New presentation document/.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`));
+  // The innermost element that names it is the item itself.
+  const item = named.find((el) => !named.some((other) => other !== el && el.contains(other)));
+  if (!item) return { found: false, labels: [...(launcher ? launcher.querySelectorAll('*') : [])].map((el) => (el.getAttribute('aria-label') || el.textContent || '').trim()).filter(Boolean).slice(0, 40) };
+  return { found: true, disabled: item.getAttribute('aria-disabled') === 'true' || item.disabled === true, role: item.getAttribute('role'), tag: item.tagName.toLowerCase() };
+});
+if (!documentItem.found) {
+  console.log(`document offer: the launcher has no "New presentation document" item; it lists ${JSON.stringify(documentItem.labels)}`);
+  failures.push('the launcher offers no "New presentation document": the press check has no link to press');
+} else {
+  console.log(`document offer: the seat may open documents: ${documentItem.disabled ? 'no (the launcher item is disabled)' : 'yes'} (${documentItem.tag}, role ${JSON.stringify(documentItem.role)})`);
+  if (documentItem.disabled) failures.push('the launcher item "New presentation document" is disabled: the press check has no link to press');
+  else {
+    await page.evaluate(() => {
+      const launcher = document.querySelector('[data-rune-a11y] [aria-label="Launch"]');
+      const named = [...launcher.querySelectorAll('*')].filter((el) => /New presentation document/.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`));
+      named.find((el) => !named.some((other) => other !== el && el.contains(other))).click();
+    });
+    const offered = await settle(
+      () => page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].some((a) => (a.textContent || '').trim() === 'Open Surface')),
+      'the node confirms the document offer and the page offers an Open Surface link',
+      60000,
     );
-    if (delta > 8) differing += 1;
+    if (!offered) {
+      const status = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] *')].map((el) => (el.textContent || '').trim()).filter((text) => /Preparing|Preparation|prepared Surface/.test(text)).slice(0, 6));
+      console.log(`document offer: no Open Surface link; the offer reads ${JSON.stringify(status)}`);
+    }
   }
-  return { fraction: differing / (one.width * one.height) };
-}, [groundPng.toString('base64'), flatPng.toString('base64')]);
-if (changed.error) failures.push(changed.error);
-else {
-  console.log(`ground differs from the flat Surface in ${(changed.fraction * 100).toFixed(1)}% of pixels`);
-  if (changed.fraction < 0.03) failures.push(`the ground drew nothing visible: only ${(changed.fraction * 100).toFixed(2)}% of pixels differ from the flat Surface`);
 }
 
 // Every link the accessibility mirror carries on the shipped page is pressed, as assistive
@@ -486,7 +483,7 @@ else {
   });
   console.log(`accessibility mirror shape: ${JSON.stringify(mirrorShape)}`);
   // A page with no link to press has checked nothing.
-  if (links.length === 0) failures.push('the accessibility mirror carries no link: the press check measured nothing');
+  if (links.length === 0) failures.push('the accessibility mirror carries no link: the document offer did not appear, so the press check measured nothing');
   const popups = [];
   const onPage = (opened) => popups.push(opened);
   page.context().on('page', onPage);
@@ -524,6 +521,7 @@ else {
     const opensTab = link.kind === 'block-tab' || link.kind === 'run-tab';
     if (popups.length !== (opensTab ? 1 : 0)) failures.push(`pressing ${label} opened ${popups.length} windows; it must open ${opensTab ? 'exactly one' : 'none'}`);
     if (link.kind === 'block-press') {
+      if (link.label.trim() === 'Open Surface' && sent.length === 1 && !/document:\d+:open$/.test(String(sent[0].path))) failures.push(`pressing ${label} sent an a11y_press with path ${JSON.stringify(sent[0].path)}, not the offer's document:<id>:open`);
       if (sent.length !== 1 || sent[0].kind !== 'a11y_press' || sent[0].path !== outcome.path) failures.push(`pressing ${label} must send exactly one a11y_press with the anchor's path ${JSON.stringify(outcome.path)}; sent ${JSON.stringify(sent)}`);
       else pressedToRust += 1;
     } else if (link.kind === 'run-link') {
@@ -558,6 +556,52 @@ else {
   // A press that should reach Rust and was never made checked nothing about the way to Rust.
   if (pressedToRust === 0) failures.push('no link on the page was one whose press reaches Rust (a block anchor to this origin or a text-run link): the Rust half of the press check measured nothing');
 }
+
+console.log('text-run links: no shipped view draws one, so the press check has none to press; check-bridge-links.py carries that half');
+
+// The same session reloaded with every picture fetch refused draws the Surface
+// flat; the grounded canvas must differ from it.
+phase = 'flat';
+await page.route('**/ui/art/**', (route) => route.fulfill({ status: 404, body: 'refused' }));
+await waitForIdleGpu('before the reload', RELOAD_IDLE_BOUND_MS);
+// A reload that does not finish is one more failure, not an end to the report.
+reloading = true;
+await page.reload().catch((error) => failures.push(`the reload did not finish: ${error.message.split('\n')[0]}`));
+reloading = false;
+await settle(async () => (await page.evaluate(() => document.getElementById('ryeos-status')?.textContent || '')) === '', 'boot status cleared after reload');
+await settle(async () => art.flat.length > 0, 'a refused /ui/art fetch after reload');
+await page.waitForTimeout(4000);
+if (art.flat.some((entry) => entry.status !== 404)) failures.push('a picture fetch escaped the refusal after reload');
+const flatPng = await page.screenshot({ path: join(shots, 'flat.png'), timeout: 90000 });
+const groundPng = readFileSync(join(shots, 'shell.png'));
+const changed = await page.evaluate(async ([a, b]) => {
+  const decode = async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    return context.getImageData(0, 0, bitmap.width, bitmap.height);
+  };
+  const [one, two] = [await decode(a), await decode(b)];
+  if (one.width !== two.width || one.height !== two.height) return { error: 'screenshot sizes differ' };
+  let differing = 0;
+  for (let i = 0; i < one.data.length; i += 4) {
+    const delta = Math.max(
+      Math.abs(one.data[i] - two.data[i]),
+      Math.abs(one.data[i + 1] - two.data[i + 1]),
+      Math.abs(one.data[i + 2] - two.data[i + 2]),
+    );
+    if (delta > 8) differing += 1;
+  }
+  return { fraction: differing / (one.width * one.height) };
+}, [groundPng.toString('base64'), flatPng.toString('base64')]);
+if (changed.error) failures.push(changed.error);
+else {
+  console.log(`ground differs from the flat Surface in ${(changed.fraction * 100).toFixed(1)}% of pixels`);
+  if (changed.fraction < 0.03) failures.push(`the ground drew nothing visible: only ${(changed.fraction * 100).toFixed(2)}% of pixels differ from the flat Surface`);
+}
+
 
 await browser.close();
 console.log(api.join('\n'));
