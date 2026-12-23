@@ -39,6 +39,30 @@ impl CompiledNodeConfigItem for CommandRecord {
         admission: &crate::node_config::loader::NodeConfigAdmission,
     ) -> anyhow::Result<()> {
         self.source_file = admission.source_file.clone();
+        if let crate::node_config::loader::CommandGate::Bundle {
+            bundle,
+            admitted: false,
+            ..
+        } = &admission.command_gate
+        {
+            let required_caps = ryeos_runtime::required_registration_caps(
+                &self,
+                &target.command_registration_policy(),
+            );
+            tracing::warn!(
+                code = crate::node_config::BUNDLE_COMMAND_NOT_ADMITTED,
+                bundle = %bundle,
+                command = %self.name,
+                "a bundle's command item was never admitted; it registers nothing"
+            );
+            target.push_unadmitted_command(crate::node_config::UnadmittedCommand {
+                bundle: bundle.clone(),
+                item: self.name.clone(),
+                required_caps,
+                file: self.source_file.display().to_string(),
+            });
+            return Ok(());
+        }
         self.provenance = admission.command_provenance.clone();
         target.push_command(*self);
         Ok(())

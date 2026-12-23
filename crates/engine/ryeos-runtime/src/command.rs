@@ -735,6 +735,19 @@ fn validate_registration_caps(
     Ok(())
 }
 
+/// The capabilities `policy`'s claim rules require for the claims `record`
+/// makes, sorted and unique. A record that makes no claim needs none.
+pub fn required_registration_caps(
+    record: &CommandDef,
+    policy: &CommandRegistrationPolicy,
+) -> Vec<String> {
+    let mut caps = std::collections::BTreeSet::new();
+    for claim in derive_registration_claims(record) {
+        caps.extend(required_caps_for_claim(policy, &claim).into_iter().cloned());
+    }
+    caps.into_iter().collect()
+}
+
 pub fn derive_registration_claims(record: &CommandDef) -> Vec<CommandRegistrationClaim> {
     let mut claims = Vec::new();
     if let Some(root) = record.tokens.first() {

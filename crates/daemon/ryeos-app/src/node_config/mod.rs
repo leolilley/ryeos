@@ -104,9 +104,53 @@ pub struct NodeConfigSnapshot {
     /// Installed binding files set aside undecoded because they are signed
     /// under a retired schema (signature verified, nothing admitted).
     pub stale_bindings: Vec<coherence::StaleBinding>,
+    /// Command items of installed bundles that no admission record lists:
+    /// seen, verified and set aside, so they register nothing.
+    pub unadmitted_commands: Vec<UnadmittedCommand>,
 }
 
-impl NodeConfigSnapshot {}
+/// The typed code of a command item an install never admitted.
+pub const BUNDLE_COMMAND_NOT_ADMITTED: &str = "bundle_command_not_admitted";
+
+/// One command item of an installed bundle that was not admitted.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct UnadmittedCommand {
+    pub bundle: String,
+    pub item: String,
+    /// The capabilities the item's claims need to be admitted.
+    pub required_caps: Vec<String>,
+    pub file: String,
+}
+
+impl UnadmittedCommand {
+    pub fn code(&self) -> &'static str {
+        BUNDLE_COMMAND_NOT_ADMITTED
+    }
+
+    pub fn fix(&self) -> String {
+        format!(
+            "install or re-admit bundle `{}` as an identity that holds {}",
+            self.bundle,
+            if self.required_caps.is_empty() {
+                "the install capability".to_owned()
+            } else {
+                self.required_caps.join(", ")
+            }
+        )
+    }
+
+    /// The row `doctor` and `status` show.
+    pub fn report(&self) -> serde_json::Value {
+        serde_json::json!({
+            "code": self.code(),
+            "bundle": self.bundle,
+            "item": self.item,
+            "required_caps": self.required_caps,
+            "file": self.file,
+            "fix": self.fix(),
+        })
+    }
+}
 
 /// Erased typed contribution returned by one registered node-config compiler.
 ///

@@ -66,10 +66,32 @@ enum NodeConfigSource {
         /// unnamed bundle holds no command-registration authority at all and
         /// may register no command; the policy entry `[]` is not the same.
         named: bool,
+        /// The digests of the command items the bundle's admission record
+        /// lists. A command item registers only when it is one of these.
+        admitted: std::collections::BTreeSet<String>,
     },
 }
 
 impl NodeConfigSource {
+    fn command_gate(&self, signed_source: &str) -> CommandGate {
+        match self {
+            Self::Node { .. } => CommandGate::Open,
+            Self::Bundle {
+                name,
+                named,
+                admitted,
+                ..
+            } => {
+                let digest = lillux::cas::sha256_hex(signed_source.as_bytes());
+                CommandGate::Bundle {
+                    bundle: name.clone(),
+                    admitted: *named && admitted.contains(&digest),
+                    digest,
+                }
+            }
+        }
+    }
+
     fn command_provenance(&self) -> Result<ryeos_runtime::CommandProvenance> {
         match self {
             Self::Node {
@@ -95,24 +117,25 @@ impl NodeConfigSource {
     }
 }
 
-/// A bundle the command-registration policy does not name carries a command
-/// item. Typed so the install path can show the cure.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "bundle_command_registration_not_authorized: bundle `{bundle}` contains a command \
-     registration ({source_file}), and the node's command-registration policy has no entry \
-     for it, so it holds no command-registration authority. Nothing from the bundle was \
-     loaded. To let it register commands, name it in the policy with `ryeos node policy-apply \
-     command_registration <source.yaml>`"
-)]
-pub struct UnnamedBundleCommand {
-    pub bundle: String,
-    pub source_file: PathBuf,
+/// Whether a command item may register, and what refused it when not.
+#[derive(Debug, Clone)]
+pub(crate) enum CommandGate {
+    /// The item sits in the node's own space.
+    Open,
+    /// The item sits in an installed bundle.
+    Bundle {
+        bundle: String,
+        digest: String,
+        /// The node policy names the bundle and its admission record lists
+        /// the item's digest.
+        admitted: bool,
+    },
 }
 
 pub(crate) struct NodeConfigAdmission {
     pub(crate) source_file: PathBuf,
     pub(crate) command_provenance: ryeos_runtime::CommandProvenance,
+    pub(crate) command_gate: CommandGate,
     /// Exact bytes verified by the loader, never a re-read of source_file.
     pub(crate) signed_source: std::sync::Arc<str>,
     pub(crate) signer_fingerprint: String,
@@ -134,6 +157,7 @@ pub(crate) struct NodeConfigSnapshotBuilder {
     routes: Vec<RawRouteSpec>,
     commands: Vec<CommandRecord>,
     stale_bindings: Vec<super::coherence::StaleBinding>,
+    unadmitted_commands: Vec<super::UnadmittedCommand>,
     command_registration_authority: CommandRegistrationAuthority,
 }
 
@@ -151,6 +175,7 @@ impl NodeConfigSnapshotBuilder {
             routes: Vec::new(),
             commands: Vec::new(),
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             command_registration_authority,
         })
     }
@@ -162,16 +187,6 @@ impl NodeConfigSnapshotBuilder {
         source: &NodeConfigSource,
     ) -> Result<()> {
         let context = verified.context();
-        if record.section_name() == super::sections::command::SECTION_NAME
-            && let NodeConfigSource::Bundle {
-                name, named: false, ..
-            } = source
-        {
-            return Err(anyhow::Error::new(UnnamedBundleCommand {
-                bundle: name.clone(),
-                source_file: context.source_file.clone(),
-            }));
-        }
         if record.section_name() != context.section {
             bail!(
                 "node-config compiler `{}` returned record for section `{}`",
@@ -182,6 +197,7 @@ impl NodeConfigSnapshotBuilder {
         let admission = NodeConfigAdmission {
             source_file: context.source_file.clone(),
             command_provenance: source.command_provenance()?,
+            command_gate: source.command_gate(verified.signed_source()),
             signed_source: std::sync::Arc::clone(verified.signed_source()),
             signer_fingerprint: verified.signer_fingerprint().to_owned(),
             signer_verifying_key: verified.signer_verifying_key(),
@@ -253,6 +269,14 @@ impl NodeConfigSnapshotBuilder {
         Ok(())
     }
 
+    pub(crate) fn command_registration_policy(&self) -> ryeos_runtime::CommandRegistrationPolicy {
+        self.command_registration_authority.runtime_policy()
+    }
+
+    pub(crate) fn push_unadmitted_command(&mut self, record: super::UnadmittedCommand) {
+        self.unadmitted_commands.push(record);
+    }
+
     pub(crate) fn push_command(&mut self, record: CommandRecord) {
         self.commands.push(record);
     }
@@ -283,6 +307,7 @@ impl NodeConfigSnapshotBuilder {
             routes: self.routes,
             commands: self.commands,
             stale_bindings: self.stale_bindings,
+            unadmitted_commands: self.unadmitted_commands,
         })
     }
 }
@@ -298,8 +323,8 @@ impl<'a> NodeConfigLoader<'a> {
         command_registration_authority: &CommandRegistrationAuthority,
         policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
     ) -> Result<NodeConfigSnapshot> {
-        let node_fingerprint =
-            ryeos_node_runtime::identity::node_identity_fingerprint(self.app_root)?;
+        let (node_fingerprint, node_key) =
+            ryeos_node_runtime::identity::node_identity_key(self.app_root)?;
         let mut builder =
             NodeConfigSnapshotBuilder::new(bundles, command_registration_authority.clone())?;
         reject_disallowed_bundle_section_contributions(config_table, policy_table, bundles)?;
@@ -316,6 +341,7 @@ impl<'a> NodeConfigLoader<'a> {
                 self.app_root,
                 bundles,
                 command_registration_authority,
+                &node_key,
             )?;
             for scan_root in scan_roots {
                 let section_dir = scan_root
@@ -415,9 +441,11 @@ fn system_scan_root(app_root: &Path, policy: &CommandRegistrationAuthority) -> N
 fn bundle_scan_root(
     bundle: &BundleRecord,
     policy: &CommandRegistrationAuthority,
+    app_root: &Path,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<NodeConfigScanRoot> {
-    // No entry means no authority, and `admit` refuses any command item the
-    // bundle carries. Init still requires an entry for the bundles it selects.
+    // No entry means no authority, and no command item the bundle carries
+    // registers. Init still requires an entry for the bundles it selects.
     let named_caps = policy.bundle_source_caps.get(&bundle.name);
     Ok(NodeConfigScanRoot {
         path: bundle.path.clone(),
@@ -425,6 +453,11 @@ fn bundle_scan_root(
             name: bundle.name.clone(),
             command_registration_caps: named_caps.cloned().unwrap_or_default(),
             named: named_caps.is_some(),
+            admitted: ryeos_node_runtime::bundle_admission::admitted_digests(
+                app_root,
+                &bundle.name,
+                node_key,
+            ),
         },
     })
 }
@@ -434,13 +467,14 @@ fn section_scan_roots(
     app_root: &Path,
     bundles: &[BundleRecord],
     policy: &CommandRegistrationAuthority,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Vec<NodeConfigScanRoot>> {
     let mut roots = vec![system_scan_root(app_root, policy)];
     if section.source_scope() == NodeConfigSourceScope::AppRootAndBundleRoots {
         roots.extend(
             bundles
                 .iter()
-                .map(|bundle| bundle_scan_root(bundle, policy))
+                .map(|bundle| bundle_scan_root(bundle, policy, app_root, node_key))
                 .collect::<Result<Vec<_>>>()?,
         );
     }
@@ -1629,6 +1663,40 @@ mod tests {
         section: &str,
         policy: &CommandRegistrationAuthority,
     ) -> Result<NodeConfigSnapshot> {
+        load_one_bundle_admitted(bundle_name, section, policy, false)
+    }
+
+    /// Write the node-signed admission record for `bundle` under `app_root`,
+    /// as an install's act would.
+    fn write_admission(app_root: &Path, bundle: &str, bundle_root: &Path) {
+        let key_path = app_root.join(".ryeos/node/identity/private_key.pem");
+        let identity = ryeos_node_runtime::identity::NodeIdentity::load(&key_path).unwrap();
+        let installer: ryeos_node_runtime::grant_body::PrincipalId =
+            format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap();
+        let act = ryeos_node_runtime::bundle_admission::admission_act(
+            app_root,
+            identity.signing_key(),
+            bundle,
+            bundle_root,
+            installer,
+            &[],
+        )
+        .unwrap();
+        let write = &act.writes[0];
+        let target = app_root.join(&write.target);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+            panic!("a record is put");
+        };
+        fs::write(target, bytes).unwrap();
+    }
+
+    fn load_one_bundle_admitted(
+        bundle_name: &str,
+        section: &str,
+        policy: &CommandRegistrationAuthority,
+        admitted: bool,
+    ) -> Result<NodeConfigSnapshot> {
         let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .find(|p| p.join("bundles").is_dir())
@@ -1638,6 +1706,9 @@ mod tests {
         let system = temp_system_with_command_registration_policy(&workspace);
         let bundle =
             temp_bundle_with_node_section(&workspace.join("bundles").join(bundle_name), section);
+        if admitted {
+            write_admission(system.path(), bundle_name, bundle.path());
+        }
         let bundles = vec![BundleRecord {
             name: bundle_name.into(),
             lane: None,
@@ -1667,34 +1738,51 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_bundle_with_a_command_is_refused_typed_and_loads_nothing() {
-        let error = load_one_bundle("knowledge", "commands", &command_policy([]))
-            .expect_err("an unnamed bundle must not register a command");
-        let typed = error
-            .downcast_ref::<UnnamedBundleCommand>()
-            .unwrap_or_else(|| panic!("not the typed refusal: {error:#}"));
-        assert_eq!(typed.bundle, "knowledge");
-        let text = error.to_string();
-        assert!(text.contains("bundle_command_registration_not_authorized"));
-        assert!(text.contains("ryeos node policy-apply command_registration"));
+    fn an_unnamed_bundle_with_a_command_registers_none_and_the_node_loads() {
+        let snapshot = load_one_bundle_admitted("knowledge", "commands", &command_policy([]), true)
+            .expect("an unnamed bundle's commands are set aside, not fatal");
+        assert!(snapshot.commands.is_empty());
+        assert!(!snapshot.unadmitted_commands.is_empty());
+        assert!(
+            snapshot
+                .unadmitted_commands
+                .iter()
+                .all(|command| command.bundle == "knowledge"
+                    && command.code() == "bundle_command_not_admitted")
+        );
     }
 
     #[test]
-    fn a_named_bundle_registers_commands_as_before() {
+    fn a_named_bundle_with_no_admission_record_registers_none_and_the_node_loads() {
+        let snapshot = load_one_bundle(
+            "knowledge",
+            "commands",
+            &command_policy([("knowledge", Vec::new())]),
+        )
+        .expect("a bundle with no record loads without its commands");
+        assert!(snapshot.commands.is_empty());
+        assert!(!snapshot.unadmitted_commands.is_empty());
+    }
+
+    #[test]
+    fn a_named_bundle_registers_the_commands_its_record_lists() {
         for caps in [Vec::new(), vec!["ryeos.register.command.*".to_owned()]] {
-            let snapshot = load_one_bundle(
+            let snapshot = load_one_bundle_admitted(
                 "knowledge",
                 "commands",
                 &command_policy([("knowledge", caps)]),
+                true,
             )
             .expect("a named bundle loads its commands");
             assert!(!snapshot.commands.is_empty());
+            assert!(snapshot.unadmitted_commands.is_empty());
         }
     }
 
     #[test]
     fn command_registration_caps_follow_policy_and_registration_not_bundle_name() {
         let system = std::path::PathBuf::from("/system");
+        let node_key = lillux::crypto::signing_key_from_seed(&[3; 32]).public_key();
         let mut policy = command_policy([
             ("core", Vec::new()),
             (
@@ -1725,7 +1813,7 @@ mod tests {
             vec!["ryeos.register.command.root.execute"]
         );
         assert_eq!(
-            bundle_scan_root(&core, &policy)
+            bundle_scan_root(&core, &policy, &system, &node_key)
                 .unwrap()
                 .source
                 .command_provenance()
@@ -1734,7 +1822,7 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(
-            bundle_scan_root(&knowledge, &policy)
+            bundle_scan_root(&knowledge, &policy, &system, &node_key)
                 .unwrap()
                 .source
                 .command_provenance()

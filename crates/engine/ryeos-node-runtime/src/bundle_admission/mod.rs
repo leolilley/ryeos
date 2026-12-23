@@ -106,11 +106,7 @@ fn collect(root: &Path, directory: &Path, found: &mut Vec<AdmittedCommand>) -> R
 /// The digests of the command items `app_root`'s record for `bundle` admits.
 /// No record admits nothing. A record that is unreadable, was not signed by
 /// `node_key`, or names another bundle also admits nothing.
-pub fn admitted_digests(
-    app_root: &Path,
-    bundle: &str,
-    node_key: &PublicKey,
-) -> BTreeSet<String> {
+pub fn admitted_digests(app_root: &Path, bundle: &str, node_key: &PublicKey) -> BTreeSet<String> {
     read_record(app_root, bundle, node_key)
         .map(|record| {
             record
