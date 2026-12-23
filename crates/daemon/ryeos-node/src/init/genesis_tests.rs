@@ -321,3 +321,14 @@ fn a_first_holder_holds_the_role_change_scope_exactly_and_kept() {
             .starts_with(ryeos_node_runtime::identity::OFFLINE_OPERATION_SCOPE_PREFIX)
     );
 }
+
+#[test]
+fn the_registration_reissue_scope_is_kept_by_the_first_holder_and_never_passed_on() {
+    use ryeos_node_runtime::condition::Condition;
+    let entry = super::first_holder_offline_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "ryeos.offline.node.registrations.reissue")
+        .expect("a first holder holds the registration re-issue");
+    assert!(!entry.pass_on, "the entry is kept: it cannot be passed on");
+    assert_eq!(entry.conditions, vec![Condition::LocalSocket {}]);
+}

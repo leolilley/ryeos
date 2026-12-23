@@ -730,6 +730,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.registrations.reissue",
+        // It re-signs the records that say which code roots the node loads, so
+        // it bears authority; and it applies only from a request that arrived
+        // on this node's own machine, to a stopped node under the exclusive
+        // state lock.
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reissue_registrations),
+        recovery: Recovery {
+            record: "the re-signed registration files themselves",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a registration already under the new root is left alone, so a second run re-signs nothing",
+        },
+    },
+    OperationSpec {
         id: "node.large-objects.purge-quarantine",
         authority_bearing: false,
         local_socket_only: false,
@@ -1438,6 +1461,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.registrations.reissue",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
@@ -1467,7 +1491,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 46);
     }
 
     #[test]
@@ -1511,6 +1535,7 @@ mod tests {
                 "node.capacity.reanchor",
                 "node.limits.set",
                 "node.reset.accounting-ledger",
+                "node.registrations.reissue",
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.registry.pin",
@@ -1620,7 +1645,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 28);
     }
 
     #[test]

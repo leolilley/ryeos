@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
 //!   - `ryeos node reset authorization` — retire grants and restore the operator
@@ -269,6 +270,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "reissue-registrations"],
+        summary: "Re-point bundle registrations at the .ryeos control directory",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -649,6 +655,11 @@ pub async fn try_dispatch(
             if argv.get(2).map(String::as_str) == Some("external-content-bindings") =>
         {
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("reissue-registrations")) => {
+            crate::reissue_registrations_command::run(&argv[2..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("large-objects"))
