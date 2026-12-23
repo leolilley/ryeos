@@ -6837,6 +6837,34 @@ rows:
   why: ''
   changes_with: ''
 - kind: service
+  id: system/sync-table
+  gap: empty-caps
+  today:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+- kind: service
   id: threads/accounting/summary
   gap: none
   today:

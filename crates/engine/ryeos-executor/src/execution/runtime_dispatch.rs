@@ -3919,6 +3919,7 @@ pub(crate) mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         }
     }
 

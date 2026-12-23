@@ -927,6 +927,10 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without mutation\n--confirm         confirm binding retirement\n--app-root <DIR>  application root",
         ),
+        "node reset bundle-events" => (
+            "ryeos node reset bundle-events [--dry-run | --confirm] [--app-root <DIR>]",
+            "--dry-run         report without mutation\n--confirm         confirm the older chains are retired\n--app-root <DIR>  application root",
+        ),
         "node large-objects purge-quarantine" => (
             "ryeos node large-objects purge-quarantine [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without mutation\n--confirm         confirm the quarantine is discarded\n--app-root <DIR>  application root",
