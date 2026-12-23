@@ -174,6 +174,10 @@ await page.addInitScript(() => {
   window.__frameMax = 0;
   window.__resetFrameMax = () => { window.__frameMax = 0; window.__drawsLast = window.__draws; };
   window.__gpuSubmits = 0;
+  // WebGL draws the CPU renderer's own presenter never makes: it draws one triangle that covers the
+  // canvas (`drawArrays(TRIANGLES, 0, 3)`) after `texSubImage2D` uploads; any other draw call is a
+  // renderer that draws scenes through WebGL.
+  window.__webglScene = 0;
   // Every way Rune puts pixels on the canvas: WebGL draws and texture uploads, a WebGPU queue
   // submit, and the CPU renderer's canvas 2d uploads and draws. Which of them a runner takes
   // depends on its browser; the count is their sum, and the boot check below fails if it saw none.
@@ -188,6 +192,18 @@ await page.addInitScript(() => {
     wrap(proto, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'texImage2D', 'texSubImage2D']);
   }
   wrap(globalThis.GPUQueue?.prototype, ['submit', 'writeTexture', 'copyExternalImageToTexture']);
+  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype]) {
+    if (!proto) continue;
+    const arrays = proto.drawArrays;
+    if (typeof arrays === 'function') proto.drawArrays = function (mode, first, count, ...rest) {
+      if (mode !== this.TRIANGLES || count !== 3) window.__webglScene += 1;
+      return arrays.call(this, mode, first, count, ...rest);
+    };
+    for (const name of ['drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
+      const call = proto[name];
+      if (typeof call === 'function') proto[name] = function (...args) { window.__webglScene += 1; return call.apply(this, args); };
+    }
+  }
   if (globalThis.GPUQueue?.prototype?.submit) {
     const submit = globalThis.GPUQueue.prototype.submit;
     globalThis.GPUQueue.prototype.submit = function (...args) { window.__gpuSubmits += 1; return submit.apply(this, args); };
@@ -284,6 +300,7 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   if (!rendererLine) failures.push('the page did not draw on the CPU renderer this idle-draw limit was measured on; it draws another way, so the limit says nothing about it');
   // A counter that saw nothing on first load is blind, and a zero while idle would mean nothing.
   if (busiestFrame === 0) failures.push('no frame of the known redraw made a draw or upload call: it measured nothing, so there is no limit to hold the idle window to');
+  if (await page.evaluate(() => window.__webglScene) > 0) failures.push('the page drew scenes through WebGL: the idle-draw limit was measured on the CPU renderer, whose WebGL presenter only draws one covering triangle, and says nothing about this one');
   if (await page.evaluate(() => window.__gpuSubmits) > 0) failures.push('the page drew through WebGPU: the idle-draw limit was measured on the CPU renderer and says nothing about this one');
   if (drawsAfter === 0) failures.push('the draw counter saw no draw or upload at all since the page loaded: it is not measuring the renderer this browser uses');
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
