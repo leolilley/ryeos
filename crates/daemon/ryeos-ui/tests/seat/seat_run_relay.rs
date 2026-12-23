@@ -14,6 +14,7 @@ use ryeos_ui::test_support::{
 const SURFACE: &str = "surface:test/seat-run-relay";
 const VIEW: &str = "view:test/seat-run-relay";
 const ISSUE: &str = "ryeos.execute.service.identity/authorize-key";
+const READ: &str = "ryeos.read.project.live";
 
 fn install_relay_fixture(state: &ryeos_app::state::AppState) {
     test_state::write_fixture_bundle_item(
@@ -50,7 +51,11 @@ async fn a_run_launched_from_a_seat_cannot_issue_a_grant_through_the_dispatch() 
     let (_id, ctx, producer, coordinate) = live_presentation_with_surface(&state, SURFACE).await;
     let state = Arc::new(state);
     let run = ctx
-        .narrowed_for_execution(vec![ISSUE.to_owned()], "site:testhost", "site:testhost")
+        .narrowed_for_execution(
+            vec![ISSUE.to_owned(), READ.to_owned()],
+            "site:testhost",
+            "site:testhost",
+        )
         .expect("narrow the seat's context for the run");
 
     let victim = lillux::crypto::Ed25519SigningKey::from_seed(&[0x72; 32]);
