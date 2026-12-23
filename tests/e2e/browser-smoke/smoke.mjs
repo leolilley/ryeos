@@ -383,29 +383,50 @@ else {
 // technology presses it. The refusal of hostile targets is the bridge link check's
 // (`check-bridge-links.py`, which loads the real bridge and its own scheme rules); this is the
 // other half: on the real page, a press must not leave the page or open a window unless the
-// link itself asks for a new tab, and a link with no target must not be pressable at all.
+// link itself asks for a new tab, and a press on a link to this origin must reach Rust, which
+// the bridge shows by preventing the browser's own navigation.
 {
-  const links = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].map((a, index) => ({
-    index,
+  const mirrorLinks = () => page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].map((a) => ({
     href: a.getAttribute('href'),
     target: a.getAttribute('target'),
+    label: a.getAttribute('aria-label') || a.textContent || '',
     opaque: !!a._opaqueLink,
   })));
+  const links = await mirrorLinks();
   console.log(`accessibility mirror: ${links.length} links; hrefs ${JSON.stringify(links.map((link) => link.href))}`);
+  // A page with no link to press has checked nothing.
+  if (links.length === 0) failures.push('the accessibility mirror carries no link: the press check measured nothing');
   const popups = [];
   const onPage = (opened) => popups.push(opened);
   page.context().on('page', onPage);
   const here = page.url();
-  for (const link of links) {
+  for (const [position, link] of links.entries()) {
     popups.length = 0;
-    await page.evaluate((index) => document.querySelectorAll('[data-rune-a11y] a')[index].click(), link.index);
+    // A press can re-render the mirror, so the link is found again by what it is, just before it
+    // is pressed, among the links with the same key (the nth of them, as it was listed).
+    const key = JSON.stringify([link.href, link.target, link.label]);
+    const nth = links.slice(0, position).filter((other) => JSON.stringify([other.href, other.target, other.label]) === key).length;
+    const outcome = await page.evaluate(([wanted, nthLink]) => {
+      const matches = [...document.querySelectorAll('[data-rune-a11y] a')].filter((a) => JSON.stringify([
+        a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('aria-label') || a.textContent || '',
+      ]) === wanted);
+      const el = matches[nthLink];
+      if (!el) return { found: false };
+      let prevented = false;
+      const watch = (event) => { prevented = event.defaultPrevented; };
+      document.addEventListener('click', watch, { once: true });
+      el.click();
+      document.removeEventListener('click', watch);
+      return { found: true, prevented, sameOrigin: el.href !== '' && new URL(el.href, location.href).origin === location.origin };
+    }, [key, nth]);
+    if (!outcome.found) { failures.push(`mirror link ${JSON.stringify(link)} was gone just before it was pressed`); continue; }
     await page.waitForTimeout(500);
     const asksForTab = link.href !== null && link.target === '_blank';
     if (page.url() !== here) failures.push(`pressing mirror link ${JSON.stringify(link)} moved the page from ${here} to ${page.url()}`);
     if (popups.length > 0 && !asksForTab) failures.push(`pressing mirror link ${JSON.stringify(link)} opened a window it did not ask for`);
     if (popups.length > 1) failures.push(`pressing mirror link ${JSON.stringify(link)} opened ${popups.length} windows`);
+    if (outcome.sameOrigin && link.href !== null && !link.opaque && !outcome.prevented) failures.push(`pressing the link to this origin ${JSON.stringify(link)} left the browser's own navigation running: the press did not reach Rust`);
     for (const opened of popups) await opened.close().catch(() => {});
-    if (link.href === null && link.opaque === false && popups.length > 0) failures.push(`a mirror link with no href opened a window: ${JSON.stringify(link)}`);
   }
   page.context().off('page', onPage);
 }
