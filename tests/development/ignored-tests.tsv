@@ -65,4 +65,3 @@ tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/d
 tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/mod.rs	1	exact pinned Codex + closed tool inputs + native namespace support; no paid model contact	pinned-binary	needs:pinned-binary
 tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/transport_failures.rs	1	exact pinned Codex + closed tool inputs + native namespace support; no model contact	pinned-binary	needs:pinned-binary
 tests/e2e/external-execution/synthetic-lifecycle-adapter/tests/routed_verifier/transport_failures.rs	1	exact pinned Codex + native namespaces; exercises the real 90-second output deadline	pinned-binary	needs:pinned-binary
-crates/bin/daemon/tests/external_guest_qualification_e2e.rs	1	build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR	pinned-binary	needs:pinned-binary

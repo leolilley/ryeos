@@ -340,6 +340,7 @@ paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/s
 [tests.external_guest_qualification_e2e]
 covers = ["lillux", "ryeos-external-execution-contract", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/external_placement.rs", "crates/daemon/ryeos-app/src/external_placement/**", "crates/daemon/ryeos-app/src/operator_external_content/**"]
+isolation = "process_scope"
 
 [tests.admitted_interpreter_e2e]
 covers = ["ryeos-executor"]

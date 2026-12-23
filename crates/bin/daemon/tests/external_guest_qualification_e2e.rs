@@ -93,7 +93,6 @@ fn predicted_manifest_hash(root: &Path) -> Result<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR"]
 async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> Result<()> {
     let inputs = tempfile::tempdir()?;
     let project = tempfile::tempdir()?;
@@ -174,7 +173,12 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
                 &[],
             )
         },
-        |_| {},
+        |command| {
+            command.env(
+                "RUST_LOG",
+                "info,ryeos_executor=debug,ryeos_app::thread_lifecycle=debug,ryeos_engine=debug",
+            );
+        },
     )
     .await?;
     harness.retain_evidence_on_drop(true);
@@ -301,9 +305,10 @@ async fn public_service_execute_producer(
 /// The launch answer only points at the failed thread's diagnostics, so read
 /// them through the public services, with the daemon's own stderr.
 async fn print_failure(harness: &DaemonHarness) {
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     eprintln!(
         "daemon stderr:\n{}",
-        common::stderr_digest(&harness.stderr_so_far(), 150)
+        common::stderr_digest(&harness.stderr_so_far(), 400)
     );
     let Ok(threads) = harness.list_threads(20).await else {
         return;
