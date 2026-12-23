@@ -28,6 +28,9 @@ const OWNER_SCOPES: &[&str] = &[
     "ryeos.execute.service.scheduler/resume",
     "ryeos.execute.service.scheduler/reauthorize",
     "ryeos.execute.service.vault/set",
+    "ryeos.execute.service.remote/delegate",
+    "ryeos.execute.service.identity/revoke-delegation",
+    "ryeos.execute.service.endorsements/record",
     "ryeos.read.project.live",
 ];
 
@@ -94,6 +97,23 @@ config:
 /// and one graph per `(name, source)` planted in a project the owner has
 /// registered.
 async fn rig(graphs: &[(&str, String)]) -> (DaemonHarness, Ed25519SigningKey, PathBuf) {
+    let (h, fixture, owner, project) = rig_without_graphs(graphs.iter().map(|(n, _)| *n)).await;
+    for (name, source) in graphs {
+        plant_graph(&project, &fixture, name, source);
+    }
+    (h, owner, project)
+}
+
+/// [`rig`] with the owner's grant covering a graph per `names`, planted
+/// afterwards by [`plant_graph`] once the graph's inputs are known.
+async fn rig_without_graphs<'a>(
+    names: impl Iterator<Item = &'a str>,
+) -> (
+    DaemonHarness,
+    common::fast_fixture::FastFixture,
+    Ed25519SigningKey,
+    PathBuf,
+) {
     let plant = |state_path: &std::path::Path,
                  _user: &std::path::Path,
                  fixture: &common::fast_fixture::FastFixture|
@@ -107,7 +127,7 @@ async fn rig(graphs: &[(&str, String)]) -> (DaemonHarness, Ed25519SigningKey, Pa
         .expect("start the daemon with the workflow and scheduling bundles");
     let owner = Ed25519SigningKey::from_seed(&[0x7d; 32]);
     let mut scopes: Vec<String> = OWNER_SCOPES.iter().map(|s| s.to_string()).collect();
-    for (name, _) in graphs {
+    for name in names {
         scopes.push(format!("ryeos.execute.graph.{name}"));
     }
     issue(&h, &owner, "run-launcher", &scopes).await;
@@ -119,15 +139,21 @@ async fn rig(graphs: &[(&str, String)]) -> (DaemonHarness, Ed25519SigningKey, Pa
         "name: run-acts-project\nversion: \"0.1.0\"\n",
     )
     .expect("write project manifest");
-    for (name, source) in graphs {
-        let signed = lillux::signature::sign_content(source, &fixture.user, "#", None);
-        std::fs::write(project.join(format!(".ryeos/graphs/{name}.yaml")), signed)
-            .expect("plant graph");
-    }
     let project = project.canonicalize().expect("resolve project root");
     h.register_checkout_for_key(&owner, &project, "run-acts-project")
         .expect("register the owner's checkout");
-    (h, owner, project)
+    (h, fixture, owner, project)
+}
+
+fn plant_graph(
+    project: &std::path::Path,
+    fixture: &common::fast_fixture::FastFixture,
+    name: &str,
+    source: &str,
+) {
+    let signed = lillux::signature::sign_content(source, &fixture.user, "#", None);
+    std::fs::write(project.join(format!(".ryeos/graphs/{name}.yaml")), signed)
+        .expect("plant graph");
 }
 
 /// The operator issues `key` a grant of `scopes`.
@@ -322,4 +348,188 @@ async fn a_launched_run_cannot_revoke_a_grant() {
         status.is_success(),
         "the same revoke as a direct request: {status} {direct:#}"
     );
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+}
+
+/// A remote the node pins as outbound, whose node key is `seed`'s.
+fn pin_remote(h: &DaemonHarness, seed: u8) -> (String, String) {
+    let remote = Ed25519SigningKey::from_seed(&[seed; 32]);
+    let principal = format!("fp:{}", fingerprint(&remote));
+    let site = format!("site:{}", fingerprint(&remote));
+    ryeos_api::remote::config::write_remote_pin(
+        &h.state_path,
+        h.node_key.as_ref().expect("fast fixture node key"),
+        &ryeos_api::remote::config::RemoteConfig {
+            name: "hosted".to_owned(),
+            url: Some("http://127.0.0.1:9".to_owned()),
+            reachability: ryeos_api::remote::config::Reachability::Outbound,
+            principal_id: principal.clone(),
+            signing_key: public_key_text(&remote),
+            site_id: site.clone(),
+            vault_fingerprint: "sha256:run-acts-vault".to_owned(),
+            ingest_ignore: None,
+            project_bindings: std::collections::HashMap::new(),
+        },
+        ryeos_api::remote::config::PinSource::DescriptorWithoutContact,
+        None,
+    )
+    .expect("pin the remote");
+    (principal, site)
+}
+
+/// The delegations this node holds.
+fn stored_delegations(h: &DaemonHarness) -> usize {
+    let dir = ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone()).delegations_dir();
+    walk_files(&dir)
+}
+
+fn walk_files(dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            if path.is_dir() { walk_files(&path) } else { 1 }
+        })
+        .sum()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_issue_a_remote_delegation() {
+    let (h, fixture, owner, project) = rig_without_graphs(["delegate_run"].into_iter()).await;
+    let (audience_node, audience_site) = pin_remote(&h, 0x44);
+    let delegation = ryeos_node_runtime::remote_delegation::SignedDelegation::sign(
+        ryeos_node_runtime::remote_delegation::DelegationBody::new(
+            &format!("fp:{}", fingerprint(&owner)),
+            ryeos_node_runtime::remote_delegation::DelegationParties {
+                delegate_site: &fixture.site_id(),
+                delegate_node: &format!("fp:{}", fingerprint(h.node_key.as_ref().unwrap())),
+                audience_site: &audience_site,
+                audience_node: &audience_node,
+            },
+            &["ryeos.execute.service.vault/set".to_owned()],
+            now() + 600,
+        ),
+        &owner,
+    )
+    .expect("sign the delegation");
+    let params = json!({"remote": "hosted", "delegation": delegation});
+    let graph = one_act_graph("remote/delegate", &params);
+    plant_graph(&project, &fixture, "delegate_run", &graph);
+    let (status, body) = post_as(&h, &owner, &project, "graph:delegate_run", json!({})).await;
+    let stored = stored_delegations(&h);
+    assert_refused_as_not_fresh("a launched run issues a delegation", status, &body);
+    assert_eq!(stored, 0, "the run stored a delegation");
+    // The same act with the same inputs, as the person's own request, works.
+    let (status, direct) = post_as(&h, &owner, &project, "service:remote/delegate", params).await;
+    assert!(
+        status.is_success(),
+        "the same delegation as a direct request: {status} {direct:#}"
+    );
+    assert_eq!(
+        stored_delegations(&h),
+        1,
+        "the direct delegation was not stored"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_revoke_a_delegation() {
+    let digest = lillux::sha256_hex(b"a delegation the run revokes");
+    let params = json!({"delegator": format!("fp:{}", fingerprint(&Ed25519SigningKey::from_seed(&[0x7d; 32]))), "delegation_digest": digest});
+    let graph = one_act_graph("identity/revoke-delegation", &params);
+    let (h, owner, project) = rig(&[("revoke_delegation_run", graph)]).await;
+    let tombstone = ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone())
+        .delegation_revocations_dir()
+        .join(format!("{digest}.toml"));
+    let (status, body) = post_as(
+        &h,
+        &owner,
+        &project,
+        "graph:revoke_delegation_run",
+        json!({}),
+    )
+    .await;
+    let wrote = tombstone.exists();
+    assert_refused_as_not_fresh("a launched run revokes a delegation", status, &body);
+    assert!(!wrote, "the run wrote a tombstone");
+    let (status, direct) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:identity/revoke-delegation",
+        params,
+    )
+    .await;
+    assert!(
+        status.is_success(),
+        "the same revoke as a direct request: {status} {direct:#}"
+    );
+    assert!(tombstone.exists(), "the direct tombstone was not written");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_record_an_endorsement() {
+    use ryeos_engine::trust::{
+        EndorsedItem, EndorsementBody, SignedEndorsement, compute_fingerprint,
+    };
+    let (h, fixture, owner, project) = rig_without_graphs(["endorse_run"].into_iter()).await;
+    // The operator's endorsement, signed with the operator's own key against
+    // the ledger head the node reports.
+    let (status, facts) = h
+        .post_execute("service:endorsements/record", ".", json!({}))
+        .await
+        .expect("read the ledger head");
+    assert!(status.is_success(), "ledger head: {status} {facts:#}");
+    let head = facts["result"]["ledger_head"].as_str().expect("head");
+    let operator = &fixture.user;
+    let operator_principal = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&compute_fingerprint(&operator.public_key()))
+        .expect("the operator key owns a principal")
+        .principal;
+    let identity = ryeos_state::project_identity::ProjectIdentity::new(
+        operator_principal,
+        ryeos_state::project_identity::ProjectName::new("run-acts-endorsed").expect("project name"),
+    );
+    let body = EndorsementBody::for_items(
+        &identity,
+        &format!("fp:{}", compute_fingerprint(&operator.public_key())),
+        vec![EndorsedItem {
+            item_ref: "knowledge:acme/note".to_owned(),
+            kind: "knowledge".to_owned(),
+            digest: lillux::sha256_hex(b"an item the run endorses"),
+        }],
+        &lillux::time::iso8601_now(),
+        &lillux::sha256_hex(b"run-acts nonce")[..32],
+        head,
+    );
+    let signed = SignedEndorsement::sign(body, operator).expect("sign the endorsement");
+    let params = json!({"endorsement": signed});
+    let graph = one_act_graph("endorsements/record", &params);
+    plant_graph(&project, &fixture, "endorse_run", &graph);
+    let (status, body) = post_as(&h, &owner, &project, "graph:endorse_run", json!({})).await;
+    let (_, after_run) = h
+        .post_execute("service:endorsements/record", ".", json!({}))
+        .await
+        .expect("read the ledger head");
+    assert_refused_as_not_fresh("a launched run records an endorsement", status, &body);
+    assert_eq!(
+        after_run["result"]["ledger_head"], facts["result"]["ledger_head"],
+        "the run advanced the endorsement ledger"
+    );
+    let (status, direct) =
+        post_as(&h, &owner, &project, "service:endorsements/record", params).await;
+    assert!(
+        status.is_success(),
+        "the same endorsement as a direct request: {status} {direct:#}"
+    );
+    assert_eq!(direct["result"]["newly_recorded"], true, "{direct:#}");
 }
