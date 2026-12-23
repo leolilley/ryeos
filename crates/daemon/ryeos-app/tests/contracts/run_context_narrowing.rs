@@ -63,3 +63,50 @@ fn nested_work_does_not_hold_the_launching_requests_signature_digest() {
          request that launched the run"
     );
 }
+
+/// The context a browser seat's request holds: the browser-session invoker
+/// authenticated it (a minted session grant, no signed-request digest), so it
+/// is the person's own act.
+fn retained_from_a_seat() -> HandlerContext {
+    HandlerContext::new(
+        PRINCIPAL.to_owned(),
+        vec!["ryeos.execute.service.ui/invocations/dispatch".to_owned()],
+        false,
+    )
+    .with_minted_session_grant(Some(ryeos_app::handler_context::MintedSessionGrant {
+        session_id: "session-1".to_owned(),
+        granted_caps: vec!["ryeos.execute.service.ui/invocations/dispatch".to_owned()],
+    }))
+    .with_fresh_act(true)
+}
+
+#[test]
+fn a_run_launched_from_a_seat_keeps_its_session_and_holds_no_fresh_act_nested() {
+    let store = ThreadAuthStore::new();
+    let retained = retained_from_a_seat();
+    assert!(retained.is_fresh_act(), "the seat's own request is the act");
+    let state = store
+        .mint(
+            "T-seat-run",
+            PRINCIPAL.to_owned(),
+            retained.scopes.clone(),
+            Some(retained),
+            SITE,
+            SITE,
+            Duration::from_secs(300),
+        )
+        .expect("mint the run's thread authority");
+    let nested = state
+        .narrowed_handler_context(state.caller_scopes.clone(), SITE, SITE)
+        .expect("narrow for nested work")
+        .expect("a retained context to narrow");
+    assert!(
+        !nested.is_fresh_act(),
+        "a run launched from a seat holds no fresh act in nested work"
+    );
+    assert_eq!(
+        nested.browser_session_id(),
+        Some("session-1"),
+        "the session grant is kept; the fresh-act fact is what the gate reads"
+    );
+}
