@@ -123,3 +123,60 @@ fn an_unreadable_directory_is_a_read_fault_and_not_an_unverified_record() {
         assert!(matches!(result, Err(StageReadError::Io(_))), "{result:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_present_but_unreadable_record_is_a_read_fault_and_a_link_is_an_unverified_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let node = identity(&root.join("k"), "node.pem");
+    let key = node.signing_key().public_key();
+    let digest = "a".repeat(64);
+    write(&root, node.signing_key(), &stage(&digest)).unwrap();
+    let path = record_path(&root, &digest).unwrap();
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::File::open(&path).is_ok(); // a superuser reads through the mode
+    let result = read(&root, &digest, &key);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    if !readable {
+        assert!(matches!(result, Err(StageReadError::Io(_))), "{result:?}");
+    }
+
+    let other = "b".repeat(64);
+    std::os::unix::fs::symlink(&path, record_path(&root, &other).unwrap()).unwrap();
+    assert!(matches!(
+        read(&root, &other, &key),
+        Err(StageReadError::Unverified(_))
+    ));
+}
+
+#[test]
+fn the_records_are_the_roots_of_their_objects_and_the_number_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let node = identity(&root.join("k"), "node.pem");
+    let key = node.signing_key().public_key();
+    assert!(object_roots(&root, &key).unwrap().is_empty());
+    let digest = "a".repeat(64);
+    let mut record = stage(&digest);
+    record.catalog_publication_attestation_hash = "1".repeat(64);
+    record.set_attestation_hash = "2".repeat(64);
+    write(&root, node.signing_key(), &record).unwrap();
+    assert_eq!(
+        object_roots(&root, &key).unwrap(),
+        vec!["1".repeat(64), "2".repeat(64)]
+    );
+    remove(&root, &digest).unwrap();
+    assert!(
+        object_roots(&root, &key).unwrap().is_empty(),
+        "a removed stage lets its objects be swept"
+    );
+    for index in 0..MAX_RECORDS {
+        write(&root, node.signing_key(), &stage(&format!("{index:064x}"))).unwrap();
+    }
+    assert!(write(&root, node.signing_key(), &stage(&"f".repeat(64))).is_err());
+    // A rerun for a request that already has a record still converges.
+    write(&root, node.signing_key(), &stage(&format!("{:064x}", 0))).unwrap();
+}

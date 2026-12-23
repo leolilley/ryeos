@@ -28,7 +28,15 @@ use super::{
     config,
 };
 
-fn admit_substrate_target(
+/// What a fetch needs of a request: the coordinate and nothing about who
+/// signed it.
+pub(super) struct FetchRequest<'a> {
+    pub(super) catalog_namespace: &'a str,
+    pub(super) selection: &'a BundleSetUpdateSelection,
+    pub(super) allow_catalog_rollback: bool,
+}
+
+pub(super) fn admit_substrate_target(
     target: &BundleTarget,
     set_protocol: u32,
     substrate_protocol: u32,
@@ -54,29 +62,47 @@ pub async fn update_stopped_bundle_set(
     ryeos_node::bundle_set_update::update_stopped_bundle_set(app_root, request, &authority).await
 }
 
-struct RemoteAuthority {
-    app_root: PathBuf,
+pub(super) struct RemoteAuthority {
+    pub(super) app_root: PathBuf,
     remote: config::RemoteConfig,
     identity: Arc<ryeos_node_runtime::identity::NodeIdentity>,
-    policy: consumer::CurrentConsumerPublicationPolicy,
+    pub(super) policy: consumer::CurrentConsumerPublicationPolicy,
     closure_options: NodeAdmittedObjectsClosureRequestOptions,
-    completion: ryeos_node::InitCompletionReport,
-    substrate: ryeos_node::SubstrateIdentity,
+    pub(super) completion: ryeos_node::InitCompletionReport,
+    pub(super) substrate: ryeos_node::SubstrateIdentity,
 }
 
 impl RemoteAuthority {
     fn load(app_root: &Path, request: &StoppedBundleSetUpdateRequest) -> anyhow::Result<Self> {
         let completion = ryeos_node::verify_init_completion(app_root)?
             .context("node has no verified initialization completion")?;
-        let substrate = ryeos_node::load_verified_substrate_identity(app_root)?;
-        let remotes = config::load_remotes(app_root)?;
-        let remote = config::get_remote(&remotes, &request.catalog_remote)?;
         let identity = Arc::new(ryeos_node_runtime::identity::NodeIdentity::load(
             &request.operator_signing_key,
         )?);
         if identity.fingerprint() != completion.operator_fingerprint {
             bail!("explicit update signer is not the init-completion operator");
         }
+        Self::build(
+            app_root,
+            &request.catalog_remote,
+            &request.catalog_namespace,
+            identity,
+            completion,
+        )
+    }
+
+    /// The authority for a remote named in the node's pinned remotes, talking
+    /// to it as `identity`. Nothing here decides who may update the node.
+    pub(super) fn build(
+        app_root: &Path,
+        catalog_remote: &str,
+        catalog_namespace: &str,
+        identity: Arc<ryeos_node_runtime::identity::NodeIdentity>,
+        completion: ryeos_node::InitCompletionReport,
+    ) -> anyhow::Result<Self> {
+        let substrate = ryeos_node::load_verified_substrate_identity(app_root)?;
+        let remotes = config::load_remotes(app_root)?;
+        let remote = config::get_remote(&remotes, catalog_remote)?;
         let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
         let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
         let generation = ryeos_node_runtime::node_policy::generation::load_policy_generation(
@@ -93,10 +119,8 @@ impl RemoteAuthority {
             closure_policy,
             ObjectsClosureRequestOptions::default(),
         )?;
-        let policy = ryeos_node::load_current_consumer_publication_policy(
-            app_root,
-            &request.catalog_namespace,
-        )?;
+        let policy =
+            ryeos_node::load_current_consumer_publication_policy(app_root, catalog_namespace)?;
         Ok(Self {
             app_root: app_root.to_owned(),
             remote,
@@ -110,9 +134,9 @@ impl RemoteAuthority {
 
     /// Fetch the catalog closure and resolve it against `high_water`, the
     /// active selection's high-water for the requested namespace.
-    async fn fetch(
+    pub(super) async fn fetch(
         &self,
-        request: &StoppedBundleSetUpdateRequest,
+        request: &FetchRequest<'_>,
         high_water: Option<&consumer::CatalogPosition>,
         cas: &lillux::CasStore,
     ) -> anyhow::Result<consumer::CatalogResolution> {
@@ -143,7 +167,7 @@ impl RemoteAuthority {
         let response = client
             .objects_closure_get(
                 &crate::objects_read_scope::ReadRoot::CatalogPublication {
-                    catalog_namespace: request.catalog_namespace.clone(),
+                    catalog_namespace: request.catalog_namespace.to_owned(),
                 },
                 std::slice::from_ref(&root),
                 self.closure_options.clone(),
@@ -174,7 +198,7 @@ impl RemoteAuthority {
                 set_name, channel, ..
             } => consumer::resolve_set_channel(
                 &root,
-                &request.catalog_namespace,
+                request.catalog_namespace,
                 set_name,
                 channel,
                 high_water,
@@ -198,7 +222,7 @@ impl RemoteAuthority {
                 };
                 consumer::verify_exact_coordinate(
                     &coordinate,
-                    &request.catalog_namespace,
+                    request.catalog_namespace,
                     high_water,
                     request.allow_catalog_rollback,
                     cas,
@@ -208,7 +232,9 @@ impl RemoteAuthority {
         }
     }
 
-    fn live_identities(&self) -> anyhow::Result<BTreeMap<String, InstalledBundleIdentity>> {
+    pub(super) fn live_identities(
+        &self,
+    ) -> anyhow::Result<BTreeMap<String, InstalledBundleIdentity>> {
         let trees = self.app_root.join(ryeos_engine::AI_DIR).join("bundles");
         let registrations = self
             .app_root
@@ -264,7 +290,11 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             .unwrap_or_default();
         let resolution = self
             .fetch(
-                request,
+                &FetchRequest {
+                    catalog_namespace: &request.catalog_namespace,
+                    selection: &request.selection,
+                    allow_catalog_rollback: request.allow_catalog_rollback,
+                },
                 old_catalog_high_water.get(&request.catalog_namespace),
                 &cas,
             )
@@ -277,7 +307,7 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
         );
         let catalog_rollback = resolution.admission.rollback;
         let binding = ryeos_app::bundle_publication::ReleasePolicyBinding {
-            catalog_namespace: request.catalog_namespace.clone(),
+            catalog_namespace: request.catalog_namespace.to_owned(),
             bundle_publication_policy_section_digest: self
                 .policy
                 .release_proof_policy()

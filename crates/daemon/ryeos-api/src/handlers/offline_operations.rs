@@ -15,7 +15,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use ryeos_node::offline_operation::contract::{Refusal, RefusalReason, SignedRequest};
 use ryeos_node::offline_operation::deliver::{
-    DeliveryError, StopForOfflineOperation, accept, facts_report, status_report,
+    DeliveryError, StopForOfflineOperation, accept_with, facts_report, status_report,
 };
 use serde_json::{Value, json};
 
@@ -143,6 +143,37 @@ fn blocking_failure(error: impl std::fmt::Display) -> HandlerError {
     HandlerError::Internal(format!("offline-operation task failed: {error}"))
 }
 
+/// The work a request does at submit, before it is queued. Only
+/// `node.bundle-set.update` has any: fetch and verify the set it names and
+/// stage it. The request has been judged by then, so only a signer holding the
+/// operation's exact scope reaches the network.
+fn stage_at_submit(
+    runtime: &tokio::runtime::Handle,
+    app_root: &std::path::Path,
+    identity: &Arc<ryeos_node_runtime::identity::NodeIdentity>,
+    signed: &SignedRequest,
+    digest: &str,
+    staged: &std::cell::Cell<Option<String>>,
+) -> Result<(), Refusal> {
+    if signed.body.operation != "node.bundle-set.update" {
+        return Ok(());
+    }
+    let refuse = |detail: String| Refusal::new(RefusalReason::PreconditionFailed, detail);
+    let arguments: ryeos_node::offline_operation::bundle_set_update_op::BundleSetUpdateArguments =
+        serde_json::from_value(signed.body.arguments.clone())
+            .map_err(|error| refuse(format!("{error}")))?;
+    runtime
+        .block_on(crate::remote::bundle_set_stage::stage_bundle_set_update(
+            app_root,
+            digest,
+            &arguments,
+            Arc::clone(identity),
+        ))
+        .map_err(|error| refuse(format!("the set could not be staged: {error:#}")))?;
+    staged.set(Some(digest.to_owned()));
+    Ok(())
+}
+
 pub async fn submit(
     req: SubmitRequest,
     ctx: HandlerContext,
@@ -185,8 +216,10 @@ pub async fn submit(
     // Whether the delivery arrived on the node's operator socket, as the
     // transport recorded it; a network delivery never did.
     let arrived_local = ctx.facts.local_socket;
+    let runtime = tokio::runtime::Handle::current();
     let accepted = tokio::task::spawn_blocking(move || {
-        accept(
+        let staged = std::cell::Cell::new(None::<String>);
+        let outcome = accept_with(
             &app_root,
             &identity,
             &submitted_by,
@@ -194,7 +227,18 @@ pub async fn submit(
             &inputs,
             lillux::time::unix_secs_now(),
             arrived_local,
-        )
+            &|signed, digest| {
+                stage_at_submit(&runtime, &app_root, &identity, signed, digest, &staged)
+            },
+        );
+        // A set staged for a request that was then not queued has no request
+        // to be applied by: its record goes with it.
+        if outcome.is_err()
+            && let Some(digest) = staged.take()
+        {
+            let _ = ryeos_node::bundle_set_update_stage::remove(&app_root, &digest);
+        }
+        outcome
     })
     .await
     .map_err(blocking_failure)?

@@ -27,6 +27,11 @@ const RECORD_SUFFIX: &str = ".stage";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
+/// Most records the node holds at once. Every record is made for a request in
+/// the offline inbox, so the inbox's own request limit bounds the number in
+/// practice; this is the hard bound on top of it.
+pub const MAX_RECORDS: usize = 64;
+
 /// The node-signed body of a stage record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +119,9 @@ pub fn write(
         lillux::create_directory_exact_mode(&root, PRIVATE_DIR_MODE)
             .context("create the stage directory")?;
     }
+    if !path.exists() && record_files(&root)?.len() >= MAX_RECORDS {
+        bail!("the node already holds {MAX_RECORDS} bundle-set update stages");
+    }
     let body = serde_json::to_string(stage)?;
     let signed = lillux::signature::sign_content(&body, node_key, "#", None);
     lillux::atomic_write_private(&path, signed.as_bytes()).context("write the stage record")?;
@@ -130,6 +138,32 @@ pub enum StageReadError {
     Unverified(anyhow::Error),
 }
 
+/// A read that failed. A link, a file that is not a regular file and one over
+/// the size bound are records that do not verify; any other operating-system
+/// error (permission, interruption, a device fault) is a fault of the
+/// environment and must be retried, never read as a bad record.
+fn sort_read_error(error: anyhow::Error) -> StageReadError {
+    let io = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>());
+    let Some(io) = io else {
+        // The file is not a regular file, or it is over the size bound.
+        return StageReadError::Unverified(error);
+    };
+    #[cfg(unix)]
+    let shape = matches!(
+        io.raw_os_error(),
+        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::EINVAL)
+    );
+    #[cfg(not(unix))]
+    let shape = false;
+    if shape || matches!(io.kind(), std::io::ErrorKind::InvalidData) {
+        StageReadError::Unverified(error)
+    } else {
+        StageReadError::Io(error)
+    }
+}
+
 /// Read the record for a request: `Ok(None)` when there is none.
 pub fn read(
     app_root: &Path,
@@ -137,21 +171,11 @@ pub fn read(
     node_key: &PublicKey,
 ) -> Result<Option<BundleSetUpdateStage>, StageReadError> {
     let path = record_path(app_root, request_digest).map_err(StageReadError::Unverified)?;
-    let bytes = match lillux::read_regular_file_bounded_no_follow(&path, MAX_RECORD_BYTES) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return match std::fs::symlink_metadata(&path) {
-                Err(probe) if probe.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(probe) => Err(StageReadError::Io(
-                    anyhow::Error::new(probe).context("probe the stage record"),
-                )),
-                // Present but not a readable regular file of the right size:
-                // a record that does not verify.
-                Ok(_) => Err(StageReadError::Unverified(
-                    error.context("the stage record is not a plain file"),
-                )),
-            };
-        }
+    let bytes = match lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_RECORD_BYTES)
+    {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(sort_read_error(error)),
     };
     let parsed = (|| -> Result<BundleSetUpdateStage> {
         let body = ryeos_engine::trust::verify_node_signed_text(&path, &bytes, node_key)
@@ -165,6 +189,56 @@ pub fn read(
         Ok(stage)
     })();
     parsed.map(Some).map_err(StageReadError::Unverified)
+}
+
+fn record_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("list the stage directory"),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.context("list the stage directory")?.path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(RECORD_SUFFIX))
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The object hashes the stage records keep alive: the catalog publication
+/// and the curated set the fetched closure hangs from. The garbage collector
+/// reads these as roots, so a fetched closure is swept only once its record is
+/// removed. A record that does not verify keeps nothing; a read fault is an
+/// error, so a sweep never runs on a root list it could not read.
+pub fn object_roots(app_root: &Path, node_key: &PublicKey) -> Result<Vec<String>> {
+    let mut roots = Vec::new();
+    for path in record_files(&stage_root_for(app_root))? {
+        let Some(digest) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(RECORD_SUFFIX))
+        else {
+            continue;
+        };
+        match read(app_root, digest, node_key) {
+            Ok(Some(stage)) => {
+                roots.push(stage.catalog_publication_attestation_hash);
+                roots.push(stage.set_attestation_hash);
+            }
+            Ok(None) | Err(StageReadError::Unverified(_)) => {}
+            Err(StageReadError::Io(error)) => return Err(error),
+        }
+    }
+    roots.sort();
+    roots.dedup();
+    Ok(roots)
 }
 
 /// Remove the record for a request, applied or withdrawn. Nothing there is

@@ -357,7 +357,7 @@ pub async fn update_stopped_bundle_set(
     })
 }
 
-fn bind_requested_coordinate(
+pub fn bind_requested_coordinate(
     requested: &BundleSetUpdateSelection,
     resolved: &ResolvedSetCoordinate,
 ) -> anyhow::Result<()> {
