@@ -2,8 +2,7 @@
 //! so, and `ryeos init` brings them back.
 //!
 //! Each step drives the built `ryeos` binary through a real `ryeos init` of
-//! the core profile with the operator key supplied and a second holder named
-//! with `--holder`. Core's admission record is removed: help, dispatch and
+//! the core profile with the operator key supplied. Core's admission record is removed: help, dispatch and
 //! doctor then name the command as set aside, with its bundle and the repair.
 //! Running `ryeos init` again admits the commands and the command resolves.
 
@@ -39,9 +38,9 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
-/// `ryeos init`; the operator key and the second holder are named on every
-/// run, because a genesis never changes.
-fn init(app_root: &Path, home: &Path, key: &Path, holder: &str) -> Output {
+/// `ryeos init` with the operator key named, as on every run of a node whose
+/// first run supplied one.
+fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     let digest = format!("sha256:{}", "a".repeat(64));
@@ -67,12 +66,11 @@ fn init(app_root: &Path, home: &Path, key: &Path, holder: &str) -> Output {
         "file",
         "--json",
     ];
-    args.extend(["--holder", holder]);
     ryeos(app_root, home, &args)
 }
 
-fn init_report(app_root: &Path, home: &Path, key: &Path, holder: &str) -> Value {
-    let output = init(app_root, home, key, holder);
+fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
+    let output = init(app_root, home, key);
     assert!(output.status.success(), "init failed: {}", printed(&output));
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(&output)))
@@ -103,20 +101,11 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
     let key_path = held.path().join("first-operator.pem");
     let first = lillux::crypto::create_signing_key(&key_path).expect("first holder key");
     let first_fingerprint = ryeos_engine::trust::compute_fingerprint(&first.public_key());
-    let second = lillux::crypto::create_signing_key(&held.path().join("second-operator.pem"))
-        .expect("second holder key");
-    let second_public = held.path().join("second-operator.pub.pem");
-    std::fs::write(
-        &second_public,
-        second.public_key().to_public_key_pem().expect("Ed25519"),
-    )
-    .unwrap();
-    let holder = format!("{}=file", text(&second_public));
 
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
     let (app, home) = (app_root.path(), home.path());
-    let report = init_report(app, home, &key_path, &holder);
+    let report = init_report(app, home, &key_path);
     assert_eq!(
         report["user_key_fingerprint"],
         first_fingerprint.as_str(),
@@ -157,7 +146,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
     );
 
     // Init again admits the commands and the command resolves.
-    let report = init_report(app, home, &key_path, &holder);
+    let report = init_report(app, home, &key_path);
     assert!(report.get("bundles_not_admitted").is_none(), "{report}");
     assert!(record.exists(), "init admitted core again");
     let dispatch = ryeos(app, home, &["bundle", "list"]);
