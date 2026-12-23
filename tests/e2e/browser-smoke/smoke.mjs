@@ -479,6 +479,8 @@ else {
   const onPage = (opened) => popups.push(opened);
   page.context().on('page', onPage);
   const here = new URL(page.url());
+  const runLinkMessages = new Map();
+  let pressedToRust = 0;
   for (const [position, link] of links.entries()) {
     if (link.kind === 'block-leaves') {
       console.log(`mirror link ${JSON.stringify(link.href)}: block-leaves, not pressed: it would leave the page`);
@@ -508,11 +510,32 @@ else {
     const urlMoved = link.kind === 'block-hash' ? now.origin + now.pathname + now.search !== here.origin + here.pathname + here.search : now.href !== here.href;
     if (urlMoved) failures.push(`pressing ${label} moved the page from ${here.href} to ${now.href}`);
     const opensTab = link.kind === 'block-tab' || link.kind === 'run-tab';
-    if (popups.length > (opensTab ? 1 : 0)) failures.push(`pressing ${label} opened ${popups.length} windows; it may open ${opensTab ? 'one' : 'none'}`);
+    if (popups.length !== (opensTab ? 1 : 0)) failures.push(`pressing ${label} opened ${popups.length} windows; it must open ${opensTab ? 'exactly one' : 'none'}`);
     if (link.kind === 'block-press') {
       if (sent.length !== 1 || sent[0].kind !== 'a11y_press' || sent[0].path !== outcome.path) failures.push(`pressing ${label} must send exactly one a11y_press with the anchor's path ${JSON.stringify(outcome.path)}; sent ${JSON.stringify(sent)}`);
+      else pressedToRust += 1;
     } else if (link.kind === 'run-link') {
       if (sent.length !== 1 || sent[0].kind !== 'a11y_link' || sent[0].path === undefined || typeof sent[0].link !== 'number') failures.push(`pressing ${label} must send exactly one a11y_link with a path and an index; sent ${JSON.stringify(sent)}`);
+      else {
+        // The run's own path and index are in the bridge's data, not in the page, so the message is
+        // tied to its link by being the same each time that link is pressed and different from
+        // every other text-run link's: a press that sent another link's message would collide.
+        const mine = JSON.stringify([sent[0].path, sent[0].link]);
+        const owner = runLinkMessages.get(mine);
+        if (owner !== undefined && owner !== label) failures.push(`pressing ${label} sent the same a11y_link ${mine} as ${owner}`);
+        runLinkMessages.set(mine, label);
+        await page.evaluate(() => { window.__rustPresses.length = 0; });
+        await page.evaluate(([wanted, nthLink, source]) => {
+          const kindOf = eval(source);
+          [...document.querySelectorAll('[data-rune-a11y] a')].filter((a) => a.getAttribute('href') === wanted.href
+            && a.getAttribute('target') === wanted.target && (a.getAttribute('aria-label') || a.textContent || '') === wanted.label
+            && kindOf(a) === wanted.kind)[nthLink]?.click();
+        }, [link, nth, classify]);
+        await page.waitForTimeout(300);
+        const again = (await page.evaluate(() => window.__rustPresses.slice())).map((text) => JSON.parse(text));
+        if (again.length !== 1 || JSON.stringify([again[0].path, again[0].link]) !== mine) failures.push(`pressing ${label} a second time sent ${JSON.stringify(again)}, not the same a11y_link as the first press`);
+        pressedToRust += 1;
+      }
     } else if (sent.length !== 0) {
       failures.push(`pressing ${label} must send nothing to Rust; sent ${JSON.stringify(sent)}`);
     }
@@ -520,6 +543,8 @@ else {
     for (const opened of popups) await opened.close().catch(() => {});
   }
   page.context().off('page', onPage);
+  // A press that should reach Rust and was never made checked nothing about the way to Rust.
+  if (pressedToRust === 0) failures.push('no link on the page was one whose press reaches Rust (a block anchor to this origin or a text-run link): the Rust half of the press check measured nothing');
 }
 
 await browser.close();
