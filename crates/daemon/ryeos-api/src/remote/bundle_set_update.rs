@@ -272,39 +272,39 @@ impl RemoteAuthority {
     }
 }
 
-impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
-    async fn prepare(
+/// What the selection of a fetched set needs from the request, apart from how
+/// the request arrived.
+pub(super) struct CasPrepareInput<'a> {
+    pub catalog_namespace: &'a str,
+    pub operator_signing_key: &'a Path,
+}
+
+type ActivePublishedSet = Option<(
+    ryeos_app::bundle_set_transaction::ActiveBundleSelection,
+    ryeos_bundle_publication_contract::NodeBundleSelection,
+    ryeos_bundle_publication_contract::BundleSet,
+)>;
+
+impl RemoteAuthority {
+    /// Everything after the fetch: verify the closure in `cas`, plan the exact
+    /// set against the live registrations, build the sources, and sign the
+    /// selection and the successor completion. It reads no network.
+    pub(super) fn prepare_from_cas(
         &self,
         app_root: &Path,
-        request: &StoppedBundleSetUpdateRequest,
+        request: &CasPrepareInput<'_>,
+        cas: Arc<lillux::CasStore>,
+        active: ActivePublishedSet,
+        resolution: consumer::CatalogResolution,
     ) -> anyhow::Result<PreparedStoppedBundleSetUpdate> {
-        if app_root != self.app_root {
-            bail!("update authority changed app root");
-        }
-        let cas = Arc::new(ryeos_node::bundle_set_update::open_stopped_bundle_cas(
-            app_root,
-        )?);
-        let active =
-            ryeos_node::bundle_set_update::load_active_published_set(app_root, cas.as_ref())?;
         let old_catalog_high_water = active
             .as_ref()
             .map(|(value, _, _)| value.catalog_high_water.clone())
             .unwrap_or_default();
-        let resolution = self
-            .fetch(
-                &FetchRequest {
-                    catalog_namespace: &request.catalog_namespace,
-                    selection: &request.selection,
-                    allow_catalog_rollback: request.allow_catalog_rollback,
-                },
-                old_catalog_high_water.get(&request.catalog_namespace),
-                &cas,
-            )
-            .await?;
         let coordinate = resolution.coordinate;
         let mut new_catalog_high_water = old_catalog_high_water.clone();
         new_catalog_high_water.insert(
-            request.catalog_namespace.clone(),
+            request.catalog_namespace.to_owned(),
             resolution.admission.high_water,
         );
         let catalog_rollback = resolution.admission.rollback;
@@ -558,6 +558,48 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             apply,
             installed_set_digest: new_installed_set_digest,
         })
+    }
+}
+
+impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
+    async fn prepare(
+        &self,
+        app_root: &Path,
+        request: &StoppedBundleSetUpdateRequest,
+    ) -> anyhow::Result<PreparedStoppedBundleSetUpdate> {
+        if app_root != self.app_root {
+            bail!("update authority changed app root");
+        }
+        let cas = Arc::new(ryeos_node::bundle_set_update::open_stopped_bundle_cas(
+            app_root,
+        )?);
+        let active =
+            ryeos_node::bundle_set_update::load_active_published_set(app_root, cas.as_ref())?;
+        let old_catalog_high_water = active
+            .as_ref()
+            .map(|(value, _, _)| value.catalog_high_water.clone())
+            .unwrap_or_default();
+        let resolution = self
+            .fetch(
+                &FetchRequest {
+                    catalog_namespace: &request.catalog_namespace,
+                    selection: &request.selection,
+                    allow_catalog_rollback: request.allow_catalog_rollback,
+                },
+                old_catalog_high_water.get(&request.catalog_namespace),
+                &cas,
+            )
+            .await?;
+        self.prepare_from_cas(
+            app_root,
+            &CasPrepareInput {
+                catalog_namespace: &request.catalog_namespace,
+                operator_signing_key: &request.operator_signing_key,
+            },
+            cas,
+            active,
+            resolution,
+        )
     }
 
     fn admit_journal(
