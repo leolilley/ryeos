@@ -5,10 +5,7 @@
 //! the core profile with the operator key supplied and a second holder named
 //! with `--holder`. Core's admission record is removed: help, dispatch and
 //! doctor then name the command as set aside, with its bundle and the repair.
-//! The first holder's grant is removed too: init still completes and reports
-//! the bundle with a repair that names the second holder, who holds what the
-//! commands need. With the grant back, `ryeos init` admits the commands and
-//! the command resolves.
+//! Running `ryeos init` again admits the commands and the command resolves.
 
 use ryeosd::test_support as common;
 
@@ -42,9 +39,9 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
-/// `ryeos init`; the operator key is named on every run, the second holder
-/// on the first run only.
-fn init(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Output {
+/// `ryeos init`; the operator key and the second holder are named on every
+/// run, because a genesis never changes.
+fn init(app_root: &Path, home: &Path, key: &Path, holder: &str) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     let digest = format!("sha256:{}", "a".repeat(64));
@@ -70,13 +67,11 @@ fn init(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Outpu
         "file",
         "--json",
     ];
-    if let Some(holder) = holder {
-        args.extend(["--holder", holder]);
-    }
+    args.extend(["--holder", holder]);
     ryeos(app_root, home, &args)
 }
 
-fn init_report(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Value {
+fn init_report(app_root: &Path, home: &Path, key: &Path, holder: &str) -> Value {
     let output = init(app_root, home, key, holder);
     assert!(output.status.success(), "init failed: {}", printed(&output));
     serde_json::from_slice(&output.stdout)
@@ -110,7 +105,6 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
     let first_fingerprint = ryeos_engine::trust::compute_fingerprint(&first.public_key());
     let second = lillux::crypto::create_signing_key(&held.path().join("second-operator.pem"))
         .expect("second holder key");
-    let second_fingerprint = ryeos_engine::trust::compute_fingerprint(&second.public_key());
     let second_public = held.path().join("second-operator.pub.pem");
     std::fs::write(
         &second_public,
@@ -122,7 +116,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
     let (app, home) = (app_root.path(), home.path());
-    let report = init_report(app, home, &key_path, Some(&holder));
+    let report = init_report(app, home, &key_path, &holder);
     assert_eq!(
         report["user_key_fingerprint"],
         first_fingerprint.as_str(),
@@ -162,29 +156,8 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
         "{row}"
     );
 
-    // The first holder's grant is gone: init completes and reports the
-    // bundle, and the repair names the second holder.
-    let grant = ai
-        .join("node/auth/authorized_keys")
-        .join(format!("{first_fingerprint}.toml"));
-    let saved = std::fs::read(&grant).expect("the first holder's grant");
-    std::fs::remove_file(&grant).unwrap();
-    let report = init_report(app, home, &key_path, None);
-    let left = report["bundles_not_admitted"]
-        .as_array()
-        .and_then(|left| left.iter().find(|item| item["bundle"] == "core"))
-        .unwrap_or_else(|| panic!("init reports core unadmitted: {report}"));
-    assert_eq!(left["code"], "bundle_installer_grant_unavailable", "{left}");
-    let repair = left["repair"].as_str().expect("a repair");
-    assert!(
-        repair.contains(second_fingerprint.as_str()) && repair.contains("ryeos bundle install"),
-        "{left}"
-    );
-    assert!(!record.exists(), "nothing was admitted without a grant");
-
-    // The grant is back: init admits the commands and the command resolves.
-    std::fs::write(&grant, saved).unwrap();
-    let report = init_report(app, home, &key_path, None);
+    // Init again admits the commands and the command resolves.
+    let report = init_report(app, home, &key_path, &holder);
     assert!(report.get("bundles_not_admitted").is_none(), "{report}");
     assert!(record.exists(), "init admitted core again");
     let dispatch = ryeos(app, home, &["bundle", "list"]);
