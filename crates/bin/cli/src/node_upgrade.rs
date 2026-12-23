@@ -95,10 +95,10 @@ pub struct Facts {
     /// How the installed bundles compare with the same-named bundles of the
     /// new bundle tree, or why they could not be compared.
     pub bundle_drift: Observed<BundleDrift>,
-    /// The installed bundles whose commands an init would admit now: their
-    /// admission record is missing or lists other items, or why that could
-    /// not be read.
-    pub unadmitted_bundles: Observed<Vec<String>>,
+    /// The installed bundles whose commands have no current admission record,
+    /// split by whether the policy names them (an init admits those), or why
+    /// that could not be read.
+    pub unadmitted_bundles: Observed<UnadmittedBundles>,
     /// Whether the profile the policy generation was built from still ships
     /// the content it had then.
     pub profile_drift: ProfileDrift,
@@ -684,17 +684,24 @@ pub fn build_plan(facts: &Facts) -> Plan {
         }
     }
     match &facts.unadmitted_bundles {
-        Ok(names) if names.is_empty() => {
+        Ok(found) if found.admitted_by_init.is_empty() && found.not_named.is_empty() => {
             findings.push("installed bundles' commands: admitted".to_owned());
         }
-        Ok(names) => {
-            let list = names.join(", ");
-            findings.push(format!(
-                "installed bundles' commands: not admitted ({list})"
-            ));
-            init_reasons.push(format!(
-                "the commands of these installed bundles are not admitted, and init admits them: {list}"
-            ));
+        Ok(found) => {
+            if !found.admitted_by_init.is_empty() {
+                let list = found.admitted_by_init.join(", ");
+                findings.push(format!(
+                    "installed bundles' commands: not admitted ({list})"
+                ));
+                init_reasons.push(format!(
+                    "the commands of these installed bundles are not admitted, and init admits them: {list}"
+                ));
+            }
+            for (bundle, refusal) in &found.not_named {
+                findings.push(format!(
+                    "installed bundle `{bundle}`: its commands are not admitted and the node policy does not name it, so they stay set aside ({refusal}); name it in the policy with `ryeos node policy-apply command_registration <source.yaml>`, then re-install it as an identity that holds the install capability"
+                ));
+            }
         }
         Err(reason) => {
             findings.push(format!(
@@ -1429,10 +1436,20 @@ fn detect_host(app_root: &Path) -> (HostBinding, JournalState) {
 
 /// D3: the offline path the daemon takes at start to capture the installed
 /// bundle generation.
+/// The installed bundles whose commands no current admission record lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnadmittedBundles {
+    /// The policy names them: the init admits them.
+    pub admitted_by_init: Vec<String>,
+    /// The policy does not name them: no init admits them. Each is the
+    /// bundle and the policy's refusal.
+    pub not_named: Vec<(String, String)>,
+}
+
 /// D9: the installed bundles whose commands no current admission record
 /// lists, by the test an init applies before it admits one.
-fn detect_unadmitted_bundles(app_root: &Path) -> Observed<Vec<String>> {
-    let read = || -> Result<Vec<String>> {
+fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
+    let read = || -> Result<UnadmittedBundles> {
         let (_, key) = ryeos_node_runtime::identity::node_identity_key(app_root)?;
         let node = ryeos_node_runtime::identity::NodeIdentity::load(
             &app_root
@@ -1443,16 +1460,17 @@ fn detect_unadmitted_bundles(app_root: &Path) -> Observed<Vec<String>> {
             ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
                 app_root, &node,
             )?;
-        let mut found = Vec::new();
+        let mut found = UnadmittedBundles::default();
         for name in ryeos_node::init::installed_bundle_names(app_root)? {
             let root = app_root
                 .join(ryeos_engine::AI_DIR)
                 .join("bundles")
                 .join(&name);
-            if ryeos_node_runtime::bundle_admission::init_would_admit(
-                &authority, app_root, &name, &root, &key,
-            )? {
-                found.push(name);
+            use ryeos_node_runtime::bundle_admission::{AdmissionStatus, admission_status};
+            match admission_status(&authority, app_root, &name, &root, &key)? {
+                AdmissionStatus::NoCommands | AdmissionStatus::Current => {}
+                AdmissionStatus::WouldAdmit => found.admitted_by_init.push(name),
+                AdmissionStatus::NotAuthorized(refusal) => found.not_named.push((name, refusal)),
             }
         }
         Ok(found)
@@ -3939,7 +3957,7 @@ mod tests {
             bundles: Health::Sound,
             policy: Health::Sound,
             bundle_drift: Ok(BundleDrift::default()),
-            unadmitted_bundles: Ok(Vec::new()),
+            unadmitted_bundles: Ok(UnadmittedBundles::default()),
             profile_drift: ProfileDrift::Unchanged,
             policy_generation: Ok(Some("sha256:generation-a".to_owned())),
             shipped_profile_digest: Ok(Some("sha256:profile-a".to_owned())),
@@ -4068,7 +4086,10 @@ mod tests {
         // admission record: only an init writes it, and a node that starts
         // without one sets every command of the bundle aside.
         let mut facts = settled();
-        facts.unadmitted_bundles = Ok(vec!["core".to_owned(), "standard".to_owned()]);
+        facts.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: vec!["core".to_owned(), "standard".to_owned()],
+            not_named: Vec::new(),
+        });
         let plan = build_plan(&facts);
         let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
         assert_eq!(inits.len(), 1, "{:?}", plan.steps);
@@ -4086,6 +4107,22 @@ mod tests {
                 .steps
                 .iter()
                 .all(|step| step.kind != "init")
+        );
+        // A bundle the policy does not name is a finding that says what to
+        // do; no init can admit it, so it plans none.
+        let mut unnamed = settled();
+        unnamed.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: Vec::new(),
+            not_named: vec![("extra".to_owned(), "not named".to_owned())],
+        });
+        let plan = build_plan(&unnamed);
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("`extra`") && finding.contains("policy-apply")),
+            "{:?}",
+            plan.findings
         );
         // Records that cannot be read are a reason for the init too.
         let mut unreadable = settled();

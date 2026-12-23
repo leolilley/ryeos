@@ -159,20 +159,42 @@ pub fn record_is_current(
     Ok(current == Some(command_items(bundle_root)?))
 }
 
-/// Whether an init would admit `bundle`'s commands now: the bundle carries a
-/// command item, the policy names it, and its record is missing or lists
-/// other items. A bundle the policy does not name is not counted, because no
-/// init can admit it.
-pub fn init_would_admit(
+/// What an init does about one installed bundle's commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionStatus {
+    /// The bundle carries no command item, so there is nothing to admit.
+    NoCommands,
+    /// The bundle's record lists exactly its command items.
+    Current,
+    /// The record is missing or lists other items, and the policy names the
+    /// bundle: an init admits it.
+    WouldAdmit,
+    /// The record is missing or lists other items, and the policy does not
+    /// name the bundle: no init admits it. Carries the policy's refusal.
+    NotAuthorized(String),
+}
+
+/// The one test init and the upgrade plan share to decide what happens to
+/// `bundle`'s commands.
+pub fn admission_status(
     authority: &CommandRegistrationAuthority,
     app_root: &Path,
     bundle: &str,
     bundle_root: &Path,
     node_key: &PublicKey,
-) -> Result<bool> {
-    Ok(!command_items(bundle_root)?.is_empty()
-        && authority.bundle_source_caps.contains_key(bundle)
-        && !record_is_current(app_root, bundle, bundle_root, node_key)?)
+) -> Result<AdmissionStatus> {
+    if command_items(bundle_root)?.is_empty() {
+        return Ok(AdmissionStatus::NoCommands);
+    }
+    if record_is_current(app_root, bundle, bundle_root, node_key)? {
+        return Ok(AdmissionStatus::Current);
+    }
+    Ok(
+        match require_registration_authority(authority, bundle, bundle_root) {
+            Ok(()) => AdmissionStatus::WouldAdmit,
+            Err(refusal) => AdmissionStatus::NotAuthorized(refusal.to_string()),
+        },
+    )
 }
 
 /// The act that admits every command item `bundle_root` carries for

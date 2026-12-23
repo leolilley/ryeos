@@ -8,7 +8,9 @@ use std::path::Path;
 use anyhow::{Context as _, Result};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::act_applier::{ActRefusal, Admission, Applier};
-use ryeos_node_runtime::bundle_admission::{admit_installed_bundle, record_is_current};
+use ryeos_node_runtime::bundle_admission::{
+    AdmissionStatus, admission_status, admit_installed_bundle,
+};
 use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority;
 use ryeos_node_runtime::state_lock::StateLock;
 
@@ -49,8 +51,9 @@ pub(super) fn admit_installed_bundles(
             .join(ryeos_engine::AI_DIR)
             .join("bundles")
             .join(&name);
-        if record_is_current(app_root, &name, &root, &node_key.public_key())? {
-            continue;
+        match admission_status(authority, app_root, &name, &root, &node_key.public_key())? {
+            AdmissionStatus::NoCommands | AdmissionStatus::Current => continue,
+            AdmissionStatus::WouldAdmit | AdmissionStatus::NotAuthorized(_) => {}
         }
         match admit_installed_bundle(
             &applier,
