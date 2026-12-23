@@ -288,7 +288,7 @@ impl BoundExternalRealizations {
     }
 
     /// The node's own line for each realization of a launch: how it reached
-    /// the process, so an operator reads a mount or a copy from the log and
+    /// the process, so a reader of the node log sees a mount or a copy and
     /// does not infer it from the absence of copied bytes.
     pub(crate) fn emit_binding_metrics(&self, thread_id: &str) {
         for row in self.binding_rows() {
@@ -4937,8 +4937,6 @@ mod tests {
         let (owned, _) = large_file_realization(&state, image.path(), "harness", false);
         let (referenced, _) = large_file_realization(&state, image.path(), "harness", true);
         let expected = owned.iter().next().unwrap().clone();
-        let budget = PrivateMaterializationBudget::new(1024 * 1024);
-        let view = tempfile::tempdir().unwrap();
         for (set, binding, how) in [
             (
                 &owned,
@@ -4957,10 +4955,22 @@ mod tests {
             ),
             (
                 &owned,
+                ExternalRealizationBinding::RetainedReferences,
+                "copied_into_private_runtime_view",
+            ),
+            (
+                &owned,
                 ExternalRealizationBinding::PrivateRuntimeView,
                 "copied_into_private_runtime_view",
             ),
+            (
+                &owned,
+                ExternalRealizationBinding::PrivateWorkspace,
+                "copied_into_private_root",
+            ),
         ] {
+            let view = tempfile::tempdir().unwrap();
+            let budget = PrivateMaterializationBudget::new(1024 * 1024);
             let bound = bind_external_realization_set_with(
                 &state,
                 set.clone(),
