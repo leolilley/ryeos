@@ -856,39 +856,47 @@ fn collect_request(
         let WorkloadClientOperation::Collect(collect) = &dispatch.request.operation else {
             bail!("workload operation is not a collect");
         };
-        let child_id = collect.child_thread_id.as_str();
-        let link = collect_link_facts(state, child_id)?;
-        let thread = state.threads.get_thread(child_id)?;
-        collect_outcome(
-            grant,
-            link.as_ref().map(|(parent_chain_root, relation)| {
-                (parent_chain_root.as_str(), relation.as_str())
-            }),
-            thread
-                .as_ref()
-                .and_then(|thread| thread.requested_by.as_deref()),
-            thread.as_ref().map(collected_child_from_thread),
-            || {
-                Ok(state.threads.get_thread_result(child_id)?.map(|record| {
-                    WorkloadClientCollectedResult {
-                        outcome_code: record.outcome_code,
-                        result: record.result,
-                        error: record.error,
-                    }
-                }))
-            },
-            || {
-                Ok(ryeos_app::vault::node_held_secret_values(
-                    &state.secret_sources(),
-                )?)
-            },
-        )
+        collect_from_records(state, grant, collect.child_thread_id.as_str())
     })();
     WorkloadClientResponseFrame {
         protocol: WORKLOAD_CLIENT_PROTOCOL.to_owned(),
         request_id,
         outcome: outcome.unwrap_or_else(|error| classify_workload_dispatch_error(&error)),
     }
+}
+
+/// Decide one collect from the daemon's own records: the child's link, its
+/// thread row and its recorded result, each read from the state store.
+fn collect_from_records(
+    state: &AppState,
+    grant: &AdmittedWorkloadClientGrant,
+    child_id: &str,
+) -> Result<WorkloadClientOutcome> {
+    let link = collect_link_facts(state, child_id)?;
+    let thread = state.threads.get_thread(child_id)?;
+    collect_outcome(
+        grant,
+        link.as_ref()
+            .map(|(parent_chain_root, relation)| (parent_chain_root.as_str(), relation.as_str())),
+        thread
+            .as_ref()
+            .and_then(|thread| thread.requested_by.as_deref()),
+        thread.as_ref().map(collected_child_from_thread),
+        || {
+            Ok(state.threads.get_thread_result(child_id)?.map(|record| {
+                WorkloadClientCollectedResult {
+                    outcome_code: record.outcome_code,
+                    result: record.result,
+                    error: record.error,
+                }
+            }))
+        },
+        || {
+            Ok(ryeos_app::vault::node_held_secret_values(
+                &state.secret_sources(),
+            )?)
+        },
+    )
 }
 
 /// The facts of a child's link that decide a collect, read from the daemon's
@@ -1151,6 +1159,10 @@ fn bounded_error(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
+#[path = "workload_client_live_collect_tests.rs"]
+mod live_collect_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1177,7 +1189,7 @@ mod tests {
     const SESSION: &str = "T-00000000-0000-4000-8000-0000000000aa";
     const CHILD: &str = "T-00000000-0000-4000-8000-0000000000c1";
 
-    fn collect_grant(detached: bool, collect: bool) -> AdmittedWorkloadClientGrant {
+    pub(super) fn collect_grant(detached: bool, collect: bool) -> AdmittedWorkloadClientGrant {
         let mut execution = test_execution("tool:project/check");
         execution.detached = detached;
         execution.collect = collect;
@@ -1798,7 +1810,7 @@ mod tests {
         assert!(matches!(running, WorkloadClientOutcome::Collected { .. }));
     }
 
-    fn session_thread(thread_id: &str) -> ryeos_app::state_store::NewThreadRecord {
+    pub(super) fn session_thread(thread_id: &str) -> ryeos_app::state_store::NewThreadRecord {
         let hash = "a".repeat(64);
         ryeos_app::state_store::NewThreadRecord {
             thread_id: thread_id.to_string(),
