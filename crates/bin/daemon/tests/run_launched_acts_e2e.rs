@@ -19,6 +19,9 @@ use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const OWNER_SCOPES: &[&str] = &[
+    // The standard live environment overlays the operator vault, which every
+    // launch under it needs this fixed capability for.
+    "ryeos.use.vault.operator",
     "ryeos.execute.service.identity/public_key",
     "ryeos.execute.service.identity/authorize-key",
     "ryeos.execute.service.identity/renew-key",
