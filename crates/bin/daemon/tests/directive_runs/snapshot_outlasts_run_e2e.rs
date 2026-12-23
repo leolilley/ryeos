@@ -270,7 +270,8 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
     }
     assert!(
         records.contains(CAPTURE_REFUSAL),
-        "the snapshot walk's own refusal ({CAPTURE_REFUSAL}) is not in the run's events or threads: {detail}"
+        "the snapshot walk's own refusal ({CAPTURE_REFUSAL}) is not in the run's events or threads: {}",
+        records.chars().take(6000).collect::<String>()
     );
     let log = snapshot_log(&rig.h, &rig.project_str()).await;
     assert!(
