@@ -2450,6 +2450,19 @@ jobs:
             cargo build --locked "${build[@]}"
             for name in "${synthetic[@]}"; do ls -l "target/debug/$name"; done
             export RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug"
+            # A worker that runs contained has no system directory mounted, so
+            # the workers a test installs into a bundle are built statically,
+            # for the explicit target so the flag stays off build scripts.
+            static=(ryeos-synthetic-local-route-worker)
+            static_build=(-p ryeos-synthetic-external-lifecycle-adapter)
+            for name in "${static[@]}"; do static_build+=(--bin "$name"); done
+            RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked \
+              --target x86_64-unknown-linux-gnu "${static_build[@]}"
+            for name in "${static[@]}"; do
+              ls -l "target/x86_64-unknown-linux-gnu/debug/$name"
+              file "target/x86_64-unknown-linux-gnu/debug/$name" | grep -Eq 'statically linked|static-pie linked'
+            done
+            export RYEOS_TEST_STATIC_BIN_DIR="$PWD/target/x86_64-unknown-linux-gnu/debug"
           fi
           for t in $TESTS; do
             build_json="$RUNNER_TEMP/build-$t.jsonl"
@@ -2463,6 +2476,7 @@ jobs:
                 "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
                 "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
                 ${RYEOS_TEST_SYNTHETIC_BIN_DIR:+"RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"} \
+                ${RYEOS_TEST_STATIC_BIN_DIR:+"RYEOS_TEST_STATIC_BIN_DIR=$RYEOS_TEST_STATIC_BIN_DIR"} \
                 "$exe" --test-threads=1 2>&1 | tee "$log"
             else
               "$exe" --test-threads=1 2>&1 | tee "$log"

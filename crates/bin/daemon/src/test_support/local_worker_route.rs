@@ -3,8 +3,8 @@
 //!
 //! The bundle plants one signed provider record whose transport is
 //! `admitted_local_worker`, the signed worker it names (a script that speaks
-//! the persistent-session wire protocol, the same kind of script the other
-//! daemon session fixtures use) and nothing else. It is a contract fixture, not a model: it
+//! the persistent-session wire protocol, a statically linked test executable
+//! the CI step builds) and nothing else. It is a contract fixture, not a model: it
 //! checks the route's records, never a model's output. Each answer names the
 //! worker's process and the request's position in it, so a replayed answer is
 //! the only way two runs can carry equal bytes.
@@ -55,56 +55,34 @@ fn write_signed(path: &Path, body: &str, fixture: &FastFixture) -> Result<()> {
     Ok(())
 }
 
-/// The worker: sends `ready`, then answers every `request` frame with one
-/// `final` frame holding a fixed text that names this process and the
-/// request's position in it, and answers `cancel` with an `error` frame.
-const WORKER_SCRIPT: &str = r##"#!/usr/bin/python3
-import json, os, struct
-fd = int(os.environ['RYEOS_SESSION_FD'])
-def read_exact(size):
-    value = b''
-    while len(value) < size:
-        part = os.read(fd, size - len(value))
-        if not part:
-            raise SystemExit(0)
-        value += part
-    return value
-def receive():
-    return json.loads(read_exact(struct.unpack('>I', read_exact(4))[0]))
-def send(kind, request_id, body):
-    value = {'protocol':'ryeos.persistent-session','version':1,'kind':kind,'request_id':request_id,'body':body}
-    raw = json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
-    framed = struct.pack('>I', len(raw)) + raw
-    offset = 0
-    while offset < len(framed):
-        offset += os.write(fd, framed[offset:])
-send('ready', None, None)
-served = 0
-while True:
-    frame = receive()
-    if frame['kind'] == 'request':
-        served += 1
-        digest = frame['body']['request_body_sha256']
-        text = 'local route fixture answer from process %d request %d' % (os.getpid(), served)
-        send('final', frame['request_id'], {
-            'answer': {'message': {'role': 'assistant', 'parts': [{'type': 'text', 'text': text}]}, 'finish_reason': 'stop'},
-            'usage': {'input_tokens': 1, 'output_tokens': 1, 'reasoning_tokens': None},
-            'response_id': 'local-' + digest[:24],
-        })
-    elif frame['kind'] == 'cancel':
-        send('error', frame['request_id'], {'message': 'cancelled'})
-    else:
-        raise SystemExit(4)
-"##;
+/// Name of the worker executable in `RYEOS_TEST_STATIC_BIN_DIR`.
+pub const WORKER_BIN: &str = "ryeos-synthetic-local-route-worker";
+
+/// The worker executable the CI step built statically. A worker of a
+/// `persistent_session` route runs with the captured-execution ceiling, which
+/// mounts no system directory, so a dynamically linked program cannot start.
+pub fn worker_binary() -> Result<PathBuf> {
+    let dir = std::env::var_os("RYEOS_TEST_STATIC_BIN_DIR").context(
+        "set RYEOS_TEST_STATIC_BIN_DIR to the directory holding the statically built fixture workers",
+    )?;
+    let path = PathBuf::from(dir).join(WORKER_BIN);
+    ensure!(
+        path.is_file(),
+        "{} is not a built worker executable",
+        path.display()
+    );
+    Ok(path)
+}
 
 /// Plant the fixture bundle. Call it from the `plant` closure of a harness start, after the workflow
 /// bundles are registered.
-pub fn plant(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+pub fn plant(state_path: &Path, fixture: &FastFixture, worker_binary: &Path) -> Result<()> {
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE);
     fast_fixture::install_signed_bundle_binary(
         &bundle_root,
         "local-route-worker",
-        WORKER_SCRIPT.as_bytes(),
+        &std::fs::read(worker_binary)
+            .with_context(|| format!("read worker executable {}", worker_binary.display()))?,
         &fixture.publisher,
     )?;
     let source = BTreeMap::from([("baseline.conf".to_owned(), b"fixture=true\n".to_vec())]);
