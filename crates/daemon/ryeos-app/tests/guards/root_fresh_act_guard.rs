@@ -132,3 +132,73 @@ fn the_root_service_step_is_the_only_one_given_the_act() {
         "dispatch_method reads the request's act"
     );
 }
+
+/// The argument text of each `service_gate::judge(` call in `text`.
+fn judge_calls(text: &str) -> Vec<String> {
+    let mut calls = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("service_gate::judge(") {
+        let after = &rest[at + "service_gate::judge(".len()..];
+        let mut depth = 1usize;
+        let mut end = after.len();
+        for (index, ch) in after.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = index;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        calls.push(after[..end].to_owned());
+        rest = &after[end..];
+    }
+    calls
+}
+
+#[test]
+fn every_executor_judge_call_passes_the_one_fresh_act_read_from_the_context() {
+    let sources = sources();
+    let mut seen = 0usize;
+    for (path, text) in sources
+        .iter()
+        .filter(|(path, _)| path.starts_with("crates/engine/ryeos-executor/src/"))
+    {
+        for call in judge_calls(text) {
+            seen += 1;
+            let arguments: Vec<&str> = call.split(',').map(str::trim).collect();
+            assert!(
+                arguments.contains(&"fresh_act"),
+                "{path}: a `judge` call does not pass `fresh_act`: {call}"
+            );
+            assert!(
+                !arguments
+                    .iter()
+                    .any(|argument| matches!(*argument, "true" | "false")),
+                "{path}: a `judge` call passes a literal: {call}"
+            );
+            // The value is bound from the call's own context, in the same file.
+            assert!(
+                text.contains("let fresh_act = local_handler_context")
+                    && text.contains("context.is_fresh_act()"),
+                "{path}: `fresh_act` is not read from the context's own fact"
+            );
+        }
+    }
+    assert!(
+        seen >= 1,
+        "no executor `judge` call found: the pin is stale"
+    );
+}
+
+#[test]
+fn a_judge_call_that_passes_a_literal_is_found() {
+    let calls = judge_calls("crate::service_gate::judge(&a, ctx, r, &terms, true, &acts)?;");
+    assert_eq!(calls.len(), 1);
+    let arguments: Vec<&str> = calls[0].split(',').map(str::trim).collect();
+    assert!(arguments.contains(&"true") && !arguments.contains(&"fresh_act"));
+}
