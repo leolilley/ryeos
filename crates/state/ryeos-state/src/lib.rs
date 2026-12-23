@@ -42,6 +42,7 @@ pub mod project_identity;
 pub mod project_materialization;
 pub mod project_observation;
 pub mod project_sync;
+pub mod project_sync_receiver;
 pub mod projection;
 pub mod provider_call_observation;
 pub mod queries;

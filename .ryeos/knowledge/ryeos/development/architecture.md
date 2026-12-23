@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:11Z:d64edd52992ea55060fc06b8763c9e6f6d47e2ca8777abc97434fa58d22e92aa:ed25519.QsTUHGUs8ybpNItWM+xLPSDTlG2Y3jcZSozsmsPs5DyucPTej38+GfPYHjcqeTBPZMcE+DRqL+dGiKqcqtNtBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:7ec6fefe8e1426746953904d50f9a4270cfa678591badd559027a6d147805a5f:ed25519.VLtAmqVbwPrJxeE3ULD5mlIxy8Rwb094mjh9zuFUb+3AGknjYk/ALSwuQoOI1XpggrNV2KANzzh2JykIbm3vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "architecture"
@@ -67,7 +67,7 @@ Important bundle subdirs:
 ryeos CLI
   -> signs request to ryeosd
   -> daemon boots engine from registered bundles
-  -> engine resolves project -> user -> system
+  -> engine resolves project -> system (installed bundles)
   -> engine verifies trust and composes effective item
   -> plan/handler/protocol selects runtime or tool binary
   -> serialized plan freezes any kind-schema-projected execution ceilings
@@ -85,7 +85,7 @@ generic composed dispatch fields. Avoid kind-specific CLI descriptor parsing.
 ## Trust and signing boundaries
 
 - Bundle items are publisher-signed and verified against trusted publisher keys.
-- Project/user items are operator-signed with the user key.
+- Project items are signed with the operator key.
 - Installed bundles are discovered from signed node bundle registrations, not
   arbitrary ambient directories.
 - Bundle-owned binaries must be resolved from signed bundle bin trees. Do not
