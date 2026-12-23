@@ -52,7 +52,7 @@ pub(crate) fn operator_caller(
     node: &NodeIdentity,
     operator_fingerprint: &str,
 ) -> Result<StoppedNodeCaller> {
-    let Some(stored) = ryeos_node_runtime::identity::load_verified_authorized_key(
+    let Some(stored) = ryeos_node_runtime::identity::load_grant_through_end(
         operator_fingerprint,
         authorized_keys_dir,
         node,

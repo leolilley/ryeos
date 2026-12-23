@@ -60,6 +60,10 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "signer grants a trust change ends; moves with the live grant handlers",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/grant_file/end.rs",
+        "defines recording, moving and withdrawing a grant's end",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "defines the grant reconciler",
     ),

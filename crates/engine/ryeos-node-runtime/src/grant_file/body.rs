@@ -127,9 +127,22 @@ pub struct VerifiedAuthorizedKeyGrant {
 }
 
 impl VerifiedAuthorizedKeyGrant {
-    /// Refuse a grant that has lapsed at `now` (Unix seconds). From a recorded
-    /// end the grant's standing is the role gate's to judge, not its lapse.
+    /// Refuse a grant that has lapsed or ended at `now` (Unix seconds). Every
+    /// reader but the role gate's leaver paths judges a grant through this.
     pub fn ensure_unexpired(&self, now: u64) -> Result<(), AuthorizedKeyError> {
+        if let Some(ends_at) = self.ends_at.filter(|ends| now >= *ends) {
+            return Err(AuthorizedKeyError::Ended {
+                fingerprint: self.fingerprint.clone(),
+                ended_at: lillux::time::iso8601_from_unix_secs(ends_at),
+            });
+        }
+        self.ensure_unexpired_through_end(now)
+    }
+
+    /// [`Self::ensure_unexpired`] for the paths that apply the leaver role:
+    /// from a recorded end the grant's standing is the role gate's to judge
+    /// (its data period, read from its roles), not its lapse.
+    pub fn ensure_unexpired_through_end(&self, now: u64) -> Result<(), AuthorizedKeyError> {
         if self.ends_at.is_some_and(|ends| now >= ends) {
             return Ok(());
         }

@@ -251,7 +251,9 @@ fn load_authorized_key(
     node_identity: &NodeIdentity,
 ) -> Result<AuthorizedKey> {
     let key = load_authorized_key_unjudged(fingerprint, auth_dir, node_identity)?;
-    key.grant.ensure_unexpired(lillux::time::unix_secs_now())?;
+    // An ended grant reaches the gate, which holds it to its leaver roles.
+    key.grant
+        .ensure_unexpired_through_end(lillux::time::unix_secs_now())?;
     Ok(key)
 }
 
@@ -661,7 +663,7 @@ pub(crate) fn verify_request_arriving(
     // first holder the node admitted at genesis.
     auth_key
         .grant
-        .ensure_unexpired(lillux::time::unix_secs_now())
+        .ensure_unexpired_through_end(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
     let admitted_at_genesis = || {
         ryeos_node_runtime::identity::identity_of_key(

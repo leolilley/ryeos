@@ -50,25 +50,23 @@ pub fn renew_authorized_key_toml(
     if existing.expires_at == GrantExpiry::None {
         return Err(AuthorizedKeyRenewError::NeverExpires.into());
     }
+    if let Some(ends_at) = existing
+        .ends_at
+        .filter(|ends| lillux::time::unix_secs_now() >= *ends)
+    {
+        return Err(AuthorizedKeyRenewError::PastEnd {
+            fingerprint: fingerprint.to_owned(),
+            ended_at: lillux::time::iso8601_from_unix_secs(ends_at),
+        }
+        .into());
+    }
     if !renewer_is_operator && !existing.was_granted_by(renewer) {
         return Err(AuthorizedKeyRenewError::NotGranterOrOperator {
             fingerprint: fingerprint.to_owned(),
         }
         .into());
     }
-    let subject = match (
-        existing.principal_class,
-        existing.configured_origin_site_id.as_deref(),
-    ) {
-        (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
-        (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
-            AuthorizedKeySubject::RemoteNode { origin_site_id }
-        }
-        (AuthorizedKeyPrincipalClass::RemotePrincipal, Some(origin_site_id)) => {
-            AuthorizedKeySubject::RemotePrincipal { origin_site_id }
-        }
-        _ => bail!("a remote authorized-key grant lost its origin site"),
-    };
+    let subject = grant_subject(&existing)?;
     let public_key_b64 =
         base64::engine::general_purpose::STANDARD.encode(existing.public_key.raw_bytes());
     let signed = render_ending_authorized_key_toml_for_subject(
@@ -102,4 +100,25 @@ pub fn renew_authorized_key_toml(
         scopes: existing.content.capability_names(),
         label: existing.content.label,
     })
+}
+
+/// How a grant's subject is written back when it is re-signed.
+pub(crate) fn grant_subject(
+    grant: &VerifiedAuthorizedKeyGrant,
+) -> Result<AuthorizedKeySubject<'_>> {
+    Ok(
+        match (
+            grant.principal_class,
+            grant.configured_origin_site_id.as_deref(),
+        ) {
+            (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
+            (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
+                AuthorizedKeySubject::RemoteNode { origin_site_id }
+            }
+            (AuthorizedKeyPrincipalClass::RemotePrincipal, Some(origin_site_id)) => {
+                AuthorizedKeySubject::RemotePrincipal { origin_site_id }
+            }
+            _ => bail!("a remote authorized-key grant lost its origin site"),
+        },
+    )
 }

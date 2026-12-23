@@ -6,6 +6,8 @@ use super::*;
 use crate::grant_body::{GrantContent, Issuance};
 
 const END: u64 = 4_000;
+/// A time far past any test clock.
+const FAR: u64 = 4_000_000_000;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -107,7 +109,7 @@ fn an_end_that_is_not_a_canonical_time_is_refused_naming_ends_at() {
 }
 
 #[test]
-fn a_lapse_before_the_end_expires_the_grant_and_from_the_end_the_role_gate_judges_it() {
+fn a_lapse_before_the_end_expires_the_grant() {
     let fx = fixture();
     fx.write_ending(2_000, Some(END));
     let error = fx.load(3_000).unwrap_err();
@@ -115,16 +117,103 @@ fn a_lapse_before_the_end_expires_the_grant_and_from_the_end_the_role_gate_judge
         error.downcast_ref::<AuthorizedKeyError>(),
         Some(AuthorizedKeyError::Expired { .. })
     ));
+}
+
+#[test]
+fn an_ended_grant_is_refused_by_every_reader_but_the_one_through_the_end() {
+    let fx = fixture();
+    fx.write_ending(9_000, Some(END));
+    let error = fx.load(END).unwrap_err();
+    let typed = error.downcast_ref::<AuthorizedKeyError>().unwrap();
+    assert_eq!(typed.code(), "grant_ended", "{typed}");
+    let grant = load_verified_authorized_key_unjudged(&fx.fingerprint, &fx.auth_dir, &fx.node)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        grant.ensure_unexpired(END).unwrap_err().code(),
+        "grant_ended"
+    );
+    assert!(grant.ensure_unexpired(END - 1).is_ok());
     assert!(
-        fx.load(END).unwrap().is_some(),
-        "from the end the lapse no longer judges it"
+        grant.ensure_unexpired_through_end(END + 1_000_000).is_ok(),
+        "the role gate judges an ended grant by its leaver roles"
+    );
+}
+
+#[test]
+fn ending_a_grant_records_it_and_an_ended_grant_is_not_changed() {
+    let fx = fixture();
+    fx.write_ending(FAR, None);
+    let by = AuthorizedBy::principal_request(&granter(), Some("f".repeat(64)));
+    let ended = end_authorized_key_toml(
+        &fx.auth_dir,
+        &fx.fingerprint,
+        Some(FAR - 10),
+        &by,
+        &fx.node,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(ended.previous_ends_at, None);
+    assert_eq!(fx.load(1_000).unwrap().unwrap().ends_at, Some(FAR - 10));
+    // Withdrawn again, the grant is itself.
+    end_authorized_key_toml(&fx.auth_dir, &fx.fingerprint, None, &by, &fx.node, |_| {
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(fx.load(1_000).unwrap().unwrap().ends_at, None);
+    // A judge that refuses writes nothing.
+    let refused = end_authorized_key_toml(
+        &fx.auth_dir,
+        &fx.fingerprint,
+        Some(FAR - 10),
+        &by,
+        &fx.node,
+        |_| anyhow::bail!("refused by the judge"),
+    );
+    assert!(refused.is_err());
+    assert_eq!(fx.load(1_000).unwrap().unwrap().ends_at, None);
+    // A grant already past its end is not moved.
+    fx.write_ending(FAR, Some(END));
+    let error = end_authorized_key_toml(&fx.auth_dir, &fx.fingerprint, None, &by, &fx.node, |_| {
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<AuthorizedKeyEndError>()
+            .unwrap()
+            .code(),
+        "grant_already_ended"
+    );
+}
+
+#[test]
+fn renewal_past_the_recorded_end_is_refused_typed() {
+    let fx = fixture();
+    fx.write_ending(FAR, Some(END));
+    let error = renew_authorized_key_toml(
+        &fx.auth_dir,
+        &fx.fingerprint,
+        &granter(),
+        false,
+        &terms(FAR),
+        &fx.node,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<AuthorizedKeyRenewError>()
+            .unwrap()
+            .code(),
+        "grant_renewal_past_end"
     );
 }
 
 #[test]
 fn renewal_carries_the_recorded_end_forward() {
     let fx = fixture();
-    fx.write_ending(2_000, Some(END));
+    fx.write_ending(2_000, Some(FAR));
     renew_authorized_key_toml(
         &fx.auth_dir,
         &fx.fingerprint,
@@ -140,5 +229,5 @@ fn renewal_carries_the_recorded_end_forward() {
     .unwrap();
     let renewed = fx.load(3_000).unwrap().unwrap();
     assert_eq!(renewed.expires_at, GrantExpiry::At(3_500));
-    assert_eq!(renewed.ends_at, Some(END));
+    assert_eq!(renewed.ends_at, Some(FAR));
 }

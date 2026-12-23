@@ -15,8 +15,7 @@ use ryeos_engine::trust::{OwnerRefusal, ResolvedOwner};
 use ryeos_node_runtime::condition::{RequestFacts, judge_all, key_custody, names_custody};
 use ryeos_node_runtime::grant_body::IssueKind;
 use ryeos_node_runtime::identity::{
-    AuthorizedKeyError, VerifiedAuthorizedKeyGrant, load_verified_authorized_key,
-    refuse_moved_genesis_holder,
+    AuthorizedKeyError, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
 };
 use ryeos_node_runtime::role::Role;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
@@ -302,22 +301,25 @@ pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(
             format!("the launch acts for `{principal}`, which names no key"),
         ));
     }
-    let grant =
-        match load_verified_authorized_key(fingerprint, reader.authorized_keys_dir, reader.node) {
-            Ok(Some(grant)) => grant,
-            Ok(None) => {
-                return Err(LaunchRefusal::refused(
-                    "launch_grant_missing",
-                    format!("key {fingerprint} holds no grant on this node"),
-                ));
-            }
-            Err(error) => {
-                return Err(match error.downcast_ref::<AuthorizedKeyError>() {
-                    Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
-                    None => LaunchRefusal::Unavailable(format!("{error:#}")),
-                });
-            }
-        };
+    let grant = match ryeos_node_runtime::identity::load_grant_through_end(
+        fingerprint,
+        reader.authorized_keys_dir,
+        reader.node,
+    ) {
+        Ok(Some(grant)) => grant,
+        Ok(None) => {
+            return Err(LaunchRefusal::refused(
+                "launch_grant_missing",
+                format!("key {fingerprint} holds no grant on this node"),
+            ));
+        }
+        Err(error) => {
+            return Err(match error.downcast_ref::<AuthorizedKeyError>() {
+                Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
+                None => LaunchRefusal::Unavailable(format!("{error:#}")),
+            });
+        }
+    };
     let owner = inputs.owner.clone()?;
     let unattended = inputs.request_facts.is_none();
     let caller = live_caller_grant(reader, fingerprint, &grant, inputs.request_facts.as_ref())

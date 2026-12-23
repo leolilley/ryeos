@@ -305,6 +305,11 @@ pub enum AuthorizedKeyRenewError {
          renew it as the node operator, or re-issue the grant with narrower scopes"
     )]
     ScopesNoLongerCovered { fingerprint: String, scope: String },
+    #[error(
+        "grant {fingerprint} ended at {ended_at} and is not renewed past its end; issue a new \
+         grant instead"
+    )]
+    PastEnd { fingerprint: String, ended_at: String },
 }
 
 impl AuthorizedKeyRenewError {
@@ -315,6 +320,7 @@ impl AuthorizedKeyRenewError {
             Self::NotGranterOrOperator { .. } => "grant_renewal_not_permitted",
             Self::NeverExpires => "grant_never_expires",
             Self::ScopesNoLongerCovered { .. } => "grant_renewal_scopes_not_covered",
+            Self::PastEnd { .. } => "grant_renewal_past_end",
         }
     }
 }

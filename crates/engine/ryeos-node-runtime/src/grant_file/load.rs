@@ -47,6 +47,23 @@ pub fn load_verified_authorized_key_at(
     Ok(Some(grant))
 }
 
+/// Load one exact node-signed grant that has not lapsed, letting a grant past
+/// its recorded end through. Only the role gate's paths that apply the leaver
+/// role read this way, each beside `role_gate::content_at`; every other reader
+/// uses [`load_verified_authorized_key`], which refuses an ended grant.
+pub fn load_grant_through_end(
+    fingerprint: &str,
+    auth_dir: &Path,
+    node_identity: &NodeIdentity,
+) -> Result<Option<VerifiedAuthorizedKeyGrant>> {
+    let Some(grant) = load_verified_authorized_key_unjudged(fingerprint, auth_dir, node_identity)?
+    else {
+        return Ok(None);
+    };
+    grant.ensure_unexpired_through_end(lillux::time::unix_secs_now())?;
+    Ok(Some(grant))
+}
+
 /// Load one exact node-signed grant without judging its expiry. Request
 /// authentication uses it to verify the caller's signature first, so only the
 /// holder of the key learns that its grant lapsed; renewal and inspection use
