@@ -67,9 +67,12 @@ pub fn compose_route_table(
 /// `no_key_holds` is what the node's no-key role holds, read when the table
 /// is composed (at boot, and for a candidate configuration). A keyless route
 /// lends its launches authority on behalf of a caller who holds only that
-/// role, so a keyless route lending a capability the role lacks refuses the
-/// table (`route_lends_beyond_no_key_role`). A role narrowed after a node
-/// booted therefore refuses such a route at the node's next boot.
+/// role, so a keyless route lending a capability the role lacks is set aside
+/// on its own (`route_lends_beyond_no_key_role` in `skipped`), and the rest of
+/// the table is served: a role edit never stops a node from booting. While
+/// the node runs, the dispatcher judges the same thing against the live role
+/// on every request, so a role narrowed under a served route closes it at
+/// once.
 pub fn compose_route_table_from(
     routes: &[RawRouteSpec],
     public_routes: &PublicRoutesPolicy,
@@ -80,7 +83,15 @@ pub fn compose_route_table_from(
     let mut served: Vec<RawRouteSpec> = Vec::with_capacity(routes.len());
     let mut skipped = Vec::new();
     for raw in routes {
-        refuse_lending_beyond_no_key_role(raw, no_key_holds)?;
+        if ryeos_api::routes::route_authority::lent_beyond_no_key_role(raw, no_key_holds).is_some()
+        {
+            skipped.push(SkippedRoute {
+                id: raw.id.clone(),
+                path: raw.path.clone(),
+                reason: ROUTE_LENDS_BEYOND_NO_KEY_ROLE,
+            });
+            continue;
+        }
         if raw.public {
             if raw.auth != "none" || raw.response.mode != "static" {
                 anyhow::bail!(
@@ -105,31 +116,10 @@ pub fn compose_route_table_from(
     Ok(ComposedRoutes { table, skipped })
 }
 
-/// Stable code for a keyless route that lends a capability the node's no-key
-/// role does not hold.
-pub const ROUTE_LENDS_BEYOND_NO_KEY_ROLE: &str = "route_lends_beyond_no_key_role";
-
-fn refuse_lending_beyond_no_key_role(raw: &RawRouteSpec, no_key_holds: &[String]) -> Result<()> {
-    if raw.auth != "none" {
-        return Ok(());
-    }
-    let Some(authority) = &raw.authority else {
-        return Ok(());
-    };
-    for capability in &authority.capabilities {
-        if !no_key_holds
-            .iter()
-            .any(|held| ryeos_runtime::authorizer::cap_matches(held, capability))
-        {
-            anyhow::bail!(
-                "{ROUTE_LENDS_BEYOND_NO_KEY_ROLE}: keyless route `{}` lends `{capability}`, \
-                 which the node's no-key role does not hold",
-                raw.id
-            );
-        }
-    }
-    Ok(())
-}
+/// Stable code for a keyless route set aside because it lends a capability
+/// the node's no-key role does not hold.
+pub const ROUTE_LENDS_BEYOND_NO_KEY_ROLE: &str =
+    ryeos_api::routes::route_authority::ROUTE_LENDS_BEYOND_NO_KEY_ROLE;
 
 /// Stable code for a public route the node's policy does not name.
 pub const PUBLIC_ROUTE_NOT_NAMED: &str = "public_route_not_named";
@@ -347,39 +337,54 @@ mod tests {
     }
 
     /// A keyless route lends on behalf of a caller holding only the no-key
-    /// role, so it may lend only what that role holds. The table is composed
-    /// at boot from the role as it then reads, so a role narrowed under an
-    /// already-served lending route refuses that route at the next boot.
+    /// role, so it may lend only what that role holds. A boot under a role
+    /// narrowed beneath a lending route starts, and sets aside only that route.
     #[test]
-    fn a_keyless_route_lending_beyond_the_no_key_role_refuses_the_table() {
+    fn a_boot_under_a_narrowed_no_key_role_sets_aside_only_the_lending_route() {
         let lent = "ryeos.execute.tool.hooks/receive";
-        let route = keyless_lending_route(lent);
+        let lending = keyless_lending_route(lent);
         let wide = vec!["ryeos.execute.tool.hooks/*".to_owned()];
-        assert!(refuse_lending_beyond_no_key_role(&route, &wide).is_ok());
+        assert_eq!(
+            ryeos_api::routes::route_authority::lent_beyond_no_key_role(&lending, &wide),
+            None
+        );
 
-        // The role narrowed: the same route, composed again, is refused and
-        // the refusal names the capability.
+        let mut routes = shipped_routes();
+        let shipped = routes.len();
+        routes.push(lending);
         let narrowed = vec!["ryeos.execute.service.health/status".to_owned()];
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
-        let error = compose_route_table_from(
-            &[route],
+        let composed = compose_route_table_from(
+            &routes,
             &PublicRoutesPolicy::as_shipped(),
             &narrowed,
             Arc::new(ryeos_ui::UiState::new()),
             &kinds,
         )
-        .err()
-        .expect("a route lending beyond the no-key role is refused");
-        let text = format!("{error:#}");
-        assert!(text.starts_with(ROUTE_LENDS_BEYOND_NO_KEY_ROLE), "{text}");
-        assert!(text.contains(lent), "{text}");
+        .expect("a narrowed no-key role does not stop the table");
+        assert_eq!(
+            composed.table.all.len(),
+            shipped,
+            "every other route is served"
+        );
+        assert_eq!(
+            composed.skipped,
+            vec![SkippedRoute {
+                id: "hooks/lend".into(),
+                path: "/hooks/lend".into(),
+                reason: ROUTE_LENDS_BEYOND_NO_KEY_ROLE,
+            }]
+        );
     }
 
     #[test]
     fn a_keyed_route_lends_by_its_callers_grant_not_the_no_key_role() {
         let mut route = keyless_lending_route("ryeos.execute.tool.hooks/receive");
         route.auth = "hmac".into();
-        assert!(refuse_lending_beyond_no_key_role(&route, &[]).is_ok());
+        assert_eq!(
+            ryeos_api::routes::route_authority::lent_beyond_no_key_role(&route, &[]),
+            None
+        );
     }
 
     /// Only the public-page bundle signs a route public. Every other shipped

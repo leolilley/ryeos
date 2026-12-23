@@ -4974,7 +4974,8 @@ async fn run(
                         route = %skipped.id,
                         path = %skipped.path,
                         code = skipped.reason,
-                        "public route not served: the node's public_routes policy does not name it"
+                        "route not served (see its code): a public route the node's public_routes \
+                         policy does not name, or a keyless route lending beyond the no-key role"
                     );
                 }
                 (Arc::new(composed.table), composed.skipped)
