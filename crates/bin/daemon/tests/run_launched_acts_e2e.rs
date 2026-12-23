@@ -319,6 +319,19 @@ async fn owner_issues(
     project: &std::path::Path,
     seed: u8,
 ) -> Ed25519SigningKey {
+    owner_issues_scope(h, owner, project, seed, "ryeos.read.project.live").await
+}
+
+/// [`owner_issues`] with the one capability the new grant holds named. A
+/// renewal is judged against the renewer's own capabilities too, so a case
+/// that renews from a run gives the grant one the run declares.
+async fn owner_issues_scope(
+    h: &DaemonHarness,
+    owner: &Ed25519SigningKey,
+    project: &std::path::Path,
+    seed: u8,
+    scope: &str,
+) -> Ed25519SigningKey {
     let victim = Ed25519SigningKey::from_seed(&[seed; 32]);
     let (status, body) = post_as(
         h,
@@ -328,7 +341,7 @@ async fn owner_issues(
         json!({
             "public_key": public_key_text(&victim),
             "label": format!("victim-{seed}"),
-            "scopes": ["ryeos.read.project.live"],
+            "scopes": [scope],
         }),
     )
     .await;
@@ -423,7 +436,14 @@ async fn a_launched_run_cannot_renew_a_grant() {
     let params = json!({"fingerprint": fingerprint(&victim)});
     let graph = one_act_graph("identity/renew-key", &params);
     let (h, owner, project) = rig(&[("renew_run", graph)]).await;
-    let victim = owner_issues(&h, &owner, &project, 0x62).await;
+    let victim = owner_issues_scope(
+        &h,
+        &owner,
+        &project,
+        0x62,
+        "ryeos.execute.service.identity/public_key",
+    )
+    .await;
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:renew_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
@@ -706,19 +726,26 @@ async fn post_route_as(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_launched_run_cannot_register_a_schedule() {
+    let (h, fixture, owner, project) =
+        rig_without_graphs(["register_run", "noop_run"].into_iter()).await;
     let registration = json!({
         "schedule_id": "run-registered",
-        "item_ref": "directive:test/hello",
-        "ref_bindings": {"model": "directive:test/hello"},
+        "item_ref": "graph:noop_run",
+        "ref_bindings": {},
         "schedule_type": "interval",
-        "expression": "3600",
+        "expression": "86400",
         "params": {},
         "timezone": "UTC",
         "misfire_policy": "skip",
-        "overlap_policy": "allow",
+        "overlap_policy": "skip",
         "lateness_grace_secs": 60,
         "enabled": false,
-        "capabilities": ["ryeos.execute.directive.test/*"],
+        "project_root": project.display().to_string(),
+        "capabilities": [
+            "ryeos.execute.graph.noop_run",
+            "ryeos.execute.service.identity/public_key",
+            "ryeos.read.project.live"
+        ],
         "execution_policy": {
             "schema_version": 2,
             "ownership": "daemon_owned",
@@ -726,11 +753,25 @@ async fn a_launched_run_cannot_register_a_schedule() {
             "response": "accepted",
             "target": {"kind": "here"},
             "environment": {"kind": "none"},
-            "project": {"kind": "projectless"}
+            "project": {
+                "kind": "live_direct",
+                "access": "read_only",
+                "child_policy": {"kind": "inherit"}
+            }
         },
     });
-    let graph = one_act_graph("scheduler/register", &registration);
-    let (h, owner, project) = rig(&[("register_run", graph)]).await;
+    plant_graph(
+        &project,
+        &fixture,
+        "register_run",
+        &one_act_graph("scheduler/register", &registration),
+    );
+    plant_graph(
+        &project,
+        &fixture,
+        "noop_run",
+        &one_act_graph("identity/public_key", &json!({})),
+    );
     let explain = || {
         post_as(
             &h,
@@ -777,8 +818,27 @@ async fn a_launched_run_cannot_mint_a_launch_token() {
         "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
         "root_ref": "config:ryeos/ui/presentation",
     });
-    let graph = one_act_graph("ui/launch/mint", &params);
-    let (h, owner, project) = rig(&[("mint_run", graph)]).await;
+    // A mint is the configured local operator's act, so the person here is the
+    // operator: the run is launched by the operator's key, from a checkout the
+    // operator has registered.
+    let (h, fixture, _owner, _project) = rig_without_graphs(std::iter::empty()).await;
+    let owner = fixture.user.clone();
+    let project = h.user_space.path().join("run-acts-operator-project");
+    std::fs::create_dir_all(project.join(".ryeos/graphs")).expect("create project");
+    std::fs::write(
+        project.join(".ryeos/manifest.source.yaml"),
+        "name: run-acts-operator-project\nversion: \"0.1.0\"\n",
+    )
+    .expect("write project manifest");
+    let project = project.canonicalize().expect("resolve project root");
+    h.register_checkout_for_key(&owner, &project, "run-acts-operator-project")
+        .expect("register the operator's checkout");
+    plant_graph(
+        &project,
+        &fixture,
+        "mint_run",
+        &one_act_graph("ui/launch/mint", &params),
+    );
     let (status, body) = post_as(&h, &owner, &project, "graph:mint_run", json!({})).await;
     assert_refused_as_not_fresh(
         &h,
@@ -810,7 +870,14 @@ async fn a_launched_run_cannot_relay_a_protected_act_through_command_dispatch() 
     });
     let graph = one_act_graph_declaring("commands/dispatch", &["identity/renew-key"], &params);
     let (h, owner, project) = rig(&[("relay_run", graph)]).await;
-    let victim = owner_issues(&h, &owner, &project, 0x64).await;
+    let victim = owner_issues_scope(
+        &h,
+        &owner,
+        &project,
+        0x64,
+        "ryeos.execute.service.identity/public_key",
+    )
+    .await;
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:relay_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
