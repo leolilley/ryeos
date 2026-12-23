@@ -836,3 +836,193 @@ async fn explain_as(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+// ── A fired run and its own schedule ─────────────────────────────────────
+
+/// The schedule the graph below belongs to, and the graph that runs as it.
+const SELF_SCHEDULE: &str = "self-renew";
+
+/// The scheduled graph tries, in turn, to pause its own schedule, to resume
+/// it and to reauthorize it, and returns what each attempt came to. A refused
+/// attempt takes the `on_error` edge and leaves its entry at `errored`.
+const SELF_GRAPH: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.service.scheduler/pause
+      - ryeos.execute.service.scheduler/resume
+      - ryeos.execute.service.scheduler/reauthorize
+config:
+  start: try_pause
+  state: {pause: errored, resume: errored, reauthorize: errored}
+  nodes:
+    try_pause:
+      node_type: action
+      action:
+        item_id: "service:scheduler/pause"
+        ref_bindings: {}
+        params: {schedule_id: self-renew}
+      assign: {pause: ok}
+      on_error: try_resume
+      next: {type: unconditional, to: try_resume}
+    try_resume:
+      node_type: action
+      action:
+        item_id: "service:scheduler/resume"
+        ref_bindings: {}
+        params: {schedule_id: self-renew}
+      assign: {resume: ok}
+      on_error: try_reauthorize
+      next: {type: unconditional, to: try_reauthorize}
+    try_reauthorize:
+      node_type: action
+      action:
+        item_id: "service:scheduler/reauthorize"
+        ref_bindings: {}
+        params: {schedule_id: self-renew}
+      assign: {reauthorize: ok}
+      on_error: report
+      next: {type: unconditional, to: report}
+    report:
+      node_type: return
+      output:
+        pause: "${state.pause}"
+        resume: "${state.resume}"
+        reauthorize: "${state.reauthorize}"
+"#;
+
+/// Proof first, before any fix: a run fired by a schedule acts under its
+/// owner's grant, so it must not be able to resume or reauthorize the
+/// schedule it runs for (a renewal is a fresh act of the owner, never one the
+/// run itself makes). The test reports what each attempt came to, and fails
+/// if either was allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
+    let plant = |state_path: &std::path::Path,
+                 _user: &std::path::Path,
+                 fixture: &common::fast_fixture::FastFixture|
+     -> anyhow::Result<()> {
+        common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
+        common::fast_fixture::register_scheduling_bundle(state_path, fixture)?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start the daemon with the workflow and scheduling bundles");
+    let owner = SecondPrincipal::new();
+    let mut scopes: Vec<&str> = OWNER_SCOPES.to_vec();
+    scopes.push("ryeos.execute.graph.self_renew");
+    owner.grant(&h, &scopes).await;
+
+    let project = h.user_space.path().join("self-renew-project");
+    std::fs::create_dir_all(project.join(".ryeos/graphs")).expect("create project");
+    std::fs::write(
+        project.join(".ryeos/manifest.source.yaml"),
+        "name: self-renew-project\nversion: \"0.1.0\"\n",
+    )
+    .expect("write project manifest");
+    let signed = lillux::signature::sign_content(SELF_GRAPH, &fixture.user, "#", None);
+    std::fs::write(project.join(".ryeos/graphs/self_renew.yaml"), signed).expect("plant graph");
+    let project = project.canonicalize().expect("resolve project root");
+    h.register_checkout_for_key(&owner.key, &project, "self-renew-project")
+        .expect("register the owner's checkout");
+
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            json!({
+                "schedule_id": SELF_SCHEDULE,
+                "item_ref": "graph:self_renew",
+                "ref_bindings": {},
+                "schedule_type": "interval",
+                "expression": "5",
+                "params": {},
+                "timezone": "UTC",
+                "misfire_policy": "skip",
+                "overlap_policy": "skip",
+                "lateness_grace_secs": 60,
+                "enabled": true,
+                "project_root": project.display().to_string(),
+                "capabilities": [
+                    "ryeos.execute.graph.self_renew",
+                    "ryeos.execute.service.scheduler/pause",
+                    "ryeos.execute.service.scheduler/resume",
+                    "ryeos.execute.service.scheduler/reauthorize",
+                    "ryeos.read.project.live"
+                ],
+                "execution_policy": {
+                    "schema_version": 2,
+                    "ownership": "daemon_owned",
+                    "recovery": "restart_recoverable",
+                    "response": "accepted",
+                    "target": {"kind": "here"},
+                    "environment": {"kind": "none"},
+                    "project": {
+                        "kind": "live_direct",
+                        "access": "read_only",
+                        "child_policy": {"kind": "inherit"}
+                    }
+                },
+            }),
+        )
+        .await;
+    result(status, &body, "owner registers the self-renewing schedule");
+
+    // The first fire's thread.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let thread = loop {
+        let (status, body) = owner
+            .exec(
+                &h,
+                "service:scheduler/show_fires",
+                json!({"schedule_id": SELF_SCHEDULE}),
+            )
+            .await;
+        let fires = result(status, &body, "owner reads fire history");
+        if let Some(thread) = fires["fires"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|fire| fire["thread_id"].as_str())
+        {
+            break thread.to_owned();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the schedule never fired: {fires:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert!(
+        h.wait_for_thread_terminal_event(&thread, Duration::from_secs(60))
+            .await,
+        "the fired graph {thread} never reached a terminal event"
+    );
+    let record = h
+        .get_thread(&thread)
+        .await
+        .expect("read the fired thread")
+        .expect("the fired thread exists");
+
+    // Each attempt's node receipt records what the action came to.
+    let receipts: Vec<Value> = record["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|artifact| artifact["artifact_type"] == "graph_node_receipt")
+        .map(|artifact| artifact["metadata"].clone())
+        .collect();
+    let outcome = record["result"].to_string();
+    let report = format!("result={outcome}\nreceipts={receipts:#?}");
+
+    // Pausing its own schedule is not the question; resuming and
+    // reauthorizing it are. Both must be refused.
+    assert!(
+        outcome.contains("\"resume\":\"errored\"")
+            && outcome.contains("\"reauthorize\":\"errored\""),
+        "a fired run changed its own schedule's authority: {report}"
+    );
+    eprintln!("a fired run's attempts on its own schedule: {report}");
+}
