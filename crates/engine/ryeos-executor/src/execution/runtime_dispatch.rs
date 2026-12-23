@@ -3350,7 +3350,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("continuation"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4173,7 +4173,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("continuation"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4216,7 +4216,7 @@ pub(crate) mod tests {
         let identity = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_graph_step_occurrence(),
             hook_id: "audit-hook".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Control,
             context_contract: test_context_contract("state"),
             context_hash: "c".repeat(64),
@@ -4262,11 +4262,11 @@ pub(crate) mod tests {
         assert_eq!(request_a, request_b);
         assert_eq!(
             seed_a.dispatch_key,
-            "e6e8222a29ca454c492dcce28a3bad0a8ea85b983f19d0f0e21908176d2445d6"
+            "a5630e261e4792dec7917890779c7ba850ae99be7c59a46a65bc167b9092fb60"
         );
         assert_eq!(
             request_a,
-            "3da7e8d71e799e25bcb6ac7c08862af25b71afdd693da62caf5671a76ead45fc"
+            "5dca1e8fb5aa77424bf7c5074d1a3c7707d727155a813788afd773e10cffb0a8"
         );
 
         let mut changed_action = action;
@@ -4347,7 +4347,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Discard,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4355,7 +4355,7 @@ pub(crate) mod tests {
         let authorization = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Discard,
         );
         let action = ryeos_runtime::callback::ActionPayload {
@@ -4420,7 +4420,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Observation,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4428,7 +4428,7 @@ pub(crate) mod tests {
         let admitted = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Observation,
         );
         assert!(select_hook_admission(&hook, std::slice::from_ref(&admitted)).is_ok());
@@ -4452,7 +4452,7 @@ pub(crate) mod tests {
         let hook = ryeos_runtime::callback::HookDispatchIdentity {
             occurrence: test_directive_occurrence("after_step"),
             hook_id: "audit".to_string(),
-            layer: ryeos_runtime::hooks_loader::HookLayer::Operator,
+            layer: ryeos_runtime::hooks_loader::HookLayer::Node,
             result_mode: ryeos_runtime::hooks_loader::HookResultMode::Observation,
             context_contract: test_context_contract("event"),
             context_hash: "c".repeat(64),
@@ -4460,7 +4460,7 @@ pub(crate) mod tests {
         let admitted = test_authorization(
             "directive",
             "after_step",
-            ryeos_runtime::hooks_loader::HookLayer::Operator,
+            ryeos_runtime::hooks_loader::HookLayer::Node,
             ryeos_runtime::hooks_loader::HookResultMode::Observation,
         );
         let admitted_hooks = [admitted];
