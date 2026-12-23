@@ -92,6 +92,7 @@ fn predicted_manifest_hash(root: &Path) -> Result<String> {
     ))
 }
 
+#[cfg(all(unix, feature = "handoff-test-support"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> Result<()> {
     let inputs = tempfile::tempdir()?;
