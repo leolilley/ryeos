@@ -117,6 +117,8 @@ pub const BUNDLE_COMMAND_NOT_ADMITTED: &str = "bundle_command_not_admitted";
 pub struct UnadmittedCommand {
     pub bundle: String,
     pub item: String,
+    /// The tokens the command would be typed with.
+    pub tokens: Vec<String>,
     /// The capabilities the item's claims need to be admitted.
     pub required_caps: Vec<String>,
     pub file: String,
@@ -142,12 +144,33 @@ impl UnadmittedCommand {
         )
     }
 
+    /// Whether `typed` starts with this command's tokens, the way a
+    /// registered command resolves.
+    pub fn is_typed_as(&self, typed: &[String]) -> bool {
+        !self.tokens.is_empty() && typed.starts_with(&self.tokens)
+    }
+
+    /// What help and dispatch say in place of "no such command": the command
+    /// is set aside, which bundle's item it is, and the repair `doctor`
+    /// shows for it.
+    pub fn set_aside_text(&self) -> String {
+        format!(
+            "`ryeos {}` is set aside: command item `{}` of bundle `{}` was never admitted ({}); {}; `ryeos doctor` lists it under bundle_commands, and `ryeos init` admits it when the first holder's grant holds what it needs",
+            self.tokens.join(" "),
+            self.item,
+            self.bundle,
+            self.code(),
+            self.fix()
+        )
+    }
+
     /// The row `doctor` and `status` show.
     pub fn report(&self) -> serde_json::Value {
         serde_json::json!({
             "code": self.code(),
             "bundle": self.bundle,
             "item": self.item,
+            "tokens": self.tokens,
             "required_caps": self.required_caps,
             "file": self.file,
             "digest": self.digest,

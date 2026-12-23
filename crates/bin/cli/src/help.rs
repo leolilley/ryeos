@@ -582,6 +582,26 @@ pub fn print_command_help(
     Ok(())
 }
 
+/// Help for a command the node set aside because no admission record lists
+/// it: what it is, which bundle it belongs to, and the repair.
+fn set_aside_command_help(
+    command_tokens: &[String],
+    snapshot: &NodeConfigSnapshot,
+) -> Option<crate::tty::Document> {
+    let command = snapshot
+        .unadmitted_commands
+        .iter()
+        .find(|command| command.is_typed_as(command_tokens))?;
+    let mut document =
+        crate::tty::Document::titled(format!("ryeos {} is set aside", command.tokens.join(" ")));
+    let mut why = crate::tty::Section::named("not admitted");
+    why.rows
+        .push(crate::tty::Row::text(command.set_aside_text()));
+    document.sections.push(why);
+    document.hints.push(crate::tty::Hint::new(command.fix()));
+    Some(document)
+}
+
 pub(crate) fn build_command_help(
     command_tokens: &[String],
     help: &crate::help_source::HelpCommands,
@@ -602,13 +622,17 @@ pub(crate) fn build_command_help(
     }
     if let Some(node) = node
         && let Ok(snapshot) = crate::node_descriptors::load_verified_snapshot(node.app_root)
-        && let Some(document) = build_installed_command_help(
+    {
+        if let Some(document) = build_installed_command_help(
             command_tokens,
             &snapshot.commands,
             Some((node, &snapshot)),
-        )
-    {
-        return document;
+        ) {
+            return document;
+        }
+        if let Some(document) = set_aside_command_help(command_tokens, &snapshot) {
+            return document;
+        }
     }
     if let Some(document) = build_installed_command_help(command_tokens, &help.commands, None) {
         return document;
@@ -1386,6 +1410,82 @@ mod tests {
 
     use ryeos_app::node_config::NodeConfigSnapshot;
     use std::path::PathBuf;
+
+    fn snapshot_with_a_set_aside_command() -> NodeConfigSnapshot {
+        NodeConfigSnapshot {
+            stale_bindings: Vec::new(),
+            unadmitted_commands: vec![ryeos_app::node_config::UnadmittedCommand {
+                bundle: "core".into(),
+                item: "status".into(),
+                tokens: vec!["status".into()],
+                required_caps: vec!["ryeos.register.command.status".into()],
+                file: "status.yaml".into(),
+                digest: "d".into(),
+            }],
+            external_execution: Vec::new(),
+            runtime_snapshot_production: Vec::new(),
+            guest_runtime_materialization: Vec::new(),
+            runtime_snapshot_qualification: Vec::new(),
+            bundles: Vec::new(),
+            routes: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
+    // A node started before `ryeos init` has admitted nothing: help and
+    // dispatch say the command is set aside, which bundle's item it is and
+    // what repairs it, rather than that no such command exists. No admit
+    // step runs here.
+    #[test]
+    fn help_names_a_set_aside_command_its_bundle_and_the_repair() {
+        let snapshot = snapshot_with_a_set_aside_command();
+        let document = set_aside_command_help(&["status".to_owned()], &snapshot)
+            .expect("the set-aside command has help");
+        let shown = format!("{document:?}");
+        assert!(
+            shown.contains("is set aside")
+                && shown.contains("bundle `core`")
+                && shown.contains("bundle_command_not_admitted")
+                && shown.contains("ryeos init")
+                && shown.contains("ryeos doctor"),
+            "{shown}"
+        );
+        assert!(set_aside_command_help(&["other".to_owned()], &snapshot).is_none());
+    }
+
+    #[test]
+    fn dispatch_names_a_set_aside_command_in_place_of_a_missing_one() {
+        let snapshot = snapshot_with_a_set_aside_command();
+        let missing = crate::error::CliError::Local {
+            detail: "no command matches".into(),
+            fix: "run `ryeos help`".into(),
+        };
+        let crate::error::CliError::Local { detail, fix } =
+            crate::dispatcher::set_aside_in_place_of(
+                missing,
+                &["status".to_owned(), "--json".to_owned()],
+                &snapshot,
+            )
+        else {
+            panic!("a local refusal");
+        };
+        assert!(
+            detail.contains("is set aside") && detail.contains("bundle `core`"),
+            "{detail}"
+        );
+        assert!(fix.contains("ryeos.register.command.status"), "{fix}");
+        let untouched = crate::dispatcher::set_aside_in_place_of(
+            crate::error::CliError::Local {
+                detail: "no command matches".into(),
+                fix: String::new(),
+            },
+            &["other".to_owned()],
+            &snapshot,
+        );
+        assert!(
+            matches!(untouched, crate::error::CliError::Local { ref detail, .. } if detail == "no command matches")
+        );
+    }
 
     #[test]
     fn installed_help_reads_command_and_effective_item_metadata() {

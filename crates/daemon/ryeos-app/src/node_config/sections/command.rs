@@ -58,6 +58,7 @@ impl CompiledNodeConfigItem for CommandRecord {
             target.push_unadmitted_command(crate::node_config::UnadmittedCommand {
                 bundle: bundle.clone(),
                 item: self.name.clone(),
+                tokens: self.tokens.clone(),
                 required_caps,
                 file: self.source_file.display().to_string(),
                 digest: digest.clone(),

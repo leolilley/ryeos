@@ -1182,6 +1182,31 @@ fn resolve_command_for_daemon(
         command_registration_policy,
         default_project,
     )
+    .map_err(|error| set_aside_in_place_of(error, rest, snapshot))
+}
+
+/// A command no admission record lists is set aside, so it is not among the
+/// registered ones; the refusal says that, and what repairs it, instead of
+/// reporting a command that does not exist.
+pub(crate) fn set_aside_in_place_of(
+    error: CliError,
+    rest: &[String],
+    snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
+) -> CliError {
+    let CliError::Local { .. } = &error else {
+        return error;
+    };
+    match snapshot
+        .unadmitted_commands
+        .iter()
+        .find(|command| command.is_typed_as(rest))
+    {
+        Some(command) => CliError::Local {
+            detail: command.set_aside_text(),
+            fix: command.fix(),
+        },
+        None => error,
+    }
 }
 
 fn resolve_command_for_daemon_with_commands(
