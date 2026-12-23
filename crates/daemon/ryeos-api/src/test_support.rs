@@ -55,8 +55,14 @@ pub fn reopen_test_state(tmpdir: &tempfile::TempDir) -> (TestStateStore, AppStat
 /// Build an AppState backed by the live workspace bundles.
 /// Suitable for resolution paths that must distinguish a missing item from an
 /// unknown kind using the real kind, parser, and composer registries.
+///
+/// The node's own space (the state's app root) is the engine's node-config
+/// root, so an item planted under it (a role, for one) is found.
 pub fn build_test_state_with_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
-    build_test_state_with_engine(Arc::new(build_live_bundle_engine()))
+    let tmpdir = tempfile::TempDir::new().unwrap();
+    let engine = build_live_bundle_engine().with_node_config_root(tmpdir.path().to_path_buf());
+    let (store_owner, state) = build_test_state_at(tmpdir.path(), Arc::new(engine), true);
+    (tmpdir, store_owner, state)
 }
 
 pub fn build_test_state_with_engine(
