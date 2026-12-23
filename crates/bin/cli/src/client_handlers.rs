@@ -692,7 +692,11 @@ pub(crate) async fn publish_bundle(
             "item_ref": "service:publication/publish",
             "ref_bindings": {},
             "product_selections": [],
-            "parameters": { "record": record, "signature": signature },
+            "parameters": {
+                "record": record,
+                "signature": signature,
+                "signer": format!("fp:{}", signer.fingerprint),
+            },
         }),
     )
     .await?;

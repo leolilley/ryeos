@@ -175,6 +175,11 @@ pub struct Request {
     /// when the caller is the node itself.
     #[serde(default)]
     pub outbound_principal: Option<OutboundPrincipal>,
+    /// Refuse, before anything is uploaded, when the remote cannot take every
+    /// root of this node's sync table; without it those roots are dropped and
+    /// reported in the result's `left_out`.
+    #[serde(default)]
+    pub strict: bool,
 }
 
 fn default_remote() -> String {
@@ -198,7 +203,8 @@ pub async fn handle(
     // other live project path.
     let canonical_abs =
         ryeos_app::live_project_path::admit_handler_live_path(&state, &context, &req.project)?
-            .canonical;
+            .into_parts()
+            .0;
     let mut project_path_for_ref = config::local_project_identity(&canonical_abs)?.to_owned();
     let abs_project_path = canonical_abs;
 
@@ -274,6 +280,7 @@ pub async fn handle(
                 &project_name,
                 &remote_ignore,
                 remote_owner.as_ref(),
+                req.strict,
             )
             .await?;
             Ok(ai_only_push_json(

@@ -69,7 +69,8 @@ fn admit_project_root(
         ctx,
         std::path::Path::new(project_path),
     )?
-    .canonical)
+    .into_parts()
+    .0)
 }
 
 /// The chain of `item_ref` in the admitted `project_root`, read and verified.

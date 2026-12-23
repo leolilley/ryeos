@@ -131,7 +131,7 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     (
         "node_held_secret_values",
         "crates/bin/daemon/src/uds/server/workload_client.rs",
-        "collect_request",
+        "collect_from_records",
     ),
     (
         "node_held_secret_values",

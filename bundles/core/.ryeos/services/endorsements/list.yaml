@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-18T16:24:43Z:85671908c489f4433d8ffaaf45d3699375768becefa549cd7bec7f34ea2fff30:ed25519.9INkBXQSDBiAEyn/XSLdtbNwi3DgtIBHs7yk4E5WsS4GkB3tZYX1iI8xNx9NHCS4AQfVs8UcphIbJvnFSNmfAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T14:26:46Z:a7ccbed0aa6e3be984320f9e7ea71f0d4cdd0cfcb3950f4052c998eca16c4f8a:ed25519.DyB+4GRGbikbXgy+7GYvwvmxlGxoblK/sPnMCu1XdW/yG+1J8WZQkFwVNdbSPVxuHR5jVXgvOcTZl/CvJFrUCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: endorsements.list
 owner:
-  none: true
+  record_kind: project
+  of: caller
 issues_authority: false
 required_caps: ["ryeos.execute.service.endorsements/list"]
 schema:

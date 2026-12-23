@@ -268,3 +268,143 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
 
     drop(mock);
 }
+
+/// A second identity reruns the same directive by holding its execute
+/// capability and nothing else; an identity without it is refused typed,
+/// naming the capability, before any thread or reservation exists. No
+/// publication item is involved in any of the three calls.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_identity_reruns_a_directive_by_its_execute_capability_alone() {
+    let first = Ed25519SigningKey::from_seed(&[0x39u8; 32]);
+    let second = Ed25519SigningKey::from_seed(&[0x3au8; 32]);
+    let without = Ed25519SigningKey::from_seed(&[0x3bu8; 32]);
+    let answer = || MockResponse::ToolCall {
+        id: "w".to_string(),
+        name: "directive_return".to_string(),
+        arguments: json!({ "deliverable": "hello" }).to_string(),
+    };
+    let mock = MockProvider::start(vec![answer(), answer()]).await;
+    let mock_url = mock.base_url.clone();
+
+    let (first_plant, second_plant, without_plant) =
+        (first.clone(), second.clone(), without.clone());
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_config_fixture_bundle(
+                state_path,
+                "fixture-published-directive-model-config",
+                fixture,
+                |bundle_root| {
+                    plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+                },
+            )?;
+            plant_node_config(state_path, &fixture.node)?;
+            for (key, scopes) in [
+                (&first_plant, vec![PUBLISHED_CAP, LIST_CAP]),
+                (&second_plant, vec![PUBLISHED_CAP, LIST_CAP]),
+                (&without_plant, vec![LIST_CAP]),
+            ] {
+                write_authorized_key_with_own_scopes(state_path, key, &fixture.node, &scopes)?;
+            }
+            Ok(())
+        };
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with three launchers");
+
+    for launcher in [&first, &second] {
+        let (status, body) = post_json_as(
+            &h,
+            launcher,
+            "/execute",
+            &launch_body(PUBLISHED, json!({ "goal": "say hello", "round": 1 })),
+        )
+        .await;
+        assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+        assert_eq!(
+            body.pointer("/result/success").and_then(Value::as_bool),
+            Some(true),
+            "the directive runs for a holder of its execute capability: {body:#}"
+        );
+    }
+
+    // Each run is its launcher's own thread: the second identity's rerun does
+    // not join or reuse the first's.
+    let mut run_threads = Vec::new();
+    for launcher in [&first, &second] {
+        let threads = threads_listed_to(&h, launcher).await;
+        let runs: Vec<_> = threads
+            .iter()
+            .filter(|thread| thread.item_ref == PUBLISHED)
+            .collect();
+        assert_eq!(runs.len(), 1, "{threads:#?}");
+        run_threads.push(runs[0].thread_id.clone());
+        assert_eq!(
+            runs[0]
+                .requested_by
+                .as_deref()
+                .map(|by| by.trim_start_matches("fp:")),
+            Some(fingerprint_hex(launcher).as_str()),
+            "the run belongs to its launcher: {:#?}",
+            runs[0]
+        );
+    }
+    let (attempts_before, _) = read_fanout_ledger(&h);
+    // Each run holds its own reservation: the ledger attributes one attempt to
+    // each run's thread, on two different execution accounts, and the two
+    // threads are different.
+    assert_ne!(run_threads[0], run_threads[1], "{run_threads:?}");
+    for thread_id in &run_threads {
+        let own: Vec<_> = attempts_before
+            .iter()
+            .filter(|attempt| &attempt.thread_id == thread_id)
+            .collect();
+        assert!(
+            !own.is_empty(),
+            "the run {thread_id} reserved against the provider: {attempts_before:#?}"
+        );
+    }
+    let accounts: std::collections::BTreeSet<&str> = attempts_before
+        .iter()
+        .map(|attempt| attempt.execution_budget_id.as_str())
+        .collect();
+    assert_eq!(
+        accounts.len(),
+        2,
+        "each run draws on its own execution account: {attempts_before:#?}"
+    );
+
+    // Without the execute capability the launch is refused, typed, naming it.
+    let (status, body) = post_json_as(
+        &h,
+        &without,
+        "/execute",
+        &launch_body(PUBLISHED, json!({ "goal": "say hello", "round": 1 })),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "body={body:#}");
+    assert_eq!(
+        body.get("error_code").and_then(Value::as_str),
+        Some("missing_required_capability"),
+        "body={body:#}"
+    );
+    assert_eq!(
+        body.get("required_capability").and_then(Value::as_str),
+        Some(PUBLISHED_CAP),
+        "body={body:#}"
+    );
+    let threads = threads_listed_to(&h, &without).await;
+    assert!(
+        threads.iter().all(|thread| thread.item_ref != PUBLISHED),
+        "the refused launcher has no run: {threads:#?}"
+    );
+    let (attempts_after, _) = read_fanout_ledger(&h);
+    assert_eq!(
+        attempts_after.len(),
+        attempts_before.len(),
+        "the refused launch reserved nothing"
+    );
+
+    drop(mock);
+}

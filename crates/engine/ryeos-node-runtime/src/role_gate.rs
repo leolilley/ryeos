@@ -54,10 +54,20 @@ impl Role {
         name: &str,
         node_fingerprint: &str,
     ) -> Result<Self, RoleRefusal> {
-        let source = engine
-            .read_role(name, node_fingerprint)
-            .map_err(RoleRefusal::Source)?;
-        let role = Self::parse(name, &source.body).map_err(|error| RoleRefusal::Field {
+        Self::read_through(name, |role| {
+            engine
+                .read_role(role, node_fingerprint)
+                .map(|source| source.body)
+        })
+    }
+
+    /// [`Role::read_live`] over any reader of a role's body.
+    pub(crate) fn read_through(
+        name: &str,
+        read: impl Fn(&str) -> Result<serde_yaml::Value, RoleSourceRefusal>,
+    ) -> Result<Self, RoleRefusal> {
+        let body = read(name).map_err(RoleRefusal::Source)?;
+        let role = Self::parse(name, &body).map_err(|error| RoleRefusal::Field {
             role: name.to_owned(),
             error,
         })?;
@@ -66,6 +76,26 @@ impl Role {
                 role: name.to_owned(),
                 error,
             })?;
+        // A named leaver role must exist and must not name one of its own, so
+        // leaver roles never chain.
+        if let crate::role::LeaverRole::Named(leaver) = &role.leaver_role {
+            let field = |reason: String| RoleRefusal::Field {
+                role: name.to_owned(),
+                error: RoleFieldError::new("leaver_role", reason),
+            };
+            let body = read(leaver).map_err(|refused| {
+                field(format!("names `{leaver}`, which cannot be read: {refused}"))
+            })?;
+            let leaver_role = Self::parse(leaver, &body).map_err(|error| RoleRefusal::Field {
+                role: leaver.clone(),
+                error,
+            })?;
+            if leaver_role.leaver_role != crate::role::LeaverRole::None {
+                return Err(field(format!(
+                    "names `{leaver}`, which names a leaver role of its own"
+                )));
+            }
+        }
         Ok(role)
     }
 
@@ -96,6 +126,108 @@ fn judged(result: Result<(), ConditionUnmet>) -> Judged {
             wanted: unmet.wanted,
             found: unmet.found,
         },
+    }
+}
+
+/// What a grant gives at an instant, given its recorded end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Before the end, or no end recorded: the grant as itself.
+    Whole,
+    /// From the end, inside a role's data period: the grant holds only the
+    /// leaver roles of the roles it names, in place of everything it gave.
+    Leaver(GrantContent),
+    /// Past every data period: the grant gives nothing.
+    Over,
+}
+
+/// The one place a grant's recorded end is judged. `ends_at` is the grant's
+/// recorded end (Unix seconds) and `read` reads a role by name. From the end,
+/// each role the grant names keeps its leaver role for that role's own data
+/// period (the union over roles); the grant's direct capabilities and roles
+/// stop at the end. The grant's conditions still hold.
+pub fn standing_at(
+    grant: &GrantContent,
+    ends_at: Option<u64>,
+    now: u64,
+    mut read: impl FnMut(&str) -> Result<Role, RoleRefusal>,
+) -> Result<Standing, RoleRefusal> {
+    let Some(ends_at) = ends_at.filter(|ends| now >= *ends) else {
+        return Ok(Standing::Whole);
+    };
+    let mut leavers: Vec<String> = Vec::new();
+    for name in &grant.roles {
+        let role = read(name)?;
+        let kept_until = ends_at.saturating_add(role.data_period_secs());
+        if now < kept_until
+            && let crate::role::LeaverRole::Named(leaver) = &role.leaver_role
+        {
+            leavers.push(leaver.clone());
+        }
+    }
+    leavers.sort();
+    leavers.dedup();
+    if leavers.is_empty() {
+        return Ok(Standing::Over);
+    }
+    let mut content = grant.clone();
+    content.roles = leavers;
+    content.capabilities.clear();
+    Ok(Standing::Leaver(content))
+}
+
+/// Refuse a recorded end that gives less notice than a role the grant names
+/// requires. `roles` are the grant's roles as read now; a role whose
+/// `allow_short_notice_end` is true never refuses. Zero days of notice means
+/// no notice is needed.
+pub fn ensure_end_notice(
+    roles: &[Role],
+    ends_at: u64,
+    now: u64,
+) -> Result<(), crate::identity::AuthorizedKeyEndError> {
+    let away = ends_at.saturating_sub(now);
+    for role in roles {
+        if role.allow_short_notice_end {
+            continue;
+        }
+        if away < role.notice_before_end_days.saturating_mul(86_400) {
+            return Err(crate::identity::AuthorizedKeyEndError::NoticeTooShort {
+                role: role.name.clone(),
+                notice_days: role.notice_before_end_days,
+                days_away: away / 86_400,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Why a grant's content at an instant cannot be had.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StandingRefusal {
+    #[error("{0}")]
+    Role(RoleRefusal),
+    #[error("{0}")]
+    Ended(crate::identity::AuthorizedKeyError),
+}
+
+/// What the verified `grant` gives at `now`: its own content before a
+/// recorded end, only its roles' leaver roles inside their data periods, and
+/// a typed refusal once every data period is over. Every reader that turns a
+/// grant into a caller's entries passes through here.
+pub fn content_at(
+    grant: &crate::identity::VerifiedAuthorizedKeyGrant,
+    now: u64,
+    read: impl FnMut(&str) -> Result<Role, RoleRefusal>,
+) -> Result<GrantContent, StandingRefusal> {
+    match standing_at(&grant.content, grant.ends_at, now, read).map_err(StandingRefusal::Role)? {
+        Standing::Whole => Ok(grant.content.clone()),
+        Standing::Leaver(content) => Ok(content),
+        Standing::Over => Err(StandingRefusal::Ended(
+            crate::identity::AuthorizedKeyError::Ended {
+                fingerprint: grant.fingerprint.clone(),
+                ended_at: lillux::time::iso8601_from_unix_secs(grant.ends_at.unwrap_or(now)),
+            },
+        )),
     }
 }
 

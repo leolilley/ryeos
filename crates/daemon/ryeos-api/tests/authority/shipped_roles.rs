@@ -111,3 +111,35 @@ fn the_routing_capabilities_belong_to_the_full_role_and_to_no_other_shipped_role
         }
     }
 }
+
+/// A person's role names the role they keep after a grant ends, and that role
+/// names none of its own, so reading `full` reads the leaver role too.
+#[test]
+fn the_shipped_full_role_names_the_leaver_role_that_holds_only_the_log_read() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let fingerprint = state.identity.fingerprint();
+    let full = Role::read_live(&state.engine, "full", fingerprint)
+        .expect("full loads, and the leaver role it names loads");
+    assert_eq!(
+        full.leaver_role,
+        ryeos_node_runtime::role::LeaverRole::Named("leaver".to_owned())
+    );
+    let leaver = Role::read_live(&state.engine, "leaver", fingerprint)
+        .expect("the shipped leaver role loads");
+    assert_eq!(
+        leaver.leaver_role,
+        ryeos_node_runtime::role::LeaverRole::None
+    );
+    let names: Vec<&str> = leaver
+        .capabilities
+        .iter()
+        .map(|capability| capability.name.as_str())
+        .collect();
+    assert_eq!(names, ["ryeos.execute.service.authority-log/read"]);
+    assert_eq!(leaver.capabilities[0].scope, GrantScope::Own);
+    for name in ["node-own", "mcp-server"] {
+        let role = Role::read_live(&state.engine, name, fingerprint).unwrap();
+        assert_eq!(role.leaver_role, ryeos_node_runtime::role::LeaverRole::None);
+    }
+}

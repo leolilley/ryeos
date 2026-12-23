@@ -112,6 +112,15 @@ pub fn extract_handler_error(err: &anyhow::Error) -> Option<HandlerError> {
         if let Some(refusal) = typed_operator_refusal(e) {
             return Some(refusal);
         }
+        if let Some(refusal) = e.downcast_ref::<
+            ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal,
+        >() {
+            return Some(typed_refusal(
+                refusal.code(),
+                refusal.status(),
+                refusal.message(),
+            ));
+        }
         // A remote node's HTTP refusal is found by type, never by its text, so no handler has to
         // remember to map it: the peer's status, typed code and body reach the caller as sent.
         if let Some(http) = e.downcast_ref::<crate::remote_http_error::RemoteHttpError>() {
@@ -562,6 +571,30 @@ mod project_shadow_tests {
                 }
                 other => panic!("expected the typed refusal, got {other:?}"),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod catalog_uploader_refusal_tests {
+    use super::*;
+    use ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal;
+
+    #[test]
+    fn a_catalog_uploader_refusal_in_the_chain_answers_its_own_code_and_status() {
+        for refusal in [
+            CatalogUploaderRefusal::NotListed,
+            CatalogUploaderRefusal::Frozen,
+        ] {
+            let error = anyhow::Error::new(refusal).context("catalog upload");
+            let Some(HandlerError::Structured { code, status, body }) =
+                extract_handler_error(&error)
+            else {
+                panic!("{refusal:?} was not recovered from the chain");
+            };
+            assert_eq!(code, refusal.code());
+            assert_eq!(status, refusal.status());
+            assert_eq!(body["error"], refusal.message());
         }
     }
 }

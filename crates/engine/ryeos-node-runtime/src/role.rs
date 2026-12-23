@@ -21,7 +21,7 @@ pub struct RoleFieldError {
 }
 
 impl RoleFieldError {
-    fn new(field: impl Into<String>, problem: impl Into<String>) -> Self {
+    pub(crate) fn new(field: impl Into<String>, problem: impl Into<String>) -> Self {
         Self {
             field: field.into(),
             problem: problem.into(),
@@ -64,9 +64,40 @@ pub struct Role {
     /// Whether a grant under the role must carry an expiry.
     pub expiry_required: bool,
     pub lifetime: Option<RoleLifetime>,
+    /// How many days before a grant's end the ending act must be made. Zero
+    /// means zero: no notice is required.
+    pub notice_before_end_days: u64,
+    /// How many days after the instant a grant ends the holder keeps what the
+    /// leaver role gives. Zero means the access stops with the grant.
+    pub data_period_days: u64,
+    /// Whether an act may end a grant with less notice than
+    /// `notice_before_end_days`. A revocation for compromise needs no such
+    /// allowance.
+    pub allow_short_notice_end: bool,
+    /// The role a holder keeps from the end of a grant until the data period
+    /// ends.
+    pub leaver_role: LeaverRole,
 }
 
-const ROLE_KEYS: &[&str] = &["capabilities", "limits", "expiry_required", "lifetime_secs"];
+/// What a role names as the role its holders keep after a grant ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeaverRole {
+    /// The word `none`: a role that is not a person's, which leaves nothing.
+    None,
+    /// The name of a role item whose own leaver role is `none`.
+    Named(String),
+}
+
+const ROLE_KEYS: &[&str] = &[
+    "capabilities",
+    "limits",
+    "expiry_required",
+    "lifetime_secs",
+    "notice_before_end_days",
+    "data_period_days",
+    "allow_short_notice_end",
+    "leaver_role",
+];
 const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "max_hops"];
 
 /// The limit names a role may carry: each is declared by the reader that
@@ -90,6 +121,12 @@ impl Role {
         }
     }
 
+    /// How long after a recorded end the node keeps what the grant covered,
+    /// in seconds.
+    pub fn data_period_secs(&self) -> u64 {
+        self.data_period_days.saturating_mul(86_400)
+    }
+
     /// A role named `name` that gives nothing: how a role counts where roles
     /// are not read, such as an offline operation's issuer chain.
     pub fn holding_nothing(name: &str) -> Self {
@@ -99,6 +136,10 @@ impl Role {
             limits: BTreeMap::new(),
             expiry_required: false,
             lifetime: None,
+            notice_before_end_days: 0,
+            data_period_days: 0,
+            allow_short_notice_end: false,
+            leaver_role: LeaverRole::None,
         }
     }
 
@@ -137,14 +178,49 @@ impl Role {
             Some(value) => limits(value)?,
         };
         let lifetime = map.get("lifetime_secs").map(lifetime).transpose()?;
+        let notice_before_end_days = days(map, "notice_before_end_days")?;
+        let data_period_days = days(map, "data_period_days")?;
+        let allow_short_notice_end = match map.get("allow_short_notice_end") {
+            None => return Err(RoleFieldError::new("allow_short_notice_end", "is missing")),
+            Some(value) => value.as_bool().ok_or_else(|| {
+                RoleFieldError::new("allow_short_notice_end", "must be true or false")
+            })?,
+        };
+        let leaver_role = match map.get("leaver_role") {
+            None => return Err(RoleFieldError::new("leaver_role", "is missing")),
+            Some(value) => {
+                let text = value.as_str().ok_or_else(|| {
+                    RoleFieldError::new("leaver_role", "must be a role name or none")
+                })?;
+                if text == "none" {
+                    LeaverRole::None
+                } else {
+                    validate_role_name(text)
+                        .map_err(|problem| RoleFieldError::new("leaver_role", problem))?;
+                    LeaverRole::Named(text.to_owned())
+                }
+            }
+        };
         Ok(Self {
             name: name.to_owned(),
             capabilities,
             limits,
             expiry_required,
             lifetime,
+            notice_before_end_days,
+            data_period_days,
+            allow_short_notice_end,
+            leaver_role,
         })
     }
+}
+
+/// A required whole number of days; zero is a value, absent is refused.
+fn days(map: &serde_yaml::Mapping, field: &str) -> Result<u64, RoleFieldError> {
+    map.get(field)
+        .ok_or_else(|| RoleFieldError::new(field, "is missing"))?
+        .as_u64()
+        .ok_or_else(|| RoleFieldError::new(field, "must be a whole number of days, zero or more"))
 }
 
 fn known_keys(

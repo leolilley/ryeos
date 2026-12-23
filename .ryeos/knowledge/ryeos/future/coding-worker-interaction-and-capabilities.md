@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:13Z:f5a395c48b7b5e5e5b72be162c15ff0d7338ccbcc56051069bb8aa8dde6564a5:ed25519.CeNKfyVjR/McnWW3sn49uWbKy/CYPhUrhNiTM/pF/bG0JkbB43Chh4V5tUSnmfOBY/iQq7jejrxsWOuKBUlyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:20Z:99faf4a802b21d44ddb15db15b6cf43702fd9c4ef4352b24c530c35ca5b1749a:ed25519.xEIO9Bwe1L9RjlyK21E/r1Izq39G7PzAvM9QHbpxlJJOkLLBQ8q55p1DS7UznnGVZg66tCTwSMRMqWtiNXInCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: coding-worker-interaction-and-capabilities
@@ -40,8 +40,8 @@ The 2026-10-05 documentation inspection found substantial foundations:
 
 | Existing document | Existing responsibility | Relationship to this note |
 | --- | --- | --- |
-| `bundles/standard/.ryeos/knowledge/ryeos/core/execution/worker-hosted-execution.md` | Commands, approvals, observations, checkpoints, resume, publication and lifecycle/recovery contracts | Reuse its identities and operations; this note specifies how their meaning should reach users |
-| `bundles/standard/.ryeos/knowledge/ryeos/core/kinds/worker.md` | Authored persistent subprocess, source and environment authority | A coding product remains a selected worker implementation |
+| `bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/execution/worker-hosted-execution.md` | Commands, approvals, observations, checkpoints, resume, publication and lifecycle/recovery contracts | Reuse its identities and operations; this note specifies how their meaning should reach users |
+| `bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/kinds/worker.md` | Authored persistent subprocess, source and environment authority | A coding product remains a selected worker implementation |
 | [UI development](../development/ui-development.md) and [UI design system](../development/ui-design-system.md) | Shared UI semantics, renderers, admitted project bindings and existing visual language | Extend those views and binding paths, not a separate coding application shell |
 | [Self-hosted implementation campaigns](self-hosted-implementation-campaigns.md) | Bounded work, candidate evaluation, continuation and explicit disposition | Agent completion, evaluation and publication remain distinct |
 | [Enduring working environment](enduring-working-environment.md) | Projects and work persist across models, processes and clients | Worker processes remain execution details in a project-centered experience |

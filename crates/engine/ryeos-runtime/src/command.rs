@@ -698,8 +698,13 @@ impl CommandRegistry {
 
     pub fn resolve(&self, argv: &[String]) -> Result<MatchedCommand, CommandRegistryError> {
         // Length zero matches only an empty `no_node_tokens` sequence, which
-        // only the registry of a machine with no node holds.
+        // only the registry of a machine with no node holds, and only a bare
+        // invocation (see [`is_bare`]): a word names some other command,
+        // which the empty sequence never takes in.
         for len in (0..=argv.len()).rev() {
+            if len == 0 && !is_bare(argv) {
+                continue;
+            }
             let prefix = argv[..len].to_vec();
             if let Some(index) = self.by_tokens.get(&prefix) {
                 let command = self.commands[*index].clone();
@@ -721,6 +726,23 @@ impl CommandRegistry {
             tokens: argv.to_vec(),
         })
     }
+}
+
+/// Whether `argv` is a bare invocation: flags only, each word being the value
+/// of the flag just before it (`--name value`). A word anywhere else, first
+/// or after a flag's value or after `--name=value`, names a command.
+fn is_bare(argv: &[String]) -> bool {
+    let mut value_may_follow = false;
+    for token in argv {
+        if token.starts_with('-') {
+            value_may_follow = token.starts_with("--") && !token.contains('=');
+        } else if value_may_follow {
+            value_may_follow = false;
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 fn validate_command(
@@ -993,6 +1015,43 @@ mod tests {
             },
             source_file: PathBuf::new(),
             provenance: CommandProvenance::default(),
+        }
+    }
+
+    /// The empty no-node sequence names a bare `ryeos` (no words, or flags
+    /// only); a word after it names another command and never resolves to
+    /// the bare one, so `ryeos node status` on a machine with no node is not
+    /// read as the bare command with `node status` as its arguments.
+    #[test]
+    fn the_empty_no_node_sequence_takes_a_bare_invocation_only() {
+        let mut bare = command("init", &["init"]);
+        bare.dispatch = CommandDispatch::LocalHandler {
+            handler: "init".into(),
+            resolve: CommandResolve::Package,
+            settings: None,
+            no_node_tokens: vec![Vec::new()],
+        };
+        let registry = CommandRegistry::from_records_without_node(&[bare], &policy()).unwrap();
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        for words in [
+            &[][..],
+            &["--node-profile", "standard"][..],
+            &["--node-profile", "standard", "--json"][..],
+            &["--app-root=/x", "--json"][..],
+        ] {
+            let matched = registry.resolve(&argv(words)).unwrap();
+            assert_eq!(matched.command.name, "init", "{words:?}");
+            assert_eq!(matched.consumed, 0, "{words:?}");
+        }
+        assert_eq!(registry.resolve(&argv(&["init"])).unwrap().consumed, 1);
+        for words in [
+            &["node", "status"][..],
+            &["status", "--json"][..],
+            &["--app-root", "/x", "node", "status"][..],
+            &["--json", "node", "status"][..],
+            &["--app-root=/x", "node"][..],
+        ] {
+            assert!(registry.resolve(&argv(words)).is_err(), "{words:?}");
         }
     }
 

@@ -731,7 +731,7 @@ mod tests {
             .map(|secs| format!("limits:\n  {DELEGATION_LIFETIME_LIMIT}: {secs}\n"))
             .unwrap_or_default();
         let body = format!(
-            "capabilities:\n  - name: \"{capability}\"\n    scope: {scope}\n{limits}expiry_required: false\n"
+            "capabilities:\n  - name: \"{capability}\"\n    scope: {scope}\n{limits}expiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
         );
         crate::role::Role::parse(name, &serde_yaml::from_str(&body).unwrap()).unwrap()
     }
