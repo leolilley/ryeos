@@ -1367,8 +1367,10 @@ impl ExactProcessIdentity {
             (Some(stat), Some(Err(listing))) if stat.state == 'Z' && listing.not_found
         );
         let decided = self.classify_observation(first, error);
-        let _ = reaped_meanwhile;
-        decided
+        if !reaped_meanwhile {
+            return decided;
+        }
+        self.classify_observation(observe(), error)
     }
 
     #[cfg(target_os = "linux")]
