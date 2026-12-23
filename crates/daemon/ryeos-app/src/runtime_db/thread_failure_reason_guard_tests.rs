@@ -28,19 +28,23 @@ fn only_the_failure_reason_module_and_the_runtime_db_name_the_failure_table() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     rust_files(&crates, &mut files);
-    let allowed = [
-        "runtime_db.rs",
-        "thread_failure_reason.rs",
-        "thread_failure_reason_guard_tests.rs",
-    ];
+    // Full paths under the ryeos-app crate, never bare file names.
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .expect("crate root");
+    let allowed: Vec<PathBuf> = [
+        "src/runtime_db.rs",
+        "src/runtime_db/thread_failure_reason.rs",
+        "src/runtime_db/thread_failure_reason_guard_tests.rs",
+    ]
+    .iter()
+    .map(|relative| app.join(relative))
+    .collect();
     let mut offenders = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).expect("read source");
-        let name = file
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
-        if text.contains(&table) && !allowed.contains(&name) {
+        let full = file.canonicalize().expect("source path");
+        if text.contains(&table) && !allowed.contains(&full) {
             offenders.push(file.display().to_string());
         }
     }
