@@ -430,56 +430,93 @@ else {
 }
 
 // Every link the accessibility mirror carries on the shipped page is pressed, as assistive
-// technology presses it. The refusal of hostile targets is the bridge link check's
-// (`check-bridge-links.py`, which loads the real bridge and its own scheme rules); this is the
-// other half: on the real page, a press must not leave the page or open a window unless the
-// link itself asks for a new tab, and a press on a link to this origin must reach Rust, which
-// the bridge shows by preventing the browser's own navigation.
+// technology presses it, and what the press must do depends on the link's kind. The kinds are the
+// ones `rune_bridge.js` builds (the block anchor in `syncA11y`, the text-run anchor in its run
+// loop); the refusal of hostile targets is `check-bridge-links.py`'s, not repeated here.
+//
+//   kind           what it is                                   a press must
+//   block-none     block anchor without an href (disabled,      send nothing, open nothing, leave the page
+//                  refused target)
+//   block-tab      block anchor, `target=_blank` (web link)     open a window and send nothing
+//   block-hash     block anchor to `#...` in a page             send nothing, change at most the hash
+//   block-press    block anchor to this origin, same tab        send exactly one `a11y_press` whose path is the
+//                                                               anchor's own, open nothing, keep the URL
+//   block-leaves   block anchor to a web address with no        not pressed: it would leave the page; counted
+//                  target (page mode)                           and printed
+//   run-none       text-run anchor, aria-disabled               send nothing, open nothing, keep the URL
+//   run-tab        text-run anchor, `target=_blank`             open a window and send nothing
+//   run-link       text-run anchor with a path or `#` (opaque)  send exactly one `a11y_link` with a path and
+//                                                               an index, open nothing, keep the URL
 {
-  const mirrorLinks = () => page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].map((a) => ({
-    href: a.getAttribute('href'),
-    target: a.getAttribute('target'),
-    label: a.getAttribute('aria-label') || a.textContent || '',
-    opaque: !!a._opaqueLink,
-  })));
+  const classify = `(a) => {
+    const href = a.getAttribute('href');
+    const block = a._a11yPath !== undefined;
+    if (block) {
+      if (href === null) return 'block-none';
+      if (a.getAttribute('target') === '_blank') return 'block-tab';
+      if (href.startsWith('#')) return 'block-hash';
+      const url = new URL(a.href, location.href);
+      return url.origin === location.origin ? 'block-press' : 'block-leaves';
+    }
+    if (a.getAttribute('aria-disabled') === 'true') return 'run-none';
+    if (a.getAttribute('target') === '_blank') return 'run-tab';
+    return 'run-link';
+  }`;
+  const mirrorLinks = () => page.evaluate((source) => {
+    const kindOf = eval(source);
+    return [...document.querySelectorAll('[data-rune-a11y] a')].map((a) => ({
+      kind: kindOf(a),
+      href: a.getAttribute('href'),
+      target: a.getAttribute('target'),
+      label: a.getAttribute('aria-label') || a.textContent || '',
+    }));
+  }, classify);
   const links = await mirrorLinks();
-  console.log(`accessibility mirror: ${links.length} links; hrefs ${JSON.stringify(links.map((link) => link.href))}`);
+  console.log(`accessibility mirror: ${links.length} links; ${JSON.stringify(links.map((link) => [link.kind, link.href]))}`);
   // A page with no link to press has checked nothing.
   if (links.length === 0) failures.push('the accessibility mirror carries no link: the press check measured nothing');
   const popups = [];
   const onPage = (opened) => popups.push(opened);
   page.context().on('page', onPage);
-  const here = page.url();
+  const here = new URL(page.url());
   for (const [position, link] of links.entries()) {
+    if (link.kind === 'block-leaves') {
+      console.log(`mirror link ${JSON.stringify(link.href)}: block-leaves, not pressed: it would leave the page`);
+      continue;
+    }
     popups.length = 0;
     // A press can re-render the mirror, so the link is found again by what it is, just before it
     // is pressed, among the links with the same key (the nth of them, as it was listed).
-    const key = JSON.stringify([link.href, link.target, link.label]);
-    const nth = links.slice(0, position).filter((other) => JSON.stringify([other.href, other.target, other.label]) === key).length;
+    const same = (other) => other.kind === link.kind && other.href === link.href && other.target === link.target && other.label === link.label;
+    const nth = links.slice(0, position).filter(same).length;
     await page.evaluate(() => { window.__rustPresses.length = 0; });
-    const outcome = await page.evaluate(([wanted, nthLink]) => {
-      const matches = [...document.querySelectorAll('[data-rune-a11y] a')].filter((a) => JSON.stringify([
-        a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('aria-label') || a.textContent || '',
-      ]) === wanted);
+    const outcome = await page.evaluate(([wanted, nthLink, source]) => {
+      const kindOf = eval(source);
+      const matches = [...document.querySelectorAll('[data-rune-a11y] a')].filter((a) => a.getAttribute('href') === wanted.href
+        && a.getAttribute('target') === wanted.target && (a.getAttribute('aria-label') || a.textContent || '') === wanted.label
+        && kindOf(a) === wanted.kind);
       const el = matches[nthLink];
       if (!el) return { found: false };
       el.click();
-      return { found: true, sameOrigin: el.href !== '' && new URL(el.href, location.href).origin === location.origin };
-    }, [key, nth]);
+      return { found: true, path: el._a11yPath ?? null };
+    }, [link, nth, classify]);
     if (!outcome.found) { failures.push(`mirror link ${JSON.stringify(link)} was gone just before it was pressed`); continue; }
     await page.waitForTimeout(500);
-    const toRust = await page.evaluate(() => window.__rustPresses.slice());
-    // A link that asks for a new tab (`target=_blank`: web and mail links, and a same-origin link
-    // written as an absolute address) is the browser's to open and needs no message to Rust. Any
-    // other link to this origin stays in the page, and its press must be the message Rust gets.
-    const asksForTab = link.href !== null && link.target === '_blank';
-    if (page.url() !== here) failures.push(`pressing mirror link ${JSON.stringify(link)} moved the page from ${here} to ${page.url()}`);
-    if (popups.length > 0 && !asksForTab) failures.push(`pressing mirror link ${JSON.stringify(link)} opened a window it did not ask for`);
-    if (popups.length > 1) failures.push(`pressing mirror link ${JSON.stringify(link)} opened ${popups.length} windows`);
-    if (!asksForTab && outcome.sameOrigin && link.href !== null && !link.opaque && toRust.length === 0) {
-      failures.push(`pressing the link to this origin ${JSON.stringify(link)} sent no a11y_press or a11y_link message to Rust`);
+    const sent = (await page.evaluate(() => window.__rustPresses.slice())).map((text) => JSON.parse(text));
+    const now = new URL(page.url());
+    const label = `${link.kind} ${JSON.stringify(link.href)}`;
+    const urlMoved = link.kind === 'block-hash' ? now.origin + now.pathname + now.search !== here.origin + here.pathname + here.search : now.href !== here.href;
+    if (urlMoved) failures.push(`pressing ${label} moved the page from ${here.href} to ${now.href}`);
+    const opensTab = link.kind === 'block-tab' || link.kind === 'run-tab';
+    if (popups.length > (opensTab ? 1 : 0)) failures.push(`pressing ${label} opened ${popups.length} windows; it may open ${opensTab ? 'one' : 'none'}`);
+    if (link.kind === 'block-press') {
+      if (sent.length !== 1 || sent[0].kind !== 'a11y_press' || sent[0].path !== outcome.path) failures.push(`pressing ${label} must send exactly one a11y_press with the anchor's path ${JSON.stringify(outcome.path)}; sent ${JSON.stringify(sent)}`);
+    } else if (link.kind === 'run-link') {
+      if (sent.length !== 1 || sent[0].kind !== 'a11y_link' || sent[0].path === undefined || typeof sent[0].link !== 'number') failures.push(`pressing ${label} must send exactly one a11y_link with a path and an index; sent ${JSON.stringify(sent)}`);
+    } else if (sent.length !== 0) {
+      failures.push(`pressing ${label} must send nothing to Rust; sent ${JSON.stringify(sent)}`);
     }
-    console.log(`mirror link ${JSON.stringify(link.href)}: ${asksForTab ? 'new tab' : outcome.sameOrigin ? 'this origin' : 'other'}, ${popups.length} windows, sent ${JSON.stringify(toRust)}`);
+    console.log(`mirror link ${JSON.stringify(link.href)}: ${link.kind}, ${popups.length} windows, sent ${JSON.stringify(sent)}`);
     for (const opened of popups) await opened.close().catch(() => {});
   }
   page.context().off('page', onPage);
