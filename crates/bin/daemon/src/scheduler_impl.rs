@@ -199,7 +199,7 @@ impl AppSchedulerContext {
                         ),
                         &spec.execution,
                     );
-                ryeos_app::live_project_path::admit_live_project_path(
+                let admitted = ryeos_app::live_project_path::admit_live_project_path(
                     &state,
                     &principal,
                     every_owner,
@@ -225,7 +225,7 @@ impl AppSchedulerContext {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
                 self.verify_bound_authority(spec, Some(&context.original_path), authority)?;
                 ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-                    context.effective_path,
+                    admitted,
                     context.request_engine,
                     authority.clone(),
                 )

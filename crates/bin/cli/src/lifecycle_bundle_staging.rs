@@ -2,7 +2,7 @@
 //! for the signed offline operations that activate one staged bundle, or the
 //! stages of a pull's plan in order.
 //!
-//! The command signs the request with the node's own operator key and queues
+//! The command signs the request with this machine's client key and queues
 //! it in the node's inbox; it applies nothing. The daemon applies it at its
 //! next start, before any other startup check, and the receipt (applied or
 //! refused, with its closed code) is read with
@@ -22,7 +22,7 @@ use ryeos_node::offline_operation::deliver::{
     Accepted, DeliveryError, accept_local, local_facts_report,
 };
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now, signer_authority};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
 #[command(
     name = "ryeos node bundle-staging apply",
     about = "Queue the signed request that activates a staged bundle at the node's next start",
-    long_about = "Signs a `node.bundle.apply-staged` request with this node's operator key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. Only the node's own operator key can sign this operation. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
+    long_about = "Signs a `node.bundle.apply-staged` request with this machine's client key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. The node judges the signing key's grant: only a key holding the operation's exact scope can queue it. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
     no_binary_name = true
 )]
 struct ApplyArgs {
@@ -315,7 +315,7 @@ fn request_outcome(report: &Value, request_digest: &str) -> RequestOutcome {
     RequestOutcome::StillQueued
 }
 
-/// Sign `arguments` for `operation` with the node's own operator key and
+/// Sign `arguments` for `operation` with this machine's client key and
 /// queue the request in the node's inbox.
 fn sign_and_queue(
     app_root: &Path,
@@ -324,7 +324,7 @@ fn sign_and_queue(
     operation: &str,
     arguments: Value,
 ) -> Result<Accepted> {
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+    let key_path = crate::lifecycle_offline_operation::client_key_path(
         Some(app_root.to_path_buf()),
         signing_key,
     )?;
@@ -333,11 +333,7 @@ fn sign_and_queue(
     let signer = lillux::signature::compute_fingerprint(&key.public_key());
 
     let report = local_facts_report(app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; only the local operator may sign {operation}"
-        );
-    }
+    let grant = signer_authority(&report, &signer)?;
     let node_fingerprint = report
         .get("node_fingerprint")
         .and_then(Value::as_str)
@@ -367,7 +363,7 @@ fn sign_and_queue(
             pins,
             limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes,
-            remote: None,
+            grant,
         },
         &key,
     )?;
