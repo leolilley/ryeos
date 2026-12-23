@@ -7,6 +7,7 @@
 #[path = "../common/stub_rig.rs"]
 mod stub_rig;
 
+mod follow_child_caps_e2e;
 mod goal_judge_e2e;
 mod graph_action_completes_with_permitted_cap_e2e;
 mod graph_fail_node_e2e;
