@@ -7,6 +7,7 @@ pub mod accounting_reset;
 pub mod apply_authority;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
+pub mod bundle_set_update_stage;
 pub mod bundle_staging;
 pub mod capability_report;
 pub mod capability_report_depths;

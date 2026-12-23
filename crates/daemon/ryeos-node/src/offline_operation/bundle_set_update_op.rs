@@ -16,12 +16,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bundle_set_update::BundleSetUpdateSelection;
+use crate::bundle_set_update_stage::{self, BundleSetUpdateStage};
 
 use super::contract::is_digest;
 use super::table::HandlerContext;
 
 /// The stable code of a request whose set was never staged.
 pub const BUNDLE_SET_UPDATE_UNSTAGED: &str = "bundle_set_update_unstaged";
+
+/// A stage record that is not signed by this node, or names another request.
+pub const BUNDLE_SET_UPDATE_STAGE_UNVERIFIED: &str = "bundle_set_update_stage_unverified";
+
+/// A stage record made for other arguments than the request's.
+pub const BUNDLE_SET_UPDATE_STAGE_MISMATCH: &str = "bundle_set_update_stage_mismatch";
 
 /// Most bytes of a remote, namespace, set or channel name.
 const MAX_NAME: usize = 128;
@@ -106,19 +113,66 @@ impl BundleSetUpdateArguments {
     }
 }
 
-/// Apply the staged set. Until a request can be staged, no request has staged
-/// material, so every request is refused and nothing is fetched or installed.
+fn refused(arguments: &BundleSetUpdateArguments, code: &str, detail: &str) -> Value {
+    json!({
+        "outcome": "refused",
+        "code": code,
+        "catalog_remote": arguments.catalog_remote,
+        "expected_bundle_set": arguments.expected_bundle_set,
+        "detail": detail,
+        "note": "nothing was fetched, installed or registered",
+    })
+}
+
+/// Apply the staged set. The stage comes from the node's own staging, found by
+/// the request's digest; a request with none is refused without fetching, and
+/// a stage that does not name this request's remote, namespace and expected
+/// set is refused. Applying a found stage is not built yet, so a request with
+/// a stage is refused too, and the stage is left in place.
 pub(super) fn bundle_set_update(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleSetUpdateArguments = ctx.arguments()?;
     arguments.validate()?;
-    Ok(json!({
-        "outcome": "refused",
-        "code": BUNDLE_SET_UPDATE_UNSTAGED,
-        "catalog_remote": arguments.catalog_remote,
-        "expected_bundle_set": arguments.expected_bundle_set,
-        "detail": "no staged material exists for this request",
-        "note": "nothing was fetched, installed or registered",
-    }))
+    let node_key = ctx.node.signing_key().public_key();
+    let found = bundle_set_update_stage::read(ctx.app_root, ctx.request_digest, &node_key);
+    Ok(decide(&arguments, found.map_err(|_| ())))
+}
+
+/// What a request gets, from the stage lookup alone. `Err` is a record that
+/// did not verify.
+fn decide(
+    arguments: &BundleSetUpdateArguments,
+    found: Result<Option<BundleSetUpdateStage>, ()>,
+) -> Value {
+    let Ok(found) = found else {
+        return refused(
+            arguments,
+            BUNDLE_SET_UPDATE_STAGE_UNVERIFIED,
+            "the stage record does not verify under this node's key",
+        );
+    };
+    let Some(stage) = found else {
+        return refused(
+            arguments,
+            BUNDLE_SET_UPDATE_UNSTAGED,
+            "no staged material exists for this request",
+        );
+    };
+    if stage.catalog_remote != arguments.catalog_remote
+        || stage.catalog_namespace != arguments.catalog_namespace
+        || stage.expected_bundle_set != arguments.expected_bundle_set
+        || stage.allow_catalog_rollback != arguments.allow_catalog_rollback
+    {
+        return refused(
+            arguments,
+            BUNDLE_SET_UPDATE_STAGE_MISMATCH,
+            "the stage was made for a different remote, namespace, expected set or rollback permission",
+        );
+    }
+    refused(
+        arguments,
+        BUNDLE_SET_UPDATE_UNSTAGED,
+        "applying a staged set is not available in this build",
+    )
 }
 
 #[cfg(test)]

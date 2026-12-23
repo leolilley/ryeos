@@ -1,0 +1,162 @@
+//! The stage record of a `node.bundle-set.update` request.
+//!
+//! Submit fetches and verifies a bundle set, then writes one node-signed
+//! record here, named by the digest of the signed request. The start-time
+//! apply reads it back, checks it still names this request, and re-verifies
+//! everything else itself: the record is evidence of what submit resolved,
+//! never authority. It is its own kind in its own directory, beside
+//! `bundle-staging` and outside that store's schema and listing, so the
+//! bundle-staging schema checks never see it.
+//!
+//! One record per request digest. A record is removed when its request is
+//! applied or withdrawn.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail, ensure};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
+use serde::{Deserialize, Serialize};
+
+/// Schema tag of the record.
+pub const STAGE_SCHEMA: &str = "ryeos.bundle-set-update-stage/v1";
+
+/// Directory under the node's state directory.
+pub const STAGE_DIR: &str = "bundle-set-update-stage";
+
+const RECORD_SUFFIX: &str = ".stage";
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const PRIVATE_DIR_MODE: u32 = 0o700;
+
+/// The node-signed body of a stage record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleSetUpdateStage {
+    pub schema: String,
+    /// Digest of the signed request this stage was made for; also the file name.
+    pub request_digest: String,
+    /// Fingerprint of the key that signed the request, without `fp:`.
+    pub signer_fingerprint: String,
+    pub catalog_remote: String,
+    pub catalog_namespace: String,
+    /// The coordinate submit resolved.
+    pub catalog_publication_attestation_hash: String,
+    pub catalog_publication_hash: String,
+    pub catalog_snapshot_hash: String,
+    pub set_attestation_hash: String,
+    pub set_hash: String,
+    pub catalog_publication_sequence: u64,
+    /// The digest of the bundle set the update leaves, as the request signed it.
+    pub expected_bundle_set: String,
+    /// Whether the request allowed a catalog rollback.
+    pub allow_catalog_rollback: bool,
+    /// The node's claim of when it staged this. Nothing orders by it.
+    pub staged_at: String,
+}
+
+impl BundleSetUpdateStage {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.schema == STAGE_SCHEMA,
+            "the stage record has an unknown schema"
+        );
+        for (what, hash) in [
+            ("request_digest", &self.request_digest),
+            (
+                "catalog_publication_attestation_hash",
+                &self.catalog_publication_attestation_hash,
+            ),
+            ("catalog_publication_hash", &self.catalog_publication_hash),
+            ("catalog_snapshot_hash", &self.catalog_snapshot_hash),
+            ("set_attestation_hash", &self.set_attestation_hash),
+            ("set_hash", &self.set_hash),
+            ("expected_bundle_set", &self.expected_bundle_set),
+        ] {
+            ensure!(
+                lillux::valid_hash(hash),
+                "the stage record's `{what}` is not a SHA-256 digest"
+            );
+        }
+        ensure!(
+            !self.catalog_remote.is_empty() && !self.catalog_namespace.is_empty(),
+            "the stage record names no remote or namespace"
+        );
+        Ok(())
+    }
+}
+
+/// `<state>/bundle-set-update-stage` for the node at `app_root`.
+pub fn stage_root_for(app_root: &Path) -> PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
+        .state()
+        .join(STAGE_DIR)
+}
+
+fn record_path(app_root: &Path, request_digest: &str) -> Result<PathBuf> {
+    ensure!(
+        lillux::valid_hash(request_digest),
+        "a request is named by a SHA-256 digest"
+    );
+    Ok(stage_root_for(app_root).join(format!("{request_digest}{RECORD_SUFFIX}")))
+}
+
+/// Write the record for one request, node-signed. A record already there for
+/// the same request is replaced, so a rerun of submit converges.
+pub fn write(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    stage: &BundleSetUpdateStage,
+) -> Result<()> {
+    stage.validate()?;
+    let path = record_path(app_root, &stage.request_digest)?;
+    let root = stage_root_for(app_root);
+    if let Some(parent) = root.parent() {
+        std::fs::create_dir_all(parent).context("create the state directory")?;
+    }
+    if std::fs::symlink_metadata(&root).is_err() {
+        lillux::create_directory_exact_mode(&root, PRIVATE_DIR_MODE)
+            .context("create the stage directory")?;
+    }
+    let body = serde_json::to_string(stage)?;
+    let signed = lillux::signature::sign_content(&body, node_key, "#", None);
+    lillux::atomic_write_private(&path, signed.as_bytes()).context("write the stage record")?;
+    Ok(())
+}
+
+/// Read the record for a request: `Ok(None)` when there is none. A record
+/// that is not signed by this node, has another schema, or names another
+/// request is an error, never read as a stage.
+pub fn read(
+    app_root: &Path,
+    request_digest: &str,
+    node_key: &PublicKey,
+) -> Result<Option<BundleSetUpdateStage>> {
+    let path = record_path(app_root, request_digest)?;
+    let bytes = match lillux::read_regular_file_bounded_no_follow(&path, MAX_RECORD_BYTES) {
+        Ok(bytes) => bytes,
+        Err(_) if !path.exists() => return Ok(None),
+        Err(error) => return Err(error).context("read the stage record"),
+    };
+    let body = ryeos_engine::trust::verify_node_signed_text(&path, &bytes, node_key)
+        .context("the stage record is not signed by this node")?;
+    let stage: BundleSetUpdateStage =
+        serde_json::from_str(&body).context("the stage record does not parse")?;
+    stage.validate()?;
+    if stage.request_digest != request_digest {
+        bail!("the stage record names another request");
+    }
+    Ok(Some(stage))
+}
+
+/// Remove the record for a request, applied or withdrawn. Nothing there is
+/// not an error.
+pub fn remove(app_root: &Path, request_digest: &str) -> Result<()> {
+    let path = record_path(app_root, request_digest)?;
+    if path.exists() {
+        lillux::atomic_fs::remove_file_durable(&path).context("remove the stage record")?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "bundle_set_update_stage_tests.rs"]
+mod tests;
