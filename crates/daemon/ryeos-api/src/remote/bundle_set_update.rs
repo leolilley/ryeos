@@ -361,7 +361,7 @@ impl RemoteAuthority {
             .as_ref()
             .map(|(value, _, _)| value.selection_hash.clone());
         let offline = ryeos_node::bundle_set_update::prepare_offline_deployment_selection(
-            &request.operator_signing_key,
+            request.operator_signing_key,
             &coordinate,
             OfflineDeploymentSelectionInput {
                 target_identity: self.completion.node_fingerprint.clone(),
@@ -520,7 +520,7 @@ impl RemoteAuthority {
         let new_installed_set_digest =
             ryeos_app::bundle_set_transaction::installed_set_digest(future.values().cloned())?;
         let operator_pem =
-            lillux::read_regular_file_bounded_no_follow(&request.operator_signing_key, 64 * 1024)?;
+            lillux::read_regular_file_bounded_no_follow(request.operator_signing_key, 64 * 1024)?;
         let signer = ryeos_node::OfflineInitCompletionSigner::from_pkcs8_pem(std::str::from_utf8(
             &operator_pem,
         )?)?;
