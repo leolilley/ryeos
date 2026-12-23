@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T00:14:42Z:de9bbf9dab769e5fe2b2d449635b15abf8cb6ae82eb9fe74f77e57509b2f7924:ed25519.UtNI2NmaFtE79u6M5nlwsPA+hI1yaZ/BXr+4wOyIfad16mrXGy6zlDVxO2HpjQEAelYDQNjaHEg5rexyvi04Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T04:34:13Z:6f9c3d4829968a1a47c996394825a6fe34410fcdefd7cb0d9693b630fbcdbeb5:ed25519.U/uwJhjc7LFo0BpZfmBhFUwZYD+tYOVrt7q9glKVWX6y8uicO7vqajxBPBSxXGHUlp5UC4WA2Fr6YTRjA5xAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -2034,8 +2034,7 @@ snapshot so the session has that identity:
 
 ```bash
 ryeos external-content bind \
-  <staging_id> <request_digest> <manifest_hash> \
-  tool:<tool> project_product \
+  <staging_id> <request_digest> <manifest_hash> project_product \
   --project-identity pid:v1:<owner>/<name> --no-project
 ryeos execute tool:<tool> --project <project-path> \
   --project-snapshot <project_snapshot_hash>
