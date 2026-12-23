@@ -32,7 +32,7 @@ pub use ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR;
 use ryeos_node_runtime::authority_log::node_roles::{ROLE_FILE_MAX_BYTES, is_role_file_name};
 
 /// The log entry kind of an accepted role edit.
-pub const ROLE_CHANGE_KIND: &str = "role_change";
+pub use ryeos_node_runtime::act_applier::ROLE_CHANGE_KIND;
 
 /// One edit the start accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]

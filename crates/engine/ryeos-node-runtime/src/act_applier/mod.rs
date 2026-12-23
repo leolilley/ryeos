@@ -40,6 +40,21 @@ pub use recover::RecoverReport;
 
 /// The kind of a node's genesis grant entry.
 pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
+/// A grant written for a key: issued, admitted by token or enrolled.
+pub const GRANT_ISSUE_KIND: &str = "grant_issue";
+/// A grant's expiry moved later by its renewal.
+pub const GRANT_RENEW_KIND: &str = "grant_renew";
+/// A grant given an end, or its end moved.
+pub const GRANT_END_KIND: &str = "grant_end";
+/// A grant withdrawn by a revocation, live or on a stopped node; the entry's
+/// `via` says which.
+pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+/// The node policy changed.
+pub const POLICY_CHANGE_KIND: &str = "policy_change";
+/// The node's authorization was reset.
+pub const AUTHORIZATION_RESET_KIND: &str = "authorization_reset";
+/// A role item changed.
+pub const ROLE_CHANGE_KIND: &str = "role_change";
 
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.

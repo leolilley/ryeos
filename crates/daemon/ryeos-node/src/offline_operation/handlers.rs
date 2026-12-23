@@ -993,7 +993,7 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         super::act::apply(
             ctx,
             ryeos_node_runtime::act_applier::Act {
-                kind: "policy_change".to_owned(),
+                kind: ryeos_node_runtime::act_applier::POLICY_CHANGE_KIND.to_owned(),
                 actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
                 subject: None,
                 act: json!({
@@ -1236,7 +1236,7 @@ pub(super) fn policy_apply(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "policy_change".to_owned(),
+            kind: ryeos_node_runtime::act_applier::POLICY_CHANGE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: None,
             act: json!({
@@ -1292,7 +1292,7 @@ pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "policy_change".to_owned(),
+            kind: ryeos_node_runtime::act_applier::POLICY_CHANGE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: None,
             act: json!({
@@ -1939,7 +1939,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "grant_issue".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: Some(subject_identity),
             act: json!({
@@ -2923,7 +2923,7 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "authorization_reset".to_owned(),
+            kind: ryeos_node_runtime::act_applier::AUTHORIZATION_RESET_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: Some(ryeos_node_runtime::identity::identity_of_key(
                 &trust,
@@ -3083,7 +3083,7 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
         }
         let receipt = &withdrawal.receipt;
         acts.push(ryeos_node_runtime::act_applier::Act {
-            kind: "grant_withdraw".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_WITHDRAW_KIND.to_owned(),
             actor: actor.clone(),
             subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
             act: json!({
