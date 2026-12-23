@@ -836,3 +836,102 @@ async fn explain_as(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// A resume is judged against the grant as it stands now. The owner's grant
+/// is narrowed before the first boundary, so the schedule pauses; resuming it
+/// while the grant stays narrowed is refused with the typed code; no fire
+/// goes out across later boundaries; and only once the owner's grant covers the
+/// schedule again, and the owner has reauthorized it, does a resume fire again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_is_judged_against_the_grant_as_it_stands() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            doctor_registration(&h, "narrowed-resume", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+
+    // Narrow the grant: a new generation that no longer covers the schedule's
+    // read capability. The first boundary pauses the schedule.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let narrowed: Vec<&str> = OWNER_SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| *scope != "ryeos.read.project.live")
+        .collect();
+    owner.grant(&h, &narrowed).await;
+    journal_records(&h, "narrowed-resume", "authority_changed").await;
+    explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
+
+    // A resume while the grant is narrowed is refused, typed.
+    let fires_before = fire_count(&h, &owner, "narrowed-resume").await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
+    assert!(
+        body.to_string().contains("schedule_authority_invalid"),
+        "{body:#}"
+    );
+    let explained = explain_as(&h, &owner, "narrowed-resume", |_| true).await;
+    assert_eq!(explained["enabled"], false, "still paused: {explained:#}");
+
+    // Across at least two later boundaries (interval 5 s) nothing fires.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        fire_count(&h, &owner, "narrowed-resume").await,
+        fires_before,
+        "no fire after the refused resume"
+    );
+
+    // Authority restored: a covering grant, reauthorize, then resume fires.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    owner.grant(&h, OWNER_SCOPES).await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/reauthorize",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    result(status, &body, "owner reauthorizes under the covering grant");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    result(status, &body, "owner resumes once authority holds");
+    await_dispatched_fire(&h, &owner, "narrowed-resume").await;
+}
+
+/// How many fires the owner's history shows for the schedule.
+async fn fire_count(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) -> usize {
+    let (status, body) = owner
+        .exec(
+            h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+    result(status, &body, "owner reads fire history")["fires"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
