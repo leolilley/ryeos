@@ -148,7 +148,7 @@ pub fn queue_policy_edit(
         .context("the node has no identity; it is not initialized")?;
     let signer = lillux::signature::compute_fingerprint(&key.public_key());
     let report = deliver::facts_report(app_root, &node, Some(&signer))?;
-    let remote = sign::signer_authority(&report, &signer)?;
+    let grant = sign::signer_authority(&report, &signer)?;
     let spec = table::lookup(POLICY_APPLY).context("this build has no node.policy-apply")?;
     let reported = report
         .get("facts")
@@ -179,7 +179,7 @@ pub fn queue_policy_edit(
             pins,
             limits: limits::from_report(&report)?,
             lifetime_minutes: None,
-            remote,
+            grant,
         },
         key,
     )?;

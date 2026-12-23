@@ -200,6 +200,42 @@ rows:
   changes_with: ''
   not_reached: the handler's own check (check_caller for each entry's body at its parties, authority_log_read.rs) needs a signed log; the table's node is built without a genesis, so every admitted call stops `authority_log_unsigned` (typed 503), an answer an owner could act on; the per-body answers are tested in authority_log_read_tests.rs
 - kind: service
+  id: blob/read
+  gap: none
+  params:
+    path: src/main.rs
+    root:
+      kind: project_head
+      project:
+        kind: named
+        name: placeholder
+  today:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
+- kind: service
   id: bundle-catalog/export-recovery
   gap: none
   today:
@@ -6767,6 +6803,34 @@ rows:
   why: ''
   changes_with: ''
 - kind: service
+  id: system/sync-table
+  gap: empty-caps
+  today:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+- kind: service
   id: threads/accounting/summary
   gap: none
   today:
@@ -7411,6 +7475,41 @@ rows:
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
   not_reached: the table's request names neither thread_id nor chain_root_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; authority_family_threads reads planted threads
+- kind: service
+  id: tree/list
+  gap: none
+  params:
+    root:
+      kind: project_head
+      project:
+        kind: named
+        name: placeholder
+  today:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
 - kind: service
   id: trust/list
   gap: none

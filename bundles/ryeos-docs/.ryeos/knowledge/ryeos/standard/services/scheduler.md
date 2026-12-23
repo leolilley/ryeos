@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T18:34:45Z:a1bee0b9f50d3c04a5e90061f7993c45b94d2bba4aadaf722723d4ceb2268f9b:ed25519.cw5mXR6mJPfeO5B3iFG6b+AY5tLsLsbFjf4y9CYPOyfmSugyRDq/9JBc9WeF3CfK5IcKjdzPCjvkS00vrjeyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T03:08:39Z:a2333a3601b9f537336c57769dfd5d5c2d52cd0eba0632016bd6e3be96e9fbe8:ed25519.MZE3Zsyd44Tj79HAsj64fXVhpgnJ7ExiTJ2e9nIzvK5kMf8lM9Br/vHLHk6J/9DoQX+MxEqQRPPXMWm3mFmtDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, scheduler, scheduling]
@@ -8,7 +8,7 @@ description: Scheduler service reference.
 
 # Services: scheduler
 
-Invariant: scheduler services manage one-shot and recurring capsule-producing subprocess Tool specs and fire history in daemon state.
+Invariant: scheduler services manage one-shot and recurring specs for items that produce an admitted launch capsule (directives, graphs and subprocess tools), and their fire history, in daemon state.
 
 Services: `scheduler/register`, `scheduler/list`, `scheduler/deregister`, `scheduler/pause`, `scheduler/resume`, `scheduler/reauthorize`, `scheduler/explain`, `scheduler/explain_fire`, `scheduler/show_fires`, and `scheduler/next_fires` (the next `count` fire times, at most the item's `max_count`).
 
@@ -80,6 +80,6 @@ fire while a later fire receives a fresh observation coordinate.
 
 Scheduler service and command descriptors live in the independently selected
 scheduling bundle, which requires Core service support. This reference stays
-with the current Standard knowledge content owner. In-process service and
+in the `ryeos-docs` bundle. In-process service and
 method dispatch targets are ineligible under the capsule-producing dispatch
 guard; neither selecting scheduling nor this documentation grants authority.

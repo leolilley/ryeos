@@ -375,6 +375,7 @@ mod integration_tests {
                             )
                             .unwrap(),
                         ),
+                        confined_workspace: None,
                     }),
             )
             .unwrap();
@@ -430,6 +431,7 @@ mod integration_tests {
                         executor_ref: None,
                         runtime_ref: None,
                         live_root_identity: None,
+                        confined_workspace: None,
                     }),
             )
             .unwrap();
@@ -1653,6 +1655,7 @@ mod integration_tests {
                 )
                 .unwrap(),
             ),
+            confined_workspace: None,
         };
         // A machine continuation requires the source be RUNNING with a captured
         // ResumeContext, so make each successor continuable before extending.
@@ -1809,6 +1812,7 @@ mod integration_tests {
                 )
                 .unwrap(),
             ),
+            confined_workspace: None,
         };
         let make_continuable = |id: &str| {
             store
