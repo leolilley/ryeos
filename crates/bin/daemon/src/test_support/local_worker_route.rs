@@ -2,10 +2,11 @@
 //! local worker, for daemon tests that need no model and no network.
 //!
 //! The bundle plants one signed provider record whose transport is
-//! `admitted_local_worker`, the signed worker it names (a script that speaks
-//! the persistent-session wire protocol, a statically linked test executable
-//! the CI step builds) and nothing else. It is a contract fixture, not a model: it
-//! checks the route's records, never a model's output. Each answer names the
+//! `admitted_local_worker`, the signed worker it names (a test executable that
+//! speaks the persistent-session wire protocol) and nothing else. A
+//! `persistent_session` worker must be a static executable, because its
+//! enclosure mounts no system directories; the CI step builds it statically.
+//! It is a contract fixture, not a model: it checks the route's records, never a model's output. Each answer names the
 //! worker's process and the request's position in it, so a replayed answer is
 //! the only way two runs can carry equal bytes.
 //!

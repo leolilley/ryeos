@@ -4,8 +4,9 @@
 //! The route is a contract fixture (`test_support::local_worker_route`): a
 //! signed worker that answers every request with a fixed text. It checks the
 //! route's records, not a model. A persistent session runs under a captured
-//! filesystem ceiling, which only an enforced node admits, so this suite runs
-//! in the process-scope lane (`isolation = "process_scope"` in
+//! filesystem ceiling, which only an enforced node admits, and its enclosure
+//! mounts no system directories, so the worker is a static executable. This
+//! suite runs in the process-scope lane (`isolation = "process_scope"` in
 //! `e2e-coverage.toml`).
 
 use std::path::Path;
