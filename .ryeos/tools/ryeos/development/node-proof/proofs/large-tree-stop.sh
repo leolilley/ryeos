@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-23T00:17:28Z:fe09fbda75399d1493c3e4c742c66e185e48aa35474463e23fd331e45dae84f5:ed25519.j6fHVXFlDwXpjpaxyc+mciEQPHFTpdnsxb4P3Nu7G5O5ZdKrjS/K8lHBh3ebA1LXF1r3UFFo6lCjsJD1L019Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T00:17:40Z:7baf09a4947d273bc2643b9941ea2b74ac69ac410559ca0e8486733bc7df45eb:ed25519.nGr2iXFINXX0SHi2tTTr4jzsX9GWAAo3hk6DvLVL6DbgqW2rikl2zT3wixPZkgQHAuPX0tFieyx7OZD7zDHFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -297,7 +297,7 @@ for n in $(seq 1 "$runs"); do
     fi
     seen_thread="$(printf '%s' "$seen_cwd" | grep -o 'T-[0-9a-f-]*' | head -n 1 || true)"
     note "    run $n/$runs isolation (node doctor): $(isolation_report)"
-    note "    run $n/$runs bind line (node log, ${seen_thread:-no thread id in the child's cwd}): $(bind_line "$seen_thread")"
+    note "    run $n/$runs bind line (node log, ${seen_thread:-no thread id in the child cwd}): $(bind_line "$seen_thread")"
     after="$(daemon_identity)"
     if [[ "$after" == "$before" ]]; then
         if [[ "$held" == yes* ]]; then verdict=PASS; else verdict=FAIL; fi
