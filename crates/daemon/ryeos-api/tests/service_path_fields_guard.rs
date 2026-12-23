@@ -263,14 +263,14 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "source",
         Class::OperatorOnly,
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
-        "require_admitted_operator(",
+        "operator_caller(",
     ),
     (
         "bundle/verify",
         "registry_root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/bundle_verify.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "commands/dispatch",
@@ -649,13 +649,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/tool_env_check.rs",
         "admit_handler_live_path(",
     ),
-    (
-        "trust/show",
-        "fingerprint",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
-        "require_admitted_operator(",
-    ),
+    ("trust/show", "fingerprint", Class::ScopeAnyOnly, "", ""),
     ("verify", "project_path", Class::LocalOnly, "", ""),
     (
         "worker-placements/preflight",

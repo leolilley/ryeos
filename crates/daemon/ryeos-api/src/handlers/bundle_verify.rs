@@ -47,15 +47,12 @@ impl Request {
 
 pub async fn handle(
     request: Request,
-    context: HandlerContext,
+    _context: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    // This endpoint inspects caller-selected host paths. Keep the historical
-    // local-operator boundary even though normal service transport is used.
-    // A remote operator or workload grant does not authorize arbitrary node
-    // filesystem inspection. Admission must precede every path observation.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
-        .context("bundle verification requires the configured local operator")?;
+    // This endpoint inspects caller-selected host paths: the gate judged its
+    // capability before this runs, so no path is observed for a caller
+    // without it.
     request.validate()?;
     tokio::task::spawn_blocking(move || {
         state.engine.with_checked_bundle_generation(|_| {

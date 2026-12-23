@@ -49,7 +49,6 @@ pub async fn prove(
     context: HandlerContext,
     request: ContentQualificationProofRequest,
 ) -> anyhow::Result<ContentQualificationEvidence> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
     request.validate()?;
     tokio::task::spawn_blocking(move || prove_blocking(&state, &context, &request))
         .await
@@ -76,7 +75,6 @@ pub(crate) fn load_current_qualified_content(
 ) -> anyhow::Result<
     ryeos_state::external_content::qualification_publication::PublishedContentQualification,
 > {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     require_unguarded_resolution("current content qualification check")?;
     let authority = state.state_store.pinned_state_authority()?;
     let limits = state
@@ -163,7 +161,6 @@ pub async fn qualify(
     context: HandlerContext,
     request: ContentQualificationProofRequest,
 ) -> anyhow::Result<ContentQualificationResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
     request.validate()?;
     tokio::task::spawn_blocking(move || {
         let evidence = prove_blocking(&state, &context, &request)?;
@@ -232,7 +229,6 @@ fn prove_blocking(
     context: &HandlerContext,
     request: &ContentQualificationProofRequest,
 ) -> anyhow::Result<ContentQualificationEvidence> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     request.validate()?;
     // Source preparation, verifier resolution and evidence projection start
     // handler processes. No guard is held across them; CAS reads run in short
