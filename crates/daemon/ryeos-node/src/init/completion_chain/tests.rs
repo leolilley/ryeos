@@ -4,6 +4,7 @@ use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::init::update_proof::{PREPARED_SCHEMA, PreparedAttestationBody, sign_prepared};
 use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
 
 fn key(seed: u8) -> Ed25519SigningKey {
@@ -177,16 +178,12 @@ fn verifier<'a>(
         node_key: node,
         operator_key: operator,
         root_operations: &["node.policy-apply"],
-        applied: &no_applied_update,
+        position: &position_holds,
     }
 }
 
-fn no_applied_update(
-    _: &str,
-    _: &str,
-    _: &str,
-) -> std::result::Result<AppliedUpdate, applied_update::Refusal> {
-    Err(applied_update::Refusal::NoReceipt)
+fn position_holds(_: &GrantPosition, _: &str) -> std::result::Result<(), PositionRefusal> {
+    Ok(())
 }
 
 fn code(result: std::result::Result<BundleApplyStagedArguments, ChainRefusal>) -> &'static str {
@@ -744,15 +741,37 @@ fn a_tagged_digest_reads_back_to_its_hex_in_one_place() {
     assert_eq!(untagged("sha256:abc"), None);
 }
 
-/// A successor an applied `node.bundle-set.update` request stands behind,
-/// signed under a request a person (not the operator) signed.
+/// What a test varies in an update successor.
+struct Update {
+    drop_proof: bool,
+    drop_digest: bool,
+    wrong_digest: bool,
+    node_signer: Option<Ed25519SigningKey>,
+    prepared_set: Option<String>,
+    registrations_in_proof: Option<BTreeMap<String, String>>,
+}
+
+impl Update {
+    fn good() -> Self {
+        Self {
+            drop_proof: false,
+            drop_digest: false,
+            wrong_digest: false,
+            node_signer: None,
+            prepared_set: None,
+            registrations_in_proof: None,
+        }
+    }
+}
+
+/// A successor a `node.bundle-set.update` request stands behind: signed under
+/// a request a person (not the operator) signed, carrying its own proof.
 fn update_successor(
     k: &Keys,
     pred: &Link,
     regs: &BTreeMap<String, String>,
     person: &Ed25519SigningKey,
-    expected_set: &str,
-    node_signer: &Ed25519SigningKey,
+    shape: Update,
 ) -> Link {
     let mut precondition = BTreeMap::new();
     precondition.insert(FACT_INIT_COMPLETION.to_owned(), pred.digest.clone());
@@ -765,7 +784,7 @@ fn update_successor(
             signer_grant_digest: Some(hex('g')),
             signer_origin_site_id: None,
             operation: applied_update::UPDATE_OPERATION.to_owned(),
-            arguments: json!({ "expected_bundle_set": expected_set }),
+            arguments: json!({ "expected_bundle_set": hex('e') }),
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             precondition,
@@ -775,28 +794,57 @@ fn update_successor(
         person,
     )
     .unwrap();
+    let prepared = sign_prepared(
+        &k.node,
+        PreparedAttestationBody {
+            schema: PREPARED_SCHEMA.to_owned(),
+            node_fingerprint: fingerprint(&k.node),
+            request_digest: request.digest().unwrap(),
+            expected_bundle_set: shape.prepared_set.clone().unwrap_or_else(|| hex('e')),
+            registration_digests: shape
+                .registrations_in_proof
+                .clone()
+                .unwrap_or_else(|| regs.clone()),
+        },
+    )
+    .unwrap();
+    let proof = UpdateProof {
+        signer_public_key: person.public_key().to_tagged_string(),
+        grant_position: GrantPosition {
+            seq: 3,
+            envelope_hash: hex('h'),
+        },
+        prepared,
+    };
+    let proof_digest = if shape.wrong_digest {
+        hex('d')
+    } else {
+        proof.digest().unwrap()
+    };
+    let authority = Authority::NodeUnderRequest {
+        request_digest: request.digest().unwrap(),
+        proof_digest: (!shape.drop_digest).then_some(proof_digest),
+    };
     let body = body(
         regs,
         Some(&tagged(&pred.digest)),
-        json!({ "signed_by": "node_under_request", "request_digest": request.digest().unwrap() }),
+        serde_json::to_value(&authority).unwrap(),
         &hex('p'),
     );
-    let signature = encode_signature(node_signer, &canonical(&body));
-    Link::parse(encode(
-        &json!({ "body": body, "request": request, "signature": signature }),
-    ))
-    .unwrap()
+    let signer = shape.node_signer.as_ref().unwrap_or(&k.node);
+    let signature = encode_signature(signer, &canonical(&body));
+    let mut document = json!({ "body": body, "request": request, "signature": signature });
+    if !shape.drop_proof {
+        document["update_proof"] = serde_json::to_value(&proof).unwrap();
+    }
+    Link::parse(encode(&document)).unwrap()
 }
 
 fn judged_with(
     k: &Keys,
     pred: &Link,
     link: &Link,
-    applied: &dyn Fn(
-        &str,
-        &str,
-        &str,
-    ) -> std::result::Result<AppliedUpdate, applied_update::Refusal>,
+    position: &dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 ) -> std::result::Result<(), ChainRefusal> {
     let operator = k.operator_key();
     let node = k.node.public_key();
@@ -807,7 +855,7 @@ fn judged_with(
             node_key: &node,
             operator_key: &operator,
             root_operations: &["node.policy-apply"],
-            applied,
+            position,
         },
     )
 }
@@ -821,71 +869,107 @@ fn update_case() -> (Keys, Link, BTreeMap<String, String>, Ed25519SigningKey) {
     (k, pred, next, key(9))
 }
 
-fn proof_for(link: &Link, set: &str) -> AppliedUpdate {
-    let request = link.request.as_ref().unwrap();
-    AppliedUpdate::for_test(
-        &request.digest().unwrap(),
-        &request.body.signer_fingerprint,
-        &link.digest,
-        set,
-    )
-}
-
 #[test]
-fn a_successor_behind_an_applied_update_by_a_person_who_is_not_the_operator_is_accepted() {
+fn an_update_successor_with_its_own_proof_is_accepted_without_any_ledger() {
     let (k, pred, regs, person) = update_case();
-    let link = update_successor(&k, &pred, &regs, &person, &hex('e'), &k.node);
-    judged_with(&k, &pred, &link, &|_, _, successor| {
-        assert_eq!(successor, link.digest);
-        Ok(proof_for(&link, &hex('e')))
+    let link = update_successor(&k, &pred, &regs, &person, Update::good());
+    judged_with(&k, &pred, &link, &|at, grant| {
+        assert_eq!((at.seq, grant), (3, hex('g').as_str()));
+        Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn the_four_refusals_of_an_update_successor() {
+fn the_typed_refusals_for_the_proof_and_its_digest() {
     let (k, pred, regs, person) = update_case();
-    let link = update_successor(&k, &pred, &regs, &person, &hex('e'), &k.node);
-    // 1. no applied receipt behind it.
-    let refused = judged_with(&k, &pred, &link, &|_, _, _| {
-        Err(applied_update::Refusal::NoReceipt)
-    })
-    .unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_receipt_missing");
-    // 2. the receipt names another successor.
-    let refused = judged_with(&k, &pred, &link, &|_, _, _| {
-        Err(applied_update::Refusal::SuccessorDiffers)
-    })
-    .unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_receipt_names_other");
-    // 3. the signer's key or the request's signature does not hold.
-    let refused = judged_with(&k, &pred, &link, &|_, _, _| {
-        Err(applied_update::Refusal::RequestSignatureInvalid)
-    })
-    .unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_request_invalid");
-    // 4. the receipt's set is not the one the signed request expects.
-    let refused =
-        judged_with(&k, &pred, &link, &|_, _, _| Ok(proof_for(&link, &hex('z')))).unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_set_mismatch");
+    let code_of = |shape: Update| {
+        let link = update_successor(&k, &pred, &regs, &person, shape);
+        judged_with(&k, &pred, &link, &position_holds)
+            .unwrap_err()
+            .code()
+    };
+    for shape in [
+        Update {
+            drop_proof: true,
+            drop_digest: true,
+            ..Update::good()
+        },
+        Update {
+            drop_digest: true,
+            ..Update::good()
+        },
+        Update {
+            drop_proof: true,
+            ..Update::good()
+        },
+    ] {
+        assert_eq!(code_of(shape), "completion_successor_proof_missing");
+    }
+    assert_eq!(
+        code_of(Update {
+            wrong_digest: true,
+            ..Update::good()
+        }),
+        "completion_successor_proof_digest"
+    );
+    assert_eq!(
+        code_of(Update {
+            node_signer: Some(key(7)),
+            ..Update::good()
+        }),
+        "completion_successor_request_invalid"
+    );
+    assert_eq!(
+        code_of(Update {
+            prepared_set: Some(hex('z')),
+            ..Update::good()
+        }),
+        "completion_successor_set_mismatch"
+    );
+    assert_eq!(
+        code_of(Update {
+            registrations_in_proof: Some(registrations(&[("core", 'a')])),
+            ..Update::good()
+        }),
+        "completion_successor_set_mismatch"
+    );
 }
 
 #[test]
-fn an_update_successor_the_node_did_not_sign_or_whose_proof_is_for_another_request_is_refused() {
+fn a_grant_position_the_log_refuses_stops_the_successor() {
     let (k, pred, regs, person) = update_case();
-    let forged = update_successor(&k, &pred, &regs, &person, &hex('e'), &key(7));
-    let refused = judged_with(&k, &pred, &forged, &|_, _, _| {
-        Ok(proof_for(&forged, &hex('e')))
-    })
-    .unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_request_invalid");
-    let link = update_successor(&k, &pred, &regs, &person, &hex('e'), &k.node);
-    let other = update_successor(&k, &pred, &regs, &key(10), &hex('e'), &k.node);
-    let refused = judged_with(&k, &pred, &link, &|_, _, _| {
-        Ok(proof_for(&other, &hex('e')))
-    })
-    .unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_request_invalid");
+    let link = update_successor(&k, &pred, &regs, &person, Update::good());
+    let refused =
+        judged_with(&k, &pred, &link, &|_, _| Err(PositionRefusal::PastHead)).unwrap_err();
+    assert_eq!(refused.code(), "completion_successor_grant_unrecorded");
+}
+
+#[test]
+fn a_root_or_an_apply_staged_link_carrying_either_proof_field_is_refused_never_ignored() {
+    let k = keys();
+    let regs = registrations(&[("core", 'a')]);
+    let pred = root(&k, &regs);
+    let mut next = regs.clone();
+    next.insert("core".into(), hex('c'));
+    let mut staged = successor(&k, &pred, &next, "core", Shape::good());
+    if let Authority::NodeUnderRequest { proof_digest, .. } = &mut staged.authority {
+        *proof_digest = Some(hex('d'));
+    }
+    let refused = judged_with(&k, &pred, &staged, &position_holds).unwrap_err();
+    assert_eq!(refused.code(), "completion_successor_proof_unexpected");
+    let (_, _, _, person) = update_case();
+    let donor = update_successor(&k, &pred, &next, &person, Update::good());
+    let mut with_proof = successor(&k, &pred, &next, "core", Shape::good());
+    with_proof.update_proof = donor.update_proof.clone();
+    let refused = judged_with(&k, &pred, &with_proof, &position_holds).unwrap_err();
+    assert_eq!(refused.code(), "completion_successor_proof_unexpected");
+    let mut bad_root = root(&k, &regs);
+    bad_root.update_proof = donor.update_proof.clone();
+    assert_eq!(
+        refuse_proof_fields(&bad_root).unwrap_err().code(),
+        "completion_successor_proof_unexpected"
+    );
 }
 
 #[test]
@@ -895,41 +979,27 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let pred = root(&k, &regs);
     let mut next = regs.clone();
     next.insert("core".into(), hex('c'));
-    let mut link = successor(&k, &pred, &next, "core", Shape::good());
-    // Re-sign the same shape under an operation the list does not hold.
-    let request = link.request.take().unwrap();
-    let mut body = request.body.clone();
-    body.operation = "node.bundle.replace".to_owned();
-    let other = SignedRequest::sign(body, &k.operator).unwrap();
-    let doc_body = body_with_request(&next, &pred, &other, &k);
-    link = doc_body;
-    let refused = judged_with(&k, &pred, &link, &|_, _, _| {
-        Err(applied_update::Refusal::NoReceipt)
-    })
-    .unwrap_err();
+    let staged = successor(&k, &pred, &next, "core", Shape::good());
+    let request = staged.request.clone().unwrap();
+    let mut other_body = request.body.clone();
+    other_body.operation = "node.bundle.replace".to_owned();
+    let other = SignedRequest::sign(other_body, &k.operator).unwrap();
+    let body = body(
+        &next,
+        Some(&tagged(&pred.digest)),
+        json!({ "signed_by": "node_under_request", "request_digest": other.digest().unwrap() }),
+        &hex('p'),
+    );
+    let signature = encode_signature(&k.node, &canonical(&body));
+    let link = Link::parse(encode(
+        &json!({ "body": body, "request": other, "signature": signature }),
+    ))
+    .unwrap();
+    let refused = judged_with(&k, &pred, &link, &position_holds).unwrap_err();
     assert_eq!(refused.code(), "completion_successor_request_invalid");
     let operations: Vec<&str> = SUCCESSORS.iter().map(|entry| entry.operation).collect();
     assert_eq!(
         operations,
         [SUCCESSOR_OPERATION, applied_update::UPDATE_OPERATION]
     );
-}
-
-fn body_with_request(
-    regs: &BTreeMap<String, String>,
-    pred: &Link,
-    request: &SignedRequest,
-    k: &Keys,
-) -> Link {
-    let body = body(
-        regs,
-        Some(&tagged(&pred.digest)),
-        json!({ "signed_by": "node_under_request", "request_digest": request.digest().unwrap() }),
-        &hex('p'),
-    );
-    let signature = encode_signature(&k.node, &canonical(&body));
-    Link::parse(encode(
-        &json!({ "body": body, "request": request, "signature": signature }),
-    ))
-    .unwrap()
 }

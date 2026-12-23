@@ -9,7 +9,6 @@ fn hex(c: char) -> String {
 
 struct Fixture {
     node: Ed25519SigningKey,
-    person: Ed25519SigningKey,
     request: SignedRequest,
     registrations: BTreeMap<String, String>,
     proof: UpdateProof,
@@ -62,7 +61,6 @@ fn fixture() -> Fixture {
     };
     Fixture {
         node,
-        person,
         request,
         registrations,
         proof,
@@ -231,4 +229,5 @@ fn the_proof_digest_is_pinned_and_a_changed_proof_changes_it() {
     assert_ne!(resigned.digest().unwrap(), digest);
 }
 
-const GOLDEN_PROOF_DIGEST: &str = "06b3b5d3bdd8612956f3c9532eef89c5b28a466f7d75445b967b99460c99428e";
+const GOLDEN_PROOF_DIGEST: &str =
+    "06b3b5d3bdd8612956f3c9532eef89c5b28a466f7d75445b967b99460c99428e";

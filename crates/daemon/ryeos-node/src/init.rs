@@ -69,7 +69,8 @@ mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
 mod rollback;
-pub(crate) mod update_proof;
+pub mod update_completion;
+pub mod update_proof;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
@@ -631,6 +632,11 @@ struct InitCompletionDocument {
     /// The operator-signed request the node applied, when the node signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<crate::offline_operation::contract::SignedRequest>,
+    /// The proof a bundle-set update's successor carries (the signer's key,
+    /// the grant's log position, the node's prepared record). Absent, not
+    /// null, on every other completion, so their bytes do not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_proof: Option<update_proof::UpdateProof>,
     signature: String,
 }
 
@@ -2362,6 +2368,7 @@ fn write_init_completion(
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let document = InitCompletionDocument {
+        update_proof: None,
         request: signer.request(),
         signature: signer.sign(canonical.as_bytes()),
         body,
@@ -2428,6 +2435,7 @@ pub fn prepare_prospective_init_completion(
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
     let document = InitCompletionDocument {
+        update_proof: None,
         body,
         request: None,
         signature: format!(
@@ -2830,6 +2838,10 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             .cloned()
     };
     if document.body.previous_completion_digest.is_none() {
+        ensure!(
+            document.update_proof.is_none(),
+            "a root completion cannot carry an update proof"
+        );
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,

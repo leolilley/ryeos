@@ -30,7 +30,16 @@ use crate::offline_operation::contract::{SignedRequest, decode_signature, encode
 #[serde(tag = "signed_by", rename_all = "snake_case")]
 pub enum Authority {
     Operator,
-    NodeUnderRequest { request_digest: String },
+    NodeUnderRequest {
+        request_digest: String,
+        /// The digest of the update proof the document carries beside its
+        /// request, set only by a successor of a bundle-set update. It sits in
+        /// the body, so the node's signature covers the proof. Absent (not
+        /// null) on every other document, which keeps its bytes. `verify`
+        /// refuses a document that carries it; only the update check reads it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof_digest: Option<String>,
+    },
     Node,
 }
 
@@ -56,6 +65,7 @@ impl DocumentSigner<'_> {
             Self::Operator(_) => Authority::Operator,
             Self::Request { request, .. } => Authority::NodeUnderRequest {
                 request_digest: request.digest()?,
+                proof_digest: None,
             },
             Self::Node(_) => Authority::Node,
         })
@@ -160,7 +170,15 @@ pub fn verify(
                 operator_fingerprint: None,
             })
         }
-        Authority::NodeUnderRequest { request_digest } => {
+        Authority::NodeUnderRequest {
+            request_digest,
+            proof_digest,
+        } => {
+            ensure!(
+                proof_digest.is_none(),
+                "apply_authority_proof_unexpected: this document carries an update proof, which \
+                 only a bundle-set update successor may"
+            );
             let request = request.context(
                 "apply_authority_request_missing: the document names an authorizing request and \
                  carries none",
@@ -216,7 +234,7 @@ pub fn verify_node_signature_under_request(
     request: &SignedRequest,
     node_key: &PublicKey,
 ) -> Result<()> {
-    let Authority::NodeUnderRequest { request_digest } = authority else {
+    let Authority::NodeUnderRequest { request_digest, .. } = authority else {
         bail!("apply_authority_request_missing: the document does not name an authorizing request");
     };
     let signature = decode_signature(signature)
@@ -326,7 +344,8 @@ mod tests {
         assert_eq!(
             authority,
             Authority::NodeUnderRequest {
-                request_digest: request.digest().unwrap()
+                request_digest: request.digest().unwrap(),
+                proof_digest: None,
             }
         );
         let node_public = node.public_key();
