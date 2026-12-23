@@ -372,13 +372,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "caller_authorized_by(",
     ),
     (
-        "identity/end-grant",
-        "fingerprint",
-        Class::OwnerFiltered,
-        "crates/daemon/ryeos-api/src/handlers/end_grant.rs",
-        "owner_for(",
-    ),
-    (
         "identity/renew-key",
         "fingerprint",
         Class::OwnerFiltered,
@@ -691,6 +684,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "identity/end-grant",
+        "fingerprint",
+        "the fingerprint of the grant to end, a canonical value checked before use; the gate judges it at the identity the key acts for (the item declares the owner) and the handler only names the grant file by it, never a path",
+    ),
     (
         "external-content/product",
         "producing_key",

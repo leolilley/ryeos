@@ -178,6 +178,12 @@ pub(crate) fn render_authorized_key_toml_for_subject(
     wildcard: WildcardPolicy,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<String> {
+    if terms.expires_at == GrantExpiry::None
+        && !(matches!(subject, AuthorizedKeySubject::LocalClient)
+            && wildcard == WildcardPolicy::AllowBootstrap)
+    {
+        bail!("only the configured operator's grant may be written without an expiry");
+    }
     render_ending_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
@@ -258,12 +264,6 @@ pub(crate) fn render_ending_authorized_key_toml_for_subject(
             ("remote_principal", Some(origin_site_id))
         }
     };
-    if terms.expires_at == GrantExpiry::None
-        && !(matches!(subject, AuthorizedKeySubject::LocalClient)
-            && wildcard == WildcardPolicy::AllowBootstrap)
-    {
-        bail!("only the configured operator's grant may be written without an expiry");
-    }
     let body = toml::to_string(&AuthorizedKeyGrantBody {
         schema_version: AUTHORIZED_KEY_SCHEMA_VERSION,
         principal_class,

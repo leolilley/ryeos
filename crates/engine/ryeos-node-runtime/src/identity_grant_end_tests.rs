@@ -231,3 +231,43 @@ fn renewal_carries_the_recorded_end_forward() {
     assert_eq!(renewed.expires_at, GrantExpiry::At(3_500));
     assert_eq!(renewed.ends_at, Some(FAR));
 }
+
+#[test]
+fn a_grant_that_never_expires_can_be_ended_and_holds_its_end() {
+    let fx = fixture();
+    // A genesis holder's grant is written without an expiry.
+    let signed = render_authorized_key_toml_for_subject(
+        &fx.fingerprint,
+        &fx.public_key,
+        &GrantContent::for_tests("holder", &["ryeos.execute.service.vault/list".to_owned()]),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            expires_at: GrantExpiry::None,
+            authorized_by: AuthorizedBy::principal_request(&granter(), None),
+            issued: Issuance::genesis(crate::grant_body::test_identity()),
+        },
+        fx.node.signing_key(),
+        WildcardPolicy::AllowBootstrap,
+        AuthorizedKeySubject::LocalClient,
+    )
+    .unwrap();
+    std::fs::create_dir_all(&fx.auth_dir).unwrap();
+    std::fs::write(fx.auth_dir.join(format!("{}.toml", fx.fingerprint)), signed).unwrap();
+    let by = AuthorizedBy::principal_request(&granter(), Some("f".repeat(64)));
+    end_authorized_key_toml(
+        &fx.auth_dir,
+        &fx.fingerprint,
+        Some(FAR),
+        &by,
+        &fx.node,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let ended = fx.load(1_000).unwrap().unwrap();
+    assert_eq!(ended.ends_at, Some(FAR));
+    assert_eq!(
+        ended.expires_at,
+        GrantExpiry::None,
+        "the end leaves expiry as it was"
+    );
+}

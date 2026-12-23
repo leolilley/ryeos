@@ -8,9 +8,11 @@
 //! it, is never refused for notice. Issuing a grant is not an ending act, and
 //! `revoke-key` is the compromise act, never refused for notice.
 //!
-//! The capability is judged with its scope: a caller reaches the grants whose
-//! holder its scope reaches, and no kind of caller is named here. Every call
-//! is logged at info with who ended what, and the end it moved from.
+//! Which grants a caller reaches is the service gate's judgement: the item
+//! declares the owner of the `fingerprint` field, and a grant whose key acts
+//! for an identity the caller's scope does not reach answers `not_found`.
+//! No kind of caller is named here. Every call is logged at info with who
+//! ended what, and the end it moved from.
 
 use std::sync::Arc;
 
@@ -23,8 +25,6 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::identity::{AuthorizedKeyEndError, GrantExpiry};
 use ryeos_node_runtime::role::Role;
-
-const CAPABILITY: &str = "ryeos.execute.service.identity/end-grant";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +66,6 @@ fn refusal(code: &str, status: u16, message: String) -> HandlerError {
 fn end_refusal(error: &AuthorizedKeyEndError) -> HandlerError {
     let status = match error {
         AuthorizedKeyEndError::NotFound { .. } => 404,
-        AuthorizedKeyEndError::NeverExpires => 400,
         AuthorizedKeyEndError::AlreadyEnded { .. } => 409,
         AuthorizedKeyEndError::NoticeTooShort { .. } => 422,
     };
@@ -76,7 +75,6 @@ fn end_refusal(error: &AuthorizedKeyEndError) -> HandlerError {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
-    proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
@@ -98,23 +96,6 @@ pub async fn handle(
             }
         }
     };
-
-    // The grant is reached by the capability's scope: a grant whose holder the
-    // scope does not reach is answered as one that does not exist.
-    let reach = crate::owner_filter::OwnerFilter::for_call(
-        &ctx,
-        &state.engine.trust_store,
-        &proof,
-        CAPABILITY,
-    );
-    let owner = ryeos_app::project_owner::owner_for(&state, &fingerprint)
-        .ok()
-        .map(|resolved| resolved.principal);
-    if !reach.admits(owner.as_ref()) && reach != crate::owner_filter::OwnerFilter::Every {
-        return Err(end_refusal(&AuthorizedKeyEndError::NotFound {
-            fingerprint: fingerprint.clone(),
-        }));
-    }
 
     let auth_dir = state.config.authorized_keys_dir.clone();
     let node_fingerprint = state.identity.fingerprint().to_owned();
@@ -205,10 +186,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/end-grant",
     endpoint: "identity.end-grant",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, proof, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, proof, state).await.map_err(Into::into)
+            handle(req, ctx, state).await.map_err(Into::into)
         })
     },
 };

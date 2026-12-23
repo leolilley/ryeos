@@ -28,8 +28,6 @@ pub struct EndedAuthorizedKey {
 pub enum AuthorizedKeyEndError {
     #[error("no authorized-key grant exists for fingerprint {fingerprint}")]
     NotFound { fingerprint: String },
-    #[error("the configured operator's grant never expires and is not ended by this act")]
-    NeverExpires,
     #[error("grant {fingerprint} already ended at {ended_at}; an ended grant is not changed")]
     AlreadyEnded {
         fingerprint: String,
@@ -51,7 +49,6 @@ impl AuthorizedKeyEndError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "grant_not_found",
-            Self::NeverExpires => "grant_never_expires",
             Self::AlreadyEnded { .. } => "grant_already_ended",
             Self::NoticeTooShort { .. } => "grant_end_notice_too_short",
         }
@@ -83,9 +80,6 @@ pub fn end_authorized_key_toml(
     .ok_or_else(|| AuthorizedKeyEndError::NotFound {
         fingerprint: fingerprint.to_owned(),
     })?;
-    if existing.expires_at == GrantExpiry::None {
-        return Err(AuthorizedKeyEndError::NeverExpires.into());
-    }
     if let Some(ended) = existing
         .ends_at
         .filter(|ends| lillux::time::unix_secs_now() >= *ends)
