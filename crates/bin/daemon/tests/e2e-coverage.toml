@@ -398,10 +398,6 @@ paths = ["bundles/directive/.ryeos/services/models/*", "crates/daemon/ryeos-api/
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
 
-[tests.inline_child_caps_e2e]
-covers = ["ryeos-chat-stub", "ryeos-executor", "ryeos-graph-runtime"]
-paths = ["crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs"]
-
 [tests.follow_child_caps_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
 paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]

@@ -94,8 +94,9 @@ fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
 fn probe_declares_tool_capability(rig: &Rig) {
     let source = std::fs::read_to_string(rig.project.path().join(".ryeos/directives/probe/run.md"))
         .expect("read the probe directive");
-    let header_end = source[3..].find("---").expect("header ends") + 3;
-    let header = &source[..header_end];
+    // The signed file opens with its signature comment, so the front matter
+    // is not at a fixed offset: read the whole file.
+    let header = source.as_str();
     assert!(
         header.contains("declared:") && header.contains("ryeos.execute.tool.*"),
         "{header}"
