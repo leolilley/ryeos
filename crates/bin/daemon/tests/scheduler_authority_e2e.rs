@@ -892,13 +892,13 @@ config:
         reauthorize: "${state.reauthorize}"
 "#;
 
-/// Proof first, before any fix: a run fired by a schedule acts under its
-/// owner's grant, so it must not be able to resume or reauthorize the
-/// schedule it runs for (a renewal is a fresh act of the owner, never one the
-/// run itself makes). The test reports what each attempt came to, and fails
-/// if either was allowed.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
+/// Start the daemon with the workflow and scheduling bundles, plant `graph`
+/// as `graph:<name>` in a project, and register the owner's checkout.
+async fn graph_rig(
+    name: &str,
+    graph: &str,
+    extra_scopes: &[&str],
+) -> (DaemonHarness, SecondPrincipal, PathBuf) {
     let plant = |state_path: &std::path::Path,
                  _user: &std::path::Path,
                  fixture: &common::fast_fixture::FastFixture|
@@ -912,29 +912,44 @@ async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
         .expect("start the daemon with the workflow and scheduling bundles");
     let owner = SecondPrincipal::new();
     let mut scopes: Vec<&str> = OWNER_SCOPES.to_vec();
-    scopes.push("ryeos.execute.graph.self_renew");
+    let graph_scope = format!("ryeos.execute.graph.{name}");
+    scopes.push(&graph_scope);
+    scopes.extend_from_slice(extra_scopes);
     owner.grant(&h, &scopes).await;
 
-    let project = h.user_space.path().join("self-renew-project");
+    let project = h.user_space.path().join(format!("{name}-project"));
     std::fs::create_dir_all(project.join(".ryeos/graphs")).expect("create project");
     std::fs::write(
         project.join(".ryeos/manifest.source.yaml"),
-        "name: self-renew-project\nversion: \"0.1.0\"\n",
+        format!("name: {name}-project\nversion: \"0.1.0\"\n"),
     )
     .expect("write project manifest");
-    let signed = lillux::signature::sign_content(SELF_GRAPH, &fixture.user, "#", None);
-    std::fs::write(project.join(".ryeos/graphs/self_renew.yaml"), signed).expect("plant graph");
+    let signed = lillux::signature::sign_content(graph, &fixture.user, "#", None);
+    std::fs::write(project.join(format!(".ryeos/graphs/{name}.yaml")), signed)
+        .expect("plant graph");
     let project = project.canonicalize().expect("resolve project root");
-    h.register_checkout_for_key(&owner.key, &project, "self-renew-project")
+    h.register_checkout_for_key(&owner.key, &project, &format!("{name}-project"))
         .expect("register the owner's checkout");
+    (h, owner, project)
+}
 
+/// Register an interval schedule of `graph:<name>` holding exactly `caps`,
+/// wait for its first fire, and return the fired thread's record.
+async fn fire_once(
+    h: &DaemonHarness,
+    owner: &SecondPrincipal,
+    schedule_id: &str,
+    name: &str,
+    project: &std::path::Path,
+    caps: &[&str],
+) -> Value {
     let (status, body) = owner
         .exec(
-            &h,
+            h,
             "service:scheduler/register",
             json!({
-                "schedule_id": SELF_SCHEDULE,
-                "item_ref": "graph:self_renew",
+                "schedule_id": schedule_id,
+                "item_ref": format!("graph:{name}"),
                 "ref_bindings": {},
                 "schedule_type": "interval",
                 "expression": "5",
@@ -945,13 +960,7 @@ async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
                 "lateness_grace_secs": 60,
                 "enabled": true,
                 "project_root": project.display().to_string(),
-                "capabilities": [
-                    "ryeos.execute.graph.self_renew",
-                    "ryeos.execute.service.scheduler/pause",
-                    "ryeos.execute.service.scheduler/resume",
-                    "ryeos.execute.service.scheduler/reauthorize",
-                    "ryeos.read.project.live"
-                ],
+                "capabilities": caps,
                 "execution_policy": {
                     "schema_version": 2,
                     "ownership": "daemon_owned",
@@ -968,16 +977,15 @@ async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
             }),
         )
         .await;
-    result(status, &body, "owner registers the self-renewing schedule");
+    result(status, &body, "owner registers the schedule");
 
-    // The first fire's thread.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let thread = loop {
         let (status, body) = owner
             .exec(
-                &h,
+                h,
                 "service:scheduler/show_fires",
-                json!({"schedule_id": SELF_SCHEDULE}),
+                json!({"schedule_id": schedule_id}),
             )
             .await;
         let fires = result(status, &body, "owner reads fire history");
@@ -1000,13 +1008,14 @@ async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
             .await,
         "the fired graph {thread} never reached a terminal event"
     );
-    let record = h
-        .get_thread(&thread)
+    h.get_thread(&thread)
         .await
         .expect("read the fired thread")
-        .expect("the fired thread exists");
+        .expect("the fired thread exists")
+}
 
-    // Each attempt's node receipt records what the action came to.
+/// The attempts' node receipts and result, printed whatever the verdict.
+fn fired_report(record: &Value) -> String {
     let receipts: Vec<Value> = record["artifacts"]
         .as_array()
         .into_iter()
@@ -1014,15 +1023,134 @@ async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
         .filter(|artifact| artifact["artifact_type"] == "graph_node_receipt")
         .map(|artifact| artifact["metadata"].clone())
         .collect();
-    let outcome = record["result"].to_string();
-    let report = format!("result={outcome}\nreceipts={receipts:#?}");
+    format!("result={}\nreceipts={receipts:#?}", record["result"])
+}
 
-    // Pausing its own schedule is not the question; resuming and
-    // reauthorizing it are. Both must be refused.
+/// Proof first, before any fix: a run fired by a schedule acts under its
+/// owner's grant, so it must not be able to resume or reauthorize the
+/// schedule it runs for (a renewal is a fresh act of the owner, never one the
+/// run itself makes). The test reports what each attempt came to, and fails
+/// if either was allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fired_run_cannot_resume_or_reauthorize_its_own_schedule() {
+    let (h, owner, project) = graph_rig("self_renew", SELF_GRAPH, &[]).await;
+    let record = fire_once(
+        &h,
+        &owner,
+        SELF_SCHEDULE,
+        "self_renew",
+        &project,
+        &[
+            "ryeos.execute.graph.self_renew",
+            "ryeos.execute.service.scheduler/pause",
+            "ryeos.execute.service.scheduler/resume",
+            "ryeos.execute.service.scheduler/reauthorize",
+            "ryeos.read.project.live",
+        ],
+    )
+    .await;
+    let report = fired_report(&record);
+    eprintln!("a fired run's attempts on its own schedule: {report}");
+    let outcome = record["result"].to_string();
     assert!(
         outcome.contains("\"resume\":\"errored\"")
             && outcome.contains("\"reauthorize\":\"errored\""),
         "a fired run changed its own schedule's authority: {report}"
     );
-    eprintln!("a fired run's attempts on its own schedule: {report}");
+}
+
+/// What the run below asks for: one grant inside its own capabilities, one
+/// wider than them (a capability the owner holds but the run was not given).
+const ISSUE_GRAPH: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.service.identity/authorize-key
+config:
+  start: issue_inside
+  state: {inside: errored, wider: errored}
+  nodes:
+    issue_inside:
+      node_type: action
+      action:
+        item_id: "service:identity/authorize-key"
+        ref_bindings: {}
+        params:
+          public_key: "ed25519:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+          label: run-inside
+          scopes: ["ryeos.execute.service.identity/authorize-key"]
+      assign: {inside: ok}
+      on_error: issue_wider
+      next: {type: unconditional, to: issue_wider}
+    issue_wider:
+      node_type: action
+      action:
+        item_id: "service:identity/authorize-key"
+        ref_bindings: {}
+        params:
+          public_key: "ed25519:CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg="
+          label: run-wider
+          scopes: ["ryeos.execute.service.vault/set"]
+      assign: {wider: ok}
+      on_error: report
+      next: {type: unconditional, to: report}
+    report:
+      node_type: return
+      output:
+        inside: "${state.inside}"
+        wider: "${state.wider}"
+"#;
+
+/// Proof first, before any fix: a run holding only the grant-issuing
+/// capability, launched by a person who also holds a wider one, must not be
+/// able to issue a grant wider than the run's own capabilities. The test
+/// prints what each attempt came to and the grant files the node holds
+/// afterwards, and fails if the wider grant was issued.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fired_run_cannot_issue_a_grant_wider_than_its_own_capabilities() {
+    let (h, owner, project) = graph_rig(
+        "issue_wide",
+        ISSUE_GRAPH,
+        &[
+            "ryeos.execute.service.identity/authorize-key",
+            "ryeos.execute.service.vault/set",
+        ],
+    )
+    .await;
+    let record = fire_once(
+        &h,
+        &owner,
+        "issue-wide",
+        "issue_wide",
+        &project,
+        &[
+            "ryeos.execute.graph.issue_wide",
+            "ryeos.execute.service.identity/authorize-key",
+            "ryeos.read.project.live",
+        ],
+    )
+    .await;
+    let report = fired_report(&record);
+    let grants_dir = h.state_path.join(".ryeos/node/auth/authorized_keys");
+    let mut grants = String::new();
+    for entry in std::fs::read_dir(&grants_dir)
+        .expect("list grants")
+        .flatten()
+    {
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        for label in ["run-inside", "run-wider"] {
+            if text.contains(label) {
+                grants.push_str(&format!("{label}: {}\n", entry.path().display()));
+            }
+        }
+    }
+    eprintln!("a fired run's attempts to issue grants: {report}\ngrants written:\n{grants}");
+    assert!(
+        !grants.contains("run-wider")
+            && record["result"]
+                .to_string()
+                .contains("\"wider\":\"errored\""),
+        "a fired run issued a grant wider than its own capabilities: {report}\n{grants}"
+    );
 }
