@@ -522,8 +522,8 @@ else {
         // every other text-run link's: a press that sent another link's message would collide.
         const mine = JSON.stringify([sent[0].path, sent[0].link]);
         const owner = runLinkMessages.get(mine);
-        if (owner !== undefined && owner !== label) failures.push(`pressing ${label} sent the same a11y_link ${mine} as ${owner}`);
-        runLinkMessages.set(mine, label);
+        if (owner !== undefined && owner !== position) failures.push(`pressing ${label} (link ${position} in the list) sent the same a11y_link ${mine} as link ${owner} in the list`);
+        runLinkMessages.set(mine, position);
         await page.evaluate(() => { window.__rustPresses.length = 0; });
         await page.evaluate(([wanted, nthLink, source]) => {
           const kindOf = eval(source);
