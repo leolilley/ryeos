@@ -78,6 +78,18 @@ const GATED_AT_OWN: &[&str] = &[
     "tool/env-check",
 ];
 
+/// Services whose own answer to an existing checkout is the same `not found`
+/// the refusal is, by design (a revision that does not exist and a checkout
+/// that is not the caller's answer alike), so own and refused cannot be told
+/// apart by this probe without planting a revision. `revisions/list`, in the
+/// same handler file, shows the checkout admitted.
+const OWN_ANSWER_IS_NOT_FOUND: &[&str] = &["revisions/get"];
+
+/// Services this fixture node does not run, so every path is answered
+/// `authority_unavailable` alike. The own-scope proof for the scheduler is
+/// the daemon e2e `a_scope_own_key_registers_its_own_schedule_and_not_over_anothers`.
+const NOT_RUN_BY_THE_FIXTURE: &[&str] = &["scheduler/register"];
+
 /// Every `(service, field)` the guard classifies `Admitted`.
 fn admitted_services() -> Vec<(String, String)> {
     let mut found = Vec::new();
@@ -213,7 +225,9 @@ async fn check() {
             ));
         }
         let own_refused = without(&of_b, &own) == refusal;
-        if own_refused != GATED_AT_OWN.contains(&service.as_str()) {
+        let exempt = OWN_ANSWER_IS_NOT_FOUND.contains(&service.as_str())
+            || NOT_RUN_BY_THE_FIXTURE.contains(&service.as_str());
+        if !exempt && own_refused != GATED_AT_OWN.contains(&service.as_str()) {
             failures.push(format!(
                 "{service}: own checkout refused = {own_refused}, but it is {} in GATED_AT_OWN",
                 if GATED_AT_OWN.contains(&service.as_str()) {
