@@ -993,20 +993,26 @@ fn classify_start(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<St
     }
     let key_path =
         ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).operator_signing_key_path();
-    match fs::symlink_metadata(&key_path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(StartKind::First),
+    let key_on_volume = match fs::symlink_metadata(&key_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
             return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
         }
-    }
+    };
     let prior = PriorNodeState::observe(&opts.app_root)?;
+    // A finished node, or one with its own transaction open, is an existing
+    // node whether or not its operator key is on this volume: a key the
+    // operator supplied is never written there.
     if prior.completion_present
         || init_transaction_marker_path(&opts.app_root)
             .try_exists()
             .context("inspect the init transaction record")?
     {
         return Ok(StartKind::Existing);
+    }
+    if !key_on_volume {
+        return Ok(StartKind::First);
     }
     let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
     if held.is_empty() {
