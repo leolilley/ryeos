@@ -359,6 +359,37 @@ else {
   if (changed.fraction < 0.03) failures.push(`the ground drew nothing visible: only ${(changed.fraction * 100).toFixed(2)}% of pixels differ from the flat Surface`);
 }
 
+// Every link the accessibility mirror carries on the shipped page is pressed, as assistive
+// technology presses it. The refusal of hostile targets is the bridge link check's
+// (`check-bridge-links.py`, which loads the real bridge and its own scheme rules); this is the
+// other half: on the real page, a press must not leave the page or open a window unless the
+// link itself asks for a new tab, and a link with no target must not be pressable at all.
+{
+  const links = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].map((a, index) => ({
+    index,
+    href: a.getAttribute('href'),
+    target: a.getAttribute('target'),
+    opaque: !!a._opaqueLink,
+  })));
+  console.log(`accessibility mirror: ${links.length} links; hrefs ${JSON.stringify(links.map((link) => link.href))}`);
+  const popups = [];
+  const onPage = (opened) => popups.push(opened);
+  page.context().on('page', onPage);
+  const here = page.url();
+  for (const link of links) {
+    popups.length = 0;
+    await page.evaluate((index) => document.querySelectorAll('[data-rune-a11y] a')[index].click(), link.index);
+    await page.waitForTimeout(500);
+    const asksForTab = link.href !== null && link.target === '_blank';
+    if (page.url() !== here) failures.push(`pressing mirror link ${JSON.stringify(link)} moved the page from ${here} to ${page.url()}`);
+    if (popups.length > 0 && !asksForTab) failures.push(`pressing mirror link ${JSON.stringify(link)} opened a window it did not ask for`);
+    if (popups.length > 1) failures.push(`pressing mirror link ${JSON.stringify(link)} opened ${popups.length} windows`);
+    for (const opened of popups) await opened.close().catch(() => {});
+    if (link.href === null && link.opaque === false && popups.length > 0) failures.push(`a mirror link with no href opened a window: ${JSON.stringify(link)}`);
+  }
+  page.context().off('page', onPage);
+}
+
 await browser.close();
 console.log(api.join('\n'));
 if (failures.length) {
