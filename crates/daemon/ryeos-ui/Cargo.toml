@@ -100,6 +100,10 @@ path = "tests/authority_family_products.rs"
 name = "authority_family_projects"
 path = "tests/authority_family_projects.rs"
 
+[[test]]
+name = "authority_family_publication"
+path = "tests/authority_family_publication.rs"
+
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
 name = "authority_family_bundles"

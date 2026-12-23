@@ -6,7 +6,7 @@ use base64::Engine as _;
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{
     ManifestEntry, PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest,
-    PublicationRecord, ServedPublication, operator_signature_digest,
+    PublicationRecord, ServedPublication, owner_signature_digest,
 };
 
 use super::*;
@@ -57,13 +57,13 @@ struct Published {
 fn countersign(
     key: &Ed25519SigningKey,
     record: &PublicationRecord,
-    operator_signature: &str,
+    owner_signature: &str,
 ) -> String {
     let text = format!(
         "ryeos-publication-node-v1\n{}\n{}\n{}",
         record.node_fingerprint,
         record.body_hash().unwrap(),
-        operator_signature_digest(operator_signature)
+        owner_signature_digest(owner_signature)
     );
     base64::engine::general_purpose::STANDARD.encode(key.sign(text.as_bytes()).as_bytes())
 }
@@ -101,11 +101,11 @@ fn published_versioned(
         &lillux::time::iso8601_from_unix_secs(NOW),
         1 << 20,
     );
-    let operator_signature = "operator-signature";
+    let owner_signature = "operator-signature";
     let served = ServedPublication {
         record_hash: record.body_hash().unwrap(),
-        operator_signature_digest: operator_signature_digest(operator_signature),
-        node_signature: countersign(countersigner, &record, operator_signature),
+        owner_signature_digest: owner_signature_digest(owner_signature),
+        node_signature: countersign(countersigner, &record, owner_signature),
         record,
     };
     let mut body = serde_json::to_value(&served).unwrap();
