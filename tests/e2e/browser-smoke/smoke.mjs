@@ -168,9 +168,6 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 await page.addInitScript(() => {
   window.__frames = 0;
   window.__draws = 0;
-  window.__drawsLast = 0;
-  // The most draw or upload calls between two animation frames: what one frame costs this page.
-  window.__drawsPerFrame = 0;
   // Every way Rune puts pixels on the canvas: WebGL draws and texture uploads, a WebGPU queue
   // submit, and the CPU renderer's canvas 2d uploads and draws. Which of them a runner takes
   // depends on its browser; the count is their sum, and the boot check below fails if it saw none.
@@ -191,8 +188,6 @@ await page.addInitScript(() => {
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (callback) => raf((time) => {
     window.__frames += 1;
-    window.__drawsPerFrame = Math.max(window.__drawsPerFrame, window.__draws - window.__drawsLast);
-    window.__drawsLast = window.__draws;
     return callback(time);
   });
 });
@@ -220,30 +215,55 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
   }
 }
 {
-  const counts = () => page.evaluate(() => [window.__frames, window.__draws, window.__drawsPerFrame]);
-  const [frames, draws, perFrame] = await counts();
-  // The limit is measured here, not set: what one frame cost since the page loaded, times the
-  // frames an idle window may take, with no headroom. A page that draws another way than the
-  // renderer this was measured on is refused, not compared.
-  const drawLimit = IDLE_FRAME_LIMIT * perFrame;
-  if (process.env.RYEOS_SMOKE_PLANT_IDLE_DRAW === '1') {
-    console.log('PLANT ON: the idle window gets an extra canvas 2d upload every 100 ms, so the idle-draw check must fail');
-    await page.evaluate(() => {
+  const counts = () => page.evaluate(() => [window.__frames, window.__draws]);
+  // The first paint uploads everything, so it says nothing about what one redraw of a settled
+  // page costs. Once the load has settled, one known redraw is triggered (the window is made one
+  // pixel wider and the page redraws at the new size) and its draw or upload calls are counted
+  // until the count stops moving. The idle window may take as many such redraws as the frame
+  // limit allows, with no headroom, and the limit is that count times the frame limit.
+  const quiet = async (label) => {
+    let [, last] = await counts();
+    for (let stable = 0; stable < 4;) {
+      await page.waitForTimeout(500);
+      const [, now] = await counts();
+      stable = now === last ? stable + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
+  await quiet('after load');
+  const [, beforeRedraw] = await counts();
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.width + 1, height: size.height });
+  const afterRedraw = await quiet('after the known redraw');
+  const redrawCalls = afterRedraw - beforeRedraw;
+  await page.setViewportSize(size);
+  await quiet('after restoring the size');
+  const drawLimit = IDLE_FRAME_LIMIT * redrawCalls;
+  const [frames, draws] = await counts();
+  // RYEOS_SMOKE_PLANT_IDLE_DRAW is 'at' (exactly the limit, which must pass) or 'over' (one more,
+  // which must fail): the plant is a burst of canvas 2d uploads at the start of the idle window.
+  const plant = process.env.RYEOS_SMOKE_PLANT_IDLE_DRAW;
+  if (plant === 'at' || plant === 'over') {
+    const extra = drawLimit + (plant === 'over' ? 1 : 0);
+    console.log(`PLANT ON (${plant}): ${extra} extra canvas 2d uploads at the start of the idle window; the limit is ${drawLimit}, so the idle-draw check must ${plant === 'over' ? 'fail' : 'pass'}`);
+    await page.evaluate((count) => {
       const scratch = document.createElement('canvas').getContext('2d');
-      setInterval(() => scratch.putImageData(scratch.createImageData(1, 1), 0, 0), 100);
-    });
+      const pixel = scratch.createImageData(1, 1);
+      for (let i = 0; i < count; i += 1) scratch.putImageData(pixel, 0, 0);
+    }, extra);
   }
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
   const [framesAfter, drawsAfter] = await counts();
   const idle = framesAfter - frames;
   const drawCalls = drawsAfter - draws;
-  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} draw calls and ${framesAfter} frames since the page loaded, at most ${perFrame} draw calls in one frame; limit ${drawLimit})`);
+  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} draw calls and ${framesAfter} frames since the page loaded, one redraw is ${redrawCalls} calls; limit ${drawLimit})`);
   if (!rendererLine) failures.push('the page did not draw on the CPU renderer this idle-draw limit was measured on; it draws another way, so the limit says nothing about it');
   // A counter that saw nothing on first load is blind, and a zero while idle would mean nothing.
-  if (perFrame === 0) failures.push('no animation frame since the page loaded made a draw or upload call, so there is no per-frame figure to limit the idle window by');
+  if (redrawCalls === 0) failures.push('the known redraw made no draw or upload call: it measured nothing, so there is no limit to hold the idle window to');
   if (drawsAfter === 0) failures.push('the draw counter saw no draw or upload at all since the page loaded: it is not measuring the renderer this browser uses');
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
-  if (drawCalls > drawLimit) failures.push(`the idle page made ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${drawLimit} (${IDLE_FRAME_LIMIT} frames at ${perFrame} calls a frame)`);
+  if (drawCalls > drawLimit) failures.push(`the idle page made ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${drawLimit} (${IDLE_FRAME_LIMIT} redraws at ${redrawCalls} calls)`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
 // The view set the seat opened, read from the accessibility mirror's selected
