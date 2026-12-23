@@ -5,6 +5,7 @@
 //! share a process; a test that does stays its own binary with its reason in
 //! `Cargo.toml`.
 
+mod completion_document_readers_guard;
 mod completion_reseal_callers_guard;
 mod composition_host_class_matrix;
 mod shipped_profile_authority_change_policy;
