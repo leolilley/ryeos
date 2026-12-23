@@ -17,4 +17,5 @@ mod registered_project_outcome_guard;
 mod rust_source_text;
 mod seat_reader_guard;
 mod serde_depth_guard;
+mod service_gate_test_support_guard;
 mod thread_act_path_names_no_tool_guard;

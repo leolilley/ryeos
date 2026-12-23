@@ -147,6 +147,7 @@ pub mod stranded_job_scopes_report;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };
+pub mod service_gate;
 pub mod service_owner;
 pub mod service_registry;
 pub mod source_closure_admission;

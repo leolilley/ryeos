@@ -403,9 +403,9 @@ pub mod test_support {
         ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[])
     }
 
-    /// The capabilities a shipped service item requires, read from its own
-    /// signed file in the workspace's bundles.
-    fn shipped_required_caps(service_ref: &str) -> Vec<String> {
+    /// What a shipped service item states about its callers, read from its
+    /// own signed file in the workspace's bundles by the gate's own parser.
+    fn shipped_gate_terms(service_ref: &str) -> crate::service_gate::GateTerms {
         let relative = format!(
             ".ryeos/services/{}.yaml",
             service_ref.trim_start_matches("service:")
@@ -421,13 +421,18 @@ pub mod test_support {
                 .expect("parse the item");
         // An item that declares none requires none: the gate asks nothing of
         // the caller's grant for it, so the check has nothing to judge.
-        item["required_caps"]
+        let required_caps = item["required_caps"]
             .as_sequence()
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .map(|cap| cap.as_str().expect("a capability name").to_owned())
-            .collect()
+            .collect();
+        let fields: std::collections::HashMap<String, serde_json::Value> =
+            serde_json::from_value(serde_json::to_value(&item).expect("item as json"))
+                .expect("the item's fields");
+        crate::service_gate::GateTerms::from_item(required_caps, &fields)
+            .unwrap_or_else(|error| panic!("{service_ref}: {error:#}"))
     }
 
     /// Call a service handler as the gate would have: the real check judges
@@ -442,13 +447,12 @@ pub mod test_support {
         state: std::sync::Arc<AppState>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
     {
-        let required = shipped_required_caps(descriptor.service_ref);
-        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
-            &required.iter().map(String::as_str).collect::<Vec<_>>(),
-        );
-        match ryeos_runtime::authorizer::Authorizer::new().check(
+        let terms = shipped_gate_terms(descriptor.service_ref);
+        match crate::service_gate::decide(
+            &ryeos_runtime::authorizer::Authorizer::new(),
             &ctx.grant_at_gate(),
-            &policy,
+            ctx.is_fresh_act(),
+            &terms,
             &ryeos_runtime::grant_check::Target::undeclared(),
         ) {
             Ok(proof) => {

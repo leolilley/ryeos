@@ -4,6 +4,35 @@ use ryeos_state::principal_id::PrincipalId;
 
 use super::*;
 
+/// [`super::judge_grant`] for an ordinary service whose call is the person's
+/// own, stated by the capabilities it needs and whether it is an exact grant.
+fn judge_grant(
+    authorizer: &Authorizer,
+    caller_grant: Option<&CallerGrant>,
+    caller_scopes: &[String],
+    service_ref: &str,
+    needed: &[String],
+    exact: bool,
+    target: &Target,
+    non_owner: Option<NonOwnerRefusal>,
+) -> Result<Proof, DispatchError> {
+    let terms = GateTerms {
+        required_caps: needed.to_vec(),
+        exact,
+        requires_fresh_act: false,
+    };
+    super::judge_grant(
+        authorizer,
+        caller_grant,
+        caller_scopes,
+        service_ref,
+        &terms,
+        false,
+        target,
+        non_owner,
+    )
+}
+
 const SERVICE: &str = "service:project/list";
 const LIST: &str = "ryeos.execute.service.project/list";
 
@@ -395,4 +424,32 @@ fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
     let narrower = judge(&held("ryeos.execute.service.*"), true).unwrap_err();
     assert_eq!(narrower.http_status(), StatusCode::FORBIDDEN);
     judge(&held(LIST), true).expect("the exact entry meets it");
+}
+
+/// A service that must be the person's own act is refused a call that is not
+/// one before its capabilities are looked at, and met by one that is.
+#[test]
+fn a_fresh_act_service_refuses_a_call_that_is_not_the_persons_own() {
+    let terms = GateTerms {
+        required_caps: vec![LIST.to_owned()],
+        exact: false,
+        requires_fresh_act: true,
+    };
+    let scopes = vec![LIST.to_owned()];
+    let judge = |fresh_act: bool| {
+        super::judge_grant(
+            &Authorizer::new(),
+            None,
+            &scopes,
+            SERVICE,
+            &terms,
+            fresh_act,
+            &Target::undeclared(),
+            None,
+        )
+    };
+    let refused = judge(false).unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), FRESH_REQUEST_REQUIRED);
+    judge(true).expect("the person's own call meets it");
 }
