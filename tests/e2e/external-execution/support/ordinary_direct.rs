@@ -119,6 +119,10 @@ fn write_signed_new(path: &Path, value: &Value, signer: &Ed25519SigningKey) -> R
         "fixture refuses to replace {}",
         path.display()
     );
+    write_signed(path, value, signer)
+}
+
+fn write_signed(path: &Path, value: &Value, signer: &Ed25519SigningKey) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("fixture source parent")?)?;
     let body = serde_yaml::to_string(value)?;
     let document = lillux::signature::sign_content_at(
@@ -140,7 +144,7 @@ pub fn install_before_start(
     fixture: &FastFixture,
     artifacts: &signed_bundle::SyntheticExternalArtifacts<'_>,
     endpoint: EndpointInputs<'_>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, BindingParts)> {
     endpoint.transport.validate()?;
     ensure!(
         ryeos_state::external_execution::transport::external_tls_root_bundle_digest(
@@ -198,30 +202,97 @@ pub fn install_before_start(
         "maximum_copy_entries":4096, "maximum_copy_depth":32,
         "startup_timeout_ms":30_000,
     });
-    let settings_digest = lillux::sha256_hex(lillux::canonical_json(&settings)?.as_bytes());
+    let parts = BindingParts {
+        settings_digest: lillux::sha256_hex(lillux::canonical_json(&settings)?.as_bytes()),
+        settings,
+        credential_generation: endpoint.credential_generation.to_owned(),
+        transport: endpoint.transport.clone(),
+        tls_roots_der_base64: endpoint.tls_roots_der_base64.to_vec(),
+        adapter: (adapter_hash, adapter_bytes),
+        supervisor: (supervisor_hash, supervisor_bytes),
+        launcher: (launcher_hash, launcher_bytes),
+        bundle_guest_runtime_manifest_hash: guest_runtime_manifest_hash,
+    };
     write_signed_new(
-        &state_path.join(format!(".ryeos/node/external_execution/{BINDING_ID}.yaml")),
-        &json!({
+        &binding_path(state_path),
+        &binding_document(&parts, None),
+        &fixture.node,
+    )?;
+    Ok((bundle, parts))
+}
+
+fn binding_path(state_path: &Path) -> PathBuf {
+    state_path.join(format!(".ryeos/node/external_execution/{BINDING_ID}.yaml"))
+}
+
+/// Everything the fixture's signed placement binding is built from, kept so
+/// the binding can be signed again, once, with the published qualification.
+pub struct BindingParts {
+    settings: Value,
+    settings_digest: String,
+    credential_generation: String,
+    transport: ExternalControllerTransportContract,
+    tls_roots_der_base64: Vec<String>,
+    adapter: (String, u64),
+    supervisor: (String, u64),
+    launcher: (String, u64),
+    bundle_guest_runtime_manifest_hash: String,
+}
+
+/// A guest runtime proof the placement binding selects: the qualified
+/// guest-runtime tree and the qualification published for it by the daemon's
+/// own services. Nothing here is computed by the fixture.
+pub struct GuestRuntimeSelection {
+    pub guest_runtime_manifest_hash: String,
+    pub attestation_hash: String,
+    pub owner_principal: String,
+    pub policy_ref: String,
+    pub required_claims: Vec<String>,
+}
+
+/// The binding document. Only `guest_runtime_manifest_hash` and
+/// `runtime_qualification` depend on `selection`; with none the binding names
+/// the signed bundle's executor identity and selects no qualification.
+fn binding_document(parts: &BindingParts, selection: Option<&GuestRuntimeSelection>) -> Value {
+    let (guest_runtime_manifest_hash, runtime_qualification) = match selection {
+        None => (
+            parts.bundle_guest_runtime_manifest_hash.as_str(),
+            Value::Null,
+        ),
+        Some(selection) => (
+            selection.guest_runtime_manifest_hash.as_str(),
+            json!({
+                "attestation_hash":selection.attestation_hash,
+                "owner_principal":selection.owner_principal,
+                "qualification":{
+                    "policy_ref":selection.policy_ref,
+                    "required_claims":selection.required_claims,
+                },
+                "remote_testimony":null,
+            }),
+        ),
+    };
+    json!({
             "kind":"node", "schema":20,
             "protocol":ryeos_state::external_execution::admission::PROTOCOL,
             "workload":{"kind":"direct_command"}, "backend":"synthetic-local",
             "account":"ordinary-fixture", "capacity_group":"ordinary-fixture",
-            "credential_generation":endpoint.credential_generation,
+            "credential_generation":parts.credential_generation,
             // Exact schema identity declared by the shared signed bundle.
             "settings_schema_digest":"9".repeat(64),
-            "settings":settings, "settings_digest":settings_digest,
-            "backend_artifact_hash":adapter_hash, "backend_artifact_bytes":adapter_bytes,
-            "supervisor_artifact_hash":supervisor_hash, "supervisor_artifact_bytes":supervisor_bytes,
+            "settings":parts.settings, "settings_digest":parts.settings_digest,
+            "backend_artifact_hash":parts.adapter.0, "backend_artifact_bytes":parts.adapter.1,
+            "supervisor_artifact_hash":parts.supervisor.0, "supervisor_artifact_bytes":parts.supervisor.1,
             "guest_runtime_manifest_hash":guest_runtime_manifest_hash,
-            "runtime_qualification":null,
+            "runtime_qualification":runtime_qualification,
             "runtime_content_qualification":null,
-            "launcher_artifact_hash":launcher_hash, "launcher_artifact_bytes":launcher_bytes,
+            "launcher_artifact_hash":parts.launcher.0, "launcher_artifact_bytes":parts.launcher.1,
             "network_policy":"supervisor_pinned_owner_only_candidate_denied_v1",
             "storage_policy":"ephemeral_private_candidate_v1",
             "cleanup_proof":"provider_terminal_occurrence_v1",
-            "provider_network_inputs":&endpoint.transport.network_inputs,
-            "controller_transport":endpoint.transport,
-            "controller_tls_root_certificates_der_base64":endpoint.tls_roots_der_base64,
+            "provider_network_inputs":&parts.transport.network_inputs,
+            "controller_transport":parts.transport,
+            "controller_tls_root_certificates_der_base64":parts.tls_roots_der_base64,
             "max_active":1, "timeout_seconds":120, "contact_timeout_seconds":60,
             "observation_timeout_seconds":180, "cleanup_timeout_seconds":120,
             "native_work_steps":2_000_000,
@@ -231,10 +302,29 @@ pub fn install_before_start(
             "max_transfer_bytes":1_073_741_824,
             "max_guest_package_regular_bytes":1_073_741_824,
             "max_guest_package_framed_bytes":2_147_483_648_u64,
-        }),
+    })
+}
+
+/// Sign the placement binding again with the guest runtime proof the daemon
+/// published, in place of the first signing that selected none. The daemon
+/// must be stopped; the new document is read when it starts again.
+pub fn reauthor_binding_with_qualification(
+    state_path: &Path,
+    fixture: &FastFixture,
+    parts: &BindingParts,
+    selection: &GuestRuntimeSelection,
+) -> Result<()> {
+    let path = binding_path(state_path);
+    ensure!(
+        path.is_file(),
+        "no placement binding to sign again at {}",
+        path.display()
+    );
+    write_signed(
+        &path,
+        &binding_document(parts, Some(selection)),
         &fixture.node,
-    )?;
-    Ok(bundle)
+    )
 }
 
 /// Author the existing bounded retained-project producer. The caller must run
