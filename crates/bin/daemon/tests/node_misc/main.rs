@@ -23,6 +23,7 @@ mod fast_fixture_smoke;
 mod fleet_operator_key_e2e;
 mod idle_outbound_e2e;
 mod init_card_pty_e2e;
+mod init_plan_prompt_pty_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
 mod live_session_gc_e2e;
