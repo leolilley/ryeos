@@ -9825,15 +9825,22 @@ fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: 
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
-    if let Err(write_error) = state
+    match state
         .state_store
         .record_thread_failure_diagnostics(thread_id, &diagnostics)
     {
-        tracing::warn!(
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            thread_id = %thread_id,
+            step = %step,
+            reason = %reason,
+            "no runtime record to hold the failure diagnostics; logged instead"
+        ),
+        Err(write_error) => tracing::warn!(
             thread_id = %thread_id,
             error = %write_error,
             "could not record engine_error failure diagnostics"
-        );
+        ),
     }
 }
 
