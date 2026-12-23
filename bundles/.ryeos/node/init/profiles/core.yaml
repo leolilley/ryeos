@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:3bd1aebcc31b9b6c95cb884b56568dad42288d99632a1848344ecc7d5332355e:ed25519.QR0KkOcvVE0us42WssbpX1GomadLwW4/m5cJhlCrd5/2eEGyFwNaAM0Pwafflv4sDIWnhCnB0SLuSyWBx+YmDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T22:04:11Z:787c2575e276a62f9465689d6b72c123aad6a6d66d254a881d96110d9c8aa572:ed25519.ybhcrLPvd3jJdYdNfPY9CHfAIkewfRDOxIFLj9QRyrhy6LU04OlSEL+EVm28Mtgb9IHm3ls1gqFWCCRKbh5fCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -186,13 +186,13 @@ policies:
     max_response_bytes: 268435456
     max_links_per_object: 100000
     restore_history_walk_limit: 10000
-  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
+  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one owning identity.
   bundle_staging:
-    schema: 1
+    schema: 2
     max_node_bytes: 2147483648
     max_node_stages: 64
-    max_key_bytes: 536870912
-    max_key_stages: 16
+    max_owner_bytes: 536870912
+    max_owner_stages: 16
   thread_history:
     schema: 1
     default_retention: durable

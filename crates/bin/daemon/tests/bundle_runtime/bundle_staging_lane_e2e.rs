@@ -832,8 +832,8 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
             schema: ryeos_node_runtime::node_policy::sections::bundle_staging::CURRENT_SCHEMA,
             max_node_bytes: 2 * 1024 * 1024 * 1024,
             max_node_stages: 64,
-            max_key_bytes: 512 * 1024 * 1024,
-            max_key_stages: 16,
+            max_owner_bytes: 512 * 1024 * 1024,
+            max_owner_stages: 16,
         },
     );
     area.commit(temp, record, &evidence, &caps, node.signing_key())

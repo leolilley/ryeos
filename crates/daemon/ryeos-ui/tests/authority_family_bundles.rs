@@ -107,8 +107,8 @@ fn plant_stage(
     let caps = StagingCaps {
         max_node_bytes: 1 << 20,
         max_node_stages: 64,
-        max_key_bytes: 1 << 20,
-        max_key_stages: 64,
+        max_owner_bytes: 1 << 20,
+        max_owner_stages: 64,
     };
     area.commit(temp, record, &[], &caps, state.identity.signing_key())
         .expect("commit the stage");

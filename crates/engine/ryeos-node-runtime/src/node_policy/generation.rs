@@ -1810,8 +1810,8 @@ mod tests {
             (
                 bounds.max_node_bytes,
                 bounds.max_node_stages,
-                bounds.max_key_bytes,
-                bounds.max_key_stages
+                bounds.max_owner_bytes,
+                bounds.max_owner_stages
             ),
             (2 * 1024 * 1024 * 1024, 64, 512 * 1024 * 1024, 16)
         );
@@ -1827,7 +1827,7 @@ mod tests {
         // replaced by a default.
         assert!(
             compile(&|profile| {
-                profile.policies.get_mut("bundle_staging").unwrap()["max_key_stages"] = 0.into();
+                profile.policies.get_mut("bundle_staging").unwrap()["max_owner_stages"] = 0.into();
             })
             .is_err()
         );

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:66d22463431079b8c177db78fb6d4e495df4fce4e2e50635dde9b0afe2a0911c:ed25519.r8+0v0llfoVr047tl8HyLo4UI14Dfq2JRFYlp3vJ3Cfqon1W9xgEFjYQ9tkkY4Rkkp36GYUCQ2U0QPfK/YHoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T22:04:11Z:4ae9cdaeaa0977764fa77d4977635f0bd8659ef88f47f6e966aeadc8fa4394c6:ed25519.1BIbxelnwokeSgzENVkOUJUiOm3z7irzljsCtbg6gQpo6mHZSx8tYngbbdIaV30enF50ECT0wFWsRdp4VGrpDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -230,13 +230,13 @@ policies:
     max_response_bytes: 268435456
     max_links_per_object: 100000
     restore_history_walk_limit: 10000
-  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
+  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one owning identity.
   bundle_staging:
-    schema: 1
+    schema: 2
     max_node_bytes: 2147483648
     max_node_stages: 64
-    max_key_bytes: 536870912
-    max_key_stages: 16
+    max_owner_bytes: 536870912
+    max_owner_stages: 16
   thread_history:
     schema: 1
     default_retention: durable
