@@ -834,6 +834,10 @@ async fn another_identity_reruns_the_worker_item_by_its_execute_capability_alone
     );
     let holder = |name: &'static str, seed: u8, with_worker: bool| {
         let mut capabilities = declared_without_the_worker();
+        // The standard live environment overlays the operator vault, which
+        // every launch under it needs the fixed capability for; it is not one
+        // the graph declares, so the refusal below never names it.
+        capabilities.push("ryeos.use.vault.operator".to_owned());
         capabilities.push(format!("ryeos.execute.graph.acts-{name}"));
         if with_worker {
             capabilities.push(worker_capability.clone());
