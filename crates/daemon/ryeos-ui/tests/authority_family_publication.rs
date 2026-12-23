@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
-use route::{api_state, call, request_body, send};
+use route::{api_state, call, plant_thread, plant_thread_in_chain, request_body, send};
 use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
 
 const PUBLISH: &str = "publication/publish";
@@ -35,6 +35,9 @@ const SERVICES: [&str; 2] = [PUBLISH, RETIRE];
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
 const EXPORT_OF_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const RUN_OF_A: &str = "T-run-of-a";
+const RUN_OF_B: &str = "T-run-of-b";
+const CHILD_OF_A: &str = "T-child-of-a";
 const EXPORT_OF_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// Stack for the test's threads: a debug build's handler futures overflow
@@ -128,6 +131,15 @@ fn plant() -> Family {
         .unwrap();
     ryeos_engine::trust::record_freeze(&app_root, &node_key, EXPORT_OF_B, &owner_of(&b), NOW)
         .unwrap();
+    // The runs the publications below cover: each stamped with its owner.
+    plant_thread(&state, RUN_OF_A, &format!("fp:{}", fingerprint(&a)));
+    plant_thread(&state, RUN_OF_B, &format!("fp:{}", fingerprint(&b)));
+    plant_thread_in_chain(
+        &state,
+        CHILD_OF_A,
+        RUN_OF_A,
+        &format!("fp:{}", fingerprint(&a)),
+    );
     let trust = base.with_pinned_record_for_tests(
         ryeos_engine::trust::principal_pin_with_events_for_tests(
             &a,
@@ -175,6 +187,21 @@ fn publish_params(
     signed_by: &Ed25519SigningKey,
 ) -> Value {
     let record = record(family, id_digit, export);
+    let signature = record.sign_as_owner(signed_by).unwrap();
+    json!({
+        "record": record,
+        "signature": signature,
+        "signer": format!("fp:{}", fingerprint(signed_by)),
+    })
+}
+
+/// A publication of a recorded run, signed by `signed_by`.
+fn run_params(family: &Family, id_digit: char, run: &str, signed_by: &Ed25519SigningKey) -> Value {
+    let mut record = record(family, id_digit, EXPORT_OF_A);
+    record.root = ryeos_engine::trust::PublicationRoot::RecordedRun {
+        chain_root_id: run.to_owned(),
+        head_digest: "e".repeat(64),
+    };
     let signature = record.sign_as_owner(signed_by).unwrap();
     json!({
         "record": record,
@@ -287,6 +314,66 @@ async fn check_the_family() {
             "{answer} {detail}"
         );
     }
+
+    // A recorded run is judged at the identity stamped on it: A's scope-own
+    // holder reaches the handler for A's run with either active key, and is
+    // answered as for one that does not exist for B's; the owner's signature
+    // is the verifier's judgement, and a scope-any submitter passes the gate
+    // for any run.
+    for (digit, submitter) in [('a', &family.a), ('b', &family.a_second)] {
+        let (answer, detail) = cell(
+            &family,
+            submitter,
+            PUBLISH,
+            run_params(&family, digit, RUN_OF_A, &family.a),
+        )
+        .await;
+        assert!(
+            !answer.starts_with("refuse:") && answer != "stopped:not_found",
+            "each of A's keys reaches A's run: {answer} {detail}"
+        );
+    }
+    // B naming A's run, a run that does not exist and a child thread that is
+    // no chain root get one and the same answer, code and body, so the answer
+    // shows nothing about which of them exist.
+    let not_owned = cell(
+        &family,
+        &family.b,
+        PUBLISH,
+        run_params(&family, 'c', RUN_OF_A, &family.b),
+    )
+    .await;
+    assert_eq!(
+        not_owned.0, "stopped:not_found",
+        "B naming A's run is answered as one that does not exist"
+    );
+    for run in ["T-run-unheld", CHILD_OF_A] {
+        let answer = cell(
+            &family,
+            &family.b,
+            PUBLISH,
+            run_params(&family, 'c', run, &family.b),
+        )
+        .await;
+        assert_eq!(
+            answer, not_owned,
+            "{run}: the answer differs from the not-owned one"
+        );
+    }
+    let (answer, detail) = cell(
+        &family,
+        &family.any,
+        PUBLISH,
+        run_params(&family, 'd', RUN_OF_A, &family.b),
+    )
+    .await;
+    // The gate lets the scope-any caller reach the handler for A's run; the
+    // handler then refuses the record because B's key, which signed it, does
+    // not act for the identity that owns the run.
+    assert_eq!(
+        answer, "refuse:publication_signer_not_owner",
+        "a scope-any submitter passes the gate for any run: {detail}"
+    );
 
     // Retire.
     let of_a = store_publication(&family, '7', EXPORT_OF_A, &family.a);

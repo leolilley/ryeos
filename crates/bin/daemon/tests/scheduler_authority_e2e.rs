@@ -836,3 +836,289 @@ async fn explain_as(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// The typed code an error body carries, read from its own field.
+fn code_of(body: &Value) -> String {
+    body["code"]
+        .as_str()
+        .or_else(|| body["error"]["code"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A schedule paused because its owner's grant changed is judged against the
+/// grant as it stands now. The grant is replaced by a narrower one (it no
+/// longer covers the schedule's read capability), so the schedule pauses.
+/// Under that grant, reauthorize is refused for coverage naming the missing
+/// capability, and resume is refused as invalid authority; no fire goes out
+/// across later boundaries, while a control schedule of the same interval
+/// keeps firing through the same window. Only a covering grant, a reauthorize
+/// and a resume fire the schedule again, and that fire is admitted under the
+/// grant reauthorize sealed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_is_judged_against_the_grant_as_it_stands() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/register",
+            doctor_registration(&h, "narrowed-resume", &project),
+        )
+        .await;
+    result(status, &body, "owner registers the schedule");
+    // The control: the same interval, owned by the node's own caller, whose
+    // grant is not touched. It must keep firing through the whole window.
+    let (status, body) = exec(
+        &h,
+        "service:scheduler/register",
+        interval_registration("narrowed-control", 5),
+    )
+    .await;
+    result(status, &body, "the node registers the control schedule");
+
+    // Replace the grant with a narrower one: a new generation that no longer
+    // covers the schedule's read capability. The first boundary pauses it.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let narrowed: Vec<&str> = OWNER_SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| *scope != "ryeos.read.project.live")
+        .collect();
+    owner.grant(&h, &narrowed).await;
+    journal_records(&h, "narrowed-resume", "authority_changed").await;
+    explain_as(&h, &owner, "narrowed-resume", |e| e["enabled"] == false).await;
+
+    // Reauthorize under the narrowed grant: refused for coverage, typed.
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/reauthorize",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
+    assert_eq!(
+        code_of(&body),
+        "schedule_reauthorize_not_covered",
+        "{body:#}"
+    );
+    // The owner reads the stable code only: the capability the grant lacks is
+    // named for the node's own readers, not in the owner's answer.
+    assert_eq!(
+        body["message"], "the service refused the request",
+        "{body:#}"
+    );
+
+    // Resume under the narrowed grant: refused, typed.
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
+    assert_eq!(code_of(&body), "schedule_authority_invalid", "{body:#}");
+    let explained = explain_as(&h, &owner, "narrowed-resume", |_| true).await;
+    assert_eq!(explained["enabled"], false, "still paused: {explained:#}");
+
+    // Across at least two later boundaries nothing fires for it, and the
+    // control proves the timer ran through the window.
+    let fires_before = fire_count(&h, &owner, "narrowed-resume").await;
+    let control_before = node_fire_count(&h, "narrowed-control").await;
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        fire_count(&h, &owner, "narrowed-resume").await,
+        fires_before,
+        "no fire after the refused resume"
+    );
+    let control_after = node_fire_count(&h, "narrowed-control").await;
+    assert!(
+        control_after >= control_before + 2,
+        "the control schedule fired {} times in the window; the timer may have stalled",
+        control_after - control_before
+    );
+
+    // Authority restored: a grant that covers the schedule again, reauthorize,
+    // then resume. This grant still lacks `scheduler/pause`, a capability the
+    // earlier grant held and the schedule does not declare, so it shows that
+    // the capability that blocked reauthorize above was the read capability the
+    // schedule carries, not any removed scope.
+    owner.revoke(&h);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let covering: Vec<&str> = OWNER_SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| *scope != "ryeos.execute.service.scheduler/pause")
+        .collect();
+    owner.grant(&h, &covering).await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/reauthorize",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    let sealed = result(status, &body, "owner reauthorizes under the covering grant");
+    let fire_ids_before = fire_ids(&h, &owner, "narrowed-resume").await;
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "narrowed-resume"}),
+        )
+        .await;
+    result(status, &body, "owner resumes once authority holds");
+    // The schedule now stands under the grant reauthorize sealed: a boundary
+    // refuses a schedule whose pinned generation is not the grant on disk, so a
+    // fire that goes out is judged against it. (Neither the fire record nor the
+    // explain view carries the grant hash, so this is the closest the API
+    // shows.) `sealed` must name a new hash, and the authority must read valid.
+    assert_ne!(
+        sealed["principal_grant_hash"], sealed["previous_principal_grant_hash"],
+        "{sealed:#}"
+    );
+    let explained = explain_as(&h, &owner, "narrowed-resume", |_| true).await;
+    assert_eq!(explained["authority"]["valid"], true, "{explained:#}");
+
+    // Poll until a fire with a new id has gone out (dispatched or completed,
+    // and not an authority refusal), so a slow runner is not a false failure.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, body) = owner
+            .exec(
+                &h,
+                "service:scheduler/show_fires",
+                json!({"schedule_id": "narrowed-resume"}),
+            )
+            .await;
+        let fires = result(status, &body, "owner reads fire history");
+        let went_out = fires["fires"].as_array().into_iter().flatten().any(|fire| {
+            fire["fire_id"]
+                .as_str()
+                .is_some_and(|id| !fire_ids_before.iter().any(|before| before == id))
+                && matches!(fire["status"].as_str(), Some("dispatched" | "completed"))
+                && !fire["outcome"]
+                    .as_str()
+                    .is_some_and(|o| o.starts_with("authority"))
+        });
+        if went_out {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no new fire went out after the resume: {fires:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Renewing the owner's key keeps a live schedule firing, but never renews
+/// its goal: a schedule whose lifetime is used up stays paused through a
+/// renewal and cannot be resumed afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn renewing_the_key_does_not_renew_a_spent_schedule() {
+    let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+    let owner = SecondPrincipal::new();
+    owner.grant(&h, OWNER_SCOPES).await;
+    let project = doctor_project(&h);
+    h.register_checkout_for_key(&owner.key, &project, "authority-schedule-project")
+        .expect("register the owner's checkout");
+    let mut registration = doctor_registration(&h, "spent-then-renewed", &project);
+    registration["max_fires"] = json!(1);
+    let (status, body) = owner
+        .exec(&h, "service:scheduler/register", registration)
+        .await;
+    result(status, &body, "owner registers the one-fire schedule");
+    let explained = explain_as(&h, &owner, "spent-then-renewed", |e| e["enabled"] == false).await;
+    assert_eq!(
+        explained["paused_reason"], "max_fires_reached",
+        "{explained:#}"
+    );
+    let fires_before = fire_count(&h, &owner, "spent-then-renewed").await;
+
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let (status, body) = exec(
+        &h,
+        "service:identity/renew-key",
+        json!({"fingerprint": owner.fingerprint()}),
+    )
+    .await;
+    result(status, &body, "node renews the owner grant");
+
+    let explained = explain_as(&h, &owner, "spent-then-renewed", |_| true).await;
+    assert_eq!(explained["enabled"], false, "{explained:#}");
+    assert_eq!(
+        explained["paused_reason"], "max_fires_reached",
+        "{explained:#}"
+    );
+    let (status, body) = owner
+        .exec(
+            &h,
+            "service:scheduler/resume",
+            json!({"schedule_id": "spent-then-renewed"}),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{body:#}");
+    assert_eq!(code_of(&body), "schedule_lifetime_exhausted", "{body:#}");
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(
+        fire_count(&h, &owner, "spent-then-renewed").await,
+        fires_before,
+        "no fire after the renewal"
+    );
+}
+
+/// How many fires the owner's history shows for the schedule.
+async fn fire_count(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) -> usize {
+    let (status, body) = owner
+        .exec(
+            h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+    result(status, &body, "owner reads fire history")["fires"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+/// The fire ids the owner's history shows for the schedule.
+async fn fire_ids(h: &DaemonHarness, owner: &SecondPrincipal, schedule_id: &str) -> Vec<String> {
+    let (status, body) = owner
+        .exec(
+            h,
+            "service:scheduler/show_fires",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+    result(status, &body, "owner reads fire history")["fires"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|fire| fire["fire_id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// How many fires the node's own caller sees for a schedule it registered.
+async fn node_fire_count(h: &DaemonHarness, schedule_id: &str) -> usize {
+    let (status, body) = exec(
+        h,
+        "service:scheduler/show_fires",
+        json!({"schedule_id": schedule_id}),
+    )
+    .await;
+    result(status, &body, "node reads fire history")["fires"]
+        .as_array()
+        .map_or(0, Vec::len)
+}

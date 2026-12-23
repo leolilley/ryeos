@@ -522,7 +522,9 @@ pub(crate) fn verify_publication_at(
             "the manifest exceeds its size bound".into(),
         ));
     }
-    if lillux::sha256_hex(canonical.as_bytes()) != record.root.manifest_hash {
+    if record.root.bundle_export_manifest_hash()
+        != Some(lillux::sha256_hex(canonical.as_bytes()).as_str())
+    {
         return Err(PullRefusal::ManifestMismatch(
             "the manifest does not hash to the record's manifest_hash".into(),
         ));
@@ -2222,7 +2224,12 @@ async fn pull_publication(
                 origin: format!("publication:{}", target.id),
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
-                manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                manifest_hash: verified
+                    .served
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned),
                 index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,

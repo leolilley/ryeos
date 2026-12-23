@@ -13,6 +13,7 @@ mod pinned_consumer_head_gate;
 mod pinned_validation;
 mod project_mint_judgement;
 mod project_snapshot_status;
+mod project_status_lost_roots;
 mod staged_install_docs;
 mod thread_live_input_channel;
 mod thread_retained_result_projection;

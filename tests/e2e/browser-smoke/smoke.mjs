@@ -45,7 +45,11 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.on('pageerror', (error) => failures.push(`page error: ${error.message}`));
+// The renderer the idle-draw limit below was measured on: the CPU renderer a runner without a
+// WebGPU adapter gets. Rune says so once, when it picks it.
+let rendererLine = null;
 page.on('console', (message) => {
+  if (/^rune: the page draws on the CPU/.test(message.text())) rendererLine = message.text();
   if (message.type() !== 'error') return;
   // The browser reports a refused picture fetch as a console error; the flat
   // phase refuses them on purpose.
@@ -164,6 +168,16 @@ async function waitForIdleGpu(label, boundMs = IDLE_BOUND_MS) {
 await page.addInitScript(() => {
   window.__frames = 0;
   window.__draws = 0;
+  // The draw or upload calls made between one animation frame and the next, at most, since the last
+  // `__resetFrameMax()`: what the busiest single frame of a measured redraw cost.
+  window.__drawsLast = 0;
+  window.__frameMax = 0;
+  window.__resetFrameMax = () => { window.__frameMax = 0; window.__drawsLast = window.__draws; };
+  window.__gpuSubmits = 0;
+  // WebGL draws the CPU renderer's own presenter never makes: it draws one triangle that covers the
+  // canvas (`drawArrays(TRIANGLES, 0, 3)`) after `texSubImage2D` uploads; any other draw call is a
+  // renderer that draws scenes through WebGL.
+  window.__webglScene = 0;
   // Every way Rune puts pixels on the canvas: WebGL draws and texture uploads, a WebGPU queue
   // submit, and the CPU renderer's canvas 2d uploads and draws. Which of them a runner takes
   // depends on its browser; the count is their sum, and the boot check below fails if it saw none.
@@ -178,12 +192,30 @@ await page.addInitScript(() => {
     wrap(proto, ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements', 'clear', 'texImage2D', 'texSubImage2D']);
   }
   wrap(globalThis.GPUQueue?.prototype, ['submit', 'writeTexture', 'copyExternalImageToTexture']);
+  for (const proto of [globalThis.WebGL2RenderingContext?.prototype, globalThis.WebGLRenderingContext?.prototype]) {
+    if (!proto) continue;
+    const arrays = proto.drawArrays;
+    if (typeof arrays === 'function') proto.drawArrays = function (mode, first, count, ...rest) {
+      if (mode !== this.TRIANGLES || count !== 3) window.__webglScene += 1;
+      return arrays.call(this, mode, first, count, ...rest);
+    };
+    for (const name of ['drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
+      const call = proto[name];
+      if (typeof call === 'function') proto[name] = function (...args) { window.__webglScene += 1; return call.apply(this, args); };
+    }
+  }
+  if (globalThis.GPUQueue?.prototype?.submit) {
+    const submit = globalThis.GPUQueue.prototype.submit;
+    globalThis.GPUQueue.prototype.submit = function (...args) { window.__gpuSubmits += 1; return submit.apply(this, args); };
+  }
   for (const proto of [globalThis.CanvasRenderingContext2D?.prototype, globalThis.OffscreenCanvasRenderingContext2D?.prototype]) {
     wrap(proto, ['putImageData', 'drawImage']);
   }
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (callback) => raf((time) => {
     window.__frames += 1;
+    window.__frameMax = Math.max(window.__frameMax, window.__draws - window.__drawsLast);
+    window.__drawsLast = window.__draws;
     return callback(time);
   });
 });
@@ -212,16 +244,67 @@ await settle(async () => art.ground.length > 0, 'a /ui/art picture fetch');
 }
 {
   const counts = () => page.evaluate(() => [window.__frames, window.__draws]);
+  // The first paint uploads everything, so it says nothing about what one redraw of a settled
+  // page costs. Once the load has settled, one known redraw is triggered (the window is made one
+  // pixel wider and the page redraws at the new size) and its draw or upload calls are counted
+  // until the count stops moving. The idle window may take as many such redraws as the frame
+  // limit allows, with no headroom, and the limit is that count times the frame limit.
+  // The wait for a page to stop drawing has a deadline: a page that never settles is a failure,
+  // not a wait.
+  const SETTLE_DEADLINE_MS = 60000;
+  const quiet = async (label) => {
+    const deadline = Date.now() + SETTLE_DEADLINE_MS;
+    let [, last] = await counts();
+    for (let stable = 0; stable < 4;) {
+      if (Date.now() > deadline) {
+        failures.push(`the page kept drawing for ${SETTLE_DEADLINE_MS / 1000} s ${label}: it never settled`);
+        break;
+      }
+      await page.waitForTimeout(500);
+      const [, now] = await counts();
+      stable = now === last ? stable + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
+  await quiet('after load');
+  const [, beforeRedraw] = await counts();
+  const size = page.viewportSize();
+  await page.evaluate(() => window.__resetFrameMax());
+  await page.setViewportSize({ width: size.width + 1, height: size.height });
+  const afterRedraw = await quiet('after the known redraw');
+  // A one-pixel resize can take several frames; the limit is set from the busiest of them.
+  const busiestFrame = await page.evaluate(() => window.__frameMax);
+  const redrawCalls = afterRedraw - beforeRedraw;
+  await page.setViewportSize(size);
+  await quiet('after restoring the size');
+  const drawLimit = IDLE_FRAME_LIMIT * busiestFrame;
   const [frames, draws] = await counts();
+  // RYEOS_SMOKE_PLANT_IDLE_DRAW is 'at' (exactly the limit, which must pass) or 'over' (one more,
+  // which must fail): the plant is a burst of canvas 2d uploads at the start of the idle window.
+  const plant = process.env.RYEOS_SMOKE_PLANT_IDLE_DRAW;
+  if (plant === 'at' || plant === 'over') {
+    const extra = drawLimit + (plant === 'over' ? 1 : 0);
+    console.log(`PLANT ON (${plant}): ${extra} extra canvas 2d uploads at the start of the idle window; the limit is ${drawLimit}, so the idle-draw check must ${plant === 'over' ? 'fail' : 'pass'}`);
+    await page.evaluate((count) => {
+      const scratch = document.createElement('canvas').getContext('2d');
+      const pixel = scratch.createImageData(1, 1);
+      for (let i = 0; i < count; i += 1) scratch.putImageData(pixel, 0, 0);
+    }, extra);
+  }
   await page.waitForTimeout(IDLE_FRAME_WINDOW_MS);
   const [framesAfter, drawsAfter] = await counts();
   const idle = framesAfter - frames;
   const drawCalls = drawsAfter - draws;
-  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} since the page loaded)`);
+  console.log(`idle page: ${idle} animation frames and ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s (${drawsAfter} draw calls and ${framesAfter} frames since the page loaded, one known redraw is ${redrawCalls} calls, at most ${busiestFrame} in one frame; limit ${drawLimit})`);
+  if (!rendererLine) failures.push('the page did not draw on the CPU renderer this idle-draw limit was measured on; it draws another way, so the limit says nothing about it');
   // A counter that saw nothing on first load is blind, and a zero while idle would mean nothing.
+  if (busiestFrame === 0) failures.push('no frame of the known redraw made a draw or upload call: it measured nothing, so there is no limit to hold the idle window to');
+  if (await page.evaluate(() => window.__webglScene) > 0) failures.push('the page drew scenes through WebGL: the idle-draw limit was measured on the CPU renderer, whose WebGL presenter only draws one covering triangle, and says nothing about this one');
+  if (await page.evaluate(() => window.__gpuSubmits) > 0) failures.push('the page drew through WebGPU: the idle-draw limit was measured on the CPU renderer and says nothing about this one');
   if (drawsAfter === 0) failures.push('the draw counter saw no draw or upload at all since the page loaded: it is not measuring the renderer this browser uses');
-  // The count is printed, not limited: the first run on a runner gives the figure a limit would be set from.
   if (idle > IDLE_FRAME_LIMIT) failures.push(`the idle page drew ${idle} frames in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${IDLE_FRAME_LIMIT}`);
+  if (drawCalls > drawLimit) failures.push(`the idle page made ${drawCalls} draw or upload calls in ${IDLE_FRAME_WINDOW_MS / 1000} s; the limit is ${drawLimit} (${IDLE_FRAME_LIMIT} frames at ${busiestFrame} calls)`);
 }
 await page.screenshot({ path: join(shots, 'shell.png'), timeout: 90000 });
 // The view set the seat opened, read from the accessibility mirror's selected

@@ -498,6 +498,10 @@ pub enum LeftOutReason {
     OperationalExclusion,
     /// Not inside any `sync_include` entry of the node's table.
     NotInSyncInclude,
+    /// A root of the sender's table the receiving node has no root for.
+    ReceiverLacksRoot,
+    /// A root of the sender's table the receiving node has as another shape.
+    ReceiverRootShapeDiffers,
 }
 
 impl LeftOutReason {
@@ -510,6 +514,8 @@ impl LeftOutReason {
             Self::Ignored => "ignored",
             Self::OperationalExclusion => "operational_exclusion",
             Self::NotInSyncInclude => "not_in_sync_include",
+            Self::ReceiverLacksRoot => "receiver_lacks_root",
+            Self::ReceiverRootShapeDiffers => "receiver_root_shape_differs",
         }
     }
 }

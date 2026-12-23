@@ -516,7 +516,9 @@ fn only_live_publications_pin_their_manifest() {
     let node = Node::new();
     let with_manifest = |digit: char, not_after: u64, manifest: char| {
         let mut record = node.record(digit, not_after);
-        record.root.manifest_hash = manifest.to_string().repeat(64);
+        record.root = PublicationRoot::BundleExport {
+            manifest_hash: manifest.to_string().repeat(64),
+        };
         node.publish(record).unwrap().record.id
     };
     let _live = with_manifest('a', NOW + DAY, '1');
@@ -711,6 +713,107 @@ fn only_a_key_of_the_identity_that_owns_the_root_signs_its_publication() {
     );
 }
 
+/// Run owners fixed by chain root id, as the node reads them from the run's
+/// stored owner.
+struct RunOwners(Vec<(&'static str, PrincipalId)>);
+
+impl RootOwners for RunOwners {
+    fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
+        let PublicationRoot::RecordedRun { chain_root_id, .. } = root else {
+            return Err(PublicationRefusal::RootUnknown);
+        };
+        self.0
+            .iter()
+            .find(|(id, _)| id == chain_root_id)
+            .map(|(_, owner)| owner.clone())
+            .ok_or(PublicationRefusal::RootUnknown)
+    }
+}
+
+#[test]
+fn only_a_key_of_the_identity_that_owns_a_recorded_run_signs_its_publication() {
+    let node = Node::new();
+    let ids = Identities::new(&node);
+    let owners = RunOwners(vec![
+        ("T-run-of-a", ids.owner(&ids.a)),
+        ("T-run-of-b", ids.owner(&ids.b)),
+    ]);
+    let run_record = |digit: char, run: &str| {
+        let mut record = node.record(digit, NOW + DAY);
+        record.root = PublicationRoot::RecordedRun {
+            chain_root_id: run.to_owned(),
+            head_digest: "e".repeat(64),
+        };
+        record
+    };
+    let publish = |digit: char, run: &str, signer_key: &Ed25519SigningKey| {
+        let record = run_record(digit, run);
+        let signature = record.sign_as_owner(signer_key).unwrap();
+        publish_record(
+            node.root.path(),
+            &node.node,
+            &ids.trust,
+            &owners,
+            &fp(signer_key),
+            record,
+            signature,
+            limits(90),
+            NOW,
+        )
+    };
+    // Either active key of the run's owning identity publishes it, and the
+    // stored record seals that owner.
+    for (digit, k) in [('1', &ids.a), ('2', &ids.a_second)] {
+        let stored = publish(digit, "T-run-of-a", k).unwrap();
+        assert_eq!(stored.owner, ids.owner(&ids.a).to_string());
+        stored.check_signed(&ids.trust, &owners).unwrap();
+    }
+    // The other identity's own run is its own.
+    assert_eq!(
+        publish('3', "T-run-of-b", &ids.b).unwrap().owner,
+        ids.owner(&ids.b).to_string()
+    );
+    // Another identity's key, whatever its registry role, is refused, in
+    // both directions.
+    assert_eq!(
+        publish('4', "T-run-of-a", &ids.b).map(|_| ()),
+        Err(PublicationRefusal::SignerNotOwner)
+    );
+    assert_eq!(
+        publish('5', "T-run-of-b", &ids.a).map(|_| ()),
+        Err(PublicationRefusal::SignerNotOwner)
+    );
+    // A key the owner has retired is refused.
+    assert_eq!(
+        publish('6', "T-run-of-a", &ids.a_retired).map(|_| ()),
+        Err(PublicationRefusal::SignerKeyNotActive)
+    );
+    // A run the node does not hold has no owner to publish for.
+    assert_eq!(
+        publish('7', "T-run-unheld", &ids.a).map(|_| ()),
+        Err(PublicationRefusal::RootUnknown)
+    );
+    // The record shape names a chain root and the head digest it was read at.
+    let mut bad = run_record('8', "T-run-of-a");
+    bad.root = PublicationRoot::RecordedRun {
+        chain_root_id: String::new(),
+        head_digest: "e".repeat(64),
+    };
+    assert!(matches!(
+        bad.validate_shape(),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+    let mut bad = run_record('9', "T-run-of-a");
+    bad.root = PublicationRoot::RecordedRun {
+        chain_root_id: "T-run-of-a".into(),
+        head_digest: "not-a-digest".into(),
+    };
+    assert!(matches!(
+        bad.validate_shape(),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+}
+
 #[test]
 fn a_root_with_no_owner_or_no_record_is_published_by_nobody() {
     struct Nobody(PublicationRefusal);
@@ -762,8 +865,7 @@ fn the_first_freeze_owns_a_manifest_and_another_identity_cannot_take_it() {
         app_root: node.root.path(),
         node_key: node.node.public_key(),
     };
-    let root = |hash: &str| PublicationRoot {
-        kind: PUBLICATION_ROOT_BUNDLE_EXPORT.to_owned(),
+    let root = |hash: &str| PublicationRoot::BundleExport {
         manifest_hash: hash.to_owned(),
     };
     assert_eq!(owners.owner_of(&root(&hash)), Ok(a));
@@ -771,4 +873,34 @@ fn the_first_freeze_owns_a_manifest_and_another_identity_cannot_take_it() {
         owners.owner_of(&root(&"d".repeat(64))),
         Err(PublicationRefusal::RootUnknown)
     );
+}
+
+#[test]
+fn a_root_carrying_the_other_forms_field_is_refused_at_parse() {
+    use serde_json::json;
+    // The gate reads the root's fields from the request and the handler reads
+    // the parsed root: a root of one form carrying a field of the other must
+    // not parse, so the two never judge different roots.
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "chain_root_id": "T-1"}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64),
+               "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "head_digest": "e".repeat(64)}),
+    ] {
+        assert!(
+            serde_json::from_value::<PublicationRoot>(root.clone()).is_err(),
+            "{root}"
+        );
+    }
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64)}),
+    ] {
+        serde_json::from_value::<PublicationRoot>(root).unwrap();
+    }
+    // The same holds inside a whole record.
+    let node = Node::new();
+    let mut value = serde_json::to_value(node.record('1', NOW + DAY)).unwrap();
+    value["root"]["chain_root_id"] = json!("T-1");
+    assert!(serde_json::from_value::<PublicationRecord>(value).is_err());
 }

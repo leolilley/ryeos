@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:41:34Z:2c9b0dcefadcba1f44e7794e5af337dc06caf6df9fdc345097f09dc5ba15928c:ed25519.NUSujNT56l8ASESiRGCBWV4oKDq18y9CvcCeKKtgusQuAB4qwtBSwzx81/muATfVJXNzElANJYwBVF/jc9lMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T16:42:50Z:bff9318b9dcba69bdf28dd1b101514960d246fd0d56300423a13ddd15fec24b5:ed25519.lvxy2Inc7dIb4l9uM79m+/Z8GMx7JIleumRWgzeJiw/uMihldzmvztdjjA/7TZWguknIWpfo4zVczLP/Y59qCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -229,6 +229,7 @@ policies:
       max_invocations_per_boot: 10000
       max_lifetime_seconds: 604800
       max_request_bytes: 1048576
+      max_collect_result_bytes: 262144
     producer_resource_ceiling:
       maximum_wall_time_ms: 600000
       maximum_stdout_bytes: 6291456
@@ -249,7 +250,7 @@ policies:
         allowed_access: [deployment_visible]
       resources: []
   object_closure:
-    schema: 2
+    schema: 1
     max_roots: 256
     max_objects: 32768
     max_blobs: 65536
@@ -263,7 +264,6 @@ policies:
     max_total_blob_bytes: 671088640
     max_response_bytes: 1073741824
     max_links_per_object: 100000
-    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
