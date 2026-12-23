@@ -73,7 +73,7 @@ pub fn unavailable_repair(why: Unavailability, genesis: bool, other: Option<&str
     let tail = "; until then none of the bundle's commands register";
     let Some(other) = other else {
         return format!(
-            "no other identity on this node holds a usable grant, so nothing can install these commands until a grant is restored{tail}"
+            "no other identity on this node holds a usable grant, so nothing can install these commands, and a lost grant file of the only holder cannot be recovered with ryeos today{tail}"
         );
     };
     let reinstall = format!(
