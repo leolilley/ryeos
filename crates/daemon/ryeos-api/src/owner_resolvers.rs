@@ -353,6 +353,7 @@ mod tests {
             "bootstrap_termination",
             "command",
             "producing_key",
+            "product_witness",
             "bundle_stage",
             "project",
             "project_identity",

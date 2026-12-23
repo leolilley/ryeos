@@ -919,13 +919,30 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     );
-    assert!(external_content_import::handle(
+    // The handler holds no caller check: the gate judges whose product this
+    // is, so an import by another identity's context reaches it and stages the
+    // witness in that caller's own stage, and the witness stays the remote
+    // owner's.
+    let foreign_import = external_content_import::handle(
         ImportRequest::RetainedProduct(RetainedProductImportRequest {
             witness_hash: fixture.witness_hash.clone(),
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             maximum_bytes: 11,
-        }), foreign, Arc::clone(&fixture.state)
-    ).await.is_err());
+        }),
+        foreign,
+        Arc::clone(&fixture.state),
+    )
+    .await
+    .unwrap();
+    assert_ne!(foreign_import["staging_id"], imported["staging_id"]);
+    assert_eq!(
+        ryeos_app::operator_external_content::product_witness_key(
+            &fixture.state,
+            &fixture.witness_hash
+        )
+        .unwrap(),
+        Some(remote.fingerprint.clone()),
+    );
     let ambient = external_content_import::handle(
         ImportRequest::Filesystem(FilesystemImportRequest {
             root: "not-admitted".into(),

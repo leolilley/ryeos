@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-22T11:15:36Z:cf58ec4d2666790b2781c0c701bfed32ffc35edafe72f60218f87766cfe60190:ed25519.iTrtokn3lZxNoib+MbExXUBlxMdipGgKHrL5FpK9VMf8wR0C2bcP861GswDK34C66aIi9iJxTLicvFxca6Q0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T01:50:21Z:a71b34e95c159697cb9ab063af7136f76131733f555490ff641e6326a8620458:ed25519.jysDdANLewrR217JkyPNgckfYTZLKeCDbcGSBOoYhTodT8W0djljokUyg2+kj6+X5ywoXT/V4+fM19jIxv4EBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-offer
 owner:
   record_kind: upload_stage
   request_field: staging_id
-  when_absent: creates
+  when_record_absent: creates
 non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/product-offer"]
