@@ -5748,6 +5748,9 @@ pub(crate) fn prepare_process_inputs(
     if let Some(budget) = budget.as_ref() {
         budget.emit_metrics(thread_id)?;
     }
+    if let Some(external) = external.as_ref() {
+        external.emit_binding_metrics(thread_id);
+    }
     // Private copied inputs have their own scratch authority. Only an exact
     // unchanged immutable input may carry the retained materialization proof.
     // A candidate integration's prepared view (its generation plus the exact
