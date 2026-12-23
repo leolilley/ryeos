@@ -37,6 +37,13 @@ fn extras(service: &str) -> Value {
     }
 }
 
+/// Services whose own gate holds the capability at scope any only (the
+/// service item declares no owner), so a person at scope own is refused one
+/// answer for every path, their own checkout included, before the handler
+/// reads the path. The handler's admission is proved for them by the guard's
+/// `Admitted` entry and the unit tests of the admission, not here.
+const GATED_AT_OWN: &[&str] = &[];
+
 /// Every `(service, field)` the guard classifies `Admitted`.
 fn admitted_services() -> Vec<(String, String)> {
     let mut found = Vec::new();
@@ -116,31 +123,35 @@ async fn check() {
     let unregistered = unregistered.to_string_lossy().into_owned();
     let missing = missing.to_string_lossy().into_owned();
 
+    let mut failures = Vec::new();
     for (service, field) in &services {
         let own = answer(&api, &b, service, field, &of_b).await;
         let of_other = answer(&api, &b, service, field, &of_a).await;
         let nobody = answer(&api, &b, service, field, &unregistered).await;
         let nowhere = answer(&api, &b, service, field, &missing).await;
         println!(
-            "{service} {field}: own {own:?}\n  other {of_other:?}\n  nobody {nobody:?}\n  nowhere {nowhere:?}"
+            "TABLE {service} {field}\n  own {own:?}\n  other {of_other:?}\n  nobody {nobody:?}\n  nowhere {nowhere:?}"
         );
         let refusal = without(&unregistered, &nobody);
-        assert_eq!(
-            refusal,
-            without(&missing, &nowhere),
-            "{service}: an unregistered folder and a missing one are refused alike"
-        );
-        assert_eq!(
-            refusal,
-            without(&of_a, &of_other),
-            "{service}: another person's checkout is refused as an unregistered one"
-        );
-        assert_ne!(
-            without(&of_b, &own),
-            refusal,
-            "{service}: B's own checkout is not given the path refusal"
-        );
+        let alike = refusal == without(&missing, &nowhere) && refusal == without(&of_a, &of_other);
+        if !alike {
+            failures.push(format!(
+                "{service}: an unregistered folder, a missing one and another person's checkout are not refused alike"
+            ));
+        }
+        let own_refused = without(&of_b, &own) == refusal;
+        if own_refused != GATED_AT_OWN.contains(&service.as_str()) {
+            failures.push(format!(
+                "{service}: own checkout refused = {own_refused}, but it is {} in GATED_AT_OWN",
+                if GATED_AT_OWN.contains(&service.as_str()) {
+                    "listed"
+                } else {
+                    "not listed"
+                }
+            ));
+        }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
