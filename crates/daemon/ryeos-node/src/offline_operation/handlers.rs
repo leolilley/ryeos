@@ -1818,6 +1818,17 @@ pub(super) fn reset_external_content_bindings(ctx: &HandlerContext<'_>) -> Resul
     }))
 }
 
+pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let _: EmptyArguments = ctx.arguments()?;
+    let config = config(ctx)?;
+    let reset = ryeos_app::offline_native::reset_bundle_events(&config, ctx.state_lock, false)
+        .context("reset bundle events through the offline native host")?;
+    Ok(json!({
+        "heads": reset.heads,
+        "native_connections": reset.facts.tickets_issued,
+    }))
+}
+
 pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;

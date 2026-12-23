@@ -8668,6 +8668,74 @@ impl StateDb {
         Ok(removed)
     }
 
+    /// Explicit clean-cut retirement of every bundle-event head written
+    /// before the owner became part of the key.
+    ///
+    /// A current head is named `<owner>/<bundle>/<kind>/<chains|idempotency>/<id>`
+    /// with a valid owner segment first; an older one has four segments and
+    /// no owner. The old heads are unreachable to every reader and still
+    /// count as authoritative roots for garbage collection, so the stopped
+    /// node retires them here and the next collection frees what they held.
+    /// `dry_run` counts. Each head is locked, re-read and unlinked through
+    /// its pinned directory authority, so a rerun after a crash retires only
+    /// what is left.
+    pub fn discard_ownerless_bundle_event_heads(
+        &self,
+        guard: &crate::recovery::CasMutationGuard,
+        dry_run: bool,
+    ) -> anyhow::Result<usize> {
+        guard.ensure_protects_pinned_runtime(&self._runtime_state_directory)?;
+        if !guard.is_exclusive() {
+            anyhow::bail!("bundle-event reset requires exclusive state authority");
+        }
+        let namespace = crate::bundle_events::BUNDLE_EVENTS_NAMESPACE;
+        let ownerless: Vec<_> = self
+            .list_generic_head_refs(namespace)?
+            .into_iter()
+            .filter(|head| {
+                let parts: Vec<_> = head.name.split('/').collect();
+                !(parts.len() == 5
+                    && crate::bundle_event_owner::BundleEventOwner::from_ref_segment(parts[0])
+                        .is_ok())
+            })
+            .collect();
+        if dry_run {
+            return Ok(ownerless.len());
+        }
+        let mut removed = 0usize;
+        for expected in ownerless {
+            if expected.namespace != namespace {
+                anyhow::bail!("bundle-event enumeration escaped its namespace");
+            }
+            let head_lock = crate::refs::GenericHeadLock::acquire_in_refs_directory(
+                &self._refs_directory,
+                namespace,
+                &expected.name,
+            )?;
+            let current = crate::refs::read_verified_generic_head_ref_in_directory(
+                &self._refs_directory,
+                namespace,
+                &expected.name,
+                self.trust_store.as_ref(),
+            )?;
+            let Some(current) = current else {
+                continue;
+            };
+            if current.target_hash != expected.target_hash {
+                anyhow::bail!("bundle-event head changed during stopped-node reset");
+            }
+            if crate::refs::remove_generic_head_ref_in_directory(
+                &self._refs_directory,
+                namespace,
+                &expected.name,
+                &head_lock,
+            )? {
+                removed = removed.saturating_add(1);
+            }
+        }
+        Ok(removed)
+    }
+
     /// Read the clean-cut epoch for external-content binding heads. Absence is
     /// allowed only for a fresh namespace with no heads; callers decide that
     /// distinction explicitly.
@@ -9953,6 +10021,120 @@ mod tests {
             db.read_deployed_project_ref(&deployed_project_hash)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn the_bundle_event_reset_retires_only_ownerless_heads_and_collection_then_frees_them() {
+        use crate::bundle_event_owner::BundleEventOwner;
+        let signer = TestSigner::default();
+        let (dir, db) = open_temp_trusted(&signer);
+        let authority = db.pinned_authority().unwrap();
+        let guard = authority.acquire_exclusive_guard(true).unwrap();
+        let person = |name: &str| {
+            BundleEventOwner::Principal(
+                crate::principal_id::PrincipalId::solo(&format!(
+                    "fp:{}",
+                    lillux::cas::sha256_hex(name.as_bytes())
+                ))
+                .unwrap(),
+            )
+        };
+        let request = |owner: &BundleEventOwner, chain: &str| BundleEventAppendRequest {
+            owner: owner.clone(),
+            effective_bundle_id: "shared-bundle".to_string(),
+            bundle_id: None,
+            event_kind: "note".to_string(),
+            chain_id: chain.to_string(),
+            event_type: "noted".to_string(),
+            schema_version: 1,
+            payload: serde_json::json!({ "text": chain }),
+            expected_chain_head_hash: None,
+            idempotency_key: None,
+            correlation_id: None,
+            causation_id: None,
+            attribution: Default::default(),
+            attachments: vec![],
+        };
+        let (a, z) = (person("a"), person("z"));
+        let kept = db
+            .append_bundle_event_admitted(request(&a, "kept"), &signer, &guard)
+            .unwrap();
+        // A chain only the old, ownerless head reaches: its event, written
+        // under z, then z's own head removed and the old name planted.
+        let orphaned = db
+            .append_bundle_event_admitted(request(&z, "old_chain"), &signer, &guard)
+            .unwrap();
+        let namespace = crate::bundle_events::BUNDLE_EVENTS_NAMESPACE;
+        let new_name = format!("{}/shared-bundle/note/chains/old_chain", z.ref_segment());
+        let lock = crate::refs::GenericHeadLock::acquire_in_refs_directory(
+            &db._refs_directory,
+            namespace,
+            &new_name,
+        )
+        .unwrap();
+        assert!(
+            crate::refs::remove_generic_head_ref_in_directory(
+                &db._refs_directory,
+                namespace,
+                &new_name,
+                &lock,
+            )
+            .unwrap()
+        );
+        drop(lock);
+        db.write_generic_head_ref(
+            namespace,
+            "shared-bundle/note/chains/old_chain",
+            &orphaned.event_hash,
+            &signer,
+            &guard,
+        )
+        .unwrap();
+        db.write_generic_head_ref(
+            namespace,
+            &format!(
+                "shared-bundle/note/idempotency/{}",
+                lillux::cas::sha256_hex(b"old")
+            ),
+            &orphaned.event_hash,
+            &signer,
+            &guard,
+        )
+        .unwrap();
+
+        let reachable = |expected: &str| {
+            crate::reachability::collect_reachable(
+                &dir.path().join("objects"),
+                &dir.path().join("refs"),
+                db.trust_store.as_ref(),
+            )
+            .unwrap()
+            .object_hashes
+            .contains(expected)
+        };
+        assert!(reachable(&orphaned.event_hash), "the old head keeps it");
+
+        assert_eq!(
+            db.discard_ownerless_bundle_event_heads(&guard, true)
+                .unwrap(),
+            2
+        );
+        assert!(reachable(&orphaned.event_hash), "a dry run removes nothing");
+        assert_eq!(
+            db.discard_ownerless_bundle_event_heads(&guard, false)
+                .unwrap(),
+            2
+        );
+        assert!(
+            !reachable(&orphaned.event_hash),
+            "collection now frees what the old heads held"
+        );
+        assert!(reachable(&kept.event_hash), "a current chain is untouched");
+        assert_eq!(
+            db.discard_ownerless_bundle_event_heads(&guard, false)
+                .unwrap(),
+            0
         );
     }
 

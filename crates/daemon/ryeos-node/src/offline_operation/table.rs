@@ -731,6 +731,25 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.reset.bundle-events",
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reset_bundle_events),
+        recovery: Recovery {
+            record: "none: the retired heads are the record, and a rerun finds none left",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left",
+        },
+    },
+    OperationSpec {
         id: "node.large-objects.purge-quarantine",
         authority_bearing: false,
         local_socket_only: false,
@@ -1439,6 +1458,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
@@ -1468,7 +1488,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 46);
     }
 
     #[test]

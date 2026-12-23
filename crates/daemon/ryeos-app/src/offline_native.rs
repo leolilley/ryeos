@@ -449,6 +449,53 @@ pub fn reset_external_content_bindings(
     state_lock: &StateLock,
     dry_run: bool,
 ) -> Result<ExternalContentBindingReset> {
+    reset_generic_heads(
+        config,
+        state_lock,
+        dry_run,
+        "external-content binding",
+        |state, guard, dry_run| state.discard_external_content_binding_heads(guard, dry_run),
+    )
+    .map(|(bindings, facts)| ExternalContentBindingReset { bindings, facts })
+}
+
+/// Completed bundle-event cleanup (or its preview) and the released host's
+/// facts.
+pub struct BundleEventReset {
+    pub heads: usize,
+    pub facts: OfflineNativeFacts,
+}
+
+/// Explicit stopped-node retirement of every bundle-event head written before
+/// the owner became part of its key. It runs on the same native class as the
+/// external-content binding reset: both retire signed generic heads through
+/// pinned directories, each step idempotent on rerun.
+pub fn reset_bundle_events(
+    config: &Config,
+    state_lock: &StateLock,
+    dry_run: bool,
+) -> Result<BundleEventReset> {
+    reset_generic_heads(
+        config,
+        state_lock,
+        dry_run,
+        "bundle-event",
+        |state, guard, dry_run| state.discard_ownerless_bundle_event_heads(guard, dry_run),
+    )
+    .map(|(heads, facts)| BundleEventReset { heads, facts })
+}
+
+fn reset_generic_heads(
+    config: &Config,
+    state_lock: &StateLock,
+    dry_run: bool,
+    label: &str,
+    discard_heads: impl FnOnce(
+        &ryeos_state::StateDb,
+        &ryeos_state::recovery::CasMutationGuard,
+        bool,
+    ) -> Result<usize>,
+) -> Result<(usize, OfflineNativeFacts)> {
     let runtime_dir = config.runtime_state_dir();
     let runtime = Arc::new(
         lillux::PinnedDirectory::open(&runtime_dir)?
@@ -456,9 +503,9 @@ pub fn reset_external_content_bindings(
     );
     let namespace = runtime
         .lock_exclusive()
-        .context("lock runtime state namespace for external-content binding reset")?;
+        .with_context(|| format!("lock runtime state namespace for {label} reset"))?;
     let identity = NodeIdentity::load(&config.node_signing_key_path)
-        .context("load node identity for external-content binding reset")?;
+        .with_context(|| format!("load node identity for {label} reset"))?;
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(
         identity.fingerprint().to_owned(),
@@ -488,18 +535,18 @@ pub fn reset_external_content_bindings(
                 session.destination()?,
             )
         }
-        .context("open pinned State authority for external-content binding reset")?;
+        .with_context(|| format!("open pinned State authority for {label} reset"))?;
         let discarded = (|| -> Result<usize> {
             let authority = state.pinned_authority()?;
             let guard = authority.acquire_exclusive_guard(!dry_run)?;
-            state.discard_external_content_binding_heads(&guard, dry_run)
+            discard_heads(&state, &guard, dry_run)
         })();
         let census = match state.close_offline_native(session.factory()?) {
             Ok(census) => census,
             Err((state, error)) => {
                 let error = match discarded {
                     Ok(bindings) => error.context(format!(
-                        "external-content binding reset {} {bindings} head(s); State close refused",
+                        "{label} reset {} {bindings} head(s); State close refused",
                         if dry_run { "counted" } else { "retired" }
                     )),
                     Err(original) => error.context(original),
@@ -538,7 +585,7 @@ pub fn reset_external_content_bindings(
         };
         let error = match discarded {
             Ok(bindings) => refusal.context(format!(
-                "external-content binding reset {} {bindings} head(s)",
+                "{label} reset {} {bindings} head(s)",
                 if dry_run { "counted" } else { "retired" }
             )),
             Err(original) => refusal.context(original),
@@ -554,10 +601,11 @@ pub fn reset_external_content_bindings(
         ))
     })();
     match (discarded, session.finish()) {
-        (Ok(bindings), Ok(facts)) => Ok(ExternalContentBindingReset { bindings, facts }),
+        (Ok(bindings), Ok(facts)) => Ok((bindings, facts)),
         (Err(error), Ok(_)) => Err(error),
-        (Ok(_), Err((session, error))) => Err(retained_session(session, error)
-            .context("external-content binding reset done; offline native host release retained")),
+        (Ok(_), Err((session, error))) => Err(retained_session(session, error).context(format!(
+            "{label} reset done; offline native host release retained"
+        ))),
         (Err(original), Err((session, error))) => {
             let error = blocked_by_carried(&original, error, "reset");
             Err(retained_session(session, error).context(original))
