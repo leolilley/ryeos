@@ -10510,7 +10510,7 @@ mod tests {
 
     fn provider_with_rejections(rows: &str) -> ProviderConfig {
         serde_yaml::from_str(&format!(
-            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
+            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\nreviewed: unreviewed\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
         ))
         .expect("provider config")
     }
