@@ -1281,7 +1281,7 @@ sites:
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified
   term: service_gate::judge(
-  calls: 1
+  calls: 2
   callee: service_gate::judge
   changes_with: ''
 - file: crates/engine/ryeos-node-runtime/src/node_policy/sections/self_enrolment.rs

@@ -388,13 +388,13 @@ async fn a_planted_vault_value_is_absent_from_the_operators_answers() {
     }
 }
 
-/// The browser's Decline reaches the resolve-approval act as the operator from
-/// the operator's own seat, and is refused at the operator check from a
-/// hosted-lane seat of the same key. For an approval that does not exist the
-/// operator is told "not found"; the act's own checks are the resolver's and
-/// are tested there.
+/// The browser's Decline reaches the resolve-approval act from the operator's
+/// own seat, a seat without the decline act is refused it at the gate, and a
+/// hosted-lane seat of the same key is judged by the same owner judgement as
+/// any seat. For a chain that does not exist every seat is told "not found";
+/// the act's own checks are the resolver's and are tested there.
 #[tokio::test]
-async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
+async fn the_decline_is_judged_at_the_gate_from_every_seat() {
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     // A real seat's scopes, not "*": no ryeos.write.project.live. The Decline
     // is a recorded service act from a projectless seat, so it runs under
@@ -445,15 +445,18 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
         refused.contains("ryeos.act.thread.decline"),
         "the refusal names the act: {refused}"
     );
+    // No caller-kind check stands behind the gate: a hosted-lane seat's
+    // Decline is judged by the same owner judgement as any other seat's, so
+    // a chain it does not own answers exactly as a chain that does not exist.
     let hosted_answer = decline(&state, &hosted).await;
-    assert!(
-        hosted_answer.contains("absent from the compiled binding")
-            || answer_code(&hosted_answer) == Some("service_refused"),
-        "a hosted-lane seat's Decline is refused: {hosted_answer}"
+    assert_eq!(
+        answer_code(&hosted_answer),
+        Some("not_found"),
+        "a hosted-lane seat's Decline is judged at the gate: {hosted_answer}"
     );
-    assert!(
-        !hosted_answer.contains("capability_required"),
-        "the hosted-lane refusal is the operator check, not a live-write error: {hosted_answer}"
+    assert_eq!(
+        hosted_answer, own_answer,
+        "the hosted-lane seat learns nothing the operator's own seat is not told"
     );
 }
 
