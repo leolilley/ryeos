@@ -33,6 +33,60 @@ impl CommandRegistrationAuthority {
         Ok(())
     }
 
+    /// Read the section from the node's signed policy generation on a
+    /// stopped node.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        Self::from_value(&body)
+    }
+
+    /// Parse and validate a policy body of the current schema.
+    pub fn from_value(body: &Value) -> Result<Self> {
+        let raw: CommandRegistrationPolicyDocument = serde_json::from_value(body.clone())
+            .context("failed to parse command registration policy record")?;
+        anyhow::ensure!(
+            raw.schema == 1,
+            "command registration policy schema is not current"
+        );
+        let canonical_system_caps = raw
+            .system_source_caps
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        anyhow::ensure!(
+            canonical_system_caps == raw.system_source_caps,
+            "command registration system_source_caps must be sorted and unique"
+        );
+        for (bundle, caps) in &raw.bundle_source_caps {
+            crate::node_policy::generation::validate_policy_name("bundle policy", bundle)?;
+            let canonical = caps
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                &canonical == caps,
+                "command registration caps for bundle `{bundle}` must be sorted and unique"
+            );
+        }
+
+        Ok(CommandRegistrationAuthority {
+            claim_rules: raw.claim_rules,
+            system_source_caps: raw.system_source_caps,
+            bundle_source_caps: raw.bundle_source_caps,
+        })
+    }
+
     pub fn runtime_policy(&self) -> ryeos_runtime::CommandRegistrationPolicy {
         ryeos_runtime::CommandRegistrationPolicy {
             claim_rules: self.claim_rules.clone(),
@@ -70,42 +124,7 @@ impl NodePolicySection for CommandRegistrationPolicySection {
         _context: &NodePolicyContext,
         body: &Value,
     ) -> Result<Arc<dyn ErasedNodePolicy>> {
-        let raw: CommandRegistrationPolicyDocument = serde_json::from_value(body.clone())
-            .context("failed to parse command registration policy record")?;
-        anyhow::ensure!(
-            raw.schema == 1,
-            "command registration policy schema is not current"
-        );
-        let canonical_system_caps = raw
-            .system_source_caps
-            .iter()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        anyhow::ensure!(
-            canonical_system_caps == raw.system_source_caps,
-            "command registration system_source_caps must be sorted and unique"
-        );
-        for (bundle, caps) in &raw.bundle_source_caps {
-            crate::node_policy::generation::validate_policy_name("bundle policy", bundle)?;
-            let canonical = caps
-                .iter()
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>();
-            anyhow::ensure!(
-                &canonical == caps,
-                "command registration caps for bundle `{bundle}` must be sorted and unique"
-            );
-        }
-
-        Ok(Arc::new(CommandRegistrationAuthority {
-            claim_rules: raw.claim_rules,
-            system_source_caps: raw.system_source_caps,
-            bundle_source_caps: raw.bundle_source_caps,
-        }))
+        Ok(Arc::new(CommandRegistrationAuthority::from_value(body)?))
     }
 }
 

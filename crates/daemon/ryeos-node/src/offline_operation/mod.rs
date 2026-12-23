@@ -22,6 +22,7 @@
 
 mod act;
 pub mod apply;
+mod bundle_admission;
 pub mod bundle_apply;
 pub mod contract;
 pub mod deliver;

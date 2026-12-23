@@ -186,6 +186,24 @@ pub fn admission_act(
 /// command-registration policy has no entry for it.
 pub const NOT_AUTHORIZED: &str = "bundle_command_registration_not_authorized";
 
+/// Refuse a bundle that carries a command item where the policy has no entry
+/// for it.
+pub fn require_registration_authority(
+    authority: &CommandRegistrationAuthority,
+    bundle: &str,
+    bundle_root: &Path,
+) -> Result<(), ActRefusal> {
+    if command_items(bundle_root)?.is_empty() {
+        return Ok(());
+    }
+    authority
+        .require_bundle_sources([bundle])
+        .map_err(|error| ActRefusal::Refused {
+            code: NOT_AUTHORIZED,
+            detail: format!("{error:#}"),
+        })
+}
+
 /// Admit the command items of `bundle`, just installed at `bundle_root`, by
 /// writing its admission record as the act of `actor`. A bundle that carries
 /// a command the policy has no entry for is refused and nothing is written.
@@ -197,14 +215,7 @@ pub fn admit_installed_bundle(
     bundle: &str,
     bundle_root: &Path,
 ) -> Result<Envelope, ActRefusal> {
-    if !command_items(bundle_root)?.is_empty() {
-        authority
-            .require_bundle_sources([bundle])
-            .map_err(|error| ActRefusal::Refused {
-                code: NOT_AUTHORIZED,
-                detail: format!("{error:#}"),
-            })?;
-    }
+    require_registration_authority(authority, bundle, bundle_root)?;
     let act = admission_act(
         applier.app_root,
         applier.node_key,
