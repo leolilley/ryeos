@@ -2822,7 +2822,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler's own checks need a staged upload the table does not stage, so every call that passes the gate stops at `staging_id` naming no record (typed `request_field_missing`); the owner of a staged upload is judged in the route tests of the product import
+  not_reached: the gate's own field check needs `staging_id` to name a staged upload, and the table stages none, so every call that passes the capability stops there (typed `request_field_missing`); the owner of a staged upload is judged in the route tests of the product import
 - kind: service
   id: external-content/push-product
   gap: none
