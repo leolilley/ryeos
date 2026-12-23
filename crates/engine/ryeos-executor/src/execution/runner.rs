@@ -4330,6 +4330,28 @@ mod engine_error_diagnostics_tests {
         .concat();
         assert!(!source.contains(bare_static.as_str()));
     }
+
+    /// A store that stored nothing, or failed, is a fault that names the thread
+    /// and the step; a stored or already-held reason is not.
+    #[test]
+    fn a_reason_the_store_did_not_keep_is_a_fault_naming_the_thread_and_step() {
+        use ryeos_app::runtime_db::FailureRecord;
+        for kept in [FailureRecord::Written, FailureRecord::AlreadyHeld] {
+            assert!(failure_record_fault("T-1", "spawn", &Ok(kept)).is_none());
+        }
+        let nothing = failure_record_fault("T-1", "spawn", &Ok(FailureRecord::NothingWritten))
+            .expect("nothing written is a fault");
+        assert!(
+            nothing.contains("T-1") && nothing.contains("spawn"),
+            "{nothing}"
+        );
+        let failed = failure_record_fault("T-2", "admit", &Err(anyhow::anyhow!("disk full")))
+            .expect("a store error is a fault");
+        assert!(
+            failed.contains("T-2") && failed.contains("admit") && failed.contains("disk full"),
+            "{failed}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -9830,15 +9852,31 @@ fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: 
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
-    if let Err(write_error) = state
+    let outcome = state
         .state_store
-        .record_thread_failure_diagnostics(thread_id, &diagnostics)
-    {
-        tracing::warn!(
-            thread_id = %thread_id,
-            error = %write_error,
-            "could not record engine_error failure diagnostics"
-        );
+        .record_thread_failure_diagnostics(thread_id, &diagnostics);
+    if let Some(fault) = failure_record_fault(thread_id, step, &outcome) {
+        tracing::warn!(thread_id = %thread_id, step = %step, "{fault}");
+    }
+}
+
+/// The fault to log when recording a failure reason did not store it: a store
+/// error, or a store that accepted the call and wrote nothing. A reason that
+/// was written, or that the thread already held, is not a fault.
+fn failure_record_fault(
+    thread_id: &str,
+    step: &str,
+    outcome: &anyhow::Result<ryeos_app::runtime_db::FailureRecord>,
+) -> Option<String> {
+    use ryeos_app::runtime_db::FailureRecord;
+    match outcome {
+        Ok(FailureRecord::Written | FailureRecord::AlreadyHeld) => None,
+        Ok(FailureRecord::NothingWritten) => Some(format!(
+            "the failure reason of thread {thread_id} at step {step} was not stored: the store wrote nothing"
+        )),
+        Err(error) => Some(format!(
+            "could not record the failure reason of thread {thread_id} at step {step}: {error:#}"
+        )),
     }
 }
 
