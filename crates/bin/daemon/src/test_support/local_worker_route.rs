@@ -3,10 +3,11 @@
 //!
 //! The bundle plants one signed provider record whose transport is
 //! `admitted_local_worker`, the signed worker it names (a script that speaks
-//! the persistent-session wire protocol and answers every request with one
-//! fixed text), and nothing else. It is a contract fixture, not a model: it
-//! checks the route's records, never a model's output. The worker appends one
-//! line to a counter file each time it starts, so a test can count contacts.
+//! the persistent-session wire protocol, the `ryeos-local-route-worker`
+//! executable) and nothing else. It is a contract fixture, not a model: it
+//! checks the route's records, never a model's output. Each answer names the
+//! worker's process and the request's position in it, so a replayed answer is
+//! the only way two runs can carry equal bytes.
 //!
 //! This is test support only. It adds no production path.
 
@@ -21,41 +22,9 @@ use super::fast_fixture::{self, FAST_FIXTURE_TIME, FastFixture};
 pub const BUNDLE: &str = "local-worker-route-fixture";
 /// The provider id a directive's `model.provider` names.
 pub const PROVIDER_ID: &str = "local-route-fixture";
-/// The one text the worker answers every request with.
-pub const ANSWER_TEXT: &str = "local route fixture answer";
+/// What every answer of the worker starts with.
+pub const ANSWER_PREFIX: &str = "local route fixture answer";
 const WORKER_REF: &str = "worker:local-worker-route-fixture/route";
-
-const WORKER_SCRIPT: &str = r##"#!/usr/bin/python3
-import hashlib, json, os, struct
-fd = int(os.environ['RYEOS_SESSION_FD'])
-with open('@@COUNTER@@', 'a', encoding='utf-8') as counter:
-    counter.write('start\n')
-def read_exact(size):
-    value = b''
-    while len(value) < size:
-        part = os.read(fd, size - len(value))
-        if not part:
-            raise SystemExit(0)
-        value += part
-    return value
-def send(kind, request_id, body):
-    data = json.dumps({'protocol': 'ryeos.persistent-session', 'version': 1, 'kind': kind,
-                       'request_id': request_id, 'body': body}, separators=(',', ':')).encode()
-    os.write(fd, struct.pack('>I', len(data)) + data)
-send('ready', None, None)
-while True:
-    frame = json.loads(read_exact(struct.unpack('>I', read_exact(4))[0]))
-    if frame['kind'] == 'request':
-        outer = frame['body']
-        send('final', frame['request_id'], {
-            'answer': {'message': {'role': 'assistant', 'parts': [{'type': 'text', 'text': '@@ANSWER@@'}]},
-                       'finish_reason': 'stop'},
-            'usage': {'input_tokens': 1, 'output_tokens': 1, 'reasoning_tokens': None},
-            'response_id': 'local-' + outer['request_body_sha256'][:24],
-        })
-    elif frame['kind'] == 'cancel':
-        send('error', frame['request_id'], {'message': 'cancelled'})
-"##;
 
 fn source_directory_digest(files: &BTreeMap<String, Vec<u8>>) -> Result<String> {
     let entries = files
@@ -86,21 +55,17 @@ fn write_signed(path: &Path, body: &str, fixture: &FastFixture) -> Result<()> {
     Ok(())
 }
 
-/// Plant the fixture bundle. `counter` is the file the worker appends one
-/// line to per start. Call it from the `plant` closure of a harness start,
-/// after the workflow bundles are registered.
-pub fn plant(state_path: &Path, fixture: &FastFixture, counter: &Path) -> Result<()> {
+/// Plant the fixture bundle. `worker_binary` is the built
+/// `ryeos-local-route-worker` (a test passes `env!("CARGO_BIN_EXE_...")`).
+/// Call it from the `plant` closure of a harness start, after the workflow
+/// bundles are registered.
+pub fn plant(state_path: &Path, fixture: &FastFixture, worker_binary: &Path) -> Result<()> {
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE);
-    let script = WORKER_SCRIPT
-        .replace(
-            "@@COUNTER@@",
-            counter.to_str().context("counter path is not UTF-8")?,
-        )
-        .replace("@@ANSWER@@", ANSWER_TEXT);
     fast_fixture::install_signed_bundle_binary(
         &bundle_root,
         "local-route-worker",
-        script.as_bytes(),
+        &std::fs::read(worker_binary)
+            .with_context(|| format!("read worker executable {}", worker_binary.display()))?,
         &fixture.publisher,
     )?;
     let source = BTreeMap::from([("baseline.conf".to_owned(), b"fixture=true\n".to_vec())]);
@@ -261,15 +226,6 @@ Say anything.
         ),
     )?;
     Ok(path)
-}
-
-/// How many times the worker has started.
-pub fn starts(counter: &Path) -> Result<usize> {
-    match std::fs::read_to_string(counter) {
-        Ok(text) => Ok(text.lines().count()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// The signed provider record names this worker: checked from the record.

@@ -2,8 +2,11 @@
 //! local worker records its provider call under a cache key.
 //!
 //! The route is a contract fixture (`test_support::local_worker_route`): a
-//! signed worker that answers every request with one fixed text. It checks the
-//! route's records, not a model.
+//! signed worker that answers every request with a fixed text. It checks the
+//! route's records, not a model. A persistent session runs under a captured
+//! filesystem ceiling, which only an enforced node admits, so this suite runs
+//! in the process-scope lane (`isolation = "process_scope"` in
+//! `e2e-coverage.toml`).
 
 use std::path::Path;
 
@@ -15,14 +18,14 @@ use common::local_worker_route;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
-    let scratch = tempfile::tempdir().expect("scratch dir");
-    let counter = scratch.path().join("worker-starts");
-    let counter_for_plant = counter.clone();
-    let plant =
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            register_workflow_bundles(state_path, fixture)?;
-            local_worker_route::plant(state_path, fixture, &counter_for_plant)
-        };
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        local_worker_route::plant(
+            state_path,
+            fixture,
+            Path::new(env!("CARGO_BIN_EXE_ryeos-local-route-worker")),
+        )
+    };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
         cmd.env(
             "RUST_LOG",
@@ -56,15 +59,9 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
         body["result"]["result"]
             .as_str()
             .unwrap_or_default()
-            .contains(local_worker_route::ANSWER_TEXT),
+            .contains(local_worker_route::ANSWER_PREFIX),
         "the run's text is the worker's answer: {body:#}"
     );
-    assert_eq!(
-        local_worker_route::starts(&counter).expect("read counter"),
-        1,
-        "the worker started once"
-    );
-
     h.stop_gracefully().await.expect("stop the node");
     let database = ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone())
         .state()

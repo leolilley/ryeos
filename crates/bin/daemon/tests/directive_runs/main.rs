@@ -15,7 +15,6 @@ mod directive_pushed_head_e2e;
 mod directive_runtime_e2e;
 mod finish_check_e2e;
 mod issued_attempt_kill_e2e;
-mod local_worker_route_e2e;
 mod plan_tool_e2e;
 mod published_directive_caller_e2e;
 mod restart_resume_retry_e2e;
