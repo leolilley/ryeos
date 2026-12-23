@@ -1060,6 +1060,7 @@ fn build_app_state(
             let ext = ryeos_app::extension_state::ExtensionState::new();
             ext.insert(std::sync::Arc::new(crate::UiState::new()));
             ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
+            ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
