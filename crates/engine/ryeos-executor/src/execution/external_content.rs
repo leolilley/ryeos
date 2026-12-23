@@ -4894,6 +4894,39 @@ mod tests {
         );
     }
 
+    /// Collects the events one closure emits, as their fields rendered to text.
+    struct EventCapture(std::sync::Mutex<Vec<BTreeMap<String, String>>>);
+
+    struct FieldCollector<'a>(&'a mut BTreeMap<String, String>);
+
+    impl tracing::field::Visit for FieldCollector<'_> {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_owned(), value.to_owned());
+        }
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+    }
+
+    impl tracing::Subscriber for std::sync::Arc<EventCapture> {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut fields = BTreeMap::new();
+            event.record(&mut FieldCollector(&mut fields));
+            fields.insert("target".into(), event.metadata().target().to_owned());
+            self.0.lock().unwrap().push(fields);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
     #[test]
     #[cfg(target_os = "linux")]
     fn each_binding_reports_how_its_realization_reached_the_process() {
@@ -4947,7 +4980,20 @@ mod tests {
                 rows[0].manifest_hash,
                 set.iter().next().unwrap().manifest_hash
             );
-            bound.emit_binding_metrics("T-test");
+            let capture = std::sync::Arc::new(EventCapture(Default::default()));
+            tracing::subscriber::with_default(capture.clone(), || {
+                bound.emit_binding_metrics("T-test");
+            });
+            let events = capture.0.lock().unwrap();
+            assert_eq!(events.len(), 1, "{binding:?}");
+            let event = &events[0];
+            assert_eq!(event["target"], "ryeos.metrics");
+            assert_eq!(event["operation"], "external_realization_binding");
+            assert_eq!(event["thread_id"], "T-test");
+            assert_eq!(event["binding"], how);
+            assert_eq!(event["mount"], expected.mount);
+            assert_eq!(event["total_bytes"], expected.total_bytes.to_string());
+            assert_eq!(event["manifest_hash"], rows[0].manifest_hash);
         }
     }
 
