@@ -206,7 +206,7 @@ pub struct RetiredPublicationFacts {
     pub id: String,
     pub bundle_name: String,
     pub retired_at: String,
-    /// `operator`, `expired` or `version_cut`; never free text.
+    /// `retired`, `expired` or `version_cut`; never free text.
     pub reason: String,
 }
 
@@ -299,11 +299,10 @@ impl PublicationsReport {
         app_root: &Path,
         node_key: &lillux::crypto::PublicKey,
         daily_byte_cap: u64,
+        retired_report_days: u32,
         now: u64,
     ) -> Self {
-        use ryeos_engine::trust::{
-            PublicationLedger, PublicationReason, RETIRED_REPORT_WINDOW_SECS,
-        };
+        use ryeos_engine::trust::{PublicationLedger, PublicationReason};
         let mut report =
             Self::with_notes(lillux::time::iso8601_from_unix_secs(now), daily_byte_cap);
         let ledger = match PublicationLedger::load(app_root, node_key) {
@@ -313,7 +312,7 @@ impl PublicationsReport {
                 return report;
             }
         };
-        let window_start = now.saturating_sub(RETIRED_REPORT_WINDOW_SECS);
+        let window_start = now.saturating_sub(u64::from(retired_report_days) * 24 * 60 * 60);
         for stored in &ledger.publications {
             let record = &stored.record;
             let retired_at = ledger
@@ -344,13 +343,19 @@ impl PublicationsReport {
                         ));
                     }
                 }
-                None => report.live.push(LivePublicationFacts {
-                    id: record.id.clone(),
-                    bundle_name: record.bundle_name.clone(),
-                    version: record.version.clone(),
-                    manifest_hash: record.root.manifest_hash.clone(),
-                    not_after: record.not_after.clone(),
-                }),
+                // The report lists what the node serves as a bundle; a run
+                // publication is not served as one.
+                None => {
+                    if let Some(manifest_hash) = record.root.bundle_export_manifest_hash() {
+                        report.live.push(LivePublicationFacts {
+                            id: record.id.clone(),
+                            bundle_name: record.bundle_name.clone(),
+                            version: record.version.clone(),
+                            manifest_hash: manifest_hash.to_owned(),
+                            not_after: record.not_after.clone(),
+                        })
+                    }
+                }
             }
         }
         report.live.sort_by(|a, b| a.id.cmp(&b.id));
@@ -366,6 +371,7 @@ pub fn refresh_publications(
     app_root: &Path,
     signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
+    retired_report_days: u32,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
         return Ok(false);
@@ -374,6 +380,7 @@ pub fn refresh_publications(
         app_root,
         &signing_key.public_key(),
         daily_byte_cap,
+        retired_report_days,
         lillux::time::unix_secs_now(),
     );
     let mut report = signed.report;
@@ -1399,6 +1406,7 @@ mod tests {
             directory.path(),
             &key.public_key(),
             1 << 20,
+            30,
             1_800_000_000,
         );
         assert!(observed.live.is_empty() && observed.retired.is_empty());
@@ -1422,7 +1430,7 @@ mod tests {
         assert!(
             observed
                 .retirement_note
-                .contains("does not record which operator request")
+                .contains("the identity that retired the publication")
         );
         assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
     }
@@ -1486,7 +1494,7 @@ mod tests {
         std::fs::write(store.join(format!("{}.json", "1".repeat(32))), "unsigned").unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed =
-            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 1_800_000_000);
+            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 30, 1_800_000_000);
         assert!(observed.store_error.is_some());
         assert!(observed.live.is_empty());
     }

@@ -1,10 +1,19 @@
 use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
-use crate::authority::trust::{SignerRecord, SignerScope, compute_fingerprint};
+use crate::authority::trust::{SignerRecord, SignerRole, SignerScope, compute_fingerprint};
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
+
+/// The node's publish limits in these tests.
+fn limits(max_lifetime_days: u32) -> PublishLimits {
+    PublishLimits {
+        max_lifetime_days,
+        max_stored: 256,
+        clock_skew_secs: 300,
+    }
+}
 
 fn key(seed: u8) -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[seed; 32])
@@ -24,10 +33,18 @@ fn signer(key: &Ed25519SigningKey, role: SignerRole, status: SignerStatus) -> Si
     record
 }
 
+struct FixedOwner(PrincipalId);
+
+impl RootOwners for FixedOwner {
+    fn owner_of(&self, _root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
+        Ok(self.0.clone())
+    }
+}
+
 struct Node {
     root: tempfile::TempDir,
     node: Ed25519SigningKey,
-    operator: Ed25519SigningKey,
+    owner_key: Ed25519SigningKey,
 }
 
 impl Node {
@@ -35,14 +52,14 @@ impl Node {
         Self {
             root: tempfile::tempdir().unwrap(),
             node: key(1),
-            operator: key(2),
+            owner_key: key(2),
         }
     }
 
     fn trust_with(&self, status: SignerStatus) -> TrustStore {
         TrustStore::from_registry(
             self.node.public_key(),
-            vec![signer(&self.operator, SignerRole::Operator, status)],
+            vec![signer(&self.owner_key, SignerRole::Operator, status)],
         )
         .unwrap()
         .with_succession_chain(&[])
@@ -67,16 +84,27 @@ impl Node {
     }
 
     fn publish(&self, record: PublicationRecord) -> Result<StoredPublication, PublicationRefusal> {
-        let signature = record.sign_operator(&self.operator).unwrap();
+        let signature = record.sign_as_owner(&self.owner_key).unwrap();
         publish_record(
             self.root.path(),
             &self.node,
             &self.trust(),
-            &fp(&self.operator),
+            &self.owners(),
+            &fp(&self.owner_key),
             record,
             signature,
-            90,
+            limits(90),
             NOW,
+        )
+    }
+
+    /// The owner of every root in these tests: the identity of the owner key.
+    fn owners(&self) -> FixedOwner {
+        FixedOwner(
+            self.trust()
+                .owner_for(&fp(&self.owner_key))
+                .unwrap()
+                .principal,
         )
     }
 
@@ -93,11 +121,11 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
     let served = stored.served().unwrap();
     served.verify(&node.node.public_key()).unwrap();
     let text = serde_json::to_string(&served).unwrap();
-    assert!(!text.contains(&stored.operator_signature), "{text}");
-    assert!(!text.contains(&fp(&node.operator)), "{text}");
+    assert!(!text.contains(&stored.owner_signature), "{text}");
+    assert!(!text.contains(&fp(&node.owner_key)), "{text}");
     // The countersignature binds the operator signature digest.
     let mut swapped = served.clone();
-    swapped.operator_signature_digest = operator_signature_digest("another");
+    swapped.owner_signature_digest = owner_signature_digest("another");
     assert_eq!(
         swapped.verify(&node.node.public_key()),
         Err(PublicationRefusal::BadSignature)
@@ -107,48 +135,61 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
 }
 
 #[test]
-fn a_record_signed_by_a_non_operator_or_with_a_bad_signature_is_refused() {
+fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signature_is_refused() {
     let node = Node::new();
     let record = node.record('2', NOW + DAY);
+    // A key holding the full operator role that acts for another identity.
     let other = key(7);
-    let signature = record.sign_operator(&other).unwrap();
+    let both = TrustStore::from_registry(
+        node.node.public_key(),
+        vec![
+            signer(&node.owner_key, SignerRole::Operator, SignerStatus::Active),
+            signer(&other, SignerRole::Operator, SignerStatus::Active),
+        ],
+    )
+    .unwrap()
+    .with_succession_chain(&[]);
+    let signature = record.sign_as_owner(&other).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
-        &node.trust(),
+        &both,
+        &node.owners(),
         &fp(&other),
         record.clone(),
         signature,
-        90,
+        limits(90),
         NOW,
     );
-    assert_eq!(refused, Err(PublicationRefusal::SignerNotOperator));
+    assert_eq!(refused, Err(PublicationRefusal::SignerNotOwner));
     // The operator's name on another key's signature.
-    let forged = record.sign_operator(&other).unwrap();
+    let forged = record.sign_as_owner(&other).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
         &node.trust(),
-        &fp(&node.operator),
+        &node.owners(),
+        &fp(&node.owner_key),
         record.clone(),
         forged,
-        90,
+        limits(90),
         NOW,
     );
     assert_eq!(refused, Err(PublicationRefusal::BadSignature));
-    // A retired operator key is not active.
-    let signature = record.sign_operator(&node.operator).unwrap();
+    // A retired key is not active.
+    let signature = record.sign_as_owner(&node.owner_key).unwrap();
     let refused = publish_record(
         node.root.path(),
         &node.node,
         &node.trust_with(SignerStatus::Retired),
-        &fp(&node.operator),
+        &node.owners(),
+        &fp(&node.owner_key),
         record,
         signature,
-        90,
+        limits(90),
         NOW,
     );
-    assert_eq!(refused, Err(PublicationRefusal::SignerNotOperator));
+    assert_eq!(refused, Err(PublicationRefusal::SignerKeyNotActive));
 }
 
 #[test]
@@ -156,7 +197,7 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
     use base64::Engine as _;
     let node = Node::new();
     let record = node.record('3', NOW + DAY);
-    let standard = record.sign_operator(&node.operator).unwrap();
+    let standard = record.sign_as_owner(&node.owner_key).unwrap();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&standard)
         .unwrap();
@@ -169,10 +210,11 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
             node.root.path(),
             &node.node,
             &node.trust(),
-            &fp(&node.operator),
+            &node.owners(),
+            &fp(&node.owner_key),
             record.clone(),
             other,
-            90,
+            limits(90),
             NOW,
         );
         assert!(
@@ -184,17 +226,18 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
         node.root.path(),
         &node.node,
         &node.trust(),
-        &fp(&node.operator),
+        &node.owners(),
+        &fp(&node.owner_key),
         record,
         standard,
-        90,
+        limits(90),
         NOW,
     )
     .unwrap();
 }
 
 #[test]
-fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
+fn not_after_must_be_future_and_within_the_nodes_own_maximum() {
     let node = Node::new();
     assert_eq!(
         node.publish(node.record('3', NOW - 1)),
@@ -204,26 +247,48 @@ fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
         node.publish(node.record('3', NOW + 91 * DAY)),
         Err(PublicationRefusal::NotAfterTooFar { max_days: 90 })
     );
-    // Node data above the code maximum is clamped.
-    let record = node.record('4', NOW + 181 * DAY);
-    let signature = record.sign_operator(&node.operator).unwrap();
-    let refused = publish_record(
-        node.root.path(),
-        &node.node,
-        &node.trust(),
-        &fp(&node.operator),
-        record,
-        signature,
-        10_000,
-        NOW,
-    );
-    assert_eq!(
-        refused,
-        Err(PublicationRefusal::NotAfterTooFar {
-            max_days: PUBLICATION_HARD_MAX_LIFETIME_DAYS
-        })
-    );
     assert!(node.publish(node.record('5', NOW + 90 * DAY)).is_ok());
+    // A node whose policy allows longer admits it: the limit is data.
+    let publish_with = |digit: char, limits: PublishLimits, created: u64| {
+        let mut record = node.record(digit, NOW + 200 * DAY);
+        record.created_at = lillux::time::iso8601_from_unix_secs(created);
+        let signature = record.sign_as_owner(&node.owner_key).unwrap();
+        publish_record(
+            node.root.path(),
+            &node.node,
+            &node.trust(),
+            &node.owners(),
+            &fp(&node.owner_key),
+            record,
+            signature,
+            limits,
+            NOW,
+        )
+    };
+    let longer = PublishLimits {
+        max_lifetime_days: 365,
+        ..limits(90)
+    };
+    assert!(publish_with('4', longer, NOW).is_ok());
+    // The node's clock allowance is data too.
+    assert!(matches!(
+        publish_with('6', longer, NOW - 301),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+    let lax = PublishLimits {
+        clock_skew_secs: 600,
+        ..longer
+    };
+    assert!(publish_with('6', lax, NOW - 301).is_ok());
+    // So is the store's capacity: three are stored, so a limit of three refuses a fourth.
+    let full = PublishLimits {
+        max_stored: 3,
+        ..longer
+    };
+    assert!(matches!(
+        publish_with('7', full, NOW),
+        Err(PublicationRefusal::Store(_))
+    ));
 }
 
 #[test]
@@ -244,7 +309,8 @@ fn the_tombstone_survives_a_put_back_record() {
         node.root.path(),
         &node.node,
         &id,
-        PublicationReason::Operator,
+        PublicationReason::Retired,
+        &node.owners().0,
         NOW + 10,
     )
     .unwrap();
@@ -255,6 +321,7 @@ fn the_tombstone_survives_a_put_back_record() {
         &node.node,
         &id,
         PublicationReason::Expired,
+        &node.owners().0,
         NOW + 20,
     )
     .unwrap();
@@ -271,7 +338,7 @@ fn the_tombstone_survives_a_put_back_record() {
         state.live(NOW + 30),
         Err(PublicationRefusal::Retired {
             retired_at: tombstone.retired_at.clone(),
-            reason: PublicationReason::Operator,
+            reason: PublicationReason::Retired,
         })
     );
     // The same id cannot be published again.
@@ -299,17 +366,17 @@ fn an_edited_or_foreign_signed_record_does_not_load() {
 }
 
 #[test]
-fn the_read_time_check_follows_the_operator_key_status() {
+fn the_read_time_check_follows_the_signing_key_status() {
     let node = Node::new();
     let stored = node.publish(node.record('9', NOW + DAY)).unwrap();
-    stored.check_operator(&node.trust()).unwrap();
+    stored.check_signed(&node.trust(), &node.owners()).unwrap();
     assert_eq!(
-        stored.check_operator(&node.trust_with(SignerStatus::Retired)),
-        Err(PublicationRefusal::SignerNotOperator)
+        stored.check_signed(&node.trust_with(SignerStatus::Retired), &node.owners()),
+        Err(PublicationRefusal::SignerKeyNotActive)
     );
     assert_eq!(
-        stored.check_operator(&node.trust_with(SignerStatus::Revoked)),
-        Err(PublicationRefusal::SignerNotOperator)
+        stored.check_signed(&node.trust_with(SignerStatus::Revoked), &node.owners()),
+        Err(PublicationRefusal::SignerKeyNotActive)
     );
 }
 
@@ -449,7 +516,9 @@ fn only_live_publications_pin_their_manifest() {
     let node = Node::new();
     let with_manifest = |digit: char, not_after: u64, manifest: char| {
         let mut record = node.record(digit, not_after);
-        record.root.manifest_hash = manifest.to_string().repeat(64);
+        record.root = PublicationRoot::BundleExport {
+            manifest_hash: manifest.to_string().repeat(64),
+        };
         node.publish(record).unwrap().record.id
     };
     let _live = with_manifest('a', NOW + DAY, '1');
@@ -459,7 +528,8 @@ fn only_live_publications_pin_their_manifest() {
         node.root.path(),
         &node.node,
         &retired,
-        PublicationReason::Operator,
+        PublicationReason::Retired,
+        &node.owners().0,
         NOW + 1,
     )
     .unwrap();
@@ -555,4 +625,282 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
         std::fs::write(dir.join("stray.json"), b"not a publication").unwrap();
         assert!(PublicationLedger::load(node.root.path(), &node.node.public_key()).is_err());
     }
+}
+
+/// Two identities: A with two active keys and a third it later retired, and
+/// B with one key. The registry knows every key, with the full operator role
+/// on B's, so a role decides nothing.
+struct Identities {
+    a: Ed25519SigningKey,
+    a_second: Ed25519SigningKey,
+    a_retired: Ed25519SigningKey,
+    b: Ed25519SigningKey,
+    trust: TrustStore,
+}
+
+impl Identities {
+    fn new(node: &Node) -> Self {
+        let (a, a_second, a_retired, b) = (key(11), key(12), key(13), key(14));
+        let registry = [&a, &a_second, &a_retired]
+            .into_iter()
+            .map(|k| signer(k, SignerRole::Authoring, SignerStatus::Active))
+            .chain([signer(&b, SignerRole::Operator, SignerStatus::Active)])
+            .collect();
+        let trust = TrustStore::from_registry(node.node.public_key(), registry)
+            .unwrap()
+            .with_succession_chain(&[])
+            .with_pinned_record_for_tests(
+                crate::authority::trust::principal_record::principal_pin_with_events_for_tests(
+                    &a,
+                    &[&a_second, &a_retired],
+                    &[(
+                        crate::authority::trust::PrincipalEventKind::RetireKey,
+                        &a_retired,
+                    )],
+                ),
+            );
+        Self {
+            a,
+            a_second,
+            a_retired,
+            b,
+            trust,
+        }
+    }
+
+    fn owner(&self, key: &Ed25519SigningKey) -> PrincipalId {
+        self.trust.owner_for(&fp(key)).unwrap().principal
+    }
+}
+
+#[test]
+fn only_a_key_of_the_identity_that_owns_the_root_signs_its_publication() {
+    let node = Node::new();
+    let ids = Identities::new(&node);
+    let owners = FixedOwner(ids.owner(&ids.a));
+    let publish = |digit: char, signer_key: &Ed25519SigningKey| {
+        let record = node.record(digit, NOW + DAY);
+        let signature = record.sign_as_owner(signer_key).unwrap();
+        publish_record(
+            node.root.path(),
+            &node.node,
+            &ids.trust,
+            &owners,
+            &fp(signer_key),
+            record,
+            signature,
+            limits(90),
+            NOW,
+        )
+    };
+    // Either active key of the owning identity publishes, and the stored
+    // record seals the owner.
+    for (digit, k) in [('1', &ids.a), ('2', &ids.a_second)] {
+        let stored = publish(digit, k).unwrap();
+        assert_eq!(stored.owner, owners.0.to_string());
+        assert_eq!(stored.signer, fp(k));
+        stored.check_signed(&ids.trust, &owners).unwrap();
+    }
+    // The other identity's key, whatever its registry role, is refused.
+    assert_eq!(
+        publish('3', &ids.b).map(|_| ()),
+        Err(PublicationRefusal::SignerNotOwner)
+    );
+    // A key the owner has retired is refused.
+    assert_eq!(
+        publish('4', &ids.a_retired).map(|_| ()),
+        Err(PublicationRefusal::SignerKeyNotActive)
+    );
+}
+
+/// Run owners fixed by chain root id, as the node reads them from the run's
+/// stored owner.
+struct RunOwners(Vec<(&'static str, PrincipalId)>);
+
+impl RootOwners for RunOwners {
+    fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
+        let PublicationRoot::RecordedRun { chain_root_id, .. } = root else {
+            return Err(PublicationRefusal::RootUnknown);
+        };
+        self.0
+            .iter()
+            .find(|(id, _)| id == chain_root_id)
+            .map(|(_, owner)| owner.clone())
+            .ok_or(PublicationRefusal::RootUnknown)
+    }
+}
+
+#[test]
+fn only_a_key_of_the_identity_that_owns_a_recorded_run_signs_its_publication() {
+    let node = Node::new();
+    let ids = Identities::new(&node);
+    let owners = RunOwners(vec![
+        ("T-run-of-a", ids.owner(&ids.a)),
+        ("T-run-of-b", ids.owner(&ids.b)),
+    ]);
+    let run_record = |digit: char, run: &str| {
+        let mut record = node.record(digit, NOW + DAY);
+        record.root = PublicationRoot::RecordedRun {
+            chain_root_id: run.to_owned(),
+            head_digest: "e".repeat(64),
+        };
+        record
+    };
+    let publish = |digit: char, run: &str, signer_key: &Ed25519SigningKey| {
+        let record = run_record(digit, run);
+        let signature = record.sign_as_owner(signer_key).unwrap();
+        publish_record(
+            node.root.path(),
+            &node.node,
+            &ids.trust,
+            &owners,
+            &fp(signer_key),
+            record,
+            signature,
+            limits(90),
+            NOW,
+        )
+    };
+    // Either active key of the run's owning identity publishes it, and the
+    // stored record seals that owner.
+    for (digit, k) in [('1', &ids.a), ('2', &ids.a_second)] {
+        let stored = publish(digit, "T-run-of-a", k).unwrap();
+        assert_eq!(stored.owner, ids.owner(&ids.a).to_string());
+        stored.check_signed(&ids.trust, &owners).unwrap();
+    }
+    // The other identity's own run is its own.
+    assert_eq!(
+        publish('3', "T-run-of-b", &ids.b).unwrap().owner,
+        ids.owner(&ids.b).to_string()
+    );
+    // Another identity's key, whatever its registry role, is refused, in
+    // both directions.
+    assert_eq!(
+        publish('4', "T-run-of-a", &ids.b).map(|_| ()),
+        Err(PublicationRefusal::SignerNotOwner)
+    );
+    assert_eq!(
+        publish('5', "T-run-of-b", &ids.a).map(|_| ()),
+        Err(PublicationRefusal::SignerNotOwner)
+    );
+    // A key the owner has retired is refused.
+    assert_eq!(
+        publish('6', "T-run-of-a", &ids.a_retired).map(|_| ()),
+        Err(PublicationRefusal::SignerKeyNotActive)
+    );
+    // A run the node does not hold has no owner to publish for.
+    assert_eq!(
+        publish('7', "T-run-unheld", &ids.a).map(|_| ()),
+        Err(PublicationRefusal::RootUnknown)
+    );
+    // The record shape names a chain root and the head digest it was read at.
+    let mut bad = run_record('8', "T-run-of-a");
+    bad.root = PublicationRoot::RecordedRun {
+        chain_root_id: String::new(),
+        head_digest: "e".repeat(64),
+    };
+    assert!(matches!(
+        bad.validate_shape(),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+    let mut bad = run_record('9', "T-run-of-a");
+    bad.root = PublicationRoot::RecordedRun {
+        chain_root_id: "T-run-of-a".into(),
+        head_digest: "not-a-digest".into(),
+    };
+    assert!(matches!(
+        bad.validate_shape(),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+}
+
+#[test]
+fn a_root_with_no_owner_or_no_record_is_published_by_nobody() {
+    struct Nobody(PublicationRefusal);
+    impl RootOwners for Nobody {
+        fn owner_of(&self, _: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
+            Err(self.0.clone())
+        }
+    }
+    let node = Node::new();
+    for refusal in [
+        PublicationRefusal::RootUnowned,
+        PublicationRefusal::RootUnknown,
+    ] {
+        let record = node.record('5', NOW + DAY);
+        let signature = record.sign_as_owner(&node.owner_key).unwrap();
+        let refused = publish_record(
+            node.root.path(),
+            &node.node,
+            &node.trust(),
+            &Nobody(refusal.clone()),
+            &fp(&node.owner_key),
+            record,
+            signature,
+            limits(90),
+            NOW,
+        );
+        assert_eq!(refused.map(|_| ()), Err(refusal));
+    }
+}
+
+#[test]
+fn the_first_freeze_owns_a_manifest_and_another_identity_cannot_take_it() {
+    let node = Node::new();
+    let ids = Identities::new(&node);
+    let (a, b) = (ids.owner(&ids.a), ids.owner(&ids.b));
+    let hash = "c".repeat(64);
+    let first = record_freeze(node.root.path(), &node.node, &hash, &a, NOW).unwrap();
+    assert_eq!(first.owner, a.to_string());
+    // The same identity again changes nothing, even later.
+    assert_eq!(
+        record_freeze(node.root.path(), &node.node, &hash, &a, NOW + 5).unwrap(),
+        first
+    );
+    assert_eq!(
+        record_freeze(node.root.path(), &node.node, &hash, &b, NOW + 6),
+        Err(PublicationRefusal::FrozenByAnother)
+    );
+    let owners = FrozenExportOwners {
+        app_root: node.root.path(),
+        node_key: node.node.public_key(),
+    };
+    let root = |hash: &str| PublicationRoot::BundleExport {
+        manifest_hash: hash.to_owned(),
+    };
+    assert_eq!(owners.owner_of(&root(&hash)), Ok(a));
+    assert_eq!(
+        owners.owner_of(&root(&"d".repeat(64))),
+        Err(PublicationRefusal::RootUnknown)
+    );
+}
+
+#[test]
+fn a_root_carrying_the_other_forms_field_is_refused_at_parse() {
+    use serde_json::json;
+    // The gate reads the root's fields from the request and the handler reads
+    // the parsed root: a root of one form carrying a field of the other must
+    // not parse, so the two never judge different roots.
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "chain_root_id": "T-1"}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64),
+               "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64), "head_digest": "e".repeat(64)}),
+    ] {
+        assert!(
+            serde_json::from_value::<PublicationRoot>(root.clone()).is_err(),
+            "{root}"
+        );
+    }
+    for root in [
+        json!({"kind": "bundle_export", "manifest_hash": "a".repeat(64)}),
+        json!({"kind": "recorded_run", "chain_root_id": "T-1", "head_digest": "e".repeat(64)}),
+    ] {
+        serde_json::from_value::<PublicationRoot>(root).unwrap();
+    }
+    // The same holds inside a whole record.
+    let node = Node::new();
+    let mut value = serde_json::to_value(node.record('1', NOW + DAY)).unwrap();
+    value["root"]["chain_root_id"] = json!("T-1");
+    assert!(serde_json::from_value::<PublicationRecord>(value).is_err());
 }

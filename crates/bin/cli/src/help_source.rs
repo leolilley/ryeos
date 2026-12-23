@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use ryeos_node_runtime::node_config_source::{
     scan_yaml_files_recursive, verify_and_parse_in_space,
 };
-use ryeos_runtime::CommandDef;
+use ryeos_runtime::{CommandDef, CommandDispatch};
 
 /// Where a help command list came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub enum HelpSource {
 #[derive(Debug, Clone)]
 pub struct HelpCommands {
     pub commands: Vec<CommandDef>,
+    /// The install's items that did not verify, or share a name: help names
+    /// each with its refusal and shows none of its text.
+    pub refused: Vec<RefusedCommand>,
     pub source: HelpSource,
 }
 
@@ -45,6 +48,7 @@ impl HelpCommands {
     fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
         }
     }
@@ -62,6 +66,12 @@ pub struct RefusedCommand {
     pub tokens: Vec<Vec<String>>,
     /// Why it did not verify.
     pub reason: String,
+    /// Whether its unverified body declares `resolve: package`: read only so
+    /// a command naming it is refused rather than passed to a node's registry.
+    pub resolves_from_package: bool,
+    /// When it is refused because another item of the package has its name:
+    /// every file that gives the name.
+    pub duplicate_of: Vec<PathBuf>,
 }
 
 /// Every command item of the installed package, verified or refused.
@@ -70,6 +80,12 @@ pub struct PackageCommands {
     pub verified: Vec<CommandDef>,
     pub refused: Vec<RefusedCommand>,
     pub source: HelpSource,
+    /// The fingerprint of the install's own publisher: the key of
+    /// `<share>/.ryeos/PUBLISHER_TRUST.toml`, not a bundle's own trust file.
+    pub install_publisher: Option<String>,
+    /// Each verified item's signer fingerprint, by the item's own verified
+    /// source file (unique, where an item name is not across bundles).
+    pub signers: std::collections::BTreeMap<PathBuf, String>,
 }
 
 impl PackageCommands {
@@ -78,12 +94,16 @@ impl PackageCommands {
             verified: Vec::new(),
             refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
+            install_publisher: None,
+            signers: Default::default(),
         }
     }
 }
 
 /// Line shown when no install supplies bundle commands.
-pub const NO_INSTALL_NOTE: &str = "Bundle commands are listed when the CLI is installed.";
+pub const NO_INSTALL_NOTE: &str = "Bundle commands, init, start, stop and node host setup among \
+                                   them, come from the installed package and are listed when the \
+                                   CLI is installed.";
 
 /// The node help is explicitly pointed at, if any: the value of `--app-root`
 /// in `args`, else `RYEOS_APP_ROOT` when set and its directory is readable.
@@ -158,6 +178,7 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
     }
     HelpCommands {
         commands: package.verified,
+        refused: package.refused,
         source: package.source,
     }
 }
@@ -178,9 +199,10 @@ pub fn load_installed_package_commands() -> PackageCommands {
 pub fn load_package_commands(share: &Path) -> PackageCommands {
     // The secure walk below follows no symlink, so resolve the path first.
     let share = &std::fs::canonicalize(share).unwrap_or_else(|_| share.to_path_buf());
-    let Some(trust) = install_trust(share) else {
+    let Some((trust, install_publisher)) = install_trust(share) else {
         return PackageCommands::builtin_only();
     };
+    let mut signers = std::collections::BTreeMap::new();
     let mut bundles = match std::fs::read_dir(share) {
         Ok(entries) => entries
             .filter_map(Result::ok)
@@ -210,19 +232,77 @@ pub fn load_package_commands(share: &Path) -> PackageCommands {
         };
         for file in files {
             match verified_command(&file, &section_dir, &trust) {
-                Ok(command) => verified.push(command),
-                Err(error) => refused.push(RefusedCommand {
-                    name: item_name(file.path(), &section_dir),
-                    tokens: unverified_tokens(file.path()),
-                    reason: format!("{error:#}"),
-                }),
+                Ok((command, signer)) => {
+                    signers.insert(command.source_file.clone(), signer);
+                    verified.push(command)
+                }
+                Err(error) => {
+                    let (tokens, resolves_from_package) = unverified_tokens(file.path());
+                    refused.push(RefusedCommand {
+                        name: item_name(file.path(), &section_dir),
+                        tokens,
+                        reason: format!("{error:#}"),
+                        resolves_from_package,
+                        duplicate_of: Vec::new(),
+                    })
+                }
             }
         }
     }
+    refuse_duplicate_names(&mut verified, &mut refused);
     PackageCommands {
         verified,
         refused,
         source: HelpSource::Installed(share.to_path_buf()),
+        install_publisher,
+        signers,
+    }
+}
+
+/// Two items of the package with one name are both refused, naming every
+/// file that gives it: neither stands in for the other, whatever order the
+/// bundles load in.
+fn refuse_duplicate_names(verified: &mut Vec<CommandDef>, refused: &mut Vec<RefusedCommand>) {
+    let mut files: std::collections::BTreeMap<String, Vec<PathBuf>> = Default::default();
+    for command in verified.iter() {
+        files
+            .entry(command.name.clone())
+            .or_default()
+            .push(command.source_file.clone());
+    }
+    files.retain(|_, sources| sources.len() > 1);
+    if files.is_empty() {
+        return;
+    }
+    let (kept, duplicated): (Vec<_>, Vec<_>) = std::mem::take(verified)
+        .into_iter()
+        .partition(|command| !files.contains_key(&command.name));
+    *verified = kept;
+    for command in duplicated {
+        let mut sources = files[&command.name].clone();
+        sources.sort();
+        let mut tokens = vec![command.tokens.clone()];
+        tokens.extend(command.aliases.iter().map(|alias| alias.tokens.clone()));
+        if let CommandDispatch::LocalHandler { no_node_tokens, .. } = &command.dispatch {
+            tokens.extend(no_node_tokens.iter().cloned());
+        }
+        refused.push(RefusedCommand {
+            name: command.name.clone(),
+            tokens,
+            reason: format!(
+                "command_item_name_duplicate: {} items of the installed package are named {}",
+                sources.len(),
+                command.name
+            ),
+            resolves_from_package: matches!(
+                command.dispatch,
+                CommandDispatch::LocalHandler {
+                    resolve: ryeos_runtime::CommandResolve::Package,
+                    ..
+                }
+            ),
+            duplicate_of: sources,
+        });
     }
 }
 
@@ -237,14 +317,15 @@ fn item_name(file: &Path, section_dir: &Path) -> String {
         .join("/")
 }
 
-/// The token lists an item that did not verify would answer to. Nothing else
-/// of its body is used.
-fn unverified_tokens(file: &Path) -> Vec<Vec<String>> {
+/// The token lists an item that did not verify would answer to (its
+/// `no_node_tokens` included, the empty one too), and whether it declares
+/// `resolve: package`. Nothing else of its body is used, and only to refuse.
+fn unverified_tokens(file: &Path) -> (Vec<Vec<String>>, bool) {
     let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let Ok(body) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let words = |value: Option<&serde_yaml::Value>| -> Option<Vec<String>> {
         value?
@@ -262,30 +343,37 @@ fn unverified_tokens(file: &Path) -> Vec<Vec<String>> {
         );
     }
     lists.retain(|list| !list.is_empty());
-    lists
+    let dispatch = body.get("dispatch");
+    if let Some(no_node) = dispatch
+        .and_then(|dispatch| dispatch.get("no_node_tokens"))
+        .and_then(serde_yaml::Value::as_sequence)
+    {
+        lists.extend(no_node.iter().filter_map(|tokens| words(Some(tokens))));
+    }
+    let package = dispatch
+        .and_then(|dispatch| dispatch.get("resolve"))
+        .and_then(serde_yaml::Value::as_str)
+        == Some("package");
+    (lists, package)
 }
 
 /// Trust built only from the install's own publisher trust files. `None`
 /// when the install ships none, since nothing could then be verified.
-fn install_trust(share: &Path) -> Option<ryeos_engine::trust::TrustStore> {
+fn install_trust(share: &Path) -> Option<(ryeos_engine::trust::TrustStore, Option<String>)> {
     let mut signers: Vec<ryeos_engine::trust::TrustedSigner> = Vec::new();
-    let mut add = |path: &Path| {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let Ok(doc) = ryeos_engine::trust::PublisherTrustDoc::parse(&text) else {
-            return;
-        };
-        let Ok(verifying_key) = doc.decode_verifying_key() else {
-            return;
-        };
+    let mut add = |path: &Path| -> Option<String> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let doc = ryeos_engine::trust::PublisherTrustDoc::parse(&text).ok()?;
+        let verifying_key = doc.decode_verifying_key().ok()?;
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&verifying_key);
         signers.push(ryeos_engine::trust::TrustedSigner {
             fingerprint: doc.fingerprint,
             verifying_key,
             label: Some(doc.owner),
         });
+        Some(fingerprint)
     };
-    add(&share
+    let install_publisher = add(&share
         .join(ryeos_engine::AI_DIR)
         .join("PUBLISHER_TRUST.toml"));
     if let Ok(entries) = std::fs::read_dir(share) {
@@ -306,14 +394,17 @@ fn install_trust(share: &Path) -> Option<ryeos_engine::trust::TrustStore> {
     if signers.is_empty() {
         return None;
     }
-    Some(ryeos_engine::trust::TrustStore::from_signers(signers))
+    Some((
+        ryeos_engine::trust::TrustStore::from_signers(signers),
+        install_publisher,
+    ))
 }
 
 fn verified_command(
     file: &lillux::PinnedRegularFile,
     section_dir: &Path,
     trust: &ryeos_engine::trust::TrustStore,
-) -> anyhow::Result<CommandDef> {
+) -> anyhow::Result<(CommandDef, String)> {
     let verified = verify_and_parse_in_space(
         file,
         section_dir,
@@ -327,7 +418,7 @@ fn verified_command(
     let mut command: CommandDef = serde_json::from_value(verified.body().clone())?;
     command.name = verified.context().id.clone();
     command.source_file = verified.path().to_path_buf();
-    Ok(command)
+    Ok((command, verified.signer_fingerprint().to_owned()))
 }
 
 #[cfg(test)]

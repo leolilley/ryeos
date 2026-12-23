@@ -1907,6 +1907,7 @@ else:
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: crate::help_source::HelpSource::BuiltinOnly,
         };
         let node = crate::help::SelectedNode {
