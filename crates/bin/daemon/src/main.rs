@@ -4908,6 +4908,13 @@ async fn run(
                 );
             }
 
+            ryeos_node_runtime::role_gate::require_caller_roles_installed(
+                &engine,
+                node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?,
+                identity.fingerprint(),
+            )?;
+
             // Build UI state (browser sessions + session bus).
             let ui_state = std::sync::Arc::new(ryeos_ui::UiState::new());
             let ui_state_for_hints = ui_state.clone();

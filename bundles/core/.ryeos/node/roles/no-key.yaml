@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-23T02:34:06Z:cf3384233bee3cc65b3e4adcd37e798cb97e9c71f786266d03dd9cd7238110e2:ed25519.cv+zPrKxSY2MqR9k4aBuVBKJxd45Jp6yQ1C5F1Acldv/70Bi1CkLohu9g/tql0AGVo68A7m+bviSTHOVefj4Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role of a caller with no key on a node without the web UI: exactly what
+# the node's keyless routes reach (liveness, the node's public key, an
+# admission claim and the protected worker channel, which still checks the
+# worker's own occurrence). An owner may narrow it.
+capabilities:
+  - name: ryeos.execute.service.health/status
+    scope: any
+  - name: ryeos.execute.service.identity/public_key
+    scope: any
+  - name: ryeos.execute.service.admission/claim
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-attach
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-exchange
+    scope: any
+expiry_required: false

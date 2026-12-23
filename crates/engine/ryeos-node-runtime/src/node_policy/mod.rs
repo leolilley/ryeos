@@ -95,6 +95,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::caller_roles::CallerRolesPolicySection),
             Box::new(sections::candidate_integration::CandidateIntegrationPolicySection),
             Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),

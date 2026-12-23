@@ -71,6 +71,31 @@ impl Role {
     }
 }
 
+/// The refusal for a `caller_roles` field naming a role the node does not
+/// install, or one whose item does not read.
+pub const CALLER_ROLE_UNKNOWN: &str = "caller_role_unknown";
+
+/// Every role the node's `caller_roles` policy names, read now: a role a
+/// field names that the node does not install, or whose item does not read,
+/// is refused `caller_role_unknown`, naming the field and the role, so a node
+/// never runs with a caller role it cannot judge.
+pub fn require_caller_roles_installed(
+    engine: &Engine,
+    policy: &crate::node_policy::sections::caller_roles::CallerRolesPolicy,
+    node_fingerprint: &str,
+) -> anyhow::Result<()> {
+    for (field, name) in policy.named_roles() {
+        Role::read_live(engine, name, node_fingerprint).map_err(|refusal| {
+            anyhow::anyhow!(
+                "{CALLER_ROLE_UNKNOWN}: node caller_roles policy `{field}` names role \
+                 `{name}`, which this node cannot read: {}: {refusal}",
+                refusal.code()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 impl GrantScope {
     /// The scope as the one authority check reads it.
     pub fn for_check(&self) -> Scope {

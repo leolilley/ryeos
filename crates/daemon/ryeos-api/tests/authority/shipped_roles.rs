@@ -104,3 +104,43 @@ fn the_routing_capabilities_belong_to_the_full_role_and_to_no_other_shipped_role
         }
     }
 }
+
+#[test]
+fn the_caller_roles_check_reads_each_named_role_and_refuses_one_the_node_lacks() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    use ryeos_node_runtime::role_gate::{CALLER_ROLE_UNKNOWN, require_caller_roles_installed};
+
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let node = state.identity.fingerprint();
+    let policy = |no_key: &str, token: Option<&str>| {
+        caller_roles::read(&serde_json::json!({
+            "schema": 1,
+            "no_key": no_key,
+            "unknown_key": {"token": token, "listed": null, "open": null},
+        }))
+        .unwrap()
+    };
+    for shipped in ["no-key", "no-key-ui"] {
+        require_caller_roles_installed(&state.engine, &policy(shipped, Some("full")), node)
+            .unwrap_or_else(|error| panic!("{shipped}: {error:#}"));
+    }
+    for (policy, field) in [
+        (policy("no-such-role", None), "`no_key`"),
+        (
+            policy("no-key", Some("no-such-role")),
+            "`unknown_key.token`",
+        ),
+    ] {
+        let refusal = format!(
+            "{:#}",
+            require_caller_roles_installed(&state.engine, &policy, node).unwrap_err()
+        );
+        assert!(
+            refusal.starts_with(CALLER_ROLE_UNKNOWN)
+                && refusal.contains(field)
+                && refusal.contains("no-such-role"),
+            "{refusal}"
+        );
+    }
+}

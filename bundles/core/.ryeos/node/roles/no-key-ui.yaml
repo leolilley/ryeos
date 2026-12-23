@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-23T02:34:06Z:9d2cf5d61f48dcb1859117ff7d1f3809defd36c2663ac4cc2f9d4ebdbfb5c584:ed25519.CdAEwOiei36U6GWKg0/Boqx6USFxuuYPAY97CG5qrYzL0TkmiPrI6tuJ2NqoGEkpbcgAiDj4/kKrVr3ezbP4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role of a caller with no key on a node with the web UI: the no-key
+# role's capabilities, the UI launch link, and the UI page and its files.
+# An owner may narrow it.
+capabilities:
+  - name: ryeos.execute.service.health/status
+    scope: any
+  - name: ryeos.execute.service.identity/public_key
+    scope: any
+  - name: ryeos.execute.service.admission/claim
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-attach
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-exchange
+    scope: any
+  - name: ryeos.execute.service.ui/launch
+    scope: any
+  - name: ryeos.serve.route.ui/index
+    scope: any
+  - name: ryeos.serve.route.ui/assets
+    scope: any
+expiry_required: false
