@@ -13,20 +13,19 @@ use std::path::Path;
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, register_workflow_bundles};
+use common::fast_fixture::FastFixture;
 use common::local_worker_route;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-        register_workflow_bundles(state_path, fixture)?;
         local_worker_route::plant(
             state_path,
             fixture,
             Path::new(env!("CARGO_BIN_EXE_ryeos-local-route-worker")),
         )
     };
-    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+    let (mut h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
         cmd.env(
             "RUST_LOG",
             "info,ryeosd=debug,ryeos_executor=debug,ryeos_app=debug",
@@ -36,7 +35,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     .expect("start daemon with the local worker route fixture");
     local_worker_route::assert_transport(&h.state_path).expect("signed record names a worker");
 
-    let project = tempfile::tempdir().expect("project tempdir");
+    let project = common::process_scopes::tempdir().expect("project tempdir");
     local_worker_route::plant_directive(project.path(), "test/local_route", &fixture)
         .expect("plant directive");
     let (status, body) = tokio::time::timeout(
