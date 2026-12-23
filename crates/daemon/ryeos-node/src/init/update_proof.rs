@@ -106,6 +106,10 @@ pub enum ProofRefusal {
     PreparedSet,
     /// The link's registration digests are not the prepared record's.
     Registrations,
+    /// The request names no grant digest, so no log position can hold it.
+    GrantDigestMissing,
+    /// The request is not a `node.bundle-set.update` for this node.
+    RequestNotAnUpdateForThisNode,
     /// The grant position does not hold.
     Position(PositionRefusal),
 }
@@ -126,6 +130,12 @@ impl std::fmt::Display for ProofRefusal {
             ),
             Self::Registrations => {
                 f.write_str("the successor's registration digests are not the prepared record's")
+            }
+            Self::GrantDigestMissing => {
+                f.write_str("the request names no grant digest for the log position to hold")
+            }
+            Self::RequestNotAnUpdateForThisNode => {
+                f.write_str("the request is not a bundle-set update for this node")
             }
             Self::Position(refusal) => write!(f, "{refusal}"),
         }
@@ -155,6 +165,13 @@ pub fn verify_update_proof(
     registrations: &BTreeMap<String, String>,
     position: &dyn Fn(&GrantPosition, &str) -> Result<(), PositionRefusal>,
 ) -> Result<VerifiedUpdateProof, ProofRefusal> {
+    // Judged here directly, whatever list the caller looked the operation up
+    // in: the request is for this node and is the update operation.
+    if request.body.operation != crate::offline_operation::applied_update::UPDATE_OPERATION
+        || request.body.node_fingerprint != ryeos_engine::trust::compute_fingerprint(node_key)
+    {
+        return Err(ProofRefusal::RequestNotAnUpdateForThisNode);
+    }
     let key = PublicKey::parse(&proof.signer_public_key)
         .ok()
         .filter(|key| {
@@ -195,7 +212,7 @@ pub fn verify_update_proof(
         .body
         .signer_grant_digest
         .as_deref()
-        .unwrap_or_default();
+        .ok_or(ProofRefusal::GrantDigestMissing)?;
     position(&proof.grant_position, grant).map_err(ProofRefusal::Position)?;
     Ok(VerifiedUpdateProof { request_digest })
 }

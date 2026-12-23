@@ -166,6 +166,42 @@ fn every_part_of_the_proof_is_refused_with_its_own_reason() {
 }
 
 #[test]
+fn a_request_with_no_grant_digest_or_for_another_operation_or_node_is_refused() {
+    let f = fixture();
+    let resign = |edit: &dyn Fn(&mut RequestBody)| {
+        let mut body = f.request.body.clone();
+        edit(&mut body);
+        let person = signing_key_from_seed(&[2; 32]);
+        SignedRequest::sign(body, &person).unwrap()
+    };
+    // No grant digest: the position check would have nothing to compare.
+    let no_grant = resign(&|b| b.signer_grant_digest = None);
+    let mut proof = f.proof.clone();
+    proof.prepared = sign_prepared(
+        &f.node,
+        PreparedAttestationBody {
+            request_digest: no_grant.digest().unwrap(),
+            ..f.proof.prepared.body.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(&f, &no_grant, &proof, &f.registrations),
+        Err(ProofRefusal::GrantDigestMissing)
+    );
+    // Another operation, and another node.
+    for other in [
+        resign(&|b| b.operation = "node.bundle.apply-staged".to_owned()),
+        resign(&|b| b.node_fingerprint = "f".repeat(64)),
+    ] {
+        assert_eq!(
+            run(&f, &other, &f.proof, &f.registrations),
+            Err(ProofRefusal::RequestNotAnUpdateForThisNode)
+        );
+    }
+}
+
+#[test]
 fn the_prepared_record_stands_only_in_its_own_domain_for_this_node() {
     let f = fixture();
     // The node's signature over the same canonical body without the domain

@@ -1232,6 +1232,22 @@ impl<'a> Applier<'a> {
         let (receipt, _) = match outcome {
             Ok(done) => done,
             Err(error) => {
+                // A receipt-first handler's refusal, made before any receipt:
+                // the request is refused, nothing is recorded as applied.
+                if pending.phase == Phase::Running
+                    && let Some(refusal) = error.downcast_ref::<super::table::HandlerRefusal>()
+                {
+                    if persists && let Err(remove) = self.store.remove_pending(&candidate.digest) {
+                        self.note(format!(
+                            "intent record {} not removed: {remove:#}",
+                            candidate.digest
+                        ));
+                    }
+                    return Ok(Attempt::Refused(Refusal::new(
+                        RefusalReason::HandlerRefused,
+                        refusal.to_string(),
+                    )));
+                }
                 if persists {
                     // Before the effect is made, a failed attempt leaves no
                     // record: the request is evaluated afresh next time, its

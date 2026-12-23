@@ -112,6 +112,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::InboxFull
         | RefusalReason::OfflineLimitsUnconfigured
         | RefusalReason::HandlerFailed
+        | RefusalReason::HandlerRefused
         | RefusalReason::Stuck => 409,
     };
     let status = if refusal.retryable { 503 } else { status };

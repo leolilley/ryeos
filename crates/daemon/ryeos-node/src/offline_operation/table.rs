@@ -184,6 +184,33 @@ impl Prepared {
     }
 }
 
+/// A refusal a receipt-first handler's `prepare` returns before any receipt
+/// exists. The applier turns it into a refusal of the request: nothing is
+/// recorded in the ledger, and the request is not retried. Anything else a
+/// `prepare` returns is a failure the next start tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerRefusal {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl HandlerRefusal {
+    pub fn error(code: &'static str, detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code,
+            detail: detail.into(),
+        })
+    }
+}
+
+impl std::fmt::Display for HandlerRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for HandlerRefusal {}
+
 pub type EffectFn = fn(&HandlerContext<'_>) -> Result<Value>;
 pub type PrepareFn = fn(&HandlerContext<'_>) -> Result<Prepared>;
 

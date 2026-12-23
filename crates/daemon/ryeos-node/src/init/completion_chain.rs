@@ -364,16 +364,18 @@ fn verified_proof(
 
 fn proof_refusal(refusal: &ProofRefusal) -> ChainRefusal {
     let code = match refusal {
-        ProofRefusal::SignerKey | ProofRefusal::RequestSignature => {
-            "completion_successor_request_invalid"
-        }
+        ProofRefusal::SignerKey
+        | ProofRefusal::RequestSignature
+        | ProofRefusal::RequestNotAnUpdateForThisNode => "completion_successor_request_invalid",
         ProofRefusal::PreparedSignature | ProofRefusal::PreparedRequest => {
             "completion_successor_prepared_invalid"
         }
         ProofRefusal::PreparedSet | ProofRefusal::Registrations => {
             "completion_successor_set_mismatch"
         }
-        ProofRefusal::Position(_) => "completion_successor_grant_unrecorded",
+        ProofRefusal::GrantDigestMissing | ProofRefusal::Position(_) => {
+            "completion_successor_grant_unrecorded"
+        }
     };
     ChainRefusal::new(code, refusal.to_string())
 }
