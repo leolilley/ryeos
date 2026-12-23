@@ -271,3 +271,53 @@ fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entr
     anywhere.capabilities = vec![GrantCapability::any(STRANDED)];
     assert_eq!(check(&anywhere, false), Ok(()));
 }
+
+const PLAIN: &str = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\n";
+
+fn read_planted(name: &str, planted: &[(&str, String)]) -> Result<Role, RoleRefusal> {
+    Role::read_through(name, |wanted| {
+        planted
+            .iter()
+            .find(|(planted_name, _)| *planted_name == wanted)
+            .map(|(_, body)| serde_yaml::from_str(body).unwrap())
+            .ok_or_else(|| RoleSourceRefusal::Unknown {
+                name: wanted.to_owned(),
+            })
+    })
+}
+
+#[test]
+fn a_leaver_role_that_is_not_installed_refuses_the_role_naming_it() {
+    let refused = read_planted(
+        "member",
+        &[("member", format!("{PLAIN}leaver_role: gone\n"))],
+    )
+    .unwrap_err();
+    assert_eq!(refused.role(), "member");
+    let text = refused.to_string();
+    assert!(
+        text.contains("leaver_role") && text.contains("`gone`"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_leaver_role_that_names_a_leaver_role_of_its_own_is_refused() {
+    let planted = [
+        ("member", format!("{PLAIN}leaver_role: leaver\n")),
+        ("leaver", format!("{PLAIN}leaver_role: other\n")),
+        ("other", format!("{PLAIN}leaver_role: none\n")),
+    ];
+    let refused = read_planted("member", &planted).unwrap_err();
+    assert_eq!(refused.role(), "member");
+    let text = refused.to_string();
+    assert!(
+        text.contains("leaver_role") && text.contains("names a leaver role of its own"),
+        "{text}"
+    );
+    let planted = [
+        ("member", format!("{PLAIN}leaver_role: leaver\n")),
+        ("leaver", format!("{PLAIN}leaver_role: none\n")),
+    ];
+    assert!(read_planted("member", &planted).is_ok());
+}

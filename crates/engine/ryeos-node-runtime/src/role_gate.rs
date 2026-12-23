@@ -54,32 +54,41 @@ impl Role {
         name: &str,
         node_fingerprint: &str,
     ) -> Result<Self, RoleRefusal> {
-        let source = engine
-            .read_role(name, node_fingerprint)
-            .map_err(RoleRefusal::Source)?;
-        let role = Self::parse(name, &source.body).map_err(|error| RoleRefusal::Field {
+        Self::read_through(name, |role| {
+            engine
+                .read_role(role, node_fingerprint)
+                .map(|source| source.body)
+        })
+    }
+
+    /// [`Role::read_live`] over any reader of a role's body.
+    pub(crate) fn read_through(
+        name: &str,
+        read: impl Fn(&str) -> Result<serde_yaml::Value, RoleSourceRefusal>,
+    ) -> Result<Self, RoleRefusal> {
+        let body = read(name).map_err(RoleRefusal::Source)?;
+        let role = Self::parse(name, &body).map_err(|error| RoleRefusal::Field {
             role: name.to_owned(),
             error,
         })?;
         // A named leaver role must exist and must not name one of its own, so
         // leaver roles never chain.
         if let crate::role::LeaverRole::Named(leaver) = &role.leaver_role {
-            let source = engine
-                .read_role(leaver, node_fingerprint)
-                .map_err(RoleRefusal::Source)?;
-            let leaver_role =
-                Self::parse(leaver, &source.body).map_err(|error| RoleRefusal::Field {
-                    role: leaver.clone(),
-                    error,
-                })?;
+            let field = |reason: String| RoleRefusal::Field {
+                role: name.to_owned(),
+                error: RoleFieldError::new("leaver_role", reason),
+            };
+            let body = read(leaver).map_err(|refused| {
+                field(format!("names `{leaver}`, which cannot be read: {refused}"))
+            })?;
+            let leaver_role = Self::parse(leaver, &body).map_err(|error| RoleRefusal::Field {
+                role: leaver.clone(),
+                error,
+            })?;
             if leaver_role.leaver_role != crate::role::LeaverRole::None {
-                return Err(RoleRefusal::Field {
-                    role: name.to_owned(),
-                    error: RoleFieldError::new(
-                        "leaver_role",
-                        format!("names `{leaver}`, which names a leaver role of its own"),
-                    ),
-                });
+                return Err(field(format!(
+                    "names `{leaver}`, which names a leaver role of its own"
+                )));
             }
         }
         Ok(role)
