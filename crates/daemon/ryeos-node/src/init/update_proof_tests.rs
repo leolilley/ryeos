@@ -1,0 +1,234 @@
+use lillux::crypto::signing_key_from_seed;
+
+use super::*;
+use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
+
+fn hex(c: char) -> String {
+    c.to_string().repeat(64)
+}
+
+struct Fixture {
+    node: Ed25519SigningKey,
+    person: Ed25519SigningKey,
+    request: SignedRequest,
+    registrations: BTreeMap<String, String>,
+    proof: UpdateProof,
+}
+
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    ryeos_engine::trust::compute_fingerprint(&key.public_key())
+}
+
+fn fixture() -> Fixture {
+    let node = signing_key_from_seed(&[1; 32]);
+    let person = signing_key_from_seed(&[2; 32]);
+    let request = SignedRequest::sign(
+        RequestBody {
+            schema: REQUEST_SCHEMA.to_owned(),
+            node_fingerprint: fingerprint(&node),
+            signer_fingerprint: fingerprint(&person),
+            signer_grant_digest: Some(hex('g')),
+            signer_origin_site_id: None,
+            operation: "node.bundle-set.update".to_owned(),
+            arguments: serde_json::json!({ "expected_bundle_set": hex('e') }),
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::new(),
+            issued_at: "2026-12-24T00:00:00Z".to_owned(),
+            not_after: "2026-12-24T01:00:00Z".to_owned(),
+        },
+        &person,
+    )
+    .unwrap();
+    let registrations = BTreeMap::from([("core".to_owned(), hex('a')), ("x".to_owned(), hex('b'))]);
+    let prepared = sign_prepared(
+        &node,
+        PreparedAttestationBody {
+            schema: PREPARED_SCHEMA.to_owned(),
+            node_fingerprint: fingerprint(&node),
+            request_digest: request.digest().unwrap(),
+            expected_bundle_set: hex('e'),
+            registration_digests: registrations.clone(),
+        },
+    )
+    .unwrap();
+    let proof = UpdateProof {
+        signer_public_key: person.public_key().to_tagged_string(),
+        grant_position: GrantPosition {
+            seq: 3,
+            envelope_hash: hex('h'),
+        },
+        prepared,
+    };
+    Fixture {
+        node,
+        person,
+        request,
+        registrations,
+        proof,
+    }
+}
+
+fn run(
+    f: &Fixture,
+    request: &SignedRequest,
+    proof: &UpdateProof,
+    regs: &BTreeMap<String, String>,
+) -> Result<VerifiedUpdateProof, ProofRefusal> {
+    verify_update_proof(
+        request,
+        proof,
+        &f.node.public_key(),
+        regs,
+        &|position, grant| {
+            assert_eq!(position.seq, 3);
+            assert_eq!(grant, hex('g'));
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn a_proof_for_the_request_and_the_registrations_it_prepared_verifies() {
+    let f = fixture();
+    let verified = run(&f, &f.request, &f.proof, &f.registrations).unwrap();
+    assert_eq!(verified.request_digest(), f.request.digest().unwrap());
+}
+
+#[test]
+fn every_part_of_the_proof_is_refused_with_its_own_reason() {
+    let f = fixture();
+    // The recorded key is another key's.
+    let mut other_key = f.proof.clone();
+    other_key.signer_public_key = signing_key_from_seed(&[9; 32])
+        .public_key()
+        .to_tagged_string();
+    assert_eq!(
+        run(&f, &f.request, &other_key, &f.registrations),
+        Err(ProofRefusal::SignerKey)
+    );
+    // The request is signed by another key than the one recorded and named.
+    let forged = SignedRequest {
+        body: f.request.body.clone(),
+        signature: SignedRequest::sign(f.request.body.clone(), &signing_key_from_seed(&[9; 32]))
+            .unwrap()
+            .signature,
+    };
+    assert_eq!(
+        run(&f, &forged, &f.proof, &f.registrations),
+        Err(ProofRefusal::RequestSignature)
+    );
+    // The prepared record is for another request.
+    let mut other_request = f.proof.clone();
+    other_request.prepared = sign_prepared(
+        &f.node,
+        PreparedAttestationBody {
+            request_digest: hex('r'),
+            ..f.proof.prepared.body.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(&f, &f.request, &other_request, &f.registrations),
+        Err(ProofRefusal::PreparedRequest)
+    );
+    // The prepared record names another set than the signed request.
+    let mut other_set = f.proof.clone();
+    other_set.prepared = sign_prepared(
+        &f.node,
+        PreparedAttestationBody {
+            expected_bundle_set: hex('z'),
+            ..f.proof.prepared.body.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(&f, &f.request, &other_set, &f.registrations),
+        Err(ProofRefusal::PreparedSet)
+    );
+    // The successor's registrations are not the prepared record's.
+    let mut changed = f.registrations.clone();
+    changed.insert("x".into(), hex('c'));
+    assert_eq!(
+        run(&f, &f.request, &f.proof, &changed),
+        Err(ProofRefusal::Registrations)
+    );
+    // The grant position is refused by the log.
+    let refused = verify_update_proof(
+        &f.request,
+        &f.proof,
+        &f.node.public_key(),
+        &f.registrations,
+        &|_, _| Err(PositionRefusal::PastHead),
+    );
+    assert_eq!(
+        refused,
+        Err(ProofRefusal::Position(PositionRefusal::PastHead))
+    );
+}
+
+#[test]
+fn the_prepared_record_stands_only_in_its_own_domain_for_this_node() {
+    let f = fixture();
+    // The node's signature over the same canonical body without the domain
+    // line is some other document's signature and does not stand in.
+    let body = f.proof.prepared.body.clone();
+    let bare = encode_signature(&f.node.sign(canonical(&body).unwrap().as_bytes()));
+    let mut undomained = f.proof.clone();
+    undomained.prepared = SignedPrepared {
+        body: body.clone(),
+        signature: bare,
+    };
+    assert_eq!(
+        run(&f, &f.request, &undomained, &f.registrations),
+        Err(ProofRefusal::PreparedSignature)
+    );
+    // Another node's key does not stand in, and neither does a record that
+    // names another node.
+    let other_node = signing_key_from_seed(&[8; 32]);
+    let mut by_other = f.proof.clone();
+    by_other.prepared = sign_prepared(&other_node, body.clone()).unwrap();
+    assert_eq!(
+        run(&f, &f.request, &by_other, &f.registrations),
+        Err(ProofRefusal::PreparedSignature)
+    );
+    let mut for_other = f.proof.clone();
+    for_other.prepared = sign_prepared(
+        &f.node,
+        PreparedAttestationBody {
+            node_fingerprint: fingerprint(&other_node),
+            ..body
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        run(&f, &f.request, &for_other, &f.registrations),
+        Err(ProofRefusal::PreparedSignature)
+    );
+}
+
+#[test]
+fn the_proof_digest_is_pinned_and_a_changed_proof_changes_it() {
+    let f = fixture();
+    let digest = f.proof.digest().unwrap();
+    assert_eq!(digest.len(), 64);
+    assert_eq!(digest, f.proof.clone().digest().unwrap());
+    // Golden: keys are seed-derived and Ed25519 signing is deterministic, so
+    // the canonical proof and its digest are fixed.
+    assert_eq!(digest, GOLDEN_PROOF_DIGEST, "proof digest vector changed");
+    let mut moved = f.proof.clone();
+    moved.grant_position.seq += 1;
+    assert_ne!(moved.digest().unwrap(), digest);
+    let mut resigned = f.proof.clone();
+    resigned.prepared = sign_prepared(
+        &f.node,
+        PreparedAttestationBody {
+            expected_bundle_set: hex('y'),
+            ..f.proof.prepared.body.clone()
+        },
+    )
+    .unwrap();
+    assert_ne!(resigned.digest().unwrap(), digest);
+}
+
+const GOLDEN_PROOF_DIGEST: &str = "06b3b5d3bdd8612956f3c9532eef89c5b28a466f7d75445b967b99460c99428e";

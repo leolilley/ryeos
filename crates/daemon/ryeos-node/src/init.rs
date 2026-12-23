@@ -69,6 +69,7 @@ mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
 mod rollback;
+pub(crate) mod update_proof;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
