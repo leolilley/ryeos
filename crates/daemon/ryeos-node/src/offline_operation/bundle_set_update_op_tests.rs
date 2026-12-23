@@ -282,3 +282,26 @@ fn prepared_sources_that_are_gone_or_wrong_end_the_update_with_a_closed_reason()
         ]
     );
 }
+
+#[test]
+fn an_outcome_record_naming_another_prepared_record_is_refused_not_overwritten() {
+    let record = BundleSetUpdateOutcome {
+        schema: OUTCOME_SCHEMA.to_owned(),
+        request_digest: "1".repeat(64),
+        outcome: "abandoned".to_owned(),
+        reason: "prepared_sources_missing".to_owned(),
+        prepared_digest: "2".repeat(64),
+        successor_completion_digest: "3".repeat(64),
+        restored_completion_digest: None,
+        live_bundle_set_digest: "4".repeat(64),
+        missing: Vec::new(),
+        missing_truncated: false,
+    };
+    outcome_matches_receipt(&record, &"2".repeat(64)).unwrap();
+    let error = outcome_matches_receipt(&record, &"9".repeat(64)).unwrap_err();
+    let text = format!("{error}");
+    assert!(
+        text.contains(&"2".repeat(64)) && text.contains(&"9".repeat(64)),
+        "{text}"
+    );
+}

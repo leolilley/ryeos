@@ -73,7 +73,7 @@ pub mod update_completion;
 pub mod update_proof;
 
 #[cfg(feature = "test-support")]
-pub use completion_chain::write_test_fixture_successor;
+pub use completion_chain::{write_test_fixture_successor, write_test_fixture_update_successor};
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;

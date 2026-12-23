@@ -962,5 +962,57 @@ pub fn write_test_fixture_successor(
     write_successor(onboarding, &head_path, &pinned, &successor)
 }
 
+/// Write a successor of a `node.bundle-set.update` as the head, for a fixture
+/// node: the node signs it under `request` with the proof built from the
+/// given key, grant position and expected set, adding the registrations
+/// `added` (name and registration digest). Call it before the registration
+/// files are written, as the real update does; the fixture's own chain checks
+/// decide whether boot accepts it.
+#[cfg(feature = "test-support")]
+pub fn write_test_fixture_update_successor(
+    app_root: &Path,
+    node_key: &lillux::crypto::Ed25519SigningKey,
+    request: &SignedRequest,
+    signer_public_key: String,
+    grant_position: super::update_proof::GrantPosition,
+    expected_bundle_set: String,
+    added: &[(&str, &str)],
+) -> Result<()> {
+    use ryeos_app::bundle_set_transaction::{BundleSetActionKind, PreparedBundleSetAction};
+    let head_path = super::init_completion_path(app_root);
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let bytes =
+        lillux::read_regular_file_bounded_no_follow(&head_path, super::INIT_COMPLETION_MAX_BYTES)?;
+    let pinned = Link::parse(bytes)?;
+    let actions: Vec<PreparedBundleSetAction> = added
+        .iter()
+        .map(|(name, digest)| PreparedBundleSetAction {
+            bundle_name: (*name).to_owned(),
+            kind: BundleSetActionKind::Add,
+            old_tree_digest: None,
+            new_tree_digest: Some("0".repeat(64)),
+            old_registration_digest: None,
+            new_registration_digest: Some((*digest).to_owned()),
+            new_tree_source: None,
+            new_registration_source: None,
+        })
+        .collect();
+    let prospective = super::update_completion::prepare_bundle_set_update_completion(
+        app_root,
+        super::update_completion::UpdateSuccessorInput {
+            node: node_key,
+            request,
+            signer_public_key,
+            grant_position,
+            expected_bundle_set,
+            actions: &actions,
+        },
+    )?;
+    let successor = Link::parse(prospective.bytes)?;
+    write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
 #[cfg(test)]
 mod tests;

@@ -517,12 +517,19 @@ fn recorded_outcome(
     else {
         return Ok(None);
     };
+    outcome_matches_receipt(&record, named_prepared)?;
+    Ok(Some(record))
+}
+
+/// An outcome record stands for the receipt only when it names the prepared
+/// record that receipt names; any other is refused, never overwritten.
+fn outcome_matches_receipt(record: &BundleSetUpdateOutcome, named_prepared: &str) -> Result<()> {
     ensure!(
         record.prepared_digest == named_prepared,
         "the outcome record names prepared record {}, not {named_prepared}, which the receipt names",
         record.prepared_digest
     );
-    Ok(Some(record))
+    Ok(())
 }
 
 /// Apply the prepared record the receipt names, and nothing else. The record

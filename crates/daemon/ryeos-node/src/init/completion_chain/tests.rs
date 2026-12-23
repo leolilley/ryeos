@@ -1003,3 +1003,23 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
         [SUCCESSOR_OPERATION, applied_update::UPDATE_OPERATION]
     );
 }
+
+#[test]
+fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fields_absent() {
+    let k = keys();
+    let regs = registrations(&[("core", 'a')]);
+    let root = root(&k, &regs);
+    let next = registrations(&[("core", 'a'), ("extra", 'b')]);
+    let link = successor(&k, &root, &next, "extra", Shape::good());
+    // These digests were taken with the fields absent. A change in how either
+    // document is written, in particular a `null` for `update_proof` or
+    // `proof_digest`, changes them and fails here.
+    assert_eq!(
+        (root.digest.as_str(), link.digest.as_str()),
+        (GOLDEN_ROOT, GOLDEN_APPLY_STAGED)
+    );
+}
+
+const GOLDEN_ROOT: &str = "eda8bfa9067c4d194adf8409541723a4701fb346b0b11a2c04e9e74cca606ea6";
+const GOLDEN_APPLY_STAGED: &str =
+    "e655276f0d755daaa144feaa77b2516c2b058ad8b69187bbee9aae00123e3b70";
