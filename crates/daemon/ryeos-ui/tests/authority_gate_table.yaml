@@ -348,14 +348,10 @@ probes:
   setup: 'cases: the signer of the offline request a handler applies'
   today:
     local_operator: admit
-    local_operator_naming_a_grant: refuse:consent_signer_not_operator
     other_key: refuse:consent_signer_not_operator
-    other_key_naming_a_grant: refuse:consent_signer_not_operator
   after:
     local_operator: deleted
-    local_operator_naming_a_grant: deleted
     other_key: deleted
-    other_key_naming_a_grant: deleted
   differs: true
   why: a stopped node judges an act by the same capability check from stored grants and a signature (AR-8b); the operator-signed test is deleted (decision 202)
   changes_with: AR-8b
@@ -365,7 +361,7 @@ probes:
   today:
     local_client: refuse:origin_mismatch
     local_operator: admit
-    local_operator_naming_a_grant: refuse:origin_mismatch
+    local_key_naming_an_origin_site: refuse:origin_mismatch
     remote_node: refuse:signer_class_not_permitted
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -374,7 +370,7 @@ probes:
   after:
     local_client: admit
     local_operator: admit
-    local_operator_naming_a_grant: refuse:unknown_signer
+    local_key_naming_an_origin_site: refuse:origin_mismatch
     remote_node: admit
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -498,12 +494,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_verify.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/credential_profiles.rs
   function: abandon_login
   term: ctx.require_owner(
@@ -590,18 +580,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: status
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/endorsements.rs
-  function: list
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/endorsements.rs
-  function: record
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -737,12 +715,6 @@ sites:
   term: .authorize(
   calls: 2
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/trust_list.rs
-  function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
   function: require_reconciling_owner
@@ -938,30 +910,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification.rs
   function: verify_current_product_qualification_for_export
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: load_current_qualified_content
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: prove
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: prove_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/content_proof.rs
-  function: qualify
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator

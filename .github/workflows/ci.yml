@@ -577,6 +577,9 @@ jobs:
       - name: Check supervised smoke tool
         run: python3 -I -B tests/development/supervised_smoke_tests.py
 
+      - name: Check the browser asset registry refuses a placeholder digest
+        run: python3 -I -B tests/development/asset_registry_tests.py
+
       - name: Check that only a job with no checkout may write to the repository's actions
         run: python3 -I -B tests/development/ci_permissions_check.py
 

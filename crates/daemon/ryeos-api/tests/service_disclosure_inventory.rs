@@ -477,6 +477,49 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "/launch_facts/*/properties/isolation_backend_inspection_digest",
         "per-chain publication",
     ),
+    // `threads/get`'s inspection carries the UI inspect item's entries, same
+    // fields and milestones; they leave with the UI item.
+    ("threads/get", "/inspect/thread/project_root", "m4"),
+    (
+        "threads/get",
+        "/inspect/result/outcome_code",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/result/error",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/artifacts/*/artifact_id",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/artifacts/*/artifact_type",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/artifacts/*/metadata",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/launch_facts/*/properties/isolation_enforced",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/launch_facts/*/properties/isolation_policy_digest",
+        "per-chain publication",
+    ),
+    (
+        "threads/get",
+        "/inspect/launch_facts/*/properties/isolation_backend_inspection_digest",
+        "per-chain publication",
+    ),
     (
         "ui/ryeos-ui/timeline/raw",
         "/events/*/payload",

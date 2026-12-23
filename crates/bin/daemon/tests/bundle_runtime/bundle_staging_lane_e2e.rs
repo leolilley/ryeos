@@ -149,7 +149,11 @@ async fn sign_apply(
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )

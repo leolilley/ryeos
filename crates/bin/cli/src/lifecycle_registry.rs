@@ -15,7 +15,7 @@ use clap::Parser;
 use ryeos_node::offline_operation::deliver::{DeliveryError, accept_local, local_facts_report};
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
 use ryeos_node::offline_operation::handlers::{RegistryPinArguments, RegistryUnpinArguments};
-use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now, signer_authority};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -130,7 +130,7 @@ fn queue(
     console: &crate::tty::Console,
 ) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(signing.app_root.clone())?.app_root;
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+    let key_path = crate::lifecycle_offline_operation::client_key_path(
         Some(app_root.clone()),
         signing.signing_key.clone(),
     )?;
@@ -139,11 +139,7 @@ fn queue(
     let signer = lillux::signature::compute_fingerprint(&key.public_key());
 
     let report = local_facts_report(&app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; a delegated key signs {operation} with `ryeos node offline-operation sign`"
-        );
-    }
+    let grant = signer_authority(&report, &signer)?;
     let (node_fingerprint, pins) = request_pins(&report, operation)?;
     let delivery = sign_request_now(
         SignDraft {
@@ -155,7 +151,7 @@ fn queue(
             pins,
             limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: signing.lifetime_minutes,
-            remote: None,
+            grant,
         },
         &key,
     )?;
