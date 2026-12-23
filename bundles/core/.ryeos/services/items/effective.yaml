@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:46Z:6e92481745f16cb689e6e1223a1da0c7fe3dadd814366a30f48493efa12d802f:ed25519.P+h02BMS06FownQkQKV2u9wiGTxELKcGL1PoulSIMgHi/l3Vi+1aU8sFRfJaImYHvhzYrQg1uxUgC05RCvMUDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:7670a5d3125283932a60b9eb08c21ad397eb390cd6330e0b8a22af1abc1ade1b:ed25519.5XBd7pyycAugz5z06E8Y4w3WBgae/Pcfhb5ar4LVgx7wF9nvHMszgx3ptrYDwq0F+8KEZbQ1xDu6TAqTgCB6DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: effective
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: items.effective
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:27cb35293add93717c25d097ab46bee888a73ecaba719f2236ec9b26ab3edb26:ed25519.oDyR5Jjzm7kzXubzHQfIyhB8tbviGBMxXm0gp76KCjIprHaB+7/nfcwgBXG4LTctTZVHdEXvDZ3ijm7nK9OtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:98d1a14dc51a5103d079149ed852b6fe6464b0e527e4e7ebd18a4721c46738b9:ed25519.AUY2crc2/oaG+KF+eiT2Wxkum45O0X/er5bQ/OpM6OMopKg49q/Zz7S8i8XsjvAA+382Kr/NmVWtR+BR4AhZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/list"]
 name: ryeos-ui/recent/list
@@ -9,6 +9,7 @@ owner:
   record_kind: project
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

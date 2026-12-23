@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:58:22Z:c1811c0a85802c376cfcdf5d347e6028e01cbe107923c60914fcf613c4b150bf:ed25519.m2ZahWmC89aI7LOHiRkXwrLyW1TKlbFIep2lAN4pOCBexoTk1AD1+y6/J/MwtAEFmoDO/vnTn6nS1lPm9gXMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:12d41dd0b422f3ce4bfad3fdc3369cd4ecbaa533bbcf4c2e56664f9482a910e3:ed25519.iyd94hqWH7ErfF+jbXKN1UtvWA3+/i7M+L7s/BkBVewBUEzVsHpFVsI5LzL9ZAld5bP2IiYyoGpGTeuQlwFyBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "list"
 kind: service
@@ -7,6 +7,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

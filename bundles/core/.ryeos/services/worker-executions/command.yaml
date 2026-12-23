@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:a9e1c350df68bd2c4468e10b642eb19b6dcc591575723db154742fa87fb3f1e5:ed25519.W5/09W8WxEdhflAPMN1ZHPt/NKp4hcKAPdWXlGSaNUI/x7UZH5OzKAh4zJU3RJVx/uqMDmWn2wo2BjznehbAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:f7adea009b8229eb6657ee481f3574ca632978142a3660acba5db3a4aea48d31:ed25519.F7J3ru8wn5FHT91uNYomz/UNWi7dpaabFDArOcJXINBxDKuuWG39HjHOiOQDU49WLh50mXmUvkVQVUIbte1tBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/command"]
 result_retention: digest_only
 schema: {chain_root_id: string, idempotency_key: string, route_id: string, payload: object}
