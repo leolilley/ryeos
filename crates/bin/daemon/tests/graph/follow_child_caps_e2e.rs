@@ -3,7 +3,7 @@
 //! A parent graph follows the stub rig's probe directive, which declares
 //! `ryeos.execute.tool.*`. When the parent declares only the capability to
 //! execute that directive, the child's own declared capability is not covered
-//! by the parent, so the launch is refused with `capability_rejected`, the
+//! by the parent, so the launch is refused with `caller_capability_not_covered`, the
 //! child runs nothing (the provider stub sees no request), and the parent
 //! reads the refusal through its `on_error` branch. When the parent declares
 //! the tool capability too, the same child runs.
@@ -110,7 +110,7 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
     assert_eq!(nodes_started(&events), ["fetch", "recover"], "{events:#?}");
     let all = rig.h.principal_events().await;
     // The child thread exists only to end failed: its terminal event names the
-    // follow-child escalation and the capability the parent lacks.
+    // typed coverage refusal and the capability the parent lacks.
     let child = all
         .iter()
         .find(|(_, kind, payload)| {
@@ -123,9 +123,12 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
         .find(|(thread, kind, _)| *thread == child && kind == "thread_failed")
         .map(|(_, _, payload)| payload.to_string())
         .unwrap_or_else(|| panic!("the child never failed: {all:#?}"));
-    assert!(failure.contains("capability_rejected"), "{failure}");
     assert!(
-        failure.contains("follow-child capability escalation"),
+        failure.contains("caller_capability_not_covered"),
+        "the follow path refuses with the one code the inline path does: {failure}"
+    );
+    assert!(
+        failure.contains("does not hold every capability"),
         "{failure}"
     );
     assert!(failure.contains("ryeos.execute.tool.*"), "{failure}");
@@ -153,8 +156,8 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
     let mut recovered = false;
     for thread in parent_threads {
         let record = rig.h.get_thread(&thread).await.expect("read thread");
-        recovered |=
-            record.is_some_and(|record| record.to_string().contains("capability_rejected"));
+        recovered |= record
+            .is_some_and(|record| record.to_string().contains("caller_capability_not_covered"));
     }
     assert!(recovered, "recover returned the code: {events:#?}");
 }
@@ -163,7 +166,10 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
 async fn a_followed_child_whose_capabilities_the_parent_covers_runs() {
     let (rig, events) = run(&["ryeos.execute.tool.*"]).await;
     let text = serde_json::to_string(&events).expect("events serialise");
-    assert!(!text.contains("capability_rejected"), "{events:#?}");
+    assert!(
+        !text.contains("caller_capability_not_covered"),
+        "{events:#?}"
+    );
     assert_eq!(nodes_started(&events), ["fetch", "done"], "{events:#?}");
     assert_eq!(rig.stub.requests().await.len(), 1);
 }

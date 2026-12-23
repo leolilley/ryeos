@@ -3913,6 +3913,7 @@ fn apply_capability_policy(
             declared,
             runtime_manifest,
             item_ref,
+            caller_principal,
             child_execute_cap,
         ),
     }
@@ -3957,6 +3958,7 @@ fn apply_follow_child_hybrid(
     declared: Vec<String>,
     runtime_manifest: Vec<String>,
     item_ref: &str,
+    caller_principal: &str,
     child_execute_cap: &str,
 ) -> Result<Vec<String>, BuildAndLaunchError> {
     let parent_matches_value = |required: &str| {
@@ -3964,12 +3966,6 @@ fn apply_follow_child_hybrid(
             .iter()
             .any(|grant| ryeos_runtime::authorizer::cap_matches(grant, required))
     };
-    let parent_covers_pattern = |required: &str| {
-        parent_effective_caps
-            .iter()
-            .any(|grant| ryeos_state::capability::pattern_covers(grant, required))
-    };
-
     // Admission: the parent must itself hold execute authority over the child
     // item — a follow child may only run what the parent could have dispatched.
     if !parent_matches_value(child_execute_cap) {
@@ -3985,20 +3981,18 @@ fn apply_follow_child_hybrid(
     let mut effective: BTreeSet<String> = BTreeSet::new();
 
     // Delegated authority: every child-declared grant must be covered by the
-    // parent, and is kept at the child's exact shape (never widened to the
-    // parent's wildcard).
-    for cap in declared {
-        if !parent_covers_pattern(&cap) {
-            return Err(BuildAndLaunchError::CapabilityRejected {
-                reason: format!(
-                    "follow-child capability escalation for `{item_ref}`: child declares delegated \
-                     cap `{cap}` not covered by the parent's authority — a follow child cannot \
-                     hold delegated authority the parent lacks"
-                ),
-            });
-        }
-        effective.insert(cap);
+    // parent, judged by the same check, and refused with the same typed code
+    // and message, as a root launch whose caller lacks it. A kept grant stays
+    // at the child's exact shape (never widened to the parent's wildcard).
+    let uncovered = uncovered_by_caller(parent_effective_caps, &declared);
+    if !uncovered.is_empty() {
+        return Err(caller_capability_not_covered(
+            item_ref,
+            caller_principal,
+            &uncovered,
+        ));
     }
+    effective.extend(declared);
 
     // A state home is the exception: it was opened for the parent's caller, and
     // a follow child has no caller of its own to present the `use` cap. The
@@ -15148,7 +15142,33 @@ mod tests {
             hybrid(&parent),
             CHILD_EXEC,
         );
-        assert!(out.is_err());
+        let (code, message) = refusal_parts(out.unwrap_err());
+        assert_eq!(code, "caller_capability_not_covered");
+        assert!(message.contains("`ryeos.execute.service.threads/get`"));
+    }
+
+    #[test]
+    fn follow_and_root_refuse_an_uncovered_cap_with_one_code_and_text() {
+        // The same declared caps, held by a parent (follow) and by a caller
+        // (root admission): the same refusal, naming the same caps.
+        let declared = [
+            "ryeos.execute.tool.echo",
+            "ryeos.execute.service.bundle/list",
+            "ryeos.fetch.knowledge.x/y",
+        ];
+        let held = caps(&["ryeos.execute.tool.echo"]);
+        let follow =
+            apply_policy(&declared, &[], hybrid(&held), "ryeos.execute.tool.echo").unwrap_err();
+        let root = apply_policy(
+            &declared,
+            &[],
+            CapabilityPolicy::RootAdmission {
+                caller_scopes: &held,
+            },
+            "",
+        )
+        .unwrap_err();
+        assert_eq!(refusal_parts(follow), refusal_parts(root));
     }
 
     #[test]
