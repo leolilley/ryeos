@@ -84,10 +84,11 @@ async fn run(item_id: &str, follow: bool) -> (Rig, Vec<(String, String, Value)>,
     let events = chain_event_list(&rig.h, &id).await;
     let mut text = serde_json::to_string(&events).expect("events serialise");
     for (thread, kind, payload) in &events {
-        if kind == "graph_step_started" && payload["node"] == "recover" {
-            if let Some(record) = rig.h.get_thread(thread).await.expect("read thread") {
-                text.push_str(&record.to_string());
-            }
+        if kind == "graph_step_started"
+            && payload["node"] == "recover"
+            && let Some(record) = rig.h.get_thread(thread).await.expect("read thread")
+        {
+            text.push_str(&record.to_string());
         }
     }
     (rig, events, text)
