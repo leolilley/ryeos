@@ -64,7 +64,7 @@ async fn schedule_tool(
     project_root: &str,
 ) {
     let (status, body) = common::schedule_at::register_at(
-        &h,
+        h,
         6_000,
         json!({
             "schedule_id": schedule_id,
