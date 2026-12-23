@@ -50,7 +50,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     lillux::atomic_write_private(path, bytes).with_context(|| format!("write {}", path.display()))
 }
 
-pub(crate) fn operator_key_path(
+/// The key a signing command uses: `--signing-key`, else this machine's client key.
+pub(crate) fn client_key_path(
     app_root: Option<PathBuf>,
     signing_key: Option<PathBuf>,
 ) -> Result<PathBuf> {
@@ -68,7 +69,7 @@ pub(crate) fn operator_key_path(
 #[command(
     name = "ryeos node offline-operation sign",
     about = "Sign an offline-operation request against a node's facts, without the node",
-    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
+    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the grant the signing key holds on that node, read for that key: every request names that grant's current digest, and a grant bound to an origin site names the site too. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
     no_binary_name = true
 )]
 struct SignArgs {
@@ -143,7 +144,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     };
     let spec = lookup(&args.operation)
         .with_context(|| format!("this build has no offline operation `{}`", args.operation))?;
-    let key_path = operator_key_path(args.app_root, args.signing_key)?;
+    let key_path = client_key_path(args.app_root, args.signing_key)?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
     let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
@@ -158,7 +159,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         }
         _ => bail!("give exactly one of --facts and --from-node"),
     };
-    let remote = signer_authority(&report, &signer_fingerprint)?;
+    let grant = signer_authority(&report, &signer_fingerprint)?;
     let facts = report
         .get("facts")
         .and_then(Value::as_object)
@@ -205,7 +206,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             pins,
             limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: args.lifetime_minutes,
-            remote,
+            grant,
         },
         &key,
     )?;
@@ -777,45 +778,47 @@ mod tests {
     }
 
     #[test]
-    fn the_signer_authority_comes_from_facts_read_for_this_key() {
+    fn the_signer_grant_comes_from_facts_read_for_this_key() {
         let key = "a".repeat(64);
-        let local = json!({ "signer": { "fingerprint": key, "local_operator": true } });
-        assert!(signer_authority(&local, &key).unwrap().is_none());
-
         let remote = json!({ "signer": {
             "fingerprint": key,
-            "local_operator": false,
             "principal_class": "remote_principal",
             "grant_digest": "b".repeat(64),
             "origin_site_id": "site:origin-a",
         }});
-        let signer = signer_authority(&remote, &key).unwrap().unwrap();
+        let signer = signer_authority(&remote, &key).unwrap();
         assert_eq!(signer.grant_digest, "b".repeat(64));
-        assert_eq!(signer.origin_site_id, "site:origin-a");
+        assert_eq!(signer.origin_site_id.as_deref(), Some("site:origin-a"));
+
+        // A grant bound to no origin site is a key on the node's machine: the
+        // request names its grant and no site.
+        let unbound = json!({ "signer": {
+            "fingerprint": key,
+            "principal_class": "local_client",
+            "grant_digest": "b".repeat(64),
+            "origin_site_id": null,
+        }});
+        let signer = signer_authority(&unbound, &key).unwrap();
+        assert_eq!(signer.grant_digest, "b".repeat(64));
+        assert_eq!(signer.origin_site_id, None);
 
         let refused = |report: Value| signer_authority(&report, &key).unwrap_err().to_string();
         assert!(refused(json!({ "facts": {} })).starts_with(FACTS_WITHOUT_SIGNER));
         assert!(
-            refused(json!({ "signer": { "fingerprint": "c".repeat(64), "local_operator": true } }))
+            refused(json!({ "signer": { "fingerprint": "c".repeat(64) } }))
                 .starts_with(FACTS_FOR_ANOTHER_SIGNER)
         );
+        // A key with no usable grant is refused typed before anything is
+        // signed, and the free-text reason reaches the reader.
         let ungranted = refused(json!({ "signer": {
             "fingerprint": key,
-            "local_operator": false,
             "grant_digest": null,
             "grant_error": "the grant expired",
         }}));
         assert!(ungranted.starts_with(SIGNER_UNGRANTED), "{ungranted}");
         assert!(ungranted.contains("the grant expired"), "{ungranted}");
-        // A grant bound to no origin site is a key on the node's machine: the
-        // request names no grant, and the node's one check judges it.
-        let unbound = json!({ "signer": {
-            "fingerprint": key,
-            "local_operator": false,
-            "grant_digest": "b".repeat(64),
-            "origin_site_id": null,
-        }});
-        assert!(signer_authority(&unbound, &key).unwrap().is_none());
+        let none = refused(json!({ "signer": { "fingerprint": key, "grant_digest": null }}));
+        assert!(none.starts_with(SIGNER_UNGRANTED), "{none}");
     }
 
     #[test]

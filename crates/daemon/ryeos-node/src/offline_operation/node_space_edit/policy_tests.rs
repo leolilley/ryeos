@@ -163,7 +163,7 @@ impl Node {
                 pins,
                 limits: crate::offline_operation::limits::from_report(&report).unwrap(),
                 lifetime_minutes: None,
-                remote: None,
+                grant: sign::signer_authority(&report, &signer).unwrap(),
             },
             &self.operator,
         )

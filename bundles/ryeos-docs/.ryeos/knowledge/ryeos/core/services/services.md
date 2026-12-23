@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T18:32:35Z:dc8b805ea5f19ee93c4a0106d43d5f4db73ce1252fc072b13fbb14ade434d056:ed25519.AloOBA90SWJWlFf77Mm4afCAXsjoEp5r1r7dN3lE1oJuE4kCfliMdYBShOxdcJYArugL80DJVRz1D8bYP0AECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T03:31:13Z:acac9c0a7d2bf3cf5a86681d4481469ca8917a59a8f789d6078f654bdc636549:ed25519.WfPReBm0u1txyuXCD2e4ICQE+5vM1CwOBKYcT4M71XFZ1ueHN8XRexDr1TxTTA97+X2gRLBALI3UXRX0OKrrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -176,10 +176,16 @@ wrong origin site, or without a valid co-signature is refused with
 | `objects/get-any` | `objects.get-any` | `ryeos.execute.service.objects/get-any` (operator only) |
 | `objects/closure/get` | `objects.closure.get` | `ryeos.execute.service.objects/closure/get` |
 | `objects/closure/describe` | `objects.closure.describe` | `ryeos.execute.service.objects/closure/describe` |
+| `tree/list` | `tree.list` | `ryeos.execute.service.tree/list` |
+| `blob/read` | `blob.read` | `ryeos.execute.service.blob/read` |
 
 Object services read and write the node CAS. Reads (`has`, `get`, closure)
 name a typed root and serve only what that root reaches; `objects/get-any` is
-the operator-only unscoped read. Remote push/pull, pushed HEAD execution, and
+the operator-only unscoped read. `tree/list` and `blob/read` read the caller's
+own project head by path instead of by hash: `tree/list` answers one directory
+of the captured tree (truncated past the item's `max_items`), and `blob/read`
+answers one file's bytes (refused past the item's `max_result_bytes`, with the
+size and the limit named). Remote push/pull, pushed HEAD execution, and
 remote bundle install all depend on these services.
 Object fetch flows fail closed when requested hashes are missing.
 
@@ -351,6 +357,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |
+| `scheduler/next_fires` | `scheduler.next_fires` | `ryeos.execute.service.scheduler/next_fires` |
 
 `threads/run_chains` lists every chain of a run the caller owns: the root
 chain and each followed or spawned child chain at any depth, each with its
