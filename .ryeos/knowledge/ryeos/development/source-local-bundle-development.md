@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T00:14:42Z:de9bbf9dab769e5fe2b2d449635b15abf8cb6ae82eb9fe74f77e57509b2f7924:ed25519.UtNI2NmaFtE79u6M5nlwsPA+hI1yaZ/BXr+4wOyIfad16mrXGy6zlDVxO2HpjQEAelYDQNjaHEg5rexyvi04Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -2024,6 +2024,25 @@ ryeos --project <project-path> external-content bind \
   tool:ryeos/development/<tool> pinned_project \
   <project_snapshot_hash>
 ```
+
+A Tool that declares no product selections is not a pinned-project consumer: a
+`pinned_project` bind for it is refused ("pinned-project binding is only for a
+consumer with product selections"). Bind it as a project product of the
+project's identity (`pid:v1:<owner>/<name>`; the snapshot answer's
+`owner_component` is `pid-v1-<owner hash>`), and launch the Tool pinned to the
+snapshot so the session has that identity:
+
+```bash
+ryeos external-content bind \
+  <staging_id> <request_digest> <manifest_hash> \
+  tool:<tool> project_product \
+  --project-identity pid:v1:<owner>/<name> --no-project
+ryeos execute tool:<tool> --project <project-path> \
+  --project-snapshot <project_snapshot_hash>
+```
+
+A launch of the same Tool against the live project is refused with
+`external_content_project_identity_absent`.
 
 A pinned-project bind (and the bindings listing and rebind that share it) is
 accepted only for the snapshot that is the calling principal's current head for
