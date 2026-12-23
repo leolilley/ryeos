@@ -985,7 +985,7 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
     );
     assert!(
         unadmitted[0].reason.contains("holds no grant")
-            && unadmitted[0].repair.contains("ryeos init"),
+            && unadmitted[0].repair.contains("no other identity"),
         "{unadmitted:?}"
     );
     assert!(!record.exists(), "no record is written");
