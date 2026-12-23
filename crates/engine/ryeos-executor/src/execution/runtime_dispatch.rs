@@ -1616,6 +1616,34 @@ pub(crate) fn enforce_callback_caps(
     Ok(())
 }
 
+/// Judge a ref binding a follow child names, by the same check as
+/// [`enforce_callback_caps`] when its kind has an execution projection. A
+/// binding of a kind with none (a config an `environment` binding names) is
+/// not executed; the runtime's signed ref-binding ceiling (kind, space, trust)
+/// admits it at launch, as it does for an inline call, which never judges
+/// bindings by execute authority.
+pub(crate) fn enforce_binding_caps(
+    binding_ref: &str,
+    effective_caps: &[String],
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+    let canonical =
+        ryeos_engine::canonical_ref::CanonicalRef::parse(binding_ref).map_err(|error| {
+            crate::dispatch_error::DispatchError::InvalidRef(
+                binding_ref.to_string(),
+                error.to_string(),
+            )
+        })?;
+    let executable = kinds
+        .get(&canonical.kind)
+        .is_some_and(|schema| schema.inventory_policy.admission.is_some());
+    if !executable {
+        return Ok(());
+    }
+    enforce_callback_caps(binding_ref, effective_caps, authorizer, kinds)
+}
+
 /// V5.4 P2.3 — callback dispatch unification.
 ///
 /// Routes `runtime.dispatch_action` through `dispatch::dispatch` (the
@@ -3224,19 +3252,39 @@ pub(crate) mod tests {
         enforce_callback_caps(item_id, effective_caps, authorizer, &kinds)
     }
 
+    fn enforce_test_binding_caps(
+        item_id: &str,
+        effective_caps: &[String],
+        authorizer: &ryeos_runtime::authorizer::Authorizer,
+    ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+        let kinds = ryeos_engine::test_support::load_live_kind_registry();
+        enforce_binding_caps(item_id, effective_caps, authorizer, &kinds)
+    }
+
     #[test]
-    fn an_item_of_a_kind_with_no_execute_projection_is_refused_typed() {
-        // A follow's ref binding that names such an item (a config, say) is
-        // judged here too: it is refused with a typed code, never admitted
-        // for lack of a rule.
+    fn a_binding_of_a_kind_with_no_execute_projection_is_left_to_the_runtime_ceiling() {
+        // A worker execution's `environment` binding names a config; the
+        // follow does not judge it by execute authority, even for a parent
+        // that holds no execute grant at all.
         let auth = test_auth();
-        let caps = vec!["ryeos.execute.*".to_owned()];
-        match enforce_test_callback_caps("config:example/recipe", &caps, &auth) {
-            Err(crate::dispatch_error::DispatchError::SchemaMisconfigured { kind, .. }) => {
-                assert_eq!(kind, "config");
+        let none: Vec<String> = Vec::new();
+        enforce_test_binding_caps("config:example/environment", &none, &auth)
+            .expect("a config binding is admitted by the runtime's ceiling, not by execute");
+    }
+
+    #[test]
+    fn a_binding_of_an_executable_kind_the_parent_cannot_execute_is_refused_missing_cap() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.tool.other".to_owned()];
+        match enforce_test_binding_caps("tool:example/bound", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.tool.example/bound");
             }
-            other => panic!("expected a typed schema_misconfigured refusal, got {other:?}"),
+            other => panic!("expected missing_cap, got {other:?}"),
         }
+        let covering = vec!["ryeos.execute.tool.*".to_owned()];
+        enforce_test_binding_caps("tool:example/bound", &covering, &auth)
+            .expect("a covered executable binding is admitted");
     }
 
     #[test]

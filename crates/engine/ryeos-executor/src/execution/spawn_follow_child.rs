@@ -214,7 +214,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let child_ref = CanonicalRef::parse(&child.item_ref)
             .with_context(|| format!("follow: invalid child item_ref '{}'", child.item_ref))?;
 
-        // Parent execute authority over the child and over each ref binding,
+        // Parent execute authority over the child and over each executable ref binding,
         // checked FIRST so an unauthorized follow is refused before any runtime
         // resolution. It is the check an inline callback runs, so both refuse
         // with the same typed code. The child's launch runs this same check
@@ -228,7 +228,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
             kinds,
         )?;
         for binding_ref in child.ref_bindings.values() {
-            super::runtime_dispatch::enforce_callback_caps(
+            super::runtime_dispatch::enforce_binding_caps(
                 binding_ref,
                 &cap.effective_caps,
                 &state.authorizer,
