@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:88ce36981767cf1b3a4e949918a009fab1e0176ea754b32db1d495d1aa61fe31:ed25519.5VFzJ/vvHJrRGGzLaxCWsPPHB2x5Rf1+MMnNVwclTuDOaVbMbantROvyQalOtGf7DsVZMWsbxLOzEUasz7daDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:58:22Z:c1811c0a85802c376cfcdf5d347e6028e01cbe107923c60914fcf613c4b150bf:ed25519.m2ZahWmC89aI7LOHiRkXwrLyW1TKlbFIep2lAN4pOCBexoTk1AD1+y6/J/MwtAEFmoDO/vnTn6nS1lPm9gXMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "list"
 kind: service
@@ -42,6 +42,7 @@ disclosure:
     - "/rows/*/created_at"
     - "/rows/*/updated_at"
     - "/rows/*/execution"
+    - "/rows/*/acts"
     - "/rows/*/pending"
     - "/rows/*/current_node"
     - "/schema"

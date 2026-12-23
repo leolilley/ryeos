@@ -3275,6 +3275,7 @@ mod tests {
                     created_at: "2026-08-05T00:00:00Z".to_string(),
                     updated_at: "2026-08-05T00:00:01Z".to_string(),
                 },
+                acts: None,
                 execution: ryeos_app::thread_lifecycle::ExecutionFacts {
                     supports_continuation: true,
                     supports_operator_followup: false,
