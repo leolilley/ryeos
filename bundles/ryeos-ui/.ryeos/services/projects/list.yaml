@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:1e8d6852b5e4053337a488db8881ded4a2e364495bda3835bc74f31d22275f09:ed25519.Ty8vAwUIA7ZfEOhVXdq144SpEL4LFsh5Qk+gojEC+rU+mG533Td74LDxCaOQ0qXz3fAkJO+8C8EAmHIupKuEDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:916e05d8908e90d1a393df75945de1499bd3dba7b8dc1c79cbd87dc5e14daceb:ed25519.fwZLKL7TpNjhuwmCKo3Rx4rMr8VTUqCiyZ1eNEPGI/NRVf0P6VFPKRmQZ34TpuAYJn6OOXPsYf31/WLiUYhIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/list
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: projects.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

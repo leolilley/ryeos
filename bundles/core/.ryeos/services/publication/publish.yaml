@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:ed6d7921f3f1d76029e90b78bc88f12ce139ef12f66101b42e3b03a0804c5049:ed25519.RVm9WipXQepX3Jt7nM4pIaSqcv4Kj2SDpeSdp0jwrKVttYi6mxC5RF9tcQzJ85ZCyGNp2KFgyBcI9eXkFvX8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:ea079243814638460e4af28457952b2c50b8e1b3e497c2854f0f6e391479d8fc:ed25519.MZs/gngRCdrLbyMZh+tt6ZCIx+GL2Di2YPlmQz2ybFLHthSxLhgvRb2ugRznfeLKFWbn0lqk9AzHzOKLuyePBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.publish
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.publication/publish"]
 schema:
   record: object

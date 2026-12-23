@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:fc88296a12c20f1f56a9a9e8574d5c7815a4cfe1434f8d2b87a50f6bf9e0de4c:ed25519.uUEvA277pLDNB9sWCCpEjV2dM8aXwo+EOshq/HpGDNtI0hC0nOEC1ILQv30QIVv3sjmZr46KdfvWlhXZ5X22BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:b11f7b1647032b78c2a34104135afbdb2aa24ab7944159c95e1c6d480b78cccb:ed25519.YpoPTpOPfzuWAjpL/nOjJ9F/Oq1aYnkQktsfjicqfu9Px2awn3LK9neAenrngm1mukeCvxoqcjV660TgQM1hBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.publication/list"]
 schema: {}
 description: "List the publications recorded on this node with their status: live, expired, retired, or signer_not_operator."

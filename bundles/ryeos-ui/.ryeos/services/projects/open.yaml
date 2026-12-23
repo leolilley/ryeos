@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:b2e647ae99c959aa3473d4074c0e271df5300be723705b4dc91d8f73ff5dd838:ed25519.VvzUXyYywiwrgQcDqZGqPuXGQ9iRZhW3981GuwkH05twGHie9R7aWPqpvN5KS7YTqRDujKsWQM4f2BcPltMECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:160c793948c129af3bfaf3b96598f6e2e51f3ac086bd7af86da7f1497c371f59:ed25519.8QwpEwO6ijjxPGSr/i/ymPUkxYu5a/wMbFF725GAhWgJz+uwaB8WD9gmkpaM2ehqr3guNyOyrz+D6BOKcnxEAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/open"]
 name: projects/open
@@ -8,6 +8,7 @@ endpoint: projects.open
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:43Z:2e4ed4de5587ddcc36e14495bf9dffd75cc0125e4d35c522ec58d96e37379717:ed25519.AaDWjChnrEIlrFKk9JC0hP+25F8Q94bkzaSkGRrCCk0NWNH1wRt6cyLUbShbcIjQpJR4L91jWmJqB1Hk8Ng0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:a2c0f51431d860dce7829f25225c8d7f4b331cdf7da64509910b6e8ce30e06c2:ed25519.hMVLRP3dpl1PMiCipKcQ1zZZQDJsg6Shv/W/4WEfD3hvlqEMhf3z3GIYqoN3/QEwwREBBphndY0LPl/mMb7gAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "submit"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.commands/submit"]
 schema:
   thread_id: string

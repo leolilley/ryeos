@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:0d0d0f58d0664f25783f1625e5b570ece7483ea7d8459a47a76deec87d3e57e2:ed25519.DtKDHiXCiep0Q9WimxBujOUE6AtNhC7EzCK3EAg4SXmw4Pz1VTEB7gP/lmdSUXF8/z3APtAP2MH5MRLSBhmgDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:8075716e7698be40ff75aaaf586cb1efb21bc7356317e690ae12e80625e2d8ec:ed25519.NpLf6WFdwepgtawDbPqM91fzJXC4S9ZWztHaRm9yyk+VxoUPS2kxKpC7va68C/ucvshFTbngqKg8O6ytHTirBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: launch.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

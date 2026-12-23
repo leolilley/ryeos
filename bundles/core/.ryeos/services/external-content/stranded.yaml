@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-21T19:15:37Z:db8c9a407a5af90d05f909143c9d09f606ff6afbb6ab999262233bcb32e9361a:ed25519.IWWF76pq57F0SvfABaoPrhRyyo9ynXm3ZjJuaQmjw4VAs2cfTgfmqrOMFEqcgyzhi3xYm74nqfRlsxRCxs5hCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:bc17cb0ff0fb67c6173cff62581aa159a44946bcf754513bed947f1e8260bcc2:ed25519.hTgf+m7+h6Uewbr71mIIK+JX2cflo1W1gM0Le5XBh/qlo+JgfKSRUsY2b0s7TaS8XWyiSh88TYjBwx4CCN8WDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.stranded
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/stranded"]
 exact_grant: true
 schema: {}

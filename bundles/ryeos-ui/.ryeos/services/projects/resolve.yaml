@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:0743210f1d1fd4ce5a261498feef95cca446a4a7377416c32cfada6e7283ce65:ed25519.tmkL0a+r3X9wDC4hgN1sAddu65/5E2lN7DIzz7JPtHqSj7Im96LvO1BDwzicdMfH8dhi0QR2QcRRNYAa1bgpBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:f1e43482f3d0026220d8abdae2ed6df116634821f05202f5455287a802f782fc:ed25519.Q3m7PIsuhNvuy2jWq/TUFNWmoucUJ3xSj/jU8aPyOKQ7K1k5mBSTWmt4dMLFXX0/GHdRHjW8NL8oGINHyzqXDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/resolve
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: projects.resolve
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 disclosure:
   principal:

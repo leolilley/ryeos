@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:37:06Z:25766bcd5f05509be9cdfcc31048b546bdf66daf1f9346c07a8117391fa8424f:ed25519.nbo607Jg3ewZH5xFYARijl3SKcpLmwpjDReeU3BhylSynVEUtT5OSChxE3//VTh1/Qyn/NGp63JrDgfdksPdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:946f61c1b878197fc390923481e7c292509b643e7fb9088df9b6e525a81cd081:ed25519.3zKN73nOvTbTIg3iRiE6Si7rJFN7jSBSJQijAQWCAKDP26HxR8WcR8BD3QooBRV2hMPsfCPRcmhnOiSwXB9KCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "trace"
 name: "inspect"
 kind: service
@@ -10,6 +10,7 @@ owner:
   when_absent: refused
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: both
 required_caps: ["ryeos.execute.service.trace/inspect"]
 schema:
