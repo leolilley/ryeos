@@ -9,7 +9,8 @@ use anyhow::{Context as _, Result};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::act_applier::{ActRefusal, Admission, Applier};
 use ryeos_node_runtime::bundle_admission::{
-    AdmissionStatus, admission_status, admit_installed_bundle, installer_for_key,
+    AdmissionStatus, admission_status, admit_installed_bundle, command_items, installer_if_granted,
+    record_is_current,
 };
 use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -45,9 +46,27 @@ pub(super) fn admit_installed_bundles(
     if applier.head()?.is_none() {
         return Ok(Vec::new());
     }
-    let holder = installer_for_key(app_root, node, holder_key, true)?;
     let policy = authority.runtime_policy();
     let mut unadmitted = Vec::new();
+    let Some(holder) = installer_if_granted(app_root, node, holder_key, true)? else {
+        // The node holds no grant for the key that set it up (a lost grant is
+        // not written again), so nothing can be admitted as its act.
+        for name in super::installed_bundle_names(app_root)? {
+            let root = app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("bundles")
+                .join(&name);
+            if !command_items(&root)?.is_empty()
+                && !record_is_current(app_root, &name, &root, &node_key.public_key())?
+            {
+                unadmitted.push(Unadmitted {
+                    bundle: name,
+                    refusal: format!("{holder_key} holds no grant on this node"),
+                });
+            }
+        }
+        return Ok(unadmitted);
+    };
     for name in super::installed_bundle_names(app_root)? {
         let root = app_root
             .join(ryeos_engine::AI_DIR)

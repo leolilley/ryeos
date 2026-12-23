@@ -215,10 +215,23 @@ pub fn installer_for_key(
     key: &str,
     local_socket: bool,
 ) -> Result<Installer> {
+    installer_if_granted(app_root, node, key, local_socket)?
+        .with_context(|| format!("{key} holds no grant on this node"))
+}
+
+/// Like [`installer_for_key`], but a key the node holds no grant for is `None`
+/// rather than an error, for a caller that reports it instead of stopping.
+pub fn installer_if_granted(
+    app_root: &Path,
+    node: &crate::identity::NodeIdentity,
+    key: &str,
+    local_socket: bool,
+) -> Result<Option<Installer>> {
     let keys_dir =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
-    let grant = crate::identity::load_verified_authorized_key(key, &keys_dir, node)?
-        .with_context(|| format!("{key} holds no grant on this node"))?;
+    let Some(grant) = crate::identity::load_verified_authorized_key(key, &keys_dir, node)? else {
+        return Ok(None);
+    };
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let identity = crate::identity::identity_of_key(&trust, key)?;
@@ -231,10 +244,10 @@ pub fn installer_for_key(
         local_socket,
     )
     .map_err(|refusal| anyhow::anyhow!("judge the installer's grant: {refusal:?}"))?;
-    Ok(Installer {
+    Ok(Some(Installer {
         identity,
         grant: caller,
-    })
+    }))
 }
 
 /// The key the node's first run named as its operator, from the operator
