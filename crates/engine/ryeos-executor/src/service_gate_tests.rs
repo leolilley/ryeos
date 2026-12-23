@@ -453,3 +453,85 @@ fn a_fresh_act_service_refuses_a_call_that_is_not_the_persons_own() {
     assert_eq!(refused.code(), FRESH_REQUEST_REQUIRED);
     judge(true).expect("the person's own call meets it");
 }
+
+/// Every shipped service item that declares `requires_fresh_act: true`, read
+/// from the bundles as they ship, with the capabilities it requires.
+fn shipped_fresh_act_items() -> Vec<(String, GateTerms)> {
+    fn items(directory: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                items(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                out.push(path);
+            }
+        }
+    }
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let mut files = Vec::new();
+    for bundle in std::fs::read_dir(&bundles)
+        .expect("the workspace's bundles")
+        .flatten()
+    {
+        items(&bundle.path().join(".ryeos/services"), &mut files);
+    }
+    files.sort();
+    let mut found = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("read the item");
+        let item: serde_yaml::Value = serde_yaml::from_str(&text).expect("parse the item");
+        if item["requires_fresh_act"].as_bool() != Some(true) {
+            continue;
+        }
+        let required_caps = item["required_caps"]
+            .as_sequence()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|cap| cap.as_str().expect("a capability name").to_owned())
+            .collect();
+        let fields: std::collections::HashMap<String, serde_json::Value> =
+            serde_json::from_value(serde_json::to_value(&item).expect("item as json"))
+                .expect("the item's fields");
+        let terms = GateTerms::from_item(required_caps, &fields)
+            .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+        found.push((path.display().to_string(), terms));
+    }
+    found
+}
+
+/// Each shipped service that declares `requires_fresh_act: true` is refused a
+/// call that is not the person's own, though the caller holds every capability
+/// it names, and is met by one that is. This is the one proof for the services
+/// no other test calls.
+#[test]
+fn every_shipped_fresh_act_service_is_refused_without_the_fact_and_admitted_with_it() {
+    let found = shipped_fresh_act_items();
+    assert!(
+        found.len() >= 25,
+        "only {} shipped items declare requires_fresh_act: true",
+        found.len()
+    );
+    for (path, terms) in &found {
+        let scopes = terms.required_caps.clone();
+        let judge = |fresh_act: bool| {
+            super::judge_grant(
+                &Authorizer::new(),
+                None,
+                &scopes,
+                SERVICE,
+                terms,
+                fresh_act,
+                &Target::undeclared(),
+                None,
+            )
+        };
+        let refused = judge(false).expect_err(path);
+        assert_eq!(refused.http_status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.code(), FRESH_REQUEST_REQUIRED, "{path}");
+        judge(true).unwrap_or_else(|error| panic!("{path}: the person's own call: {error}"));
+    }
+}
