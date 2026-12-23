@@ -230,6 +230,9 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
         "capture changed the guest tree"
     );
 
+    assert_captured_owner_is_the_staged_marker(&harness, &captured, &guest_hash)?;
+    refuse_a_digest_no_record_holds(&harness).await?;
+
     let subject = public_qualification::production_service(
         &harness,
         "service:external-content/import",
@@ -269,7 +272,13 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
     )
     .await?;
     eprintln!("guest qualification {qualification_hash} product {GUEST_RUNTIME_PRODUCT}");
-    let _ = evidence;
+    // Unproven until the real-isolation job runs this: the qualification names
+    // the witness the capture returned and nothing else.
+    ensure!(
+        evidence.product_witness_hash
+            == captured["witness_hash"].as_str().context("witness hash")?,
+        "the qualification names a different product witness than the capture"
+    );
     let _ = OWNER_MARKER;
     Ok(())
 }
@@ -338,4 +347,57 @@ async fn print_failure(harness: &DaemonHarness) {
             eprintln!("verifier chain {}: {replay:?}", thread.chain_root_id);
         }
     }
+}
+
+/// The captured guest tree holds, as its owner executable, exactly the bytes
+/// this fixture staged: the member's blob digest in the stored manifest is the
+/// marker's own digest, so the qualified identity is the staged one.
+fn assert_captured_owner_is_the_staged_marker(
+    harness: &DaemonHarness,
+    captured: &serde_json::Value,
+    guest_hash: &str,
+) -> Result<()> {
+    ensure!(
+        captured["evidence"]["manifest_hash"] == guest_hash,
+        "capture changed the guest tree"
+    );
+    let cas = lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"));
+    let manifest = cas
+        .get_object(guest_hash)?
+        .context("the guest tree's manifest is not in the node's store")?;
+    let owner = manifest["entries"]
+        .as_array()
+        .context("manifest entries")?
+        .iter()
+        .find(|entry| entry["path"] == OWNER_MEMBER)
+        .context("the captured tree has no owner executable")?;
+    ensure!(
+        owner["blob_hash"] == lillux::sha256_hex(OWNER_MARKER).as_str(),
+        "the captured owner executable is not the staged marker"
+    );
+    Ok(())
+}
+
+/// A qualification request naming a witness no record holds is refused; no
+/// verifier root is consulted for it.
+async fn refuse_a_digest_no_record_holds(harness: &DaemonHarness) -> Result<()> {
+    let unheld = "0".repeat(64);
+    let (status, response) = harness
+        .post_execute(
+            "service:external-content/qualify-product",
+            ".",
+            json!({
+                "witness_hash": unheld,
+                "witness_source": {"kind": "local_capture"},
+                "relationship_name": GUEST_RUNTIME_RELATIONSHIP,
+                "verifier_chain_root_id": "T-00000000-0000-0000-0000-000000000000",
+                "verifier_thread_id": "T-00000000-0000-0000-0000-000000000000",
+            }),
+        )
+        .await?;
+    ensure!(
+        !status.is_success(),
+        "a witness no record holds was qualified: {response}"
+    );
+    Ok(())
 }
