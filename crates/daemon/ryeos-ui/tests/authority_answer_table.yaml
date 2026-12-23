@@ -9338,31 +9338,31 @@ rows:
     route_id: turn.start
     payload: {}
   today:
-    g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g01_full: stopped:request_value_not_admitted
+    g02_exact: stopped:request_value_not_admitted
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: stopped:request_value_not_admitted
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
-    g08_class: stopped:not_found
+    g08_class: stopped:request_value_not_admitted
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g01_full: stopped:request_value_not_admitted
+    g02_exact: stopped:request_value_not_admitted
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g05_second_key: stopped:request_value_not_admitted
+    g06_remote_principal: stopped:request_value_not_admitted
+    g07_remote_node: stopped:request_value_not_admitted
+    g08_class: stopped:request_value_not_admitted
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a worker execution belongs to the owner of its chain: the row''s chain names no placement on the node, so every shape whose scope holds the capability gets the absent-object answer, which is also the answer a scope that does not reach the chain''s owner gets (g02_exact, g04_other, g05_second_key, g08_class take the full grant''s answer). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries; `after` gives them the absent-object answer'
+  why: 'a worker execution belongs to the owner of its chain: the row''s chain names no placement on the node, so no route word is declared for it, and every shape whose scope reaches the chain''s owner is refused the route as a value the service does not admit; a scope that does not reach the owner gets the absent-object answer (g02_exact, g05_second_key, g08_class take the full grant''s answer). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries; `after` gives them the full grant''s answer'
   changes_with: AR-17
-  not_reached: 'the hand check is the chain lookup in the handler (chain_session, dedicated_sessions.rs): the row''s chain names no placement on the node and the table plants no hosted session, so every shape whose scope holds the capability answers not_found before the route''s signed word is read; the route words are judged in the executor''s act tests'
+  not_reached: 'the route''s word is read from the chain''s current placement once the owner check has passed: the row''s chain names no placement and the table plants no hosted session, so every shape whose scope reaches the owner is refused the route before the handler is reached; a route a placement declares is judged by the thread act table and the live session route test'
 - kind: service
   id: worker-executions/command-observation
   gap: none

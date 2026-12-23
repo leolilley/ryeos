@@ -1,1 +1,85 @@
-rows: []
+# The thread act table: every path that carries interrupt, follow-up or
+# decline, once per act value and per scope case, through the real
+# /execute route. Written by
+# crates/daemon/ryeos-ui/tests/authority_family_thread_acts.rs; the cell
+# form is the one of authority_answer_table.yaml.
+#
+# Scope cases: own_on_own (the act paths' capabilities and the three acts
+# at scope own, on its own thread); any_on_other (the same at scope any,
+# on another identity's thread); own_on_other (the same at scope own, on
+# another identity's thread); base_only (the act paths' capabilities
+# alone, at scope own, on its own thread).
+#
+# The planted threads have no runtime and no hosted session: a call the
+# gate admits stops where the handler finds nothing to act on.
+rows:
+- service: commands/submit
+  value: cancel
+  cells:
+    own_on_own: stopped:command_not_allowed
+    any_on_other: stopped:command_not_allowed
+    own_on_other: stopped:not_found
+    base_only: stopped:command_not_allowed
+- service: commands/submit
+  value: continue
+  cells:
+    own_on_own: stopped:command_not_allowed
+    any_on_other: stopped:command_not_allowed
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
+- service: commands/submit
+  value: interrupt
+  cells:
+    own_on_own: stopped:command_not_allowed
+    any_on_other: stopped:command_not_allowed
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
+- service: commands/submit
+  value: kill
+  cells:
+    own_on_own: stopped:command_not_allowed
+    any_on_other: stopped:command_not_allowed
+    own_on_other: stopped:not_found
+    base_only: stopped:command_not_allowed
+- service: threads/input
+  value: absent
+  cells:
+    own_on_own: admit
+    any_on_other: admit
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
+- service: threads/input
+  value: interrupt
+  cells:
+    own_on_own: admit
+    any_on_other: admit
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
+- service: threads/input
+  value: steer
+  cells:
+    own_on_own: admit
+    any_on_other: admit
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
+- service: worker-executions/command
+  value: turn.start
+  cells:
+    own_on_own: stopped:request_value_not_admitted
+    any_on_other: stopped:request_value_not_admitted
+    own_on_other: stopped:not_found
+    base_only: stopped:request_value_not_admitted
+- service: worker-executions/resolve-approval
+  value: accept
+  cells:
+    own_on_own: stopped:not_found
+    any_on_other: stopped:not_found
+    own_on_other: stopped:not_found
+    base_only: stopped:not_found
+- service: worker-executions/resolve-approval
+  value: decline
+  cells:
+    own_on_own: stopped:not_found
+    any_on_other: stopped:not_found
+    own_on_other: stopped:not_found
+    base_only: refuse:service_cap_denied
