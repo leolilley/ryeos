@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:40:05Z:e576e60e3eee71df8ab2f700f920a6e92c9c0436d3f472d021c56b9b4cea1c31:ed25519.ghGWBuYU3sP6sBA2QJSwSEYFlz5oaug2MdF/Ih1KSXS1I1XN/pM3Arogw9cJr6FsbKBiLP+eUFaWjA1Fg44qBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:51:11Z:0c446bd2c4c62d8929a5009847c2a1002af221c4f9cd5c48ac78c491ae43278d:ed25519.37pfA34vdxRovL3YcGUnhsal/fJEMNCEHElYwmsfVXsqkK4m5AiJFcupDuRRbnkcwuakMOD5x6NZ3HFRwqBECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -151,6 +151,22 @@ def start_tag(to: str, version: str | None) -> str:
     if best is None:
         raise SystemExit(f"error: no earlier release tag is reachable from {to}")
     return best[1]
+
+
+def next_rc(to: str, version: str) -> str | None:
+    """The next rc after the newest `v<version>-rc.N` tag reachable from `to`, for a stable `version`.
+
+    A stable range starts at the previous stable tag, where one clean-cut entry covers every cut, so
+    it never asks whether each cut has its own entry. The next rc starts at that rc tag and needs one."""
+    match = VERSION_ARG.match(version)
+    if not match or match.group(4) is not None:
+        return None
+    newest = None
+    for tag in git("tag", "--merged", to, "--list", f"v{version}-rc.*").split():
+        found = RELEASE_TAG.match(tag)
+        if found and found.group(4) is not None and (newest is None or int(found.group(4)) > newest):
+            newest = int(found.group(4))
+    return None if newest is None else f"{version}-rc.{newest + 1}"
 
 
 # ----------------------------------------------------------------- cut readers
@@ -635,7 +651,7 @@ def detail(cut: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("report", "check", "notes-body"))
+    parser.add_argument("command", choices=("report", "check", "notes-body", "next-rc"))
     parser.add_argument("--to", required=True)
     parser.add_argument("--version")
     args = parser.parse_args()
@@ -644,6 +660,11 @@ def main() -> int:
     if args.command == "notes-body" and not args.version:
         parser.error("notes-body needs --version")
     to = git("rev-parse", "--verify", f"{args.to}^{{commit}}").strip()
+    if args.command == "next-rc":
+        if not args.version:
+            parser.error("next-rc needs --version")
+        print(next_rc(to, args.version) or "")
+        return 0
     if args.command == "notes-body":
         sys.stdout.write(notes_body(to, args.version))
         return 0

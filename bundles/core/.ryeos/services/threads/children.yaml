@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:13Z:d371af90e3f3aa9f065c40a4884817b4a69b8ce9127aaa9975404fe9671a48b4:ed25519.cPSOfeV+XFs/USZHmkEDtbYwga0/tzm7eSdSzGieCAC/0ynVuJV++KWf6dqRX/vxslAP6bICDYGpavHvkZfuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:58:22Z:ad9bbf78dcb7f285be99c097683c1f0bddb3a2af4d4cde0a94b0eca3a66da5f8:ed25519.+aa5jUd3tXEb6o938DaRQXeMZJ6RR5gJkwgnFZnz89jTU/P8zYYBb46b//UChLhyEmnHTZP8cWT8grChD48FDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "children"
 kind: service
@@ -33,6 +33,9 @@ disclosure:
     - "/children/*/pending"
     - "/children/*/execution/supports_continuation"
     - "/children/*/execution/supports_operator_followup"
+    - "/children/*/acts/interrupt"
+    - "/children/*/acts/followup"
+    - "/children/*/acts/decline"
     - "/children/*/follow/role"
     - "/children/*/follow/display_state"
     - "/children/*/follow/phase"

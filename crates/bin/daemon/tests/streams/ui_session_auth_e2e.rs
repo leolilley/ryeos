@@ -362,6 +362,27 @@ async fn lifecycle(harness: &DaemonHarness) -> anyhow::Result<()> {
         "live session authenticates: {current}"
     );
 
+    // The boot route answers the live session the items it boots from, and
+    // refuses a request with no cookie before any ref is resolved.
+    let (status, bootstrap) = cookie_request(
+        harness,
+        reqwest::Method::GET,
+        "/ui/api/bootstrap",
+        &session_id,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "bootstrap: {bootstrap}");
+    assert!(
+        bootstrap["items"].is_object(),
+        "bootstrap answers an items map: {bootstrap}"
+    );
+    let anonymous = reqwest::Client::new()
+        .get(format!("http://{}/ui/api/bootstrap", harness.bind))
+        .send()
+        .await?;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
     let producer = claim_producer(harness, &session_id, &root).await?;
 
     // In-binding dispatch: the root binding's closure is the presentation's
@@ -409,6 +430,7 @@ async fn lifecycle(harness: &DaemonHarness) -> anyhow::Result<()> {
     // on the dispatch route alike.
     for (method, path, body) in [
         (reqwest::Method::GET, "/ui/api/session/current", None),
+        (reqwest::Method::GET, "/ui/api/bootstrap", None),
         (
             reqwest::Method::POST,
             "/ui/api/invocations/dispatch",
