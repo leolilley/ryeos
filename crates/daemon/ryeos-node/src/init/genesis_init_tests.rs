@@ -872,3 +872,110 @@ fn an_init_admits_the_commands_of_every_installed_bundle_and_an_upgrade_restores
         .expect("the upgrade's init writes the record again");
     assert_eq!(restored.commands, commands);
 }
+
+fn init_policy_authority(
+    state: &Path,
+) -> ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority {
+    let node =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(state)).unwrap();
+    ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(state, &node)
+        .unwrap()
+}
+
+#[test]
+fn init_leaves_a_bundle_the_policy_does_not_name_unadmitted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let key = node.public_key();
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    let mut authority = init_policy_authority(&state);
+    authority.bundle_source_caps.remove("core");
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    let trust = TrustStore::load_node_registry(&state).unwrap();
+    let unadmitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &trust,
+        &report.user_key_fingerprint,
+        &authority,
+    )
+    .unwrap();
+    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
+    assert_eq!(unadmitted[0].bundle, "core");
+    assert!(
+        unadmitted[0]
+            .refusal
+            .contains("bundle_command_registration_not_authorized"),
+        "{unadmitted:?}"
+    );
+    assert!(!record.exists(), "a refused bundle writes no record");
+    assert!(
+        ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
+    );
+}
+
+#[test]
+fn a_node_started_before_init_sets_core_commands_aside_and_init_recovers_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let load = || {
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: &state,
+            trust_store: &trust,
+        }
+        .load_bundle_section()
+        .unwrap();
+        ryeos_app::node_config::loader::NodeConfigLoader {
+            app_root: &state,
+            trust_store: &trust,
+        }
+        .load_full(
+            &ryeos_app::node_config::NodeConfigTable::new(),
+            &records,
+            &init_policy_authority(&state),
+            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        )
+        .expect("the node still loads")
+    };
+    let admitted = load();
+    assert!(admitted.unadmitted_commands.is_empty());
+    let registered = admitted.commands.len();
+    assert!(registered > 0);
+
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    let before_init = load();
+    assert!(before_init.commands.len() < registered);
+    assert!(
+        before_init
+            .unadmitted_commands
+            .iter()
+            .all(|command| command.bundle == "core"
+                && command.code() == "bundle_command_not_admitted"),
+        "doctor's bundle_commands row lists exactly core's commands"
+    );
+    assert_eq!(
+        before_init.unadmitted_commands.len(),
+        registered - before_init.commands.len()
+    );
+
+    run_init(&make_opts(&state)).expect("init recovers it");
+    let recovered = load();
+    assert!(recovered.unadmitted_commands.is_empty());
+    assert_eq!(recovered.commands.len(), registered);
+}

@@ -2095,13 +2095,26 @@ fn run_init_under_lock_on_storage(
     .map_err(|error| capacity_issuance.retain_error(error))?;
     // The first run is complete, so the log no longer resumes genesis: the
     // commands of every installed bundle are admitted now.
-    bundle_admit::admit_installed_bundles(
+    let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
+        .context("load the node identity to admit installed bundles")?;
+    let unadmitted = bundle_admit::admit_installed_bundles(
         &opts.app_root,
         state_lock,
         &node_key,
         &post_trust,
         &user_fp,
+        &ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
+            &opts.app_root,
+            &node_identity,
+        )?,
     )?;
+    for left in &unadmitted {
+        tracing::warn!(
+            bundle = %left.bundle,
+            refusal = %left.refusal,
+            "init left a bundle's commands unadmitted"
+        );
+    }
     // The node is initialized; the journal records from which profile. A
     // journal that cannot be written is reported, never a failed init.
     let journaled = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
