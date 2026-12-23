@@ -579,9 +579,15 @@ impl HandlerContext {
         self
     }
 
-    /// Take the held act out, leaving a context that carries none.
-    pub fn take_root_fresh_act(&mut self) -> Option<crate::root_fresh_act::RootFreshAct> {
-        self.root_fresh_act.take()
+    /// Take the request's own act out of the context, whether it is held
+    /// beside it or still set on it by an ingress that does not narrow, and
+    /// leave a context that carries none.
+    pub fn take_request_act(&mut self) -> Option<crate::root_fresh_act::RootFreshAct> {
+        let held = self.root_fresh_act.take();
+        let set = self.request_fresh_act();
+        self.fresh_act = false;
+        self.signed_request_digest = None;
+        held.or(set)
     }
 
     /// The context of the request's root in-process service step: the act and

@@ -4411,13 +4411,14 @@ async fn dispatch_inner(
     invocation_root: InvocationRootCarrier,
 ) -> Result<Value, DispatchError> {
     const MAX_HOPS: usize = 8;
-    // The request's own act is taken out of the context here, so every path
+    // The request's own act is taken out of the context here (held beside it,
+    // or still set on it by an ingress that does not narrow), so every path
     // below (a subprocess, a method, a hop, a callback child) holds a context
     // without it. Only the root item's in-process service step is given it.
     let mut local_handler_context = local_handler_context;
     let root_fresh_act = local_handler_context
         .as_mut()
-        .and_then(|context| context.take_root_fresh_act());
+        .and_then(|context| context.take_request_act());
     let mut visited: HashSet<CanonicalRef> = HashSet::new();
     let mut hops: usize = 0;
     let mut current_ref: CanonicalRef = CanonicalRef::parse(item_ref)

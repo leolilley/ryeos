@@ -127,11 +127,11 @@ fn the_requests_act_survives_narrowing_only_as_the_held_act_for_its_root_service
         .narrowed_for_execution(narrowed.scopes.clone(), SITE, SITE)
         .expect("narrow");
     let mut nested = nested;
-    assert!(nested.take_root_fresh_act().is_none());
+    assert!(nested.take_request_act().is_none());
     // The root service step takes it back, with the digest the request carried.
     let mut held = narrowed;
-    let act = held.take_root_fresh_act().expect("held act");
-    assert!(held.take_root_fresh_act().is_none());
+    let act = held.take_request_act().expect("held act");
+    assert!(held.take_request_act().is_none());
     let root = held.with_root_service_act(act);
     assert!(root.is_fresh_act());
     assert_eq!(root.signed_request_digest, Some("a".repeat(64)));
@@ -141,4 +141,17 @@ fn the_requests_act_survives_narrowing_only_as_the_held_act_for_its_root_service
 fn a_request_nothing_authenticated_holds_no_act() {
     let context = HandlerContext::new(PRINCIPAL.to_owned(), Vec::new(), true);
     assert!(context.request_fresh_act().is_none());
+}
+
+#[test]
+fn an_ingress_that_does_not_narrow_gives_its_act_to_the_root_step_alone() {
+    // The context as a signed invoker built it, never narrowed.
+    let mut context = retained_from_a_signed_request();
+    let act = context.take_request_act().expect("the set act");
+    assert!(!context.is_fresh_act());
+    assert_eq!(context.signed_request_digest, None);
+    assert!(context.take_request_act().is_none());
+    let root = context.with_root_service_act(act);
+    assert!(root.is_fresh_act());
+    assert_eq!(root.signed_request_digest, Some("a".repeat(64)));
 }

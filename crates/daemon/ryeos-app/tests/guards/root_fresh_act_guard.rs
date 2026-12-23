@@ -76,7 +76,7 @@ fn the_requests_act_is_held_and_taken_back_in_one_place_each() {
         ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
     );
     assert_eq!(
-        files_with(&sources, ".take_root_fresh_act("),
+        files_with(&sources, ".take_request_act("),
         ["crates/engine/ryeos-executor/src/dispatch.rs"]
     );
     assert_eq!(

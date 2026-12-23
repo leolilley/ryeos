@@ -9,7 +9,7 @@
 
 /// The person's own request, kept apart from the context's fresh act so that
 /// nothing reads it by accident.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootFreshAct {
     request_digest: Option<String>,
 }
