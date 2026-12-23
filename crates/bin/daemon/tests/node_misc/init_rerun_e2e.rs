@@ -84,5 +84,11 @@ fn a_second_init_over_a_node_set_up_with_an_operator_key_succeeds() {
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
     init_report(app_root.path(), home.path(), &key_path);
+    let record = app_root
+        .path()
+        .join(ryeos_engine::AI_DIR)
+        .join("node/bundle-admissions/core.json");
+    assert!(record.exists(), "init admitted core");
+    std::fs::remove_file(&record).unwrap();
     init_report(app_root.path(), home.path(), &key_path);
 }
