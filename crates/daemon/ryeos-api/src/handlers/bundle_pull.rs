@@ -1899,7 +1899,8 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     // The URL is fetched by the node, so the service is the operator's alone,
     // judged before anything is fetched; a forwarded request is then also
-    // refused, which a publication pull never accepts.
+    // refused, which a publication pull never accepts. The operator check is
+    // a holding state: AR-14 removes it when pull rests on the gate alone.
     ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
         .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
     refuse_forwarded(&ctx)?;
