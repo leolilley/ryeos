@@ -3513,6 +3513,27 @@ jobs:
           cat "$RUNNER_TEMP/e2e-executables"
           ls -l target/debug/ryeosd
 
+      - name: Build the synthetic fixture executables
+        # The guest qualification suite names seven synthetic executables by
+        # directory; build them once and hand the directory to the suite.
+        if: ${{ env.PS_FULL != 'true' && contains(needs.classify.outputs.process_scope_suites, 'external_guest_qualification_e2e') }}
+        run: |
+          set -euo pipefail
+          synthetic=(
+            ryeos-synthetic-external-lifecycle-adapter
+            ryeos-synthetic-external-candidate-supervisor
+            ryeos-synthetic-external-candidate-launcher
+            ryeos-synthetic-external-candidate-connector
+            ryeos-synthetic-codex-external-configuration
+            ryeos-synthetic-external-candidate-runtime
+            ryeos-synthetic-external-provider-runtime
+          )
+          build=(-p ryeos-synthetic-external-lifecycle-adapter)
+          for name in "${synthetic[@]}"; do build+=(--bin "$name"); done
+          cargo build --locked "${build[@]}"
+          for name in "${synthetic[@]}"; do ls -l "target/debug/$name"; done
+          echo "RYEOS_TEST_SYNTHETIC_BIN_DIR=$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_ENV"
+
       - name: Write the suite runner
         shell: bash
         run: |
@@ -3551,6 +3572,7 @@ jobs:
             "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" \
             "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
             ${RYEOS_TEST_HANDLER_BIN_DIR:+"RYEOS_TEST_HANDLER_BIN_DIR=$RYEOS_TEST_HANDLER_BIN_DIR"} \
+            ${RYEOS_TEST_SYNTHETIC_BIN_DIR:+"RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"} \
             ${RYEOS_HANDOFF_QUALIFICATION_CASE:+"RYEOS_HANDOFF_QUALIFICATION_CASE=$RYEOS_HANDOFF_QUALIFICATION_CASE"} \
             "$exe" ${only:+"$only" --exact} ${skip:+--skip "$skip" --exact} \
             ${RYEOS_HANDOFF_QUALIFICATION_CASE:+--nocapture} --test-threads=1 2>&1 | tee "$log"
