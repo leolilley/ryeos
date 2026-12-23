@@ -64,7 +64,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 detail: format!("build verified provider projection: {error:#}"),
                 fix: crate::error::fix::NODE.into(),
             })?;
-    let mut ids = BTreeMap::new();
+    let mut ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut warnings = Vec::new();
     for root in &bundle_roots {
         let directory = root
@@ -97,13 +97,16 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 continue;
             }
             if let Some(id) = path.file_stem().and_then(|value| value.to_str()) {
-                ids.insert(id.to_string(), path.display().to_string());
+                ids.entry(id.to_string())
+                    .or_default()
+                    .push(path.display().to_string());
             }
         }
     }
     let mut providers = Vec::new();
     let mut configs = BTreeMap::new();
-    for (id, location) in ids {
+    for (id, files) in ids {
+        let location = files.join("; ");
         let item_ref = format!("config:ryeos-runtime/model-providers/{id}");
         let value = match crate::effective_metadata::resolve_effective_composed_value(
             app_root, &engine, &item_ref, None,
