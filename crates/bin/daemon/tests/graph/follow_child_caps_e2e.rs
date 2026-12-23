@@ -95,11 +95,17 @@ fn probe_declares_tool_capability(rig: &Rig) {
     let source = std::fs::read_to_string(rig.project.path().join(".ryeos/directives/probe/run.md"))
         .expect("read the probe directive");
     // The signed file opens with its signature comment, so the front matter
-    // is not at a fixed offset: read the whole file.
-    let header = source.as_str();
+    // is not at a fixed offset. Read the entries listed under `declared:`.
+    let declared: Vec<&str> = source
+        .lines()
+        .skip_while(|line| line.trim() != "declared:")
+        .skip(1)
+        .map_while(|line| line.trim().strip_prefix("- "))
+        .map(|entry| entry.trim_matches('"'))
+        .collect();
     assert!(
-        header.contains("declared:") && header.contains("ryeos.execute.tool.*"),
-        "{header}"
+        declared.contains(&"ryeos.execute.tool.*"),
+        "the probe's `declared:` entries are {declared:?}"
     );
 }
 
@@ -126,7 +132,7 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
         .unwrap_or_else(|| panic!("the child never failed: {all:#?}"));
     assert!(
         failure.contains("caller_capability_not_covered"),
-        "the follow path refuses with the one code the inline path does: {failure}"
+        "the follow path refuses with the one code a root launch gets: {failure}"
     );
     assert!(
         failure.contains("does not hold every capability"),
