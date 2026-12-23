@@ -887,6 +887,19 @@ pub fn register_config_fixture_bundle(
     fixture: &FastFixture,
     populate: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
+    register_fixture_bundle_with_sync_roots(state_path, bundle_name, fixture, &[], populate)
+}
+
+/// [`register_config_fixture_bundle`] whose manifest also declares each of
+/// `sync_roots` (a directory root below `.ryeos`) in its `sync_include`, so
+/// the node's composed sync table holds them.
+pub fn register_fixture_bundle_with_sync_roots(
+    state_path: &Path,
+    bundle_name: &str,
+    fixture: &FastFixture,
+    sync_roots: &[&str],
+    populate: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     anyhow::ensure!(
         !bundle_name.is_empty()
             && Path::new(bundle_name)
@@ -900,9 +913,15 @@ pub fn register_config_fixture_bundle(
     fs::create_dir_all(bundle_root.join(AI_DIR))?;
     populate(&bundle_root)?;
 
-    let manifest_body = format!(
+    let mut manifest_body = format!(
         "name: {bundle_name}\nversion: 1.0.0\ndescription: synthetic runtime config fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\nuses_kinds: []\n"
     );
+    if !sync_roots.is_empty() {
+        manifest_body.push_str("sync_include:\n");
+        for root in sync_roots {
+            manifest_body.push_str(&format!("  - root: {root}\n    shape: directory\n"));
+        }
+    }
     let manifest = lillux::signature::sign_content_at(
         &manifest_body,
         &fixture.publisher,

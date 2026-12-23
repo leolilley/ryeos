@@ -238,7 +238,7 @@ pub(crate) fn prepare_apply_lane(
         lillux::time::unix_secs_now(),
     )?;
 
-    if verified.served.record.root.manifest_hash != manifest_hash {
+    if verified.served.record.root.bundle_export_manifest_hash() != Some(manifest_hash) {
         return Err(evidence_invalid(
             "the record's manifest hash is not the one the stage's record names",
         ));

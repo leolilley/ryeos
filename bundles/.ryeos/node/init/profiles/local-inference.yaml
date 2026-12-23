@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:19:17Z:08f28e45b9cf1121bb27b2f7b93c1c42b19754d97b295929b87c0999ec0946a6:ed25519.QEMHw3BUvBZ8FFpvaGZb1+oQMOosXOjIEz7nI5Zx+RDe4cp/Qv5gwqU84MbLeCY4vWj6NDb3C6VPrjQ95KBxAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:56:06Z:a15ffd73b26ba6b4ab613ae11d19db6286cf2109239f4184646684d0334e9846:ed25519.4E44ZPepU1CMsWRSz2tJJZJDSi6tcy/pm2clU+4xNC3p5e4+fUQQGoHEnHgmmynG5yF0bWmg5T/CYVHnMqsYCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -19,6 +19,19 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named; an
+# explicit --host-class overrides it.
+host_class: local
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), a share of the node memory ceiling
+# (for the daemon's reserve), or a stated value. A flag overrides its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 1, denominator: 2}}
+  node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
+  controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
+  controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
@@ -208,12 +221,12 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 2
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
@@ -223,6 +236,14 @@ policies:
     # generated, in seconds. Code holds the bounds, at least one hour and at
     # most max_lifetime_days.
     index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations

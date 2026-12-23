@@ -580,7 +580,7 @@ fn the_genesis_rule_is_read_from_the_installed_role_item() {
     fs::create_dir_all(&roles).unwrap();
     fs::write(
         roles.join("planted.yaml"),
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     )
     .unwrap();
     let planted = genesis::read_installed_role(&state, "planted").unwrap();

@@ -19,7 +19,9 @@ use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::{ConditionUnmet, RequestFacts, judge_all, key_custody, names_custody};
 use crate::grant_body::IssueKind;
-use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder};
+use crate::identity::{
+    AuthorizedKeyError, NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
+};
 use crate::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
 use crate::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
 use crate::role::Role;
@@ -76,6 +78,18 @@ pub fn judge_offline_signer(
         code: refusal.code(),
         detail: refusal.to_string(),
     })?;
+    // A recorded end ends what an offline operation can use: its leaver roles
+    // are roles, and roles are not read offline.
+    if let Some(ends_at) = grant.ends_at.filter(|ends| now >= *ends) {
+        let ended = AuthorizedKeyError::Ended {
+            fingerprint: grant.fingerprint.clone(),
+            ended_at: lillux::time::iso8601_from_unix_secs(ends_at),
+        };
+        return Err(OfflineRefusal::Refused {
+            code: ended.code(),
+            detail: ended.to_string(),
+        });
+    }
     let facts = RequestFacts {
         custody: names_custody(&grant.content.conditions)
             .then(|| {

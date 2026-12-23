@@ -70,7 +70,8 @@ async fn run_help(cli: &Cli, console: &crate::tty::Console) -> Option<Result<(),
     if let Some(help_idx) = rest.iter().position(|t| t == "--help" || t == "-h") {
         let command_tokens = &rest[..help_idx];
         return Some(if command_tokens.is_empty() {
-            crate::help::print_quick_help(console).map_err(CliError::from)
+            crate::help::print_quick_help(console, &crate::help_source::load_help_commands())
+                .map_err(CliError::from)
         } else {
             crate::help::print_command_help(
                 console,
@@ -169,6 +170,21 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
         .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
 
+    // Items that resolve from the installed package (the lifecycle verbs
+    // among them) run before any built-in and before any node config loads,
+    // with or without a node. See `package_dispatch`.
+    if let Some(result) = crate::package_dispatch::dispatch_package_items(
+        &app_root,
+        &cli.rest,
+        &crate::help_source::load_installed_package_commands,
+        &crate::package_dispatch::FsReads,
+        crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        console,
+    )? {
+        print_package_result(result, console, &cli.rest)?;
+        return Ok(());
+    }
+
     // 3. Hardcoded lifecycle/bootstrap commands (must work before daemon exists):
     //      ryeos identity                   — print local node identity
     //      ryeos init                       — bootstrap operator state
@@ -176,12 +192,6 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     //      ryeos start/stop                 — manage the local daemon
     //      ryeos node status                — inspect lifecycle state
     if lifecycle_commands::try_dispatch(&cli.rest, console).await? {
-        return Ok(());
-    }
-
-    if should_show_tty_screen(&cli.rest, console.capabilities().tty()) {
-        let screen = tty_screen_for(&cli.rest);
-        crate::tty::run(console, &app_root, cli.project.as_deref(), screen).await?;
         return Ok(());
     }
 
@@ -195,10 +205,16 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
             &crate::help_source::load_installed_package_commands,
             &crate::package_dispatch::FsReads,
             crate::package_dispatch::BOOTSTRAP_HANDLERS,
+            console,
         )?
     {
-        let mut presenter = Presenter::for_console(console);
-        print_result(result, &mut presenter, &cli.rest, 0)?;
+        print_package_result(result, console, &cli.rest)?;
+        return Ok(());
+    }
+
+    if should_show_tty_screen(&cli.rest, console.capabilities().tty()) {
+        let screen = tty_screen_for(&cli.rest);
+        crate::tty::run(console, &app_root, cli.project.as_deref(), screen).await?;
         return Ok(());
     }
 
@@ -899,6 +915,20 @@ fn insert_source_observation_scope(
         body["validation_scope"] =
             serde_json::to_value(scope).expect("closed validation scope serialization cannot fail");
     }
+}
+
+/// A package item's result: a handler that rendered its own output returns
+/// null, which prints nothing.
+fn print_package_result(
+    result: Value,
+    console: &crate::tty::Console,
+    rest: &[String],
+) -> Result<(), CliError> {
+    if result.is_null() {
+        return Ok(());
+    }
+    let mut presenter = Presenter::for_console(console);
+    print_result(result, &mut presenter, rest, 0)
 }
 
 fn should_show_tty_screen(rest: &[String], stdout_is_tty: bool) -> bool {

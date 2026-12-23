@@ -361,7 +361,7 @@ async fn serve_publication_with_an_unread_manifest(
     let record: PublicationRecord =
         serde_json::from_value(described["record"].clone()).expect("the served record");
     let record_hash = record.body_hash().expect("record hash");
-    let operator_digest = described["operator_signature_digest"]
+    let operator_digest = described["owner_signature_digest"]
         .as_str()
         .expect("the answer carries the operator signature digest")
         .to_owned();
