@@ -41,6 +41,7 @@ pub(crate) mod signature_check;
 pub mod surface_views;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod thread_inspection;
 pub mod timeline_host;
 
 pub use api_state::ApiState;
