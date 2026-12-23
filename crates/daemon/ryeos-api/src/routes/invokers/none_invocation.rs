@@ -27,28 +27,7 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
-        // A request that carries no key is the anonymous identity, holding
-        // the no-key role the live `caller_roles` policy names, read now: no
-        // identity, so it owns no record, and the role's capabilities that
-        // reach any owner as its scopes. There is no caller that holds
-        // nothing.
-        let unavailable = |cause: String| {
-            RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"))
-        };
-        let policy = ctx
-            .state
-            .node_policy
-            .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
-            .map_err(|error| unavailable(format!("{error:#}")))?;
-        let grant = ryeos_node_runtime::role_gate::no_key_grant(
-            &ctx.state.engine,
-            policy,
-            ctx.state.identity.fingerprint(),
-        )
-        .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
-        let scopes = grant.unnarrowed_names();
-        let grant = serde_json::to_string(&grant)
-            .map_err(|error| unavailable(format!("encode the no-key grant: {error}")))?;
+        let (scopes, grant) = no_key_holding(&ctx.state)?;
         Ok(RouteInvocationResult::Principal(RoutePrincipal {
             id: format!("route:{}", ctx.route_id),
             scopes,
@@ -65,6 +44,32 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
             )]),
         }))
     }
+}
+
+/// What a caller that carries no node key holds: the no-key role the live
+/// `caller_roles` policy names, read now. It has no identity, so it owns no
+/// record; the role's capabilities that reach any owner are its scopes, and
+/// the grant rides in the principal's metadata. There is no caller that holds
+/// nothing: a role that does not read refuses the request.
+pub(crate) fn no_key_holding(
+    state: &ryeos_app::state::AppState,
+) -> Result<(Vec<String>, String), RouteDispatchError> {
+    let unavailable =
+        |cause: String| RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"));
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+        .map_err(|error| unavailable(format!("{error:#}")))?;
+    let grant = ryeos_node_runtime::role_gate::no_key_grant(
+        &state.engine,
+        policy,
+        state.identity.fingerprint(),
+    )
+    .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    let scopes = grant.unnarrowed_names();
+    let grant = serde_json::to_string(&grant)
+        .map_err(|error| unavailable(format!("encode the no-key grant: {error}")))?;
+    Ok((scopes, grant))
 }
 
 #[cfg(test)]
