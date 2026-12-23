@@ -56,15 +56,16 @@ fn signed_command_and_service_use_the_same_dual_mode_node_endpoint() {
 }
 
 #[tokio::test]
-async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_callers() {
+async fn the_handler_does_not_rejudge_a_caller_the_gate_admitted() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     let local =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     let contexts = [
-        // The gate admits any holder of the capability; the handler's own
-        // operator check is what refuses a caller that was never verified.
+        // The gate admits a holder of the capability and refuses everyone
+        // else before the handler runs; the handler judges no caller of its
+        // own, so each admitted context reaches the request's validation.
         {
             let mut unverified = HandlerContext::anonymous();
             unverified.scopes = vec![CAP.into()];
@@ -93,8 +94,8 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
         ),
     ];
     for context in contexts {
-        // Deliberately invalid: authority must be rejected before the source
-        // path is interpreted, rather than leaking a filesystem diagnostic.
+        // Deliberately invalid: the source is refused by validation, not by a
+        // second authority check.
         let error = ryeos_app::state::test_support::call_service(
             &ryeos_api::handlers::bundle_verify::DESCRIPTOR,
             json!({"source":"relative"}),
@@ -104,16 +105,12 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
         .await
         .unwrap_err();
         let error = format!("{error:#}");
-        assert!(
-            error.contains("requires the configured local operator"),
-            "{error}"
-        );
-        assert!(!error.contains("source must be an absolute"), "{error}");
+        assert!(error.contains("source must be an absolute path"), "{error}");
     }
 }
 
 #[tokio::test]
-async fn configured_local_operator_reaches_strict_request_validation() {
+async fn a_holder_of_the_capability_reaches_strict_request_validation() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let local =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
