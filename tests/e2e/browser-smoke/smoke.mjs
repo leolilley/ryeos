@@ -434,6 +434,11 @@ if (!documentItem.found) {
     });
     await page.waitForTimeout(500);
     console.log(`document offer: pressing the launcher item sent ${JSON.stringify(await page.evaluate(() => window.__rustPresses.slice()))}`);
+    // The launcher is a dialog that masks the rest of the mirror and stays open after its item is pressed,
+    // so the offer is read once the node has answered the preparation and the launcher is closed.
+    await settle(async () => seatCalls.some((call) => /"action":"prepare"/.test(call.request)), 'the node answers the document preparation', 30000);
+    await page.keyboard.press('Escape');
+    await settle(() => page.evaluate(() => !document.querySelector('[data-rune-a11y] [aria-label="Launch"]')), 'the launcher closes on Escape', 10000);
     const offered = await settle(
       () => page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] a')].some((a) => (a.textContent || '').trim() === 'Open Surface')),
       'the node confirms the document offer and the page offers an Open Surface link',
