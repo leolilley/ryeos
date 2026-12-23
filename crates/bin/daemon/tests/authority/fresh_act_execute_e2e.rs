@@ -5,8 +5,9 @@
 //! `requires_fresh_act: true`. Each test revokes a key that only it plants,
 //! so a revocation that should not happen shows as a success.
 //!
-//! - a signed `/execute` of the service by a key that holds it is admitted,
-//!   and the revocation is made;
+//! - a signed `/execute` of the service is the caller's own act: a key that
+//!   holds the service is answered by the service's own rule (it did not
+//!   grant the key), and the operator's request revokes the key;
 //! - the same service as the step of a graph run (a run that a signed
 //!   `/execute` started, calling back into the node) is refused
 //!   `fresh_request_required`: the run is not the person's own request;
@@ -126,6 +127,9 @@ launch_trust:
 execution:
   aliases:
     "@{ALIAS_KIND}": "{SERVICE}"
+  thread_profile:
+    name: fresh_alias_run
+    root_executable: true
 formats:
   - extensions: [".yaml"]
     parser: parser:ryeos/core/yaml/yaml
@@ -265,28 +269,40 @@ async fn still_authorized(h: &DaemonHarness, key: &Ed25519SigningKey) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_holders_own_signed_execute_of_a_fresh_act_service_is_admitted() {
     let (h, _fixture) = start_node().await;
+    let operator = h.user_key.clone().expect("fast fixture operator key");
     let target = revoked_by_request();
     assert!(
         still_authorized(&h, &target).await,
         "the key starts authorized"
     );
+    let request = projectless(
+        SERVICE,
+        json!({ "fingerprint": fingerprint(&target), "reason": "a person's own act" }),
+    );
 
-    let (status, body) = execute_as(
-        &h,
-        &holder_key(),
-        projectless(
-            SERVICE,
-            json!({ "fingerprint": fingerprint(&target), "reason": "the holder's own act" }),
-        ),
-    )
-    .await;
+    // A key that holds the service but did not grant the target is past the
+    // gate and the fresh act, and is answered by the service's own rule.
+    let (status, body) = execute_as(&h, &holder_key(), request.clone()).await;
+    assert_eq!(
+        body.get("error_code").and_then(Value::as_str),
+        Some("grant_revocation_not_permitted"),
+        "the holder's own request reaches the service's own rule: {status} {body:#}"
+    );
+    assert!(
+        still_authorized(&h, &target).await,
+        "the service's own rule keeps the key"
+    );
+
+    // The operator may revoke any key: its own signed request is its act,
+    // and the revocation is made.
+    let (status, body) = execute_as(&h, &operator, request).await;
     assert!(
         !body.to_string().contains(REFUSAL),
         "a signed /execute is the person's own act: {status} {body:#}"
     );
     assert!(
         status.is_success(),
-        "the holder's own request revokes the key: {status} {body:#}"
+        "the operator's own request revokes the key: {status} {body:#}"
     );
     assert!(
         !still_authorized(&h, &target).await,
