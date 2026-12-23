@@ -129,6 +129,7 @@ ui_ai="$BUNDLE_SOURCE/ryeos-ui/.ryeos"
 export RYEOS_SMOKE_PICTURE_BLOBS="$ui_ai/pictures/blobs"
 
 ryeos_term_info "driving the browser client"
+export RYEOS_SMOKE_PLANT_IDLE_DRAW=over
 timeout "$BROWSER_TIMEOUT" node "$script_dir/smoke.mjs" "$LAUNCH_URL" "$SHOTS"
 # Another origin framing the UI: refused while the node lists no framer, shown
 # once the operator lists it in the signed ui_browser_sessions policy. The
