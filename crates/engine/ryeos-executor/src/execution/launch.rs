@@ -1732,7 +1732,7 @@ fn validate_secure_cache_directory(
                 directory.path().display()
             ),
         })?;
-        let daemon_uid = unsafe { libc::geteuid() };
+        let daemon_uid = lillux::process_probe::effective_user_id();
         let mode = metadata.mode() & 0o7777;
         if metadata.uid() != daemon_uid || mode & 0o022 != 0 {
             return Err(MaterializationError::MaterializationFailed {
@@ -16024,7 +16024,6 @@ mod tests {
     #[test]
     fn full_hash_detects_same_size_rewrite_with_restored_mtime() {
         let _guard = materializer_test_guard();
-        use std::os::unix::ffi::OsStrExt as _;
         use std::os::unix::fs::MetadataExt as _;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -16052,21 +16051,12 @@ mod tests {
         let mut corrupt = fixture.bytes.clone();
         corrupt[0] ^= 0xff;
         std::fs::write(&pinned.path, &corrupt).unwrap();
-        let path = std::ffi::CString::new(pinned.path.as_os_str().as_bytes()).unwrap();
-        let times = [
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: libc::UTIME_OMIT,
-            },
-            libc::timespec {
-                tv_sec: before.mtime(),
-                tv_nsec: before.mtime_nsec(),
-            },
-        ];
-        assert_eq!(
-            unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), 0) },
-            0
-        );
+        lillux::tree_entry::test_support::set_modification_time(
+            &pinned.path,
+            before.mtime(),
+            before.mtime_nsec(),
+        )
+        .unwrap();
         let tampered = std::fs::metadata(&pinned.path).unwrap();
         assert_eq!(tampered.len(), before.len());
         assert_eq!(tampered.mtime(), before.mtime());

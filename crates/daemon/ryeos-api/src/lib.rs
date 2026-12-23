@@ -26,6 +26,7 @@ pub mod owner_filter;
 pub mod owner_resolvers;
 pub mod project_deploy;
 pub(crate) mod project_namespace;
+pub(crate) mod project_tree_read;
 pub mod published;
 pub mod publisher_server;
 pub mod read_envelope;
