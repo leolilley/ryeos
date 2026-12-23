@@ -697,9 +697,10 @@ pub fn build_plan(facts: &Facts) -> Plan {
                     "the commands of these installed bundles are not admitted, and init admits them: {list}"
                 ));
             }
-            for (bundle, refusal) in &found.not_named {
+            for left in &found.not_named {
                 findings.push(format!(
-                    "installed bundle `{bundle}`: its commands are not admitted and stay set aside ({refusal}); give the identity that installs it the capability named, then re-install the bundle as that identity with `ryeos bundle install`"
+                    "installed bundle `{}`: its commands are not admitted and stay set aside ({}: {}); {}",
+                    left.bundle, left.code, left.reason, left.repair
                 ));
             }
         }
@@ -1444,7 +1445,7 @@ pub struct UnadmittedBundles {
     pub admitted_by_init: Vec<String>,
     /// A command needs a capability the first holder lacks: no init admits
     /// them. Each is the bundle and the refusal naming the capability.
-    pub not_named: Vec<(String, String)>,
+    pub not_named: Vec<ryeos_node_runtime::bundle_admission::BundleNotAdmitted>,
 }
 
 /// D9: the installed bundles whose commands no current admission record
@@ -1462,46 +1463,19 @@ fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
                 app_root, &node,
             )?
             .runtime_policy();
-        use ryeos_node_runtime::bundle_admission::{
-            AdmissionStatus, InstallerGrant, admission_status, command_items, installer_if_granted,
-            record_is_current,
-        };
         let holder_key = ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?;
-        let holder = match installer_if_granted(app_root, &node, &holder_key, true)? {
-            InstallerGrant::Held(holder) => holder,
-            InstallerGrant::Unavailable(reason) => {
-                // No init admits anything as that key until it holds a grant
-                // again; each bundle whose commands are unlisted says so.
-                let mut found = UnadmittedBundles::default();
-                for name in ryeos_node::init::installed_bundle_names(app_root)? {
-                    let root = app_root
-                        .join(ryeos_engine::AI_DIR)
-                        .join("bundles")
-                        .join(&name);
-                    if !command_items(&root)?.is_empty()
-                        && !record_is_current(app_root, &name, &root, &key)?
-                    {
-                        found.not_named.push((name, reason.clone()));
-                    }
-                }
-                return Ok(found);
-            }
-        };
-        let mut found = UnadmittedBundles::default();
-        for name in ryeos_node::init::installed_bundle_names(app_root)? {
-            let root = app_root
-                .join(ryeos_engine::AI_DIR)
-                .join("bundles")
-                .join(&name);
-            match admission_status(&policy, &holder, app_root, &name, &root, &key)? {
-                AdmissionStatus::NoCommands | AdmissionStatus::Current => {}
-                AdmissionStatus::WouldAdmit => found.admitted_by_init.push(name),
-                AdmissionStatus::CapabilityMissing(refusal) => {
-                    found.not_named.push((name, refusal))
-                }
-            }
-        }
-        Ok(found)
+        let scan = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+            app_root,
+            &node,
+            &key,
+            &holder_key,
+            &policy,
+            &ryeos_node::init::installed_bundle_names(app_root)?,
+        )?;
+        Ok(UnadmittedBundles {
+            admitted_by_init: scan.would_admit,
+            not_named: scan.not_admitted,
+        })
     };
     read().map_err(|error| format!("{error:#}"))
 }
@@ -4141,7 +4115,12 @@ mod tests {
         let mut unnamed = settled();
         unnamed.unadmitted_bundles = Ok(UnadmittedBundles {
             admitted_by_init: Vec::new(),
-            not_named: vec![("extra".to_owned(), "needs a capability".to_owned())],
+            not_named: vec![
+                ryeos_node_runtime::bundle_admission::BundleNotAdmitted::capability_missing(
+                    "extra".to_owned(),
+                    "needs a capability".to_owned(),
+                ),
+            ],
         });
         let plan = build_plan(&unnamed);
         assert!(plan.steps.iter().all(|step| step.kind != "init"));

@@ -981,7 +981,7 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
     assert_eq!(unadmitted[0].bundle, "core");
     assert_eq!(
         unadmitted[0].code,
-        bundle_admit::INSTALLER_GRANT_UNAVAILABLE
+        ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
     );
     assert!(
         unadmitted[0].reason.contains("holds no grant")
@@ -993,6 +993,63 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
         applier.head().unwrap(),
         head_before,
         "the authority log is unchanged"
+    );
+}
+
+#[test]
+fn the_shared_scan_names_the_lost_first_holder_grant_the_upgrade_plan_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let policy = init_policy_authority(&state).runtime_policy();
+    let names = installed_bundle_names(&state).unwrap();
+    let grants = state.join(".ryeos/node/auth/authorized_keys");
+    fs::remove_file(grants.join(format!("{}.toml", report.user_key_fingerprint))).unwrap();
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    let scan = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+        &state,
+        &identity,
+        &node.public_key(),
+        &report.user_key_fingerprint,
+        &policy,
+        &names,
+    )
+    .unwrap();
+    assert!(scan.installer.is_none() && scan.would_admit.is_empty());
+    let core = scan.not_admitted.iter().find(|left| left.bundle == "core");
+    let core = core.expect("core is reported");
+    assert_eq!(
+        core.code,
+        ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
+    );
+    assert!(core.repair.contains("re-installs the bundle"), "{core:?}");
+    // With no other identity holding a usable grant the text says so and
+    // names no command.
+    for entry in fs::read_dir(&grants).unwrap().flatten() {
+        fs::remove_file(entry.path()).unwrap();
+    }
+    let alone = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+        &state,
+        &identity,
+        &node.public_key(),
+        &report.user_key_fingerprint,
+        &policy,
+        &names,
+    )
+    .unwrap();
+    let core = alone.not_admitted.iter().find(|left| left.bundle == "core");
+    let core = core.expect("core is reported");
+    assert!(
+        core.repair.contains("no other identity") && !core.repair.contains("`ryeos "),
+        "{core:?}"
     );
 }
 

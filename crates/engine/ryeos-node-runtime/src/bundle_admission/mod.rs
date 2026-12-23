@@ -11,6 +11,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+mod scan;
+pub use scan::{
+    BundleNotAdmitted, INSTALLER_GRANT_UNAVAILABLE, Scan, scan_installed_bundles,
+    unavailable_repair,
+};
+
 use anyhow::{Context as _, Result};
 use lillux::crypto::PublicKey;
 use serde::{Deserialize, Serialize};
@@ -217,7 +223,7 @@ pub fn installer_for_key(
 ) -> Result<Installer> {
     match installer_if_granted(app_root, node, key, local_socket)? {
         InstallerGrant::Held(installer) => Ok(installer),
-        InstallerGrant::Unavailable(reason) => Err(anyhow::anyhow!(reason)),
+        InstallerGrant::Unavailable { reason, .. } => Err(anyhow::anyhow!(reason)),
     }
 }
 
@@ -226,7 +232,15 @@ pub fn installer_for_key(
 #[derive(Debug)]
 pub enum InstallerGrant {
     Held(Installer),
-    Unavailable(String),
+    Unavailable { why: Unavailability, reason: String },
+}
+
+/// Why the node holds no usable grant for a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailability {
+    Absent,
+    Lapsed,
+    Revoked,
 }
 
 /// Like [`installer_for_key`], but a key whose grant is absent, lapsed or
@@ -244,15 +258,22 @@ pub fn installer_if_granted(
     let grant = match crate::identity::load_verified_authorized_key(key, &keys_dir, node) {
         Ok(Some(grant)) => grant,
         Ok(None) => {
-            return Ok(InstallerGrant::Unavailable(format!(
-                "{key} holds no grant on this node"
-            )));
+            return Ok(InstallerGrant::Unavailable {
+                why: Unavailability::Absent,
+                reason: format!("{key} holds no grant on this node"),
+            });
         }
         Err(error) => {
-            return match error.downcast_ref::<crate::identity::AuthorizedKeyError>() {
-                Some(refusal) => Ok(InstallerGrant::Unavailable(refusal.to_string())),
-                None => Err(error),
+            use crate::identity::AuthorizedKeyError;
+            let why = match error.downcast_ref::<AuthorizedKeyError>() {
+                Some(AuthorizedKeyError::Expired { .. }) => Unavailability::Lapsed,
+                Some(AuthorizedKeyError::Revoked { .. }) => Unavailability::Revoked,
+                _ => return Err(error),
             };
+            return Ok(InstallerGrant::Unavailable {
+                why,
+                reason: error.to_string(),
+            });
         }
     };
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
