@@ -95,14 +95,64 @@ fn supplied_key(dir: &Path) -> std::path::PathBuf {
     key_path
 }
 
+/// Every file under the node's authority log and its grant files, by relative
+/// path and content digest: a run that wrote genesis again or rewrote a grant
+/// changes it.
+fn authority_files(app_root: &Path) -> std::collections::BTreeMap<String, String> {
+    let ai = app_root.join(ryeos_engine::AI_DIR);
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![ai.join("node/authority-log"), ai.join("node/auth")];
+    while let Some(path) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = std::fs::read(&path).expect("read an authority file");
+                found.insert(
+                    path.strip_prefix(&ai).unwrap().display().to_string(),
+                    lillux::cas::sha256_hex(&bytes),
+                );
+            }
+        }
+    }
+    found
+}
+
+/// A second `ryeos init` leaves the authority log and every grant file as the
+/// first run wrote them.
+fn assert_second_init_writes_no_genesis(
+    app_root: &Path,
+    home: &Path,
+    key: &Path,
+    holder: Option<&str>,
+) {
+    init_report(app_root, home, key, holder);
+    let before = authority_files(app_root);
+    assert!(
+        before
+            .keys()
+            .any(|path| path.starts_with("node/authority-log")),
+        "the first run wrote an authority log: {before:?}"
+    );
+    init_report(app_root, home, key, holder);
+    assert_eq!(
+        before,
+        authority_files(app_root),
+        "a second init wrote genesis again or changed a grant"
+    );
+}
+
 #[test]
 fn a_second_init_over_a_node_set_up_with_an_operator_key_succeeds() {
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = supplied_key(held.path());
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
-    init_report(app_root.path(), home.path(), &key_path, None);
-    init_report(app_root.path(), home.path(), &key_path, None);
+    assert_second_init_writes_no_genesis(app_root.path(), home.path(), &key_path, None);
 }
 
 #[test]
@@ -112,8 +162,7 @@ fn a_second_init_over_a_node_with_two_genesis_holders_succeeds() {
     let holder = second_holder(held.path());
     let app_root = tempfile::tempdir().expect("app root");
     let home = tempfile::tempdir().expect("home");
-    init_report(app_root.path(), home.path(), &key_path, Some(&holder));
-    init_report(app_root.path(), home.path(), &key_path, Some(&holder));
+    assert_second_init_writes_no_genesis(app_root.path(), home.path(), &key_path, Some(&holder));
 }
 
 #[test]
@@ -152,6 +201,7 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
         })
         .unwrap_or_else(|| panic!("the plan prints a digest: {printed_plan}"))
         .to_owned();
+    let before = authority_files(app);
     let applied = ryeos(
         app,
         home,
@@ -168,4 +218,9 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
     );
     assert!(applied.status.success(), "{}", printed(&applied));
     assert!(record.exists(), "the upgrade's init admitted core again");
+    assert_eq!(
+        before,
+        authority_files(app),
+        "the upgrade's init wrote genesis again or changed a grant"
+    );
 }

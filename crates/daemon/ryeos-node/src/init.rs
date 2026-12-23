@@ -1015,7 +1015,10 @@ fn classify_start(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<St
     {
         return Ok(StartKind::Existing);
     }
-    if !key_on_volume {
+    // Without the key on the volume, what the root holds decides: nothing of
+    // a node's identity is a first run, and what a failed first run left is
+    // handled as it is for a root that holds the key.
+    if !key_on_volume && !prior.identity_state_present {
         return Ok(StartKind::First);
     }
     let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
