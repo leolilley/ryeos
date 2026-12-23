@@ -466,7 +466,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/bootstrap
   gap: none
@@ -495,7 +495,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/catalog-remote-publish
   gap: none
@@ -524,7 +524,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/catalog-request-publication
   gap: none
@@ -553,7 +553,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-build
   gap: none
@@ -582,7 +582,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-capture
   gap: none
@@ -640,7 +640,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-qualify
   gap: none
@@ -698,7 +698,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-capture
   gap: none
@@ -727,7 +727,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-finalize
   gap: none
@@ -756,7 +756,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-qualify
   gap: none
@@ -785,7 +785,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/genesis-set-compose
   gap: none
@@ -814,7 +814,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/input-inspect
   gap: none
@@ -843,7 +843,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/request-authorization
   gap: none
@@ -872,7 +872,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/request-tree-signing
   gap: none
@@ -901,7 +901,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/set-compose
   gap: none
@@ -930,7 +930,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/status
   gap: none
@@ -959,7 +959,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/submit
   gap: none
@@ -988,7 +988,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-build
   gap: none
@@ -1017,7 +1017,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-qualify
   gap: none
@@ -1046,7 +1046,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-release-authorization
   gap: none
@@ -1075,7 +1075,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-release-finalize
   gap: none
@@ -1388,10 +1388,10 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key and g08_class take the full grant''s answer, whose handler outcome is the same past the check; a remote or forwarded caller''s scope-own entries are dropped before the gate today, so shapes g06_remote_principal and g07_remote_node are refused missing_required_capability, and reach the same answer once they reach the gate'
   changes_with: AR-17
-  not_reached: 'the table''s placeholder request names no stage and no selector, and every shape that passes the gate stops on the input itself (the selector rule), an answer an owner could act on; who clears which stage is judged by capability scope and tested in authority_family_bundles'
+  not_reached: the table's placeholder request names no stage and no selector, and every shape that passes the gate stops on the input itself (the selector rule), an answer an owner could act on; who clears which stage is judged by capability scope and tested in authority_family_bundles
 - kind: service
   id: bundle/verify
   gap: none
@@ -1420,7 +1420,6 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: ''
 - kind: service
   id: commands/dispatch
   gap: none
@@ -2190,7 +2189,6 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: ''
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2373,7 +2371,6 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: ''
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
@@ -4046,6 +4043,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: models/set-routing
   gap: none
@@ -4075,6 +4074,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
+  why: ''
+  changes_with: ''
   not_reached: the handler's signature check on the sent file (models_set_routing.rs) stops every shape that holds the capability at `model_routing_unsigned`, an answer a caller can act on (not a defect); the table cannot sign a file for a caller, so model_routing_e2e carries the signer, stale-hash, size and capability refusals
 - kind: service
   id: node/doctor
