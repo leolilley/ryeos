@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:d60ac68f10076062ae7391a59465ed92250c4503dcf4dee385505a4069f0c919:ed25519.zq9N6DHxRbLCiwTXWo7mJvNGqf+lyF3YlwPyvbgOFOmLxb9CqxJWawiNlKzWrv4B0ABjAqBj+ld8Ehovw/6wAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:17:08Z:692cc457a997f4e7d4d62e398ea29cf4d3d66b4af239be0e41ab49975cc62e36:ed25519.j7vLlbPA/Qm1ylfcVTqxqugEvGOH34Pazb21uVY8lp9RzB+D0+eTnyTCyuCXdZjFc4N0IOnNKdgo3GvXI37aCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, daemon, bundles, remote, aliases]
@@ -27,7 +27,7 @@ Part of the [CLI reference](../cli-reference.md).
 - `ryeos external-content product publish <producer-ref> <product-name> [--activation <config-ref>] [--from-thread <thread-id>] [--push-to <remote>]`
   — produce, capture, admit and optionally push one product, as one client
   composite over the verified commands; see
-  [Retained products](../execution/retained-products.md).
+  [Retained products](../../execution/retained-products.md).
 - `ryeos admission submit <subject-hash> [--policy <id>] [--claim accepted]` —
   admit a local CAS root under the node's local admission policy (idempotent
   per subject and policy).
@@ -64,7 +64,7 @@ Part of the [CLI reference](../cli-reference.md).
 - `ryeos verify <ref-or-.ryeos-path> [<ref-or-.ryeos-path>...]` — verify one or more items' signatures, trust, and path anchoring.
 
 When the daemon refuses a buffered request with the typed
-`process_creation_busy` 503 (see [HTTP API](http-api.md)), the CLI prints
+`process_creation_busy` 503 (see [HTTP API](../http-api.md)), the CLI prints
 the wait and reissues the same request, freshly signed, after the daemon's
 `retry_after_ms`, for up to 30 seconds. The daemon raises that refusal only
 before it admits the request, so the retry repeats nothing. Every other
@@ -79,11 +79,12 @@ failure, and a streamed run, is reported at once.
 - `ryeos bundle list` — list installed bundles.
 - `ryeos bundle remove <name>` — remove installed bundle offline.
 
-## Standard workflow verbs
+## Workflow verbs
 
-Standard contributes thread, event, scheduler, command, and compose
-verbs such as `thread list`, `thread get`, `events replay`,
-`scheduler register`, and `compose`.
+Workflow verbs come from the bundle that owns the work. Core contributes the
+thread, event and command verbs, such as `thread list`, `thread get` and
+`events replay`. The `scheduling` bundle contributes the scheduler verbs, such
+as `scheduler register`, and the `knowledge` bundle contributes `compose`.
 
 ## Remote Operations
 
@@ -99,7 +100,7 @@ install, and vault proxying.
   — wire a hosted node that delegates these operations: a remote grant, a
   remote pin (`--input descriptor=<file>`) or a bundle installed from an
   archive (`--input archive=<file.tar.gz>`). See "Wiring a hosted node
-  without a shell" in [Remote Operations](../remote/remote-operations.md).
+  without a shell" in [Remote Operations](../../remote/remote-operations.md).
 - `ryeos node offline-operation facts|submit|list --remote <name>` — read a
   remote's facts, deliver a request signed with your own key (with its input
   files), or read what the remote queued and applied, through your own node
@@ -117,7 +118,7 @@ install, and vault proxying.
   `offline_operation_facts_without_signer`,
   `offline_operation_facts_for_another_signer` and
   `offline_operation_signer_ungranted`.
-See [Remote Command Reference](../remote/remote-command-reference.md).
+See [Remote Command Reference](../../remote/remote-command-reference.md).
 
 ## Aliases Quick Reference
 
