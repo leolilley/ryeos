@@ -23,6 +23,7 @@ const OWNER_SCOPES: &[&str] = &[
     // launch under it needs this fixed capability for.
     "ryeos.use.vault.operator",
     "ryeos.execute.service.identity/public_key",
+    "ryeos.execute.service.threads/get",
     "ryeos.execute.service.identity/authorize-key",
     "ryeos.execute.service.identity/renew-key",
     "ryeos.execute.service.identity/revoke-key",
@@ -267,17 +268,44 @@ fn run_report(what: &str, status: reqwest::StatusCode, body: &Value) -> (String,
     (act, errors)
 }
 
-/// The run's act must have been refused for the one named reason.
-fn assert_refused_as_not_fresh(what: &str, status: reqwest::StatusCode, body: &Value) {
+/// The run's act must have been refused for the one named reason. When it
+/// failed for another, the act's own thread is read so the failure says why.
+async fn assert_refused_as_not_fresh(
+    h: &DaemonHarness,
+    owner: &Ed25519SigningKey,
+    project: &std::path::Path,
+    what: &str,
+    status: reqwest::StatusCode,
+    body: &Value,
+) {
     let (act, errors) = run_report(what, status, body);
     assert_eq!(
         act, "errored",
         "{what}: a run the person launched made the person's own act: {body:#}"
     );
-    assert!(
-        errors.contains("fresh_request_required"),
-        "{what}: the run was refused for another reason: {errors}"
-    );
+    if !errors.contains("fresh_request_required") {
+        let mut diagnostic = String::new();
+        for id in errors.split("child_thread_id=").skip(1) {
+            let id: String = id
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            let (status, thread) = post_as(
+                h,
+                owner,
+                project,
+                "service:threads/get",
+                json!({"thread_id": id}),
+            )
+            .await;
+            let text = thread.to_string();
+            diagnostic.push_str(&format!(
+                "\nthread {id} ({status}): {}",
+                &text[..text.len().min(4000)]
+            ));
+        }
+        panic!("{what}: the run was refused for another reason: {errors}{diagnostic}");
+    }
 }
 
 /// The owner issues a grant of `scopes` to a new key by a direct signed
@@ -338,7 +366,15 @@ async fn a_launched_run_cannot_issue_a_grant_inside_its_own_capabilities() {
     let (h, owner, project) = rig(&[("issue_run", graph)]).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:issue_run", json!({})).await;
     let wrote = grant_file(&h, &inside).exists();
-    assert_refused_as_not_fresh("a launched run issues a grant", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run issues a grant",
+        status,
+        &body,
+    )
+    .await;
     assert!(!wrote, "a grant file was written by the run");
     // The same act with the same inputs, as the person's own request, works.
     let (status, direct) = post_as(
@@ -388,7 +424,15 @@ async fn a_launched_run_cannot_renew_a_grant() {
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:renew_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
-    assert_refused_as_not_fresh("a launched run renews a grant", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run renews a grant",
+        status,
+        &body,
+    )
+    .await;
     assert_eq!(before, after, "the run rewrote the grant");
     let (status, direct) =
         post_as(&h, &owner, &project, "service:identity/renew-key", params).await;
@@ -408,7 +452,15 @@ async fn a_launched_run_cannot_revoke_a_grant() {
     let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     let (status, body) = post_as(&h, &owner, &project, "graph:revoke_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).unwrap_or_default();
-    assert_refused_as_not_fresh("a launched run revokes a grant", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run revokes a grant",
+        status,
+        &body,
+    )
+    .await;
     assert_eq!(before, after, "the run revoked or rewrote the grant");
     let (status, direct) =
         post_as(&h, &owner, &project, "service:identity/revoke-key", params).await;
@@ -494,7 +546,15 @@ async fn a_launched_run_cannot_issue_a_remote_delegation() {
     plant_graph(&project, &fixture, "delegate_run", &graph);
     let (status, body) = post_as(&h, &owner, &project, "graph:delegate_run", json!({})).await;
     let stored = stored_delegations(&h);
-    assert_refused_as_not_fresh("a launched run issues a delegation", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run issues a delegation",
+        status,
+        &body,
+    )
+    .await;
     assert_eq!(stored, 0, "the run stored a delegation");
     // The same act with the same inputs, as the person's own request, works.
     let (status, direct) = post_as(&h, &owner, &project, "service:remote/delegate", params).await;
@@ -527,7 +587,15 @@ async fn a_launched_run_cannot_revoke_a_delegation() {
     )
     .await;
     let wrote = tombstone.exists();
-    assert_refused_as_not_fresh("a launched run revokes a delegation", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run revokes a delegation",
+        status,
+        &body,
+    )
+    .await;
     assert!(!wrote, "the run wrote a tombstone");
     let (status, direct) = post_as(
         &h,
@@ -588,7 +656,15 @@ async fn a_launched_run_cannot_record_an_endorsement() {
         .post_execute("service:endorsements/record", ".", json!({}))
         .await
         .expect("read the ledger head");
-    assert_refused_as_not_fresh("a launched run records an endorsement", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run records an endorsement",
+        status,
+        &body,
+    )
+    .await;
     assert_eq!(
         after_run["result"]["ledger_head"], facts["result"]["ledger_head"],
         "the run advanced the endorsement ledger"
@@ -663,7 +739,15 @@ async fn a_launched_run_cannot_register_a_schedule() {
     };
     let (status, body) = post_as(&h, &owner, &project, "graph:register_run", json!({})).await;
     let (explained, _) = explain().await;
-    assert_refused_as_not_fresh("a launched run registers a schedule", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run registers a schedule",
+        status,
+        &body,
+    )
+    .await;
     assert!(
         !explained.is_success(),
         "the run's schedule exists after its refusal"
@@ -693,7 +777,15 @@ async fn a_launched_run_cannot_mint_a_launch_token() {
     let graph = one_act_graph("ui/launch/mint", &params);
     let (h, owner, project) = rig(&[("mint_run", graph)]).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:mint_run", json!({})).await;
-    assert_refused_as_not_fresh("a launched run mints a launch token", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run mints a launch token",
+        status,
+        &body,
+    )
+    .await;
     assert!(
         find(&body, "token").is_none(),
         "the run's result carries a launch token: {body:#}"
@@ -720,10 +812,14 @@ async fn a_launched_run_cannot_relay_a_protected_act_through_command_dispatch() 
     let (status, body) = post_as(&h, &owner, &project, "graph:relay_run", json!({})).await;
     let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
     assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
         "a launched run relays a renew through dispatch",
         status,
         &body,
-    );
+    )
+    .await;
     assert_eq!(before, after, "the run renewed the grant through dispatch");
     let (status, direct) = post_as(&h, &owner, &project, "service:commands/dispatch", params).await;
     assert!(
@@ -764,7 +860,11 @@ async fn owner_paused_schedule(
             "lateness_grace_secs": 60,
             "enabled": true,
             "project_root": project.display().to_string(),
-            "capabilities": ["ryeos.execute.graph.noop_run", "ryeos.read.project.live"],
+            "capabilities": [
+                "ryeos.execute.graph.noop_run",
+                "ryeos.execute.service.identity/public_key",
+                "ryeos.read.project.live"
+            ],
             "execution_policy": {
                 "schema_version": 2,
                 "ownership": "daemon_owned",
@@ -825,7 +925,15 @@ async fn a_launched_run_cannot_resume_a_paused_schedule() {
     let id = owner_paused_schedule(&h, &owner, &project).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:resume_run", json!({})).await;
     let enabled = schedule_is_enabled(&h, &owner, &project, id).await;
-    assert_refused_as_not_fresh("a launched run resumes a schedule", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run resumes a schedule",
+        status,
+        &body,
+    )
+    .await;
     assert!(!enabled, "the run resumed the schedule");
     let (status, direct) = post_as(&h, &owner, &project, "service:scheduler/resume", params).await;
     assert!(
@@ -848,7 +956,15 @@ async fn a_launched_run_cannot_reauthorize_a_schedule() {
     let id = owner_paused_schedule(&h, &owner, &project).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:reauth_run", json!({})).await;
     let enabled = schedule_is_enabled(&h, &owner, &project, id).await;
-    assert_refused_as_not_fresh("a launched run reauthorizes a schedule", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run reauthorizes a schedule",
+        status,
+        &body,
+    )
+    .await;
     assert!(!enabled, "the run changed the schedule's authority");
     let (status, direct) = post_as(
         &h,
@@ -873,6 +989,7 @@ requires:
   capabilities:
     declared:
       - ryeos.execute.graph.{child}
+      - ryeos.execute.service.identity/public_key
       - ryeos.execute.service.identity/authorize-key
 config:
   start: spawn
@@ -944,5 +1061,13 @@ async fn a_launched_run_cannot_use_the_ui_dispatch_as_a_relay() {
     let graph = one_act_graph("ui/invocations/dispatch", &json!({}));
     let (h, owner, project) = rig(&[("dispatch_run", graph)]).await;
     let (status, body) = post_as(&h, &owner, &project, "graph:dispatch_run", json!({})).await;
-    assert_refused_as_not_fresh("a launched run calls the UI dispatch", status, &body);
+    assert_refused_as_not_fresh(
+        &h,
+        &owner,
+        &project,
+        "a launched run calls the UI dispatch",
+        status,
+        &body,
+    )
+    .await;
 }
