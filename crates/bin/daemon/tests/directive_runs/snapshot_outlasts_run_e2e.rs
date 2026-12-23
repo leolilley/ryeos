@@ -177,7 +177,7 @@ async fn a_snapshot_that_finishes_before_its_run_ends_is_not_reported_as_in_prog
     plant_snapshot_directive(&rig);
     std::fs::write(
         rig.project.path().join(".ryeos/manifest.yaml"),
-        "name: failing-snapshot\n",
+        "name: finished-snapshot\n",
     )
     .expect("manifest");
     let id = launch_on_with(&rig, json!({"run_timeout": 45}))
