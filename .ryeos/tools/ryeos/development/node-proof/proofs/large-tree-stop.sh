@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-23T01:42:48Z:6ea5b6a8f925e79f3e55acb3de9ac5bb7b366b7620c5db15bb9cb5af46ca3e9c:ed25519.Hr4YiSzriPVcJYcBJtPD79HkYD1z6jlIfQwpvUyMK4RY7rzdBz/B3UMt1W2H/93RlvM/+aYDTEvWyTXib4/LBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T02:52:00Z:608bcda9f6788d9a5abae06780540c0161d8e9e5ad79f05dd625af1c1e9a1bbe:ed25519.QA+9RTmXsojJhyfc3aeEfK24dP0MGNYG30P+YwbkkSnrTRBi+jWbayCfGYK0X2DjZEHZCo3i1VgQsTkRWGg3BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -203,7 +203,7 @@ done
 size="$(du -sb "$root_dir/$tree_name" | cut -f1)"
 ((size >= 1073741824)) || { note "FAIL the tree is under 1 GiB"; exit 1; }
 rc=0
-run external-content import build-support "$tree_name" tree large_content 2147483648 >"$work/import.json" 2>"$work/import.err" </dev/null || rc=$?
+RYEOS_TRANSPORT=socket run external-content import build-support "$tree_name" tree large_content 2147483648 >"$work/import.json" 2>"$work/import.err" </dev/null || rc=$?
 staging_id="$(first_value "$work/import.json" staging_id)"
 request_digest="$(first_value "$work/import.json" request_digest)"
 manifest_hash="$(first_value "$work/import.json" manifest_hash)"
