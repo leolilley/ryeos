@@ -3455,7 +3455,9 @@ managed_activation:
             host_class: Some("local".to_owned()),
             substrate_identity: Some(
                 crate::SubstrateIdentity::new(
-                    format!("sha256:{}", "1".repeat(64)),
+                    lillux::Sha256Digest::from_bare_hex(&"1".repeat(64))
+                        .unwrap()
+                        .to_string(),
                     1,
                     Some("standard".to_owned()),
                     Some("local".to_owned()),
