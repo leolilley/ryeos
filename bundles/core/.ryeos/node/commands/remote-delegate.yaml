@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:36Z:00869d93dd3cd0e7ac5f3b9a9e0a69e584c2480872efa465dd6895ef0113fcda:ed25519.K5WAdVlpHkqIjG8uGsC88kl9c1YvSpmygAVAHE9l1mKdG2sjiBPaVVWNODanBZlcPSeH7AvmVcPDOwGm6bCDAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T00:04:33Z:075af6213f4dd06cbccb3ba581c9e3ef47333a22e30e2ffc8930a5a4762cc6b2:ed25519.aTq2FZfYb941JJtXWDm1ycJsHeaFH6OXomugGHd50T6s/fNFpEB2VKhXhtL6khcdvUM3T5lj6mKI6Pa1b469Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote
 - delegate
@@ -13,4 +13,4 @@ parameter_binding:
 dispatch:
   kind: local_handler
   handler: remote_delegate
-  bootstrap: false
+  resolve: node

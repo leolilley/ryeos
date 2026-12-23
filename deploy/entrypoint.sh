@@ -513,6 +513,7 @@ build_ryeos_init_args() {
   INIT_ARGS=(
     init
     --non-interactive
+    --confirm-plan
     --app-root "$app_root"
     --source "$source_dir"
     --bind "$bind"

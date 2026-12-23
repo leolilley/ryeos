@@ -274,6 +274,11 @@ path = "tests/install_boundary_guard.rs"
 name = "bundle_release_bootstrap_e2e"
 path = "tests/bundle_release_bootstrap_e2e.rs"
 
+# needs the bundle-source bundle set: routed by its coverage entry (bundle_set) to the bundle-set job.
+[[test]]
+name = "bundle_source_node_e2e"
+path = "tests/bundle_source_node_e2e.rs"
+
 # needs a process-scope enclosure with a small memory envelope: routed by its coverage entry (isolation) to the process-scope job.
 [[test]]
 name = "job_memory_limit_e2e"

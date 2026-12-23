@@ -169,7 +169,7 @@ installed node or production Bundle ownership.
     --bundle-set development --all)
 tests/e2e/environment-products/prepare-disposable-node-source.sh \
   <absolute-disposable-repository-source> <new-absolute-node-source>
-<matching-ryeos> init --non-interactive \
+<matching-ryeos> init --non-interactive --confirm-plan \
   --app-root <absolute-disposable-app-root> \
   --source <new-absolute-node-source> --node-profile development \
   [--trust-file <publisher-trust-document>]
