@@ -15,6 +15,7 @@ mod graph_native_resume_after_restart_e2e;
 mod graph_replay_report_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
+mod inline_child_caps_e2e;
 mod model_routing_e2e;
 mod staged_cache_prefix_e2e;
 mod thread_title_e2e;
