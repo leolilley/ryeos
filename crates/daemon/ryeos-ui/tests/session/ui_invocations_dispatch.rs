@@ -293,13 +293,13 @@ async fn session_cookie_required() {
 async fn session_local_invocation_publishes_to_session_bus() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
-    // Registering a host folder is the operator's own seat's act.
+    // Registering a host folder is the operator's own seat's act. A seat
+    // reaches only a checkout its owner registered, so the fixture checkout
+    // is registered to the operator first.
+    let checkout = test_state::fixture_project_root(&state);
+    test_state::register_operator_checkout(&state, &checkout, "seat-fixture");
     let (session_id, ctx, producer, coordinate) =
-        test_state::live_shipped_operator_seat_in_project(
-            &state,
-            &test_state::fixture_project_root(&state),
-        )
-        .await;
+        test_state::live_shipped_operator_seat_in_project(&state, &checkout).await;
     let state = Arc::new(state);
     let folder = tempfile::TempDir::new().expect("folder to register");
     // The folder is registered with the node first; the affordance only adds it.

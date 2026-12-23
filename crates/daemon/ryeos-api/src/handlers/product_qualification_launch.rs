@@ -367,6 +367,8 @@ async fn handle_source(
                 &policy,
                 &source,
                 &project,
+                // A pinned snapshot, read-only: no live root.
+                None,
                 None,
                 None,
                 &ctx.fingerprint,

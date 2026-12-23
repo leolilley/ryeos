@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
 //!   - `ryeos node reset authorization` — retire grants and restore the operator
@@ -275,6 +276,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "external-content-bindings"],
         summary: "Discard predecessor external-content bindings",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "reset", "bundle-events"],
+        summary: "Retire bundle-event chains written before they were keyed by owner",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -642,6 +648,10 @@ pub async fn try_dispatch(
             if argv.get(2).map(String::as_str) == Some("external-content-bindings") =>
         {
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("bundle-events") => {
+            run_node_bundle_event_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("large-objects"))
@@ -1518,6 +1528,100 @@ fn run_node_external_content_reset_command(
     } else {
         console.text(&format!(
             "External-content binding cutover complete: retired {bindings} binding head(s).\nAll required realizations must be imported and rebound before launch.\n"
+        ))?;
+    }
+    Ok(())
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node reset bundle-events",
+    about = "Retire bundle-event chains written before they were keyed by owner",
+    long_about = "Retire every bundle-event chain and idempotency head that has no owner in its name. After the upgrade that keyed bundle events by the identity that ran them, no caller can read the older ones; they stay on disk and keep what they hold alive until this is run. The daemon must be stopped. Heads keyed by owner are untouched, and the next garbage collection frees the objects only the retired heads reached. --dry-run only counts.",
+    no_binary_name = true
+)]
+struct NodeBundleEventResetArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Count the heads without retiring them.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Required acknowledgement that the older bundle-event chains are discarded.
+    #[arg(long)]
+    confirm: bool,
+
+    /// Emit structured JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_node_bundle_event_reset_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeBundleEventResetArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !args.dry_run && !args.confirm {
+        anyhow::bail!("retiring the older bundle-event chains requires --confirm");
+    }
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    let (heads, unrecognised, native_connections) = if args.dry_run {
+        // A preview changes nothing, so it is not an operation: it only needs
+        // the existing lock held read-only to prove the daemon is stopped.
+        let config =
+            ryeos_node_runtime::config::Config::load(&ryeos_node_runtime::config::ConfigSources {
+                app_root: Some(app_root.clone()),
+                ..Default::default()
+            })
+            .context("load local node configuration for bundle-event reset")?;
+        let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire_existing_read_only(
+            &ryeos_node_runtime::state_lock::default_lock_path(&config.app_root),
+        )
+        .context("bundle-event reset requires the daemon to be stopped")?;
+        let reset = ryeos_app::offline_native::reset_bundle_events(&config, &state_lock, true)
+            .context("reset bundle events through the offline native host")?;
+        (
+            serde_json::json!(reset.heads),
+            serde_json::json!(reset.unrecognised),
+            serde_json::json!(reset.facts.tickets_issued),
+        )
+    } else {
+        let host = crate::offline_apply::CliHost::new();
+        let applied = host.apply(
+            &app_root,
+            "node.reset.bundle-events",
+            serde_json::json!({}),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        )?;
+        (
+            applied.result["heads"].clone(),
+            applied.result["unrecognised"].clone(),
+            applied.result["native_connections"].clone(),
+        )
+    };
+    let unrecognised_note = match unrecognised.as_u64() {
+        Some(0) | None => String::new(),
+        Some(count) => format!(" {count} head(s) of an unrecognised shape were left in place."),
+    };
+    if args.json {
+        crate::tty::write_json(&serde_json::json!({
+            "status": if args.dry_run { "inspected" } else { "retired" },
+            "heads": heads,
+            "unrecognised": unrecognised,
+            "native_connections": native_connections,
+        }))?;
+    } else if args.dry_run {
+        console.text(&format!(
+            "Bundle-event reset preview: {heads} older head(s) would be retired.{unrecognised_note}\n"
+        ))?;
+    } else {
+        console.text(&format!(
+            "Bundle-event reset complete: retired {heads} older head(s). The next garbage collection frees what only they reached.{unrecognised_note}\n"
         ))?;
     }
     Ok(())
@@ -6289,6 +6393,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         )
     });
     rows.push(crate::doctor_record_keys::key_links_retired(app_root));
+    rows.push(crate::doctor_hook_layer::hook_layer_renamed(app_root));
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));

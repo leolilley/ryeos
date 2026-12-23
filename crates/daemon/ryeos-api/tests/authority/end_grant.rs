@@ -50,13 +50,9 @@ fn grant_under(state: &AppState, role: &str) {
         &base64::engine::general_purpose::STANDARD.encode(subject.public_key().raw_bytes()),
         &content,
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::passed_on(
-                ryeos_node_runtime::grant_body::test_identity(),
-                &"9".repeat(64),
-            ),
-            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
-        },
+        // A grant that names a role stands on its own: a passed-on one gives
+        // only capabilities its issuer holds.
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
     )
     .unwrap();

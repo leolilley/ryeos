@@ -37,15 +37,99 @@ pub enum LiveProjectPathRefusal {
     /// A call that reaches every owner named a node-internal root.
     #[error("{0}")]
     NodeInternal(String),
+    /// A launch confined to its route's workspace named a path that is not
+    /// inside it, or that reaches it through a link or a `..`. Distinct from
+    /// an unregistered path: no registration would admit it.
+    #[error(
+        "live_path_outside_workspace: the project path is not a folder inside the workspace this route declares"
+    )]
+    OutsideConfinedWorkspace,
+    /// A part of a confined path could not be read for a reason that is the
+    /// node's, not the caller's (an unreadable folder, a failed stat). It is
+    /// a fault of the node, answered as one, and never as a grant refusal.
+    ///
+    /// The carried text is the detail for the node's log; callers are shown
+    /// only the fixed text below.
+    #[error("live_path_walk_failed: the node could not read the project path")]
+    ConfinedWalkFault(String),
 }
 
 /// A live project path that was admitted: the canonical root and the pinned
 /// directory that was checked. Use the pinned directory, not a second
 /// resolution of the path.
+///
+/// The fields are private and only the admission functions build one, so a
+/// value of this type is proof that a path was admitted and its directory
+/// opened by that admission.
 #[derive(Debug)]
 pub struct AdmittedLiveProject {
-    pub canonical: PathBuf,
-    pub directory: lillux::PinnedDirectory,
+    canonical: PathBuf,
+    directory: lillux::PinnedDirectory,
+}
+
+impl AdmittedLiveProject {
+    /// The canonical root the admission resolved.
+    pub fn canonical(&self) -> &Path {
+        &self.canonical
+    }
+
+    /// The directory the admission opened and checked.
+    pub fn directory(&self) -> &lillux::PinnedDirectory {
+        &self.directory
+    }
+
+    /// Another holder of the same admission: the same canonical root and a
+    /// duplicate of the same open directory descriptor, with no second
+    /// resolution of the path. For a flow that builds its launch more than
+    /// once from one admission.
+    pub fn try_clone(&self) -> anyhow::Result<Self> {
+        Ok(Self {
+            canonical: self.canonical.clone(),
+            directory: self.directory.try_clone()?,
+        })
+    }
+
+    /// Take the canonical root and the opened directory apart, for the one
+    /// caller that moves the directory into a launch.
+    pub fn into_parts(self) -> (PathBuf, lillux::PinnedDirectory) {
+        (self.canonical, self.directory)
+    }
+
+    /// A fixture's admission of a directory no node admitted. Not available
+    /// to a shipped build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(path: &Path) -> anyhow::Result<Self> {
+        let canonical = path.canonicalize()?;
+        let directory = lillux::PinnedDirectory::open(&canonical)?
+            .ok_or_else(|| anyhow::anyhow!("{} is not a directory", canonical.display()))?;
+        Ok(Self {
+            canonical,
+            directory,
+        })
+    }
+
+    /// A fixture that names a root path no folder holds: the path is only
+    /// text for the test to compare, and the held directory is a fresh empty
+    /// folder of its own. Not available to a shipped build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_named(path: &Path) -> anyhow::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "ryeos-named-fixture-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        // `create_dir` refuses a folder an earlier process left under a reused
+        // process id, so a fixture never inherits one. The folder lives in the
+        // system temp folder, which the host clears; tests do not remove it.
+        std::fs::create_dir(&folder)?;
+        let directory = lillux::PinnedDirectory::open(&folder)?
+            .ok_or_else(|| anyhow::anyhow!("the fixture folder is not a directory"))?;
+        Ok(Self {
+            canonical: path.to_path_buf(),
+            directory,
+        })
+    }
 }
 
 /// Admit `requested` as a live project for `key`. `every_owner` is whether
@@ -136,6 +220,94 @@ pub fn admit_live_project_path_reaching(
         canonical,
         directory,
     })
+}
+
+/// Admit `requested` as the live project of a launch confined to the
+/// workspace its route declared. No registration is read: the node's own
+/// route names the workspace. The workspace is pinned first, and the
+/// requested path, taken relative to it without resolving any link, is walked
+/// one folder at a time from that pin with no-follow opens, so a link at any
+/// step is refused and nothing is opened a second time by path. The answer's
+/// directory is the last pinned folder; its path is the workspace's path
+/// joined with the parts, for messages and records only. That path names the
+/// folder the pin already holds only because the workspace itself was opened
+/// without following a link; do not loosen that open. This is the only
+/// admission for a root no caller named.
+pub fn admit_confined_live_workspace(
+    workspace: &Path,
+    requested: &Path,
+) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
+    use LiveProjectPathRefusal::{BadPath, OutsideConfinedWorkspace};
+    use std::path::Component;
+
+    let pinned = lillux::PinnedDirectory::open(workspace)
+        .map_err(|error| {
+            BadPath(format!(
+                "confined workspace '{}' cannot be opened: {error:#}",
+                workspace.display()
+            ))
+        })?
+        .ok_or_else(|| {
+            BadPath(format!(
+                "confined workspace '{}' is not a directory",
+                workspace.display()
+            ))
+        })?;
+    // The parts below the workspace, lexically. A `..`, a root or a prefix
+    // part is never admitted, and neither is a path outside the workspace.
+    let relative: &Path = if requested.is_absolute() {
+        requested
+            .strip_prefix(workspace)
+            .map_err(|_| OutsideConfinedWorkspace)?
+    } else {
+        requested
+    };
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(name) => parts.push(name.to_owned()),
+            Component::CurDir => {}
+            _ => return Err(OutsideConfinedWorkspace),
+        }
+    }
+    let mut directory = pinned;
+    let mut canonical = workspace.to_path_buf();
+    for name in &parts {
+        canonical.push(name);
+        directory = match directory.open_child_directory(name) {
+            Ok(Some(child)) => child,
+            // The no-follow open said no. Say why, by looking at the entry
+            // for the message only: nothing is opened from this look.
+            Ok(None) | Err(_) => return Err(classify_unopened_part(&canonical)),
+        };
+    }
+    Ok(AdmittedLiveProject {
+        canonical,
+        directory,
+    })
+}
+
+/// Why a part of a confined path could not be opened as a folder: a link is
+/// outside the workspace, a missing part or one that is not a folder is a bad
+/// path naming the part, and anything else is a fault of the node.
+fn classify_unopened_part(part: &Path) -> LiveProjectPathRefusal {
+    fn fault(detail: String) -> LiveProjectPathRefusal {
+        tracing::error!(detail = %detail, "confined project path walk failed on the node side");
+        LiveProjectPathRefusal::ConfinedWalkFault(detail)
+    }
+    use LiveProjectPathRefusal::{BadPath, OutsideConfinedWorkspace};
+    match std::fs::symlink_metadata(part) {
+        Ok(meta) if meta.file_type().is_symlink() => OutsideConfinedWorkspace,
+        Ok(meta) if !meta.is_dir() => BadPath(format!("'{}' is not a folder", part.display())),
+        Ok(_) => fault(format!(
+            "'{}' could not be opened as a folder",
+            part.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            BadPath(format!("'{}' does not exist", part.display()))
+        }
+        Err(error) => fault(format!("'{}' could not be read: {error}", part.display())),
+    }
 }
 
 /// Whether a registration of exactly `canonical` is one `reaches` admits.
@@ -300,10 +472,11 @@ impl LiveProjectPathRefusal {
     pub fn into_handler_error(self) -> crate::handler_error::HandlerError {
         use crate::handler_error::HandlerError;
         match self {
-            Self::NotRegisteredToCaller | Self::NodeInternal(_) => {
-                HandlerError::Forbidden(self.to_string())
-            }
+            Self::NotRegisteredToCaller
+            | Self::NodeInternal(_)
+            | Self::OutsideConfinedWorkspace => HandlerError::Forbidden(self.to_string()),
             Self::BadPath(_) => HandlerError::BadRequest(self.to_string()),
+            Self::ConfinedWalkFault(_) => HandlerError::Internal(self.to_string()),
         }
     }
 }
@@ -366,6 +539,9 @@ pub fn admit_handler_live_path(
     admit_live_project_path_reaching(state, &ctx.fingerprint, every_owner, &reaches, requested)
         .map_err(LiveProjectPathRefusal::into_handler_error)
 }
+
+#[cfg(all(test, unix))]
+mod confined_workspace_tests;
 
 #[cfg(test)]
 mod identity_resolution_tests {

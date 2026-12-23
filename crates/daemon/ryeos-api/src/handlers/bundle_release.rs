@@ -2613,12 +2613,12 @@ async fn run_release_graph(
 ) -> anyhow::Result<Value> {
     async {
         ryeos_app::execution_policy::authorize_standard_local_live_execution(&context.scopes)?;
-        let project_path = ryeos_app::live_project_path::admit_handler_live_path(
+        let admitted = ryeos_app::live_project_path::admit_handler_live_path(
             &state,
             &context,
             std::path::Path::new(&launch.project_path),
-        )?
-        .canonical;
+        )?;
+        let project_path = admitted.canonical().to_path_buf();
         let resolved_authority =
             ryeos_app::execution_policy::resolve_standard_local_live_authority(
                 &project_path,
@@ -2627,7 +2627,7 @@ async fn run_release_graph(
                 &state.isolation,
             )?;
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path.clone(),
+            admitted,
             Arc::clone(&state.engine),
             resolved_authority.project,
         )?;
