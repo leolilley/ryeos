@@ -220,3 +220,49 @@ fn no_product_file_builds_a_keyless_grant_from_a_role_it_chooses() {
         "a product file builds a keyless grant from a role it chooses"
     );
 }
+
+/// The no-key mark says a context arrived from the none verifier with no
+/// key. Only the route code that builds the none verifier's context sets it
+/// in product code. The context's own definition and its unit tests, and the
+/// test-support builder in `state.rs` (a `cfg(test-support)` module), are the
+/// only other places in the sweep that call it; the sweep skips test files
+/// and `test_support` files as the other guards here do.
+#[test]
+fn only_the_route_code_sets_the_no_key_mark() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    assert!(files.len() > 500, "the sweep found {} files", files.len());
+    let mut found: Vec<String> = files
+        .iter()
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .filter(|relative| {
+            std::fs::read_to_string(root.join(relative))
+                .unwrap_or_default()
+                .contains(".arriving_without_a_key()")
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            "crates/daemon/ryeos-api/src/routes/invocation.rs".to_owned(),
+            "crates/daemon/ryeos-app/src/handler_context.rs".to_owned(),
+            "crates/daemon/ryeos-app/src/state.rs".to_owned(),
+        ],
+        "a new file sets the no-key mark"
+    );
+    let route =
+        std::fs::read_to_string(root.join("crates/daemon/ryeos-api/src/routes/invocation.rs"))
+            .unwrap();
+    assert_eq!(
+        route.matches(".arriving_without_a_key()").count(),
+        1,
+        "the route code sets the mark at one site"
+    );
+}
