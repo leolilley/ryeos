@@ -911,9 +911,11 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         "schedule_reauthorize_not_covered",
         "{body:#}"
     );
-    assert!(
-        body.to_string().contains("ryeos.read.project.live"),
-        "the refusal names the capability the grant lacks: {body:#}"
+    // The owner reads the stable code only: the capability the grant lacks is
+    // named for the node's own readers, not in the owner's answer.
+    assert_eq!(
+        body["message"], "the service refused the request",
+        "{body:#}"
     );
 
     // Resume under the narrowed grant: refused, typed.
