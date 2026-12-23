@@ -481,4 +481,33 @@ mod tests {
             None
         );
     }
+
+    /// The bytes a root or an apply-staged link was always signed over: with
+    /// no proof the field is absent, not null, so an older reader and every
+    /// stored signature see the same text.
+    #[test]
+    fn an_authority_with_no_proof_keeps_its_old_bytes() {
+        let old = Authority::NodeUnderRequest {
+            request_digest: "d".repeat(64),
+            proof_digest: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            format!(
+                r#"{{"signed_by":"node_under_request","request_digest":"{}"}}"#,
+                "d".repeat(64)
+            )
+        );
+        assert_eq!(
+            serde_json::to_string(&Authority::Operator).unwrap(),
+            r#"{"signed_by":"operator"}"#
+        );
+        let with = Authority::NodeUnderRequest {
+            request_digest: "d".repeat(64),
+            proof_digest: Some("p".repeat(64)),
+        };
+        let text = serde_json::to_string(&with).unwrap();
+        assert!(text.contains("proof_digest"));
+        assert_eq!(serde_json::from_str::<Authority>(&text).unwrap(), with);
+    }
 }
