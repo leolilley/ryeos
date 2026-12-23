@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-23T00:17:40Z:7baf09a4947d273bc2643b9941ea2b74ac69ac410559ca0e8486733bc7df45eb:ed25519.nGr2iXFINXX0SHi2tTTr4jzsX9GWAAo3hk6DvLVL6DbgqW2rikl2zT3wixPZkgQHAuPX0tFieyx7OZD7zDHFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T01:42:48Z:6ea5b6a8f925e79f3e55acb3de9ac5bb7b366b7620c5db15bb9cb5af46ca3e9c:ed25519.Hr4YiSzriPVcJYcBJtPD79HkYD1z6jlIfQwpvUyMK4RY7rzdBz/B3UMt1W2H/93RlvM/+aYDTEvWyTXib4/LBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -101,21 +101,22 @@ print("; ".join(found[:12]) if found else "the doctor's answer names no isolatio
 PY
 }
 
-# The node's own line for a run's private input materialization: the node log's
-# "private input materialization summary" event for one thread, as written
-# (reflinked_files, copied_files, copied_bytes), or why none was found.
+# The node's own line for how a run's realization reached the process: the node
+# log's "external realization binding" event for one thread, with its `binding`
+# value first, or why none was found.
 bind_line() {
-    local thread="$1" dir hit
+    local thread="$1" dir hit how
     dir="$(ls -dt /var/log/lillux-host-service/*/ 2>/dev/null | head -n 1 || true)"
     if [[ -z "$dir" ]]; then
         printf 'no host-service log directory'
         return
     fi
-    hit="$( { cat "${dir}current" 2>/dev/null || sudo -n cat "${dir}current" 2>/dev/null; } | grep -F 'private input materialization summary' | grep -F "$thread" | tail -n 1 | cut -c1-500 || true)"
+    hit="$( { cat "${dir}current" 2>/dev/null || sudo -n cat "${dir}current" 2>/dev/null; } | sed 's/\x1b\[[0-9;]*m//g' | grep -F 'external realization binding' | grep -F "$thread" | grep -F 'mount=' | tail -n 1 | cut -c1-600 || true)"
     if [[ -n "$hit" ]]; then
-        printf '%s' "$hit"
+        how="$(printf '%s' "$hit" | grep -o 'binding="[a-z_]*"' | head -n 1 || true)"
+        printf '%s :: %s' "${how:-binding=unreadable}" "$hit"
     else
-        printf 'no "private input materialization summary" line for %s in %scurrent' "$thread" "$dir"
+        printf 'NONE: no "external realization binding" line for %s in %scurrent' "$thread" "$dir"
     fi
 }
 
@@ -277,6 +278,7 @@ before="$(daemon_identity)"
 [[ "$before" != "None None" ]] || { note "FAIL the daemon's identity could not be read"; exit 1; }
 stops=0
 unseen=0
+unbound=0
 for n in $(seq 1 "$runs"); do
     rc=0
     run execute tool:largetree/hold --project "$project" --project-snapshot "$snapshot_hash" >"$work/run.out" 2>"$work/run.err" </dev/null || rc=$?
@@ -297,7 +299,9 @@ for n in $(seq 1 "$runs"); do
     fi
     seen_thread="$(printf '%s' "$seen_cwd" | grep -o 'T-[0-9a-f-]*' | head -n 1 || true)"
     note "    run $n/$runs isolation (node doctor): $(isolation_report)"
-    note "    run $n/$runs bind line (node log, ${seen_thread:-no thread id in the child cwd}): $(bind_line "$seen_thread")"
+    bound_note="$(bind_line "$seen_thread")"
+    note "    run $n/$runs bind line (node log, ${seen_thread:-no thread id in the child cwd}): $bound_note"
+    [[ "$bound_note" == NONE:* || "$bound_note" == no\ host-service* ]] && unbound=$((unbound + 1))
     after="$(daemon_identity)"
     if [[ "$after" == "$before" ]]; then
         if [[ "$held" == yes* ]]; then verdict=PASS; else verdict=FAIL; fi
@@ -316,6 +320,10 @@ for n in $(seq 1 "$runs"); do
 done
 
 note "last recorded stop at the end: $(last_stop)"
+if ((unbound > 0)); then
+    note "FAIL the node log has no external realization binding line for $unbound of $runs runs"
+    exit 1
+fi
 if ((unseen > 0)); then
     note "FAIL the tool child did not see the 1 GiB tree in $unseen of $runs runs, so the runs show nothing"
     exit 1
