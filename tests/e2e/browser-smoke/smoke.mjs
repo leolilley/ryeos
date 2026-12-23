@@ -393,6 +393,8 @@ await page.screenshot({ path: join(shots, 'launcher.png'), timeout: 90000 });
 // link (a block anchor to this origin). The offer lives in this page's runtime, so the press check
 // below runs before the reload. Whether the seat may open documents is printed on its own line.
 if (process.env.RYEOS_SMOKE_PLANT_PRESS === 'off') console.log('PLANT ON (press off): the accessibility presses are dropped from the record of what reaches Rust, so the press check must fail');
+let offerAppeared = false;
+let openSurfacePresses = 0;
 const documentItem = await page.evaluate(() => {
   const launcher = document.querySelector('[data-rune-a11y] [aria-label="Launch"]');
   const named = [...(launcher ? launcher.querySelectorAll('*') : [])]
@@ -419,7 +421,9 @@ if (!documentItem.found) {
       'the node confirms the document offer and the page offers an Open Surface link',
       60000,
     );
+    offerAppeared = offered;
     if (!offered) {
+      failures.push('no Open Surface offer appeared within 60 s of pressing "New presentation document": there is no link for the press check, which is skipped');
       const status = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] *')].map((el) => (el.textContent || '').trim()).filter((text) => /Preparing|Preparation|prepared Surface/.test(text)).slice(0, 6));
       console.log(`document offer: no Open Surface link; the offer reads ${JSON.stringify(status)}`);
     }
@@ -444,7 +448,8 @@ if (!documentItem.found) {
 //   run-tab        text-run anchor, `target=_blank`             open a window and send nothing
 //   run-link       text-run anchor with a path or `#` (opaque)  send exactly one `a11y_link` with a path and
 //                                                               an index, open nothing, keep the URL
-{
+if (!offerAppeared) console.log('press check skipped: no Open Surface offer appeared');
+if (offerAppeared) {
   const classify = `(a) => {
     const href = a.getAttribute('href');
     const block = a._a11yPath !== undefined;
@@ -521,6 +526,7 @@ if (!documentItem.found) {
     const opensTab = link.kind === 'block-tab' || link.kind === 'run-tab';
     if (popups.length !== (opensTab ? 1 : 0)) failures.push(`pressing ${label} opened ${popups.length} windows; it must open ${opensTab ? 'exactly one' : 'none'}`);
     if (link.kind === 'block-press') {
+      if (link.label.trim() === 'Open Surface' && sent.length === 1 && sent[0].kind === 'a11y_press' && /document:\d+:open$/.test(String(sent[0].path))) openSurfacePresses += 1;
       if (link.label.trim() === 'Open Surface' && sent.length === 1 && !/document:\d+:open$/.test(String(sent[0].path))) failures.push(`pressing ${label} sent an a11y_press with path ${JSON.stringify(sent[0].path)}, not the offer's document:<id>:open`);
       if (sent.length !== 1 || sent[0].kind !== 'a11y_press' || sent[0].path !== outcome.path) failures.push(`pressing ${label} must send exactly one a11y_press with the anchor's path ${JSON.stringify(outcome.path)}; sent ${JSON.stringify(sent)}`);
       else pressedToRust += 1;
@@ -553,6 +559,9 @@ if (!documentItem.found) {
     for (const opened of popups) await opened.close().catch(() => {});
   }
   page.context().off('page', onPage);
+  const openSurfaceLinks = links.filter((link) => link.label.trim() === 'Open Surface').length;
+  if (openSurfaceLinks !== 1) failures.push(`the page lists ${openSurfaceLinks} Open Surface links; the one offer it prepared must give exactly one`);
+  if (openSurfacePresses !== 1) failures.push(`${openSurfacePresses} presses of the Open Surface link reached Rust as a document:<id>:open a11y_press; exactly one must`);
   // A press that should reach Rust and was never made checked nothing about the way to Rust.
   if (pressedToRust === 0) failures.push('no link on the page was one whose press reaches Rust (a block anchor to this origin or a text-run link): the Rust half of the press check measured nothing');
 }
