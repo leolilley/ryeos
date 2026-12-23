@@ -63,6 +63,7 @@ fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
         text(key),
         "--operator-custody",
         "file",
+        "--confirm-plan",
         "--json",
     ];
     ryeos(app_root, home, &args)
@@ -132,6 +133,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor() {
         !dispatch.status.success()
             && shown.contains("is set aside")
             && shown.contains("bundle `core`")
+            && shown.contains("ryeos init")
             && shown.contains("ryeos bundle install"),
         "{shown}"
     );

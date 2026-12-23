@@ -155,7 +155,7 @@ impl UnadmittedCommand {
     /// shows for it.
     pub fn set_aside_text(&self) -> String {
         format!(
-            "`ryeos {}` is set aside: command item `{}` of bundle `{}` was never admitted ({}); {}; `ryeos doctor` lists it under bundle_commands, and `ryeos bundle install` for the bundle, run as an identity whose grant holds what it needs, admits it once the commands that run it are admitted; no step restores the commands of bundle `core` itself today",
+            "`ryeos {}` is set aside: command item `{}` of bundle `{}` was never admitted ({}); {}; `ryeos doctor` lists it under bundle_commands, and `ryeos init` admits it again when the first holder's grant holds what it needs, as does `ryeos bundle install` for the bundle run as an identity whose grant holds it",
             self.tokens.join(" "),
             self.item,
             self.bundle,

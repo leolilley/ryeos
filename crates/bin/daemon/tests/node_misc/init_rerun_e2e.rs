@@ -62,6 +62,7 @@ fn init(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Outpu
         text(key),
         "--operator-custody",
         "file",
+        "--confirm-plan",
         "--json",
     ];
     if let Some(holder) = holder {
