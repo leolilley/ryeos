@@ -52,7 +52,7 @@ pub(crate) fn operator_caller(
     node: &NodeIdentity,
     operator_fingerprint: &str,
 ) -> Result<StoppedNodeCaller> {
-    let Some(stored) = ryeos_node_runtime::identity::load_verified_authorized_key(
+    let Some(stored) = ryeos_node_runtime::identity::load_grant_through_end(
         operator_fingerprint,
         authorized_keys_dir,
         node,
@@ -77,15 +77,24 @@ pub(crate) fn operator_caller(
     )
     .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?;
     let refused = |refusal: RoleRefusal| anyhow::anyhow!("{}: {refusal}", refusal.code());
-    let roles = stored
-        .content
+    let effective =
+        ryeos_node_runtime::role_gate::content_at(&stored, lillux::time::unix_secs_now(), |name| {
+            Role::read_live(engine, name, node.fingerprint())
+        })
+        .map_err(|error| match error {
+            ryeos_node_runtime::role_gate::StandingRefusal::Role(refusal) => refused(refusal),
+            ryeos_node_runtime::role_gate::StandingRefusal::Ended(error) => {
+                anyhow::anyhow!("{}: {error}", error.code())
+            }
+        })?;
+    let roles = effective
         .roles
         .iter()
         .map(|name| Role::read_live(engine, name, node.fingerprint()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(refused)?;
     let needs_custody =
-        names_custody(&stored.content.conditions) || roles.iter().any(Role::names_custody);
+        names_custody(&effective.conditions) || roles.iter().any(Role::names_custody);
     let facts = RequestFacts {
         custody: needs_custody
             .then(|| {
@@ -101,13 +110,10 @@ pub(crate) fn operator_caller(
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
         ..RequestFacts::default()
     };
-    judge_all(&stored.content.conditions, &facts)
+    judge_all(&effective.conditions, &facts)
         .map_err(|unmet| anyhow::anyhow!("{}: {unmet}", unmet.code()))?;
-    let grant = ryeos_node_runtime::role_gate::caller_grant_from(
-        &stored.content,
-        identity,
-        &facts,
-        |name| {
+    let grant =
+        ryeos_node_runtime::role_gate::caller_grant_from(&effective, identity, &facts, |name| {
             roles
                 .iter()
                 .find(|role| role.name == name)
@@ -117,9 +123,8 @@ pub(crate) fn operator_caller(
                         name: name.to_owned(),
                     })
                 })
-        },
-    )
-    .map_err(refused)?;
+        })
+        .map_err(refused)?;
     Ok(StoppedNodeCaller {
         scopes: grant.unnarrowed_names(),
         grant: Some(grant),

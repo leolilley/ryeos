@@ -1284,6 +1284,10 @@ fn resolve_offline_cwd(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[path = "offline_dispatch_node_hooks_tests.rs"]
+mod node_hooks_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
@@ -1396,17 +1400,17 @@ mod tests {
         ));
     }
 
-    struct Fixture {
+    pub(super) struct Fixture {
         _tmp: tempfile::TempDir,
-        system: PathBuf,
+        pub(super) system: PathBuf,
         project: PathBuf,
         bundle: PathBuf,
-        key: Ed25519SigningKey,
+        pub(super) key: Ed25519SigningKey,
         node_key: Ed25519SigningKey,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             // Exec tests are re-entered in a subprocess. Their parent owns
             // cleanup because successful exec cannot run Rust destructors.
             let tmp = match std::env::var_os("RYEOS_CLIENT_EXEC_TEST_ROOT") {
@@ -1898,10 +1902,12 @@ else:
 
     #[test]
     fn help_shows_node_metadata_only_for_an_explicitly_selected_node() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: crate::help_source::HelpSource::BuiltinOnly,
         };
         let node = crate::help::SelectedNode {
@@ -1930,6 +1936,7 @@ else:
 
     #[test]
     fn offline_dispatch_executes_descriptor_declared_tool() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let argv = vec!["custom".to_string(), "leo".to_string()];
 
@@ -1945,6 +1952,7 @@ else:
 
     #[test]
     fn live_project_flag_is_carried_off_the_parameter_tail_and_runs_a_live_tool() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_standard_descriptors(Some("local_execute: tool:custom/echo\n"));
         fixture.write_signed(
@@ -2020,6 +2028,7 @@ else:
 
     #[test]
     fn a_registered_engine_refuses_a_project_at_the_node_config_directory() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let roots: Vec<PathBuf> = crate::node_descriptors::load_verified_snapshot(&fixture.system)
             .unwrap()
@@ -2114,6 +2123,7 @@ else:
 
     #[test]
     fn offline_service_without_tool_impl_dispatches_standalone_service() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_standard_descriptors(None);
 
@@ -2137,6 +2147,7 @@ else:
 
     #[test]
     fn offline_dispatch_maps_project_flag_to_project_path_schema() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
 
         let result = expect_json(
@@ -2214,6 +2225,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_non_bin_command() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2244,6 +2256,7 @@ else:
 
     #[test]
     fn offline_tool_accepts_path_style_binary_ref() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2270,6 +2283,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_removed_runtime_interpolation() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2298,6 +2312,7 @@ else:
 
     #[test]
     fn offline_tool_rejects_invalid_runtime_argument_shape() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_signed(
             &fixture
@@ -2325,6 +2340,7 @@ else:
 
     #[test]
     fn offline_tool_preserves_literal_runtime_argument() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         fixture.write_bin(
             "capture-arg",
@@ -2389,6 +2405,7 @@ else:
 
     #[test]
     fn offline_client_exec_forwards_tail() {
+        ryeos_engine::skip_without_live_bundles!();
         if let Some((project, captured)) = run_client_exec_test("offline_client_exec_forwards_tail")
         {
             let lines: Vec<&str> = captured.lines().collect();
@@ -2442,6 +2459,7 @@ else:
 
     #[test]
     fn offline_client_maps_command_defaults_through_launch_args() {
+        ryeos_engine::skip_without_live_bundles!();
         if let Some((project, captured)) =
             run_client_exec_test("offline_client_maps_command_defaults_through_launch_args")
         {
@@ -2519,6 +2537,7 @@ config:
     /// found under the app root.
     #[test]
     fn project_sign_uses_exactly_the_selected_key() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
         let selected_fingerprint =
@@ -2563,6 +2582,7 @@ config:
 
     #[test]
     fn project_sign_refuses_an_untrusted_selected_key() {
+        ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
         let untrusted = Ed25519SigningKey::generate();

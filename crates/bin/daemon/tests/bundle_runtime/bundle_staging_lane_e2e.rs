@@ -149,7 +149,11 @@ async fn sign_apply(
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            remote: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
         },
         key,
     )
@@ -259,11 +263,18 @@ async fn publish_bundle(
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
-    let signature = record.sign_operator(&fixture.user).expect("sign");
+    let signature = record.sign_as_owner(&fixture.user).expect("sign");
     let (status, published) = service(
         a,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&fixture.user.public_key())
+            ),
+        }),
     )
     .await;
     assert_eq!(status, 200, "{bundle}: {published:#}");

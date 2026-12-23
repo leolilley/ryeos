@@ -56,8 +56,36 @@ pub fn reopen_test_state(tmpdir: &tempfile::TempDir) -> (TestStateStore, AppStat
 /// Build an AppState backed by the live workspace bundles.
 /// Suitable for resolution paths that must distinguish a missing item from an
 /// unknown kind using the real kind, parser, and composer registries.
+///
+/// The node's own space (the state's app root) is the engine's node-config
+/// root, so an item planted under it (a role, for one) is found.
 pub fn build_test_state_with_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
-    build_test_state_with_engine(Arc::new(build_live_bundle_engine()))
+    let tmpdir = tempfile::TempDir::new().unwrap();
+    // The node's key is made first so the engine trusts the roles it signs
+    // in the node's own space.
+    let key_path = tmpdir.path().join("identity").join("node-key.pem");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+    let mut engine = build_live_bundle_engine().with_node_config_root(tmpdir.path().to_path_buf());
+    engine.trust_store = engine
+        .trust_store
+        .with_added_signer(
+            identity.verifying_key(),
+            "test-support: node",
+            ryeos_engine::trust::SignerScope {
+                spaces: vec![ryeos_engine::trust::SignerSpace::Node],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+        )
+        .unwrap();
+    identity
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(
+            tmpdir.path(),
+        ))
+        .unwrap();
+    ryeos_node_runtime::operator_identity::test_support::install_operator(tmpdir.path(), &identity);
+    let (store_owner, state) = build_test_state_at(tmpdir.path(), Arc::new(engine), false);
+    (tmpdir, store_owner, state)
 }
 
 pub fn build_test_state_with_engine(

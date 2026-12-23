@@ -13,8 +13,8 @@ use crate::issuer_chain::{IssuerRefusal, judge_grant};
 
 const READ: &str = "ryeos.execute.service.vault/list";
 
-const NARROW: &str = "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    pass_on: true\nexpiry_required: false\n";
-const WIDE: &str = "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    pass_on: true\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    pass_on: true\nexpiry_required: false\n";
+const NARROW: &str = "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    pass_on: true\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+const WIDE: &str = "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    pass_on: true\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    pass_on: true\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
 
 fn id(digit: char) -> PrincipalId {
     format!("pid:v1:{}", digit.to_string().repeat(64))

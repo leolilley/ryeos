@@ -21,7 +21,7 @@ pub struct HookSources {
     pub builtin: Vec<HookDefinition>,
     pub infrastructure: Vec<HookDefinition>,
     pub context: Vec<HookDefinition>,
-    pub operator: Vec<HookDefinition>,
+    pub node: Vec<HookDefinition>,
     pub project: Vec<HookDefinition>,
 }
 
@@ -34,7 +34,7 @@ impl HookSources {
         self.builtin.retain(retain);
         self.infrastructure.retain(retain);
         self.context.retain(retain);
-        self.operator.retain(retain);
+        self.node.retain(retain);
         self.project.retain(retain);
     }
 
@@ -45,7 +45,7 @@ impl HookSources {
             (HookLayer::Builtin, self.builtin),
             (HookLayer::Infrastructure, self.infrastructure),
             (HookLayer::Context, self.context),
-            (HookLayer::Operator, self.operator),
+            (HookLayer::Node, self.node),
             (HookLayer::Project, self.project),
         ] {
             layered.extend(
@@ -63,7 +63,7 @@ impl HookSources {
             builtin: plan.builtin.hooks.clone(),
             infrastructure: plan.infrastructure.hooks.clone(),
             context: plan.context.hooks.clone(),
-            operator: plan.operator.hooks.clone(),
+            node: plan.node.hooks.clone(),
             project: plan.project.hooks.clone(),
         }
     }

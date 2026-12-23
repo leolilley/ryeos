@@ -208,7 +208,7 @@ impl Fixture {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: self.node.fingerprint().to_owned(),
             signer_fingerprint: fingerprint(&self.operator),
-            signer_grant_digest: None,
+            signer_grant_digest: Some(self.grant_digest_of(&self.operator)),
             signer_origin_site_id: None,
             operation: operation.to_owned(),
             arguments,
@@ -218,6 +218,17 @@ impl Fixture {
             issued_at: stamp(-30),
             not_after: stamp(3600),
         }
+    }
+
+    /// The digest of `key`'s grant file on the node, which a request signed
+    /// by that key names.
+    fn grant_digest_of(&self, key: &Ed25519SigningKey) -> String {
+        lillux::sha256_hex(
+            &std::fs::read(
+                authorized_keys_dir(self.path()).join(format!("{}.toml", fingerprint(key))),
+            )
+            .unwrap(),
+        )
     }
 
     fn restart_body(&self) -> RequestBody {
@@ -236,12 +247,12 @@ impl Fixture {
 
     fn drop_bytes(&self, bytes: &[u8]) -> String {
         let name = lillux::sha256_hex(bytes);
-        // A request that names no grant digest is a local signer's: the
+        // A request that names no origin site is a local signer's: the
         // command wrote it into the inbox on this machine. A remote
-        // operator's request names the grant it was signed under and
+        // operator's request names the site its grant is bound to and
         // arrives over the network.
         let remote = SignedRequest::parse(bytes)
-            .map(|request| request.body.signer_grant_digest.is_some())
+            .map(|request| request.body.signer_origin_site_id.is_some())
             .unwrap_or(false);
         if !remote {
             self.store.record_local_arrival(&name).unwrap();
@@ -697,7 +708,17 @@ fn a_remote_request_without_a_grant_digest_is_refused() {
     body.signer_origin_site_id = None;
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::GrantChanged);
+    assert_eq!(fx.only_refusal(), RefusalReason::GrantMissing);
+    // The receipt's closed code is the request's own refusal code.
+    assert_eq!(
+        serde_json::to_value(fx.refusals()[0].body.reason).unwrap(),
+        "offline_request_grant_missing"
+    );
+    let detail = fx.refusals()[0].body.detail.clone();
+    assert!(
+        detail.contains(crate::offline_operation::contract::GRANT_MISSING),
+        "{detail}"
+    );
 }
 
 #[test]
@@ -1640,7 +1661,7 @@ fn install_full_role(app_root: &Path) {
     std::fs::create_dir_all(&roles).unwrap();
     std::fs::write(
         roles.join("full.yaml"),
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     )
     .unwrap();
 }

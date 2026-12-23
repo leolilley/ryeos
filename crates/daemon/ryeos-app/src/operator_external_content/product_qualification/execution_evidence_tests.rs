@@ -303,7 +303,7 @@ fn empty_hook_plan() -> Value {
         "builtin":{"hooks":[],"dispatch_caps":[]},
         "infrastructure":{"hooks":[],"dispatch_caps":[]},
         "context":{"hooks":[],"dispatch_caps":[]},
-        "operator":{"hooks":[],"dispatch_caps":[]},
+        "node":{"hooks":[],"dispatch_caps":[]},
         "project":{"hooks":[],"dispatch_caps":[]},
         "sources":[]
     })
@@ -325,7 +325,7 @@ fn leaf_proof_rejects_real_hooks_in_every_layer_and_malformed_plans() {
         ("builtin", "bundle", "trusted_bundle"),
         ("infrastructure", "bundle", "trusted_bundle"),
         ("context", "bundle", "trusted_bundle"),
-        ("operator", "node", "trusted_node"),
+        ("node", "node", "trusted_node"),
         ("project", "project", "trusted_project"),
     ] {
         let mut hooks = empty.clone();

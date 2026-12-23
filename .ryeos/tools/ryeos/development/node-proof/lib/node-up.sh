@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:20023d19f6c33d24620344e389a8a335457c0947da73b83951595b59c0846f34:ed25519.rTOf1BPV+INsv87hTzS8Jdwv5CTM+1qFJmaj+Wij1nL1+n8d6bqxDzfalIh93OWT20nZ/3yDeNL8Vbn855lABg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:34:28Z:17e26fcf25e5ea5cac6e1b056b9f8bdb5b4ad39ea827d6ea1b0252ab2d90d550:ed25519.oUVUKGb1XoVtSJlPJ0EIRH/cW0SziFQRTXrISwYDqiYRSfUmqI0YJ6S0ZQFvF5cfZ/gwr12zjkwhaRWqEEWhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -312,7 +312,7 @@ fi
 #   --bind                        the persisted loopback endpoint
 #   --trust-file (when given)     the publisher trust for a dev-signed tree
 printf 'node-up: initialising %s (%s, %s) at %s\n' "$name" "$profile" "$host_class" "$bind" >&2
-init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
+init_args=(init --non-interactive --confirm-plan --app-root "$app_root" --source "$source_dir"
     --substrate-image-digest "$("$ryeos_bin" node substrate-digest --bin-dir "$bin_dir")"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")

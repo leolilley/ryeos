@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:e72a70403770b6b36420e18d213f3b6ea40e056bae6594521ed1cc121459243e:ed25519.KdJugpLQ7vlqje1/zeF0zq7QsmETXUJ7RgO6JbnnXTxkD9FHwTZybphuj4ucocirk0ruwROIaGnEX4sU7+6hBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:22:37Z:ede144f212e08ab9a67c0caf31d978e1126ce04af5839f1de93b1c6d9706f8a6:ed25519./mQNAJUT8f0yoeUa2/IR3k33uZJ/E3ZOdNoXFgiAt3Xlb6OHXEhQXTEVWNwvo2smYEERzojTWXrp0FJQWo5uBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI validation helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -11,7 +11,9 @@
 # refused when:
 #   - it has any trigger but workflow_dispatch (pull_request_target is named);
 #   - its text contains `secrets.` or `secrets: inherit`, or names `id-token`;
-#   - the workflow or a job holds any permission but `contents: read`;
+#   - the workflow holds any permission but `contents: read`, or a job holds
+#     any but `contents: read`, except that the job `node-proof`, which
+#     downloads the CI build a dispatch names, may also hold `actions: read`;
 #   - a job calls a reusable workflow (`uses:` at job level);
 #   - a run step contains `git push`, `gh release`, `gh workflow run` or
 #     `publish-`;
@@ -52,8 +54,13 @@ def triggers(doc):
     return []
 
 
-def permission_faults(where, permissions):
-    if permissions == {"contents": "read"}:
+# The one job that reads another run's artifact, so the one job that may hold
+# `actions: read`.
+DOWNLOADING_JOB = "node-proof"
+
+
+def permission_faults(where, permissions, allowed=({"contents": "read"},)):
+    if permissions in allowed:
         return []
     return [f"{where}: permissions must be exactly `contents: read`, found {permissions!r}"]
 
@@ -102,7 +109,15 @@ def faults(text):
     for job_name, job in (doc.get("jobs") or {}).items():
         where = f"job {job_name}"
         if "permissions" in job:
-            found += permission_faults(where, job["permissions"])
+            found += permission_faults(
+                where,
+                job["permissions"],
+                allowed=(
+                    ({"contents": "read"}, {"contents": "read", "actions": "read"})
+                    if job_name == DOWNLOADING_JOB
+                    else ({"contents": "read"},)
+                ),
+            )
         if "uses" in job:
             found.append(f"{where}: calls a reusable workflow (job-level uses)")
         for number, step in enumerate(job.get("steps") or [], 1):

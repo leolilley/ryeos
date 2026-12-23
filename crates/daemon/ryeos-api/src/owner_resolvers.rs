@@ -174,6 +174,41 @@ fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String>
     }
 }
 
+/// What a publication covers: a frozen export, named by its manifest hash (the
+/// identity that froze it; a hash the node never froze is absent), or a
+/// recorded run, named by its chain root id (the identity stamped on the run).
+/// A thread id is never a 64-digit hash, so the two forms do not meet.
+fn publication_root(state: &AppState, named: &str) -> Result<RecordOwner, String> {
+    if !lillux::valid_hash(named) {
+        return thread(state, named);
+    }
+    let node_key = state.identity.signing_key().public_key();
+    let frozen = ryeos_engine::trust::load_freeze(&state.config.app_root, &node_key, named)
+        .map_err(internal)?;
+    Ok(match frozen {
+        None => RecordOwner::Absent,
+        Some(record) => record
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
+}
+
+/// A stored publication, named by its id: the identity sealed on it when it
+/// was stored.
+fn publication(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    let node_key = state.identity.signing_key().public_key();
+    let loaded = ryeos_engine::trust::load_publication(&state.config.app_root, &node_key, id)
+        .map_err(internal)?;
+    Ok(match loaded.stored {
+        None => RecordOwner::Absent,
+        Some(stored) => stored
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
+}
+
 /// A command: the owner of the thread it was sent to.
 fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     let Ok(command_id) = command_id.parse::<i64>() else {
@@ -289,6 +324,8 @@ pub fn registry() -> OwnerResolvers {
         ("product_witness", product_witness as ResolveOwner),
         ("project", project as ResolveOwner),
         ("project_identity", project_identity as ResolveOwner),
+        ("publication", publication as ResolveOwner),
+        ("publication_root", publication_root as ResolveOwner),
         ("qualification", qualification as ResolveOwner),
         ("testimony_issuer", testimony_issuer as ResolveOwner),
         ("retained_binding", retained_binding as ResolveOwner),
@@ -357,6 +394,8 @@ mod tests {
             "bundle_stage",
             "project",
             "project_identity",
+            "publication",
+            "publication_root",
             "qualification",
             "qualification_operation",
             "qualification_termination",

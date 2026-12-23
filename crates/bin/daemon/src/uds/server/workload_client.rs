@@ -247,6 +247,7 @@ pub(super) fn prepare_for_dedicated_boot(
         max_invocations_per_boot: request.max_invocations_per_boot,
         max_lifetime_seconds: request.max_lifetime_seconds,
         max_request_bytes: node_policy.max_request_bytes,
+        max_collect_result_bytes: admitted_collect_cap(node_policy),
     };
     let grant_digest = grant.digest()?;
 
@@ -584,6 +585,14 @@ fn present_admitted_executions(
     Ok(presentation)
 }
 
+/// The collect cap a grant carries: the node policy's own value, fixed at
+/// admission.
+fn admitted_collect_cap(
+    node_policy: &ryeos_runtime::workload_client::WorkloadClientNodePolicy,
+) -> u32 {
+    node_policy.max_collect_result_bytes
+}
+
 fn digest_value(value: &impl serde::Serialize) -> Result<String> {
     let value = serde_json::to_value(value)?;
     let canonical = lillux::canonical_json(&value)?;
@@ -856,39 +865,47 @@ fn collect_request(
         let WorkloadClientOperation::Collect(collect) = &dispatch.request.operation else {
             bail!("workload operation is not a collect");
         };
-        let child_id = collect.child_thread_id.as_str();
-        let link = collect_link_facts(state, child_id)?;
-        let thread = state.threads.get_thread(child_id)?;
-        collect_outcome(
-            grant,
-            link.as_ref().map(|(parent_chain_root, relation)| {
-                (parent_chain_root.as_str(), relation.as_str())
-            }),
-            thread
-                .as_ref()
-                .and_then(|thread| thread.requested_by.as_deref()),
-            thread.as_ref().map(collected_child_from_thread),
-            || {
-                Ok(state.threads.get_thread_result(child_id)?.map(|record| {
-                    WorkloadClientCollectedResult {
-                        outcome_code: record.outcome_code,
-                        result: record.result,
-                        error: record.error,
-                    }
-                }))
-            },
-            || {
-                Ok(ryeos_app::vault::node_held_secret_values(
-                    &state.secret_sources(),
-                )?)
-            },
-        )
+        collect_from_records(state, grant, collect.child_thread_id.as_str())
     })();
     WorkloadClientResponseFrame {
         protocol: WORKLOAD_CLIENT_PROTOCOL.to_owned(),
         request_id,
         outcome: outcome.unwrap_or_else(|error| classify_workload_dispatch_error(&error)),
     }
+}
+
+/// Decide one collect from the daemon's own records: the child's link, its
+/// thread row and its recorded result, each read from the state store.
+fn collect_from_records(
+    state: &AppState,
+    grant: &AdmittedWorkloadClientGrant,
+    child_id: &str,
+) -> Result<WorkloadClientOutcome> {
+    let link = collect_link_facts(state, child_id)?;
+    let thread = state.threads.get_thread(child_id)?;
+    collect_outcome(
+        grant,
+        link.as_ref()
+            .map(|(parent_chain_root, relation)| (parent_chain_root.as_str(), relation.as_str())),
+        thread
+            .as_ref()
+            .and_then(|thread| thread.requested_by.as_deref()),
+        thread.as_ref().map(collected_child_from_thread),
+        || {
+            Ok(state.threads.get_thread_result(child_id)?.map(|record| {
+                WorkloadClientCollectedResult {
+                    outcome_code: record.outcome_code,
+                    result: record.result,
+                    error: record.error,
+                }
+            }))
+        },
+        || {
+            Ok(ryeos_app::vault::node_held_secret_values(
+                &state.secret_sources(),
+            )?)
+        },
+    )
 }
 
 /// The facts of a child's link that decide a collect, read from the daemon's
@@ -997,7 +1014,7 @@ fn collect_outcome<S: AsRef<str>>(
             record
         });
     }
-    if !child.result_within_cap()? {
+    if !child.result_within_cap(grant.max_collect_result_bytes as usize)? {
         return Ok(WorkloadClientOutcome::Failed {
             code: ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE.to_owned(),
             message: "the child's result exceeds the per-call collect byte cap".to_owned(),
@@ -1151,6 +1168,10 @@ fn bounded_error(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
+#[path = "workload_client_live_collect_tests.rs"]
+mod live_collect_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1177,7 +1198,7 @@ mod tests {
     const SESSION: &str = "T-00000000-0000-4000-8000-0000000000aa";
     const CHILD: &str = "T-00000000-0000-4000-8000-0000000000c1";
 
-    fn collect_grant(detached: bool, collect: bool) -> AdmittedWorkloadClientGrant {
+    pub(super) fn collect_grant(detached: bool, collect: bool) -> AdmittedWorkloadClientGrant {
         let mut execution = test_execution("tool:project/check");
         execution.detached = detached;
         execution.collect = collect;
@@ -1208,6 +1229,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         }
     }
 
@@ -1421,6 +1443,55 @@ mod tests {
             ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE
         );
         assert!(!retryable);
+    }
+
+    #[test]
+    fn the_policys_collect_cap_is_the_one_the_grant_carries() {
+        let policy: ryeos_runtime::workload_client::WorkloadClientNodePolicy =
+            serde_json::from_value(json!({
+                "protocol": ryeos_runtime::workload_client::WORKLOAD_CLIENT_PROTOCOL,
+                "delegation_cap_ceiling": ["ryeos.execute.*"],
+                "allowed_effect_classes": ["live"],
+                "allowed_workspace_access": ["immutable_current_generation"],
+                "max_executions": 1,
+                "max_ref_bindings_per_execution": 0,
+                "max_calls_per_execution": 1,
+                "max_in_flight": 2,
+                "max_invocations_per_boot": 8,
+                "max_lifetime_seconds": 300,
+                "max_request_bytes": 4096,
+                "max_collect_result_bytes": 1234,
+            }))
+            .unwrap();
+        assert_eq!(admitted_collect_cap(&policy), 1234);
+    }
+
+    #[test]
+    fn a_result_is_held_to_the_cap_the_grant_carries() {
+        let mut grant = collect_grant(true, true);
+        grant.max_collect_result_bytes = 64;
+        let owner = grant.owner_principal.clone();
+        let collect = |text: &str| {
+            let text = text.to_owned();
+            collect_outcome(
+                &grant,
+                Some((SESSION, "dispatch")),
+                Some(owner.as_str()),
+                Some(child_row("completed")),
+                move || recorded_result(json!(text)),
+                no_secrets,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            collect(&"x".repeat(200)),
+            WorkloadClientOutcome::Failed { code, .. }
+                if code == ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE
+        ));
+        assert!(!matches!(
+            collect("small"),
+            WorkloadClientOutcome::Failed { .. }
+        ));
     }
 
     #[test]
@@ -1798,7 +1869,7 @@ mod tests {
         assert!(matches!(running, WorkloadClientOutcome::Collected { .. }));
     }
 
-    fn session_thread(thread_id: &str) -> ryeos_app::state_store::NewThreadRecord {
+    pub(super) fn session_thread(thread_id: &str) -> ryeos_app::state_store::NewThreadRecord {
         let hash = "a".repeat(64);
         ryeos_app::state_store::NewThreadRecord {
             thread_id: thread_id.to_string(),

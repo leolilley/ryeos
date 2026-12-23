@@ -93,8 +93,7 @@ impl HandlerContext<'_> {
         let operator =
             ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)?;
         ensure!(
-            self.request.signer_fingerprint == operator.fingerprint()
-                && self.request.signer_grant_digest.is_none(),
+            self.request.signer_fingerprint == operator.fingerprint(),
             "consent_signer_not_operator: operation `{}` writes a document that records the \
              operator's consent, and that document names this node's operator key {}, so the \
              request must be signed by that key, not {}; another holder of the node's grants \
@@ -110,8 +109,8 @@ impl HandlerContext<'_> {
     /// node key under the request when the node's operator signed it, and
     /// the node key alone when a delegated signer did.
     pub fn sealing_signer(&self) -> crate::apply_authority::DocumentSigner<'_> {
-        let local_operator = self.request.signer_grant_digest.is_none()
-            && ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
+        let local_operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
                 .is_ok_and(|operator| operator.fingerprint() == self.request.signer_fingerprint);
         if local_operator {
             crate::apply_authority::DocumentSigner::Request {
@@ -728,6 +727,25 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the binding epoch file the cutover publishes",
             rerun: Rerun::ConvergesOverEffect,
             why: "every step of the cutover is idempotent, and a second run retires no further heads",
+        },
+    },
+    OperationSpec {
+        id: "node.reset.bundle-events",
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reset_bundle_events),
+        recovery: Recovery {
+            record: "none: the retired heads are the record, and a rerun finds none left",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left; not local-socket-only, like the execution-history and replay-index resets, which also discard every identity's data: the signer must hold the exact scope, and a local-only entry must also bear authority",
         },
     },
     OperationSpec {
@@ -1439,6 +1457,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
@@ -1468,7 +1487,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 45);
+        assert_eq!(operations().len(), 46);
     }
 
     #[test]

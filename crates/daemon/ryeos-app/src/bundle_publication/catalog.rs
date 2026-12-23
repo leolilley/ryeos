@@ -414,7 +414,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
         self.policy.validate()?;
         let catalog = self.policy.require_catalog(&binding.catalog_namespace)?;
         if catalog.frozen {
-            bail!("catalog namespace is frozen by current node policy");
+            return Err(ryeos_node_runtime::node_policy::sections::bundle_publication::CatalogUploaderRefusal::Frozen.into());
         }
         if binding.policy_section_digest != self.policy_section_digest
             || binding.node_policy_generation_digest != self.node_policy_generation_digest

@@ -90,14 +90,10 @@ impl ParameterNormalizationError {
     }
 
     fn from_resolution(error: &ryeos_engine::error::EngineError) -> Self {
-        use ryeos_engine::error::EngineError;
-        let (trust_code, trust_status) = match error {
-            EngineError::Shared(inner) => match inner.as_ref() {
-                EngineError::Trust(trust) if trust.is_signer_standing() => {
-                    (Some(trust.code()), trust.signer_standing_status())
-                }
-                _ => (None, 400),
-            },
+        let (trust_code, trust_status) = match error.trust_refusal() {
+            Some(trust) if trust.is_signer_standing() => {
+                (Some(trust.code()), trust.signer_standing_status())
+            }
             _ => (None, 400),
         };
         Self {
@@ -1335,6 +1331,17 @@ mod tests {
             let code = refusal.code();
             let error = ParameterNormalizationError::from_resolution(&EngineError::Shared(
                 std::sync::Arc::new(EngineError::Trust(refusal)),
+            ));
+            assert_eq!(error.trust_code, Some(code));
+            assert_eq!(error.trust_status, 403, "{code}");
+        }
+        // A refusal behind two shared layers keeps its code and status too.
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let error = ParameterNormalizationError::from_resolution(&EngineError::Shared(
+                std::sync::Arc::new(EngineError::Shared(std::sync::Arc::new(
+                    EngineError::Trust(refusal),
+                ))),
             ));
             assert_eq!(error.trust_code, Some(code));
             assert_eq!(error.trust_status, 403, "{code}");
