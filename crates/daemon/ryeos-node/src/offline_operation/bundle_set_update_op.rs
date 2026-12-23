@@ -127,6 +127,10 @@ impl BundleSetUpdateArguments {
 /// A request whose signer's grant digest is not in the authority log.
 pub const BUNDLE_SET_UPDATE_GRANT_UNRECORDED: &str = "bundle_set_update_grant_unrecorded";
 
+/// A request that names no grant digest. A retry cannot change what the
+/// person signed, so this is a refusal, not a fault.
+pub const BUNDLE_SET_UPDATE_GRANT_DIGEST_MISSING: &str = "bundle_set_update_grant_digest_missing";
+
 /// A request whose bundle set, once built from the staged objects, is not the
 /// one the person signed.
 pub const BUNDLE_SET_UPDATE_SET_MISMATCH: &str = "bundle_set_update_set_mismatch";
@@ -229,6 +233,15 @@ fn grant_position(
         .transpose()
 }
 
+fn require_grant_digest(body: &super::contract::RequestBody) -> Result<&str> {
+    body.signer_grant_digest.as_deref().ok_or_else(|| {
+        HandlerRefusal::error(
+            BUNDLE_SET_UPDATE_GRANT_DIGEST_MISSING,
+            "the request names no grant digest",
+        )
+    })
+}
+
 /// Everything that can refuse, before any receipt. A typed refusal from here
 /// leaves nothing recorded as applied and is not retried; a read fault is a
 /// plain error and the next start tries again.
@@ -264,10 +277,13 @@ pub(super) fn bundle_set_update_prepare(ctx: &HandlerContext<'_>) -> Result<Prep
     ctx.signed
         .verify_signature(&grant.public_key)
         .context("the request does not verify under the signer's grant key")?;
-    let grant_digest = body
-        .signer_grant_digest
-        .as_deref()
-        .context("the request names no grant digest")?;
+    let grant_digest = match require_grant_digest(body) {
+        Ok(digest) => digest,
+        Err(refusal) => {
+            clean(ctx.app_root, ctx.request_digest)?;
+            return Err(refusal);
+        }
+    };
     let Some(position) = grant_position(ctx.app_root, &node_key, grant_digest)? else {
         clean(ctx.app_root, ctx.request_digest)?;
         return Err(HandlerRefusal::error(

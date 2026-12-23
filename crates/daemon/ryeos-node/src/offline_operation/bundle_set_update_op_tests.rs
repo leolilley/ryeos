@@ -175,3 +175,25 @@ fn a_refused_request_leaves_no_record_behind() {
             .is_none()
     );
 }
+
+#[test]
+fn a_request_with_no_grant_digest_is_a_typed_refusal_not_a_fault() {
+    use super::super::contract::{REQUEST_SCHEMA, RequestBody};
+    let body = RequestBody {
+        schema: REQUEST_SCHEMA.to_owned(),
+        node_fingerprint: "a".repeat(64),
+        signer_fingerprint: "b".repeat(64),
+        signer_grant_digest: None,
+        signer_origin_site_id: None,
+        operation: "node.bundle-set.update".to_owned(),
+        arguments: json!({}),
+        inputs: Default::default(),
+        expected_result: Default::default(),
+        precondition: Default::default(),
+        issued_at: "2026-12-24T00:00:00Z".to_owned(),
+        not_after: "2026-12-24T01:00:00Z".to_owned(),
+    };
+    let error = require_grant_digest(&body).unwrap_err();
+    let refusal = error.downcast_ref::<HandlerRefusal>().expect("typed");
+    assert_eq!(refusal.code, BUNDLE_SET_UPDATE_GRANT_DIGEST_MISSING);
+}
