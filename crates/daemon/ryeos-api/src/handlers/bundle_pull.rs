@@ -47,8 +47,8 @@ use ryeos_bundle::update::{
 };
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
-    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
-    compute_fingerprint, is_publication_id,
+    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, SignerRole,
+    SignerStatus, TrustStore, compute_fingerprint, is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
@@ -522,7 +522,9 @@ pub(crate) fn verify_publication_at(
             "the manifest exceeds its size bound".into(),
         ));
     }
-    if lillux::sha256_hex(canonical.as_bytes()) != record.root.manifest_hash {
+    if record.root.bundle_export_manifest_hash()
+        != Some(lillux::sha256_hex(canonical.as_bytes()).as_str())
+    {
         return Err(PullRefusal::ManifestMismatch(
             "the manifest does not hash to the record's manifest_hash".into(),
         ));
@@ -1897,12 +1899,11 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    // The URL is fetched by the node, so the service is the operator's alone,
-    // judged before anything is fetched; a forwarded request is then also
-    // refused, which a publication pull never accepts.
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
-    refuse_forwarded(&ctx)?;
+    // The gate judged the capability before anything is fetched.
+    // `operator_caller` is a caller-kind check (it refuses a forwarded
+    // request and requires the active operator signer) that stays only until
+    // AR-14 removes it and pull rests on the gate alone.
+    operator_caller(&ctx, &state)?;
     let refuse = PullRefusal::into_handler_error;
 
     match req.form().map_err(refuse)? {
@@ -2223,7 +2224,12 @@ async fn pull_publication(
                 origin: format!("publication:{}", target.id),
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
-                manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                manifest_hash: verified
+                    .served
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned),
                 index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,
@@ -2287,15 +2293,39 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests;
 
-/// Refuse a request another node forwarded: pulling a bundle is done from
-/// this node by the identity holding the capability, never on behalf of a
-/// remote caller.
-fn refuse_forwarded(ctx: &HandlerContext) -> HandlerResult<()> {
+/// Refuse a request another node forwarded and any caller that is not an
+/// active operator signer in the signer registry.
+fn operator_caller(ctx: &HandlerContext, state: &AppState) -> HandlerResult<()> {
     ctx.require_verified()?;
     if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
         return Err(HandlerError::Forbidden(
-            "a bundle is pulled only from this node, not by a forwarded request".into(),
+            "a publication is managed only by the node's own operator, not by a forwarded request"
+                .into(),
         ));
     }
-    Ok(())
+    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        HandlerError::BadRequest(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
+    let is_operator = state
+        .engine
+        .trust_store
+        .signer(fingerprint)
+        .is_some_and(|record| {
+            record.role == SignerRole::Operator && record.status == SignerStatus::Active
+        });
+    if is_operator {
+        Ok(())
+    } else {
+        Err(HandlerError::Structured {
+            code: "publication_signer_not_operator".to_owned(),
+            status: 403,
+            body: json!({
+                "code": "publication_signer_not_operator",
+                "error": "the caller is not an active operator signer",
+            }),
+        })
+    }
 }

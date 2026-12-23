@@ -76,8 +76,6 @@ pub fn is_normalised_file_mode(mode: u32) -> bool {
 /// Object kind the frozen manifest carries, so the content store's
 /// reachability walk can follow its entries to their blobs.
 pub const PUBLICATION_MANIFEST_KIND: &str = "publication_manifest";
-/// Root kind of a publication that serves a frozen bundle export.
-pub const PUBLICATION_ROOT_BUNDLE_EXPORT: &str = "bundle_export";
 /// What every record states about retiring and copying.
 pub const PUBLICATION_STATEMENT: &str = "published by the owner of this content; retiring it stops this node serving it; copies already taken are not recalled and remain verifiable against the owner's signature";
 /// What the tombstone and the capability report state about who retired.
@@ -95,18 +93,29 @@ const STORE_SCHEMA_VERSION: u32 = 2;
 pub const PUBLICATIONS_DIR: &str = "publications";
 /// Directory of tombstones inside it.
 pub const RETIRED_DIR: &str = "retired";
-/// Longest lifetime code allows a publication, whatever node data says.
-pub const PUBLICATION_HARD_MAX_LIFETIME_DAYS: u32 = 180;
-/// Most publications one node stores, live or retired.
-pub const MAX_PUBLICATIONS: usize = 256;
-/// How long the capability report lists a retired publication.
-pub const RETIRED_REPORT_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
-/// How far a record's creation time may differ from the node's clock.
-pub const MAX_PUBLICATION_CLOCK_SKEW_SECS: u64 = 300;
-/// Smallest and largest per-request read bound a record may carry.
+/// The limits a node's policy sets on what it stores: how far ahead a
+/// publication's `not_after` may be, how many publications the store holds
+/// (live and retired), and how far a record's creation time may differ from
+/// the node's clock. All three come from node policy; none has a default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PublishLimits {
+    pub max_lifetime_days: u32,
+    pub max_stored: usize,
+    pub clock_skew_secs: u64,
+}
+
+/// Smallest per-request read bound a record may carry. Kept in code: a
+/// bound below one response frame cannot carry a single reply, and a puller
+/// that has no node policy checks it before trusting anything.
 pub const MIN_PUBLICATION_READ_BYTES: u64 = 4096;
+/// Largest per-request read bound a record may carry. Kept in code: it is
+/// part of the record's format check, which a puller runs with no node
+/// policy, and it bounds what a reader agrees to read per request before it
+/// trusts the node.
 pub const MAX_PUBLICATION_READ_BYTES: u64 = 32 * 1024 * 1024;
-/// Bounds on the frozen manifest.
+/// Bounds on the frozen manifest. Kept in code: a puller with no node policy
+/// reads a manifest before it trusts anything about the node, so the bound
+/// is what protects the reader.
 pub const MAX_PUBLICATION_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_PUBLICATION_MANIFEST_ENTRIES: usize = 10_000;
 
@@ -229,9 +238,26 @@ pub fn is_publication_id(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PublicationRoot {
-    pub kind: String,
-    pub manifest_hash: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PublicationRoot {
+    /// A frozen bundle export, named by its manifest hash.
+    BundleExport { manifest_hash: String },
+    /// A recorded run, named by its chain root id and the head digest it was
+    /// read at.
+    RecordedRun {
+        chain_root_id: String,
+        head_digest: String,
+    },
+}
+
+impl PublicationRoot {
+    /// The manifest hash of a bundle export, or `None` for any other root.
+    pub fn bundle_export_manifest_hash(&self) -> Option<&str> {
+        match self {
+            Self::BundleExport { manifest_hash } => Some(manifest_hash),
+            Self::RecordedRun { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,8 +327,7 @@ impl PublicationRecord {
             id: id.to_owned(),
             nonce: nonce.to_owned(),
             node_fingerprint: node_fingerprint.to_owned(),
-            root: PublicationRoot {
-                kind: PUBLICATION_ROOT_BUNDLE_EXPORT.to_owned(),
+            root: PublicationRoot::BundleExport {
                 manifest_hash: manifest_hash.to_owned(),
             },
             bundle_name: bundle_name.to_owned(),
@@ -332,10 +357,28 @@ impl PublicationRecord {
         if !is_publication_hash(&self.node_fingerprint) {
             return malformed("node_fingerprint is not a fingerprint");
         }
-        if self.root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT
-            || !is_publication_hash(&self.root.manifest_hash)
-        {
-            return malformed("root must be a bundle_export naming a manifest hash");
+        match &self.root {
+            PublicationRoot::BundleExport { manifest_hash } => {
+                if !is_publication_hash(manifest_hash) {
+                    return malformed("a bundle_export root must name a manifest hash");
+                }
+            }
+            PublicationRoot::RecordedRun {
+                chain_root_id,
+                head_digest,
+            } => {
+                if chain_root_id.is_empty()
+                    || chain_root_id.len() > 128
+                    || chain_root_id.contains(['\0', '/'])
+                {
+                    return malformed("a recorded_run root must name a chain root id");
+                }
+                if !is_publication_hash(head_digest) {
+                    return malformed(
+                        "a recorded_run root must name the head digest it was read at",
+                    );
+                }
+            }
         }
         if self.bundle_name.is_empty()
             || self.bundle_name.len() > 128
@@ -924,7 +967,13 @@ impl PublicationLedger {
                     PublicationStatus::Live(_)
                 )
             })
-            .map(|stored| stored.record.root.manifest_hash.clone())
+            .filter_map(|stored| {
+                stored
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned)
+            })
             .collect();
         hashes.sort();
         hashes.dedup();
@@ -997,7 +1046,7 @@ pub fn publish_record(
     signer: &str,
     record: PublicationRecord,
     owner_signature: String,
-    max_lifetime_days: u32,
+    limits: PublishLimits,
     now: u64,
 ) -> Result<StoredPublication, PublicationRefusal> {
     record.validate_shape()?;
@@ -1011,17 +1060,18 @@ pub fn publish_record(
     verify_signed_by_owner(trust, &record, signer, &owner_signature, &owner)?;
 
     let created = lillux::time::unix_secs_from_iso8601(&record.created_at).unwrap_or(0);
-    if created.abs_diff(now) > MAX_PUBLICATION_CLOCK_SKEW_SECS {
+    if created.abs_diff(now) > limits.clock_skew_secs {
         return Err(PublicationRefusal::Malformed(format!(
-            "created_at is more than {MAX_PUBLICATION_CLOCK_SKEW_SECS} seconds from the node's \
-             clock; sign again and check the signing machine's clock"
+            "created_at is more than {} seconds from the node's \
+             clock; sign again and check the signing machine's clock",
+            limits.clock_skew_secs
         )));
     }
     let not_after = record.not_after_secs();
     if not_after <= now {
         return Err(PublicationRefusal::Expired);
     }
-    let max_days = max_lifetime_days.min(PUBLICATION_HARD_MAX_LIFETIME_DAYS);
+    let max_days = limits.max_lifetime_days;
     if not_after > now.saturating_add(u64::from(max_days) * 86_400) {
         return Err(PublicationRefusal::NotAfterTooFar { max_days });
     }
@@ -1037,10 +1087,10 @@ pub fn publish_record(
         }
         return Err(PublicationRefusal::AlreadyExists);
     }
-    if ledger.publications.len() + ledger.tombstones.len() >= MAX_PUBLICATIONS {
+    if ledger.publications.len() + ledger.tombstones.len() >= limits.max_stored {
         return Err(PublicationRefusal::Store(format!(
-            "the store holds {MAX_PUBLICATIONS} publications; retired ones are kept, so none can \
-             be added"
+            "the store holds {} publications; retired ones are kept, so none can be added",
+            limits.max_stored
         )));
     }
 
@@ -1207,10 +1257,10 @@ pub struct FrozenExportOwners<'a> {
 
 impl RootOwners for FrozenExportOwners<'_> {
     fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
-        if root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT {
+        let Some(manifest_hash) = root.bundle_export_manifest_hash() else {
             return Err(PublicationRefusal::RootUnknown);
-        }
-        let record = load_freeze(self.app_root, &self.node_key, &root.manifest_hash)?
+        };
+        let record = load_freeze(self.app_root, &self.node_key, manifest_hash)?
             .ok_or(PublicationRefusal::RootUnknown)?;
         record
             .owner

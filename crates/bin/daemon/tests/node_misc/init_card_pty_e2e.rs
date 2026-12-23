@@ -69,6 +69,13 @@ fn reach_card(child: &mut TerminalChild) {
         "no identity screen:\n{}",
         child.screen_text()
     );
+    assert!(
+        !child
+            .screen_text()
+            .contains("Initialize this node as planned?"),
+        "an initialised node was shown the first-run plan:\n{}",
+        child.screen_text()
+    );
     child.forget_screen();
     child.send(b"\r").unwrap();
     // Stop polling the moment the card shows: the stray keys below must reach

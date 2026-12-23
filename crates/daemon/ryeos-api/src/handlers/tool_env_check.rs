@@ -57,7 +57,8 @@ pub async fn handle(
         &ctx,
         std::path::Path::new(&requested_project_path),
     )?
-    .canonical;
+    .into_parts()
+    .0;
 
     let canonical =
         ryeos_engine::canonical_ref::CanonicalRef::parse(&req.item_ref).map_err(|e| {

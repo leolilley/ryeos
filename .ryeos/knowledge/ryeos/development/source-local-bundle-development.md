@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T09:06:15Z:20ded1d4caa87ce89b53c0eec7bcf623be737d5eac5d662aab5b71f7dd5c5ccb:ed25519.n29ka+B5Dh3J73/WwZElID0aCUD26Pv0O/nJpYkVIYWftenMXd7vKFwiHoVzcwwQHTcdWMxsqac50fjjDmHVCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -1500,7 +1500,7 @@ from git, is therefore its own Cargo workspace with its own lock
 (`crates/clients/rune`), outside what the release chain vendors.
 
 Current release-authority acquisition (2026-12-07) used this entry and the
-crates.io-only root lock (sha256 `0a8ab6d2d5ba62b736e9495fa6b54bd5d71345e270c03036b59f3ae6879d8aa3`,
+crates.io-only root lock (sha256 `7f20207939a39cc1321f471ed9316b10fb95417740d5df96ba158126b473f5a9`,
 437 locked registry entries). A node import under a declared `release-imports`
 root measured 1,199 entries, 75,087,660 bytes and manifest
 `6e1612da6f9dad50f6926fb3127086709f466370bcf723495380cd3fba88ed97`
@@ -2024,6 +2024,24 @@ ryeos --project <project-path> external-content bind \
   tool:ryeos/development/<tool> pinned_project \
   <project_snapshot_hash>
 ```
+
+A Tool that declares no product selections is not a pinned-project consumer: a
+`pinned_project` bind for it is refused ("pinned-project binding is only for a
+consumer with product selections"). Bind it as a project product of the
+project's identity (`pid:v1:<owner>/<name>`; the snapshot answer's
+`owner_component` is `pid-v1-<owner hash>`), and launch the Tool pinned to the
+snapshot so the session has that identity:
+
+```bash
+ryeos external-content bind \
+  <staging_id> <request_digest> <manifest_hash> project_product \
+  --project-identity pid:v1:<owner>/<name> --no-project
+ryeos execute tool:<tool> --project <project-path> \
+  --project-snapshot <project_snapshot_hash>
+```
+
+A launch of the same Tool against the live project is refused with
+`external_content_project_identity_absent`.
 
 A pinned-project bind (and the bindings listing and rebind that share it) is
 accepted only for the snapshot that is the calling principal's current head for

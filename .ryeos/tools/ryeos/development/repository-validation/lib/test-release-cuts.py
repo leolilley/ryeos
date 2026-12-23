@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T09:40:05Z:1671c96cc165bf458f95abbf58af266f2c95697119c423569b3a1d6f8fb60db4:ed25519.ibyVlGa2F9NdJZDIUsfIO/2ihyFN94M9H4+5PE/1zk3bnvxu4FNJzYCUACW+diNlv+/KpNPEzbpJK8PFU/fsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T20:22:21Z:60f62bd9ffea7f4c3b145d5ac94af6891bbe0f9e325fc346f8c90085dd5e9985:ed25519.VNPs+GNFXJc8Irmv9q0BUEWDI5JDGg0RrqobPD6l1zNlw3vGosKq1wlADxsvHMIEG8pDKWuPr7adTAqKPcxdBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -296,6 +296,31 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA: NO ENTRY (added 3)", "1 cut(s)")
         self.assertIn(f"{EPOCH_ID}: entry", result.stdout)
 
+    def test_next_rc_names_the_rc_after_the_newest_reachable_one(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.commit("rc2", tag="v0.6.0-rc.2")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0").stdout.strip(), "0.6.0-rc.3")
+
+    def test_next_rc_is_empty_with_no_rc_tag_or_for_an_rc_version(self):
+        self.repo.commit("work")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0").stdout.strip(), "")
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.assertEqual(self.repo.run("next-rc", "0.6.0-rc.2").stdout.strip(), "")
+        self.assertEqual(self.repo.run("next-rc", "0.7.0").stdout.strip(), "")
+
+    def test_the_stable_check_passes_on_a_clean_cut_while_the_next_rc_check_finds_the_missing_entry(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN)
+        self.repo.commit("epoch, clean cut only")
+        self.assertEqual(self.repo.run("check", "0.6.0").returncode, 0)
+        rc = self.repo.run("next-rc", "0.6.0").stdout.strip()
+        self.assertEqual(rc, "0.6.0-rc.2")
+        self.assert_refused(self.repo.run("check", rc), f"{EPOCH_ID}: NO ENTRY")
+        report = self.repo.run("report", rc)
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        self.assertIn(f"would refuse: 1 cut(s)", report.stdout)
+
     def test_clean_cut_is_not_applicable_to_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
         self.bump_epoch()
@@ -320,6 +345,12 @@ class ReleaseCuts(unittest.TestCase):
         self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
         self.assertNotIn("stale entry", result.stdout)
 
+    def plant_shipped_notes(self):
+        """Each shipped pending file, as its own file: joined into one text, a file that is only a
+        note would land after the previous file's `## Cuts` section and be read as part of it."""
+        for source in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")):
+            self.repo.write(f"release-notes/pending/{source.name}", source.read_text())
+
     def test_the_shipped_pending_file_parses_and_passes_its_stable_release(self):
         # The shipped notes may carry entries (the 0.6.0 clean-cut entry), so
         # they are checked against the stable minor crossing they are written
@@ -327,8 +358,7 @@ class ReleaseCuts(unittest.TestCase):
         # Per-id entries for real cuts are expected beside it: in this small
         # planted repository none of those cuts exist, so they are reported
         # stale here (a report, never a refusal) and must not fail the test.
-        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
-        self.repo.write("release-notes/pending/000-planted.md", shipped)
+        self.plant_shipped_notes()
         self.repo.commit("shipped notes")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
@@ -336,10 +366,9 @@ class ReleaseCuts(unittest.TestCase):
         self.assertNotIn("REFUSE", result.stdout)
 
     def test_a_per_id_entry_beside_the_clean_cut_never_fails_the_shipped_file(self):
-        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
+        self.plant_shipped_notes()
         planted = "version crates/elsewhere/src/lib.rs::REAL_CUT_SCHEMA 3->4"
-        self.repo.write("release-notes/pending/000-planted.md", shipped.rstrip("\n") + "\n\n" +
-                        entry(planted).replace("## Cuts\n\n", ""))
+        self.repo.write("release-notes/pending/zzz-planted.md", entry(planted))
         self.repo.commit("shipped notes + a per-id entry for a cut this fixture lacks")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
