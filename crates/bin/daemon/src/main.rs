@@ -3711,6 +3711,13 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(refusal) =
+        ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
+    {
+        let message = format!("{}: {refusal}", refusal.code());
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if !services.has(&endpoint) {
         let message =
             format!("service resolves to endpoint '{endpoint}' but no handler registered");
