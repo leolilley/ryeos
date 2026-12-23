@@ -206,7 +206,7 @@ pub struct RetiredPublicationFacts {
     pub id: String,
     pub bundle_name: String,
     pub retired_at: String,
-    /// `operator`, `expired` or `version_cut`; never free text.
+    /// `retired`, `expired` or `version_cut`; never free text.
     pub reason: String,
 }
 
