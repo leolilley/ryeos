@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-22T18:09:51Z:db71c0371f99c811d3d75c8ccd00304c50fa52104ba4921a6d29fa337516e276:ed25519.+yDw8gnLj/BVJEHSl4TtCqOPH215CdF+YjZlySIGb+iPmndxFGBaNTNMKm76m9dat0Z6ghFP/5/hj+exvvmqDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "tree"
+name: "list"
+kind: service
+endpoint: tree.list
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.tree/list"]
+schema:
+  root: object
+  path: string?
+# max_items is the most entries one answer carries. A directory that holds more
+# answers the first max_items in path order and `truncated: true`; one that holds
+# exactly max_items answers them all. A change takes effect at the next start.
+limits:
+  max_items: 1000
+description: "List one directory of the captured tree at the named project head, in path order: each entry's name, whether it is a file or a directory, and a file's size and mode. What the capture kept is what is listed. Answers truncated when the directory holds more than max_items entries"
+disclosure:
+  principal:
+    - "/path"
+    - "/entries/*/name"
+    - "/entries/*/kind"
+    - "/entries/*/size"
+    - "/entries/*/mode"
+    - "/truncated"
+  max_items: 1000
+  max_result_bytes: 1048576

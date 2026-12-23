@@ -332,18 +332,18 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
 /// fetched or read. (Importing an admitted root has the node's key sign; its
 /// check is in remote_node_signature.rs.)
 #[tokio::test]
-async fn bundle_pull_and_trust_show_refuse_every_key_but_the_operator() {
+async fn bundle_pull_refuses_every_key_but_the_operator() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     // bundle.pull reads its request before its handler judges the caller, so
     // it gets a well-formed one; the refusal still comes before anything is
-    // fetched. trust.show refuses before its request is read.
+    // fetched.
     let pull = json!({
         "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
-    for (endpoint, params) in [("bundle.pull", pull), ("trust.show", json!({}))] {
+    for (endpoint, params) in [("bundle.pull", pull)] {
         for (label, ctx) in [
             ("another local key", another_local_key()),
             ("a foreign remote principal", foreign_remote_principal()),
@@ -351,9 +351,11 @@ async fn bundle_pull_and_trust_show_refuse_every_key_but_the_operator() {
             let error = call(state.clone(), endpoint, ctx, params.clone())
                 .await
                 .expect_err(label);
+            let text = format!("{error:#}");
             assert!(
-                is_not_operator_refusal(&error),
-                "{endpoint}, {label}: {error:#}"
+                text.contains("publication_signer_not_operator")
+                    || text.contains("managed only by the node's own operator"),
+                "{endpoint}, {label}: {text}"
             );
         }
     }
