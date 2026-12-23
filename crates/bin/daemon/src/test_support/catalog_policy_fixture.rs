@@ -28,6 +28,8 @@ pub struct CatalogAuthority<'a> {
     /// to the namespace: the operator key of a publishing node. Empty on a
     /// node that only consumes.
     pub authorized_uploaders: &'a [String],
+    /// A frozen namespace refuses every uploader and every publication.
+    pub frozen: bool,
 }
 
 fn digest(label: &str) -> String {
@@ -174,7 +176,7 @@ pub fn catalog_policy_entry(authority: &CatalogAuthority<'_>) -> Value {
         "catalog_publication_claim": CATALOG_CLAIM,
         "policy": PUBLICATION_POLICY,
         "trust_epoch": 1,
-        "frozen": false,
+        "frozen": authority.frozen,
         "calibration_run_attestation_hash": digest("calibration run"),
         "calibration_execution_environment": calibration_environment(),
         "qualification_signer_public_key": qualification_signer.raw_bytes().to_vec(),

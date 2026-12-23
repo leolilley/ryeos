@@ -124,11 +124,15 @@ async fn publish(
     record: &PublicationRecord,
     key: &Ed25519SigningKey,
 ) -> (u16, Value) {
-    let signature = record.sign_operator(key).expect("sign");
+    let signature = record.sign_as_owner(key).expect("sign");
     service(
         h,
         "service:publication/publish",
-        json!({ "record": record, "signature": signature }),
+        json!({
+            "record": record,
+            "signature": signature,
+            "signer": format!("fp:{}", compute_fingerprint(&key.public_key())),
+        }),
     )
     .await
 }
@@ -165,11 +169,12 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let record = record(&frozen, 0x11, 3600);
     let id = record.id.clone();
 
-    // Only the operator's signature publishes: another key's is refused.
+    // Only a key of the identity that owns the bundle publishes: another
+    // identity's key is refused before its signature is read.
     let (status, refused) = publish(&h, &record, &fixture.authoring).await;
     assert_eq!(status, 403, "{refused:#}");
     assert!(
-        refused.to_string().contains("publication_bad_signature"),
+        refused.to_string().contains("publication_signer_not_owner"),
         "{refused:#}"
     );
     // A past not_after and one beyond the node's maximum are refused.
@@ -191,7 +196,9 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     );
     // A record naming a manifest this node never froze is refused.
     let mut unfrozen = record.clone();
-    unfrozen.root.manifest_hash = "d".repeat(64);
+    unfrozen.root = ryeos_engine::trust::PublicationRoot::BundleExport {
+        manifest_hash: "d".repeat(64),
+    };
     let (status, _) = publish(&h, &unfrozen, &fixture.user).await;
     assert_ne!(status, 200);
 
@@ -312,7 +319,7 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let (status, gone) = get_json(&h, &format!("/published/{id}")).await;
     assert_eq!(status, 410, "{gone:#}");
     assert_eq!(gone["error"]["code"], "publication_retired");
-    assert_eq!(gone["error"]["reason"], "operator");
+    assert_eq!(gone["error"]["reason"], "retired");
     assert!(gone["error"]["retired_at"].is_string());
     let (status, gone) = get_json(
         &h,
@@ -328,7 +335,7 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let facts = report(&h);
     assert_eq!(facts["live"], json!([]));
     assert_eq!(facts["retired"][0]["id"], json!(id));
-    assert_eq!(facts["retired"][0]["reason"], "operator");
+    assert_eq!(facts["retired"][0]["reason"], "retired");
     // The same id cannot be published again.
     let (status, _) = publish(&h, &record, &fixture.user).await;
     assert_eq!(status, 409);

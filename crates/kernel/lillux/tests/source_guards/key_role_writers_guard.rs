@@ -168,22 +168,22 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Change::Pin",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "reconcile_authorized_key_toml_scopes",
         "reconcile_authorized_key_toml_scopes_for_subject",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "reconcile_authorized_key_toml_scopes_for_subject",
         "reconcile_authorized_key_toml_scopes_for_subject",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_key_toml",
         "write_authorized_key_toml_for_subject",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_remote_node_key_toml",
         "create_authorized_key_toml_for_subject",
     ),

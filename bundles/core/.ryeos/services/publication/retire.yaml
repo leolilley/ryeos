@@ -1,11 +1,21 @@
-# ryeos:signed:2026-12-18T16:24:48Z:99f92ea307f838d8a400c06655dc955fb7a5a8195907f12800da6e99af19232f:ed25519.8aBrXh93NrxkLdueXA+FBeOVvpU2zwImQEt5Ict0M6u9IUcDeK/ypMscFceMOspT+aB4k9//pTFFkl1NaX9zCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:35:12Z:f25f4f98e0015ffee40f085d9473103d505360c12e2d36823040226cb23066cc:ed25519.MRPwXbEvcvr03LBPVLn+beGIhIp/SXJF436HRHuQtFXZii1Kz4+GAWW7KrTpWCdoKkr8GQXWMUvYwnD1MNAjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.retire
 owner:
-  none: true
+  record_kind: publication
+  request_field: id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.publication/retire"]
 schema:
   id: string
 description: "Stop serving one publication with a node-signed tombstone keyed by its id. Copies already taken are not recalled."
-disclosure: {}
+disclosure:
+  principal:
+    - "/id"
+    - "/retired_at"
+    - "/reason"
+    - "/retired_by"
+    - "/newly_retired"
+    - "/note"
+

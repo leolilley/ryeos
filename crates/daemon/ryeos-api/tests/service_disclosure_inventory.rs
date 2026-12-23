@@ -960,22 +960,58 @@ fn the_gate_scan_skips_test_modules_and_flags_ungated_production_writes() {
     assert_eq!(ungated_measurement_writes(file_module), vec![5]);
 }
 
-/// The publication services and the stage clear are operator acts and operator bookkeeping. An
-/// empty `disclosure: {}` is not a grant: a principal or an unauthenticated
-/// caller is shaped to an empty answer and never sees the result. Their
-/// capability requirement is separate and unchanged.
+/// What each service answers a principal who passes its gate. The stage clear
+/// and the pull are operator bookkeeping: an empty `disclosure: {}` is not a
+/// grant, so they give a principal nothing. The publication services are
+/// callable at scope own, so each names the leaves a principal reads, and a
+/// principal gets exactly those from the answer its handler returns, never the
+/// refresh report (which can carry a path) or any other field. The public class
+/// gets nothing from any of them. Every capability requirement is separate and
+/// unchanged.
 #[test]
-fn the_publication_services_disclose_nothing_to_a_non_operator() {
+fn a_principal_reads_exactly_the_leaves_a_service_names() {
     use ryeos_node_runtime::disclosure::{DisclosureClass, shape_result};
+    let hash = "a".repeat(64);
+    let id = "b".repeat(32);
+    let report = serde_json::json!({ "refreshed": false, "error": "/srv/node/report.json" });
+    let retired =
+        serde_json::json!({ "retired_at": "2026-12-23T00:00:00Z", "reason": "superseded" });
+    // Each handler's whole answer, then the part a principal reads.
+    let freeze = serde_json::json!({
+        "bundle_name": "demo", "bundle_version": "1.0.0", "manifest_hash": hash,
+        "file_count": 3, "total_bytes": 30, "largest_file_bytes": 20,
+        "manifest_bytes": 100, "node_fingerprint": "fp:x", "max_lifetime_days": 90,
+        "now": "2026-12-23T00:00:00Z",
+    });
+    let list = serde_json::json!({ "publications": [{
+        "id": id, "bundle_name": "demo", "version": "1.0.0", "manifest_hash": hash,
+        "not_after": "2027-01-01T00:00:00Z", "record_hash": hash, "status": "retired",
+        "retired": retired,
+    }] });
+    let publish = serde_json::json!({
+        "id": id, "record_hash": hash, "node_fingerprint": "fp:x", "bundle_name": "demo",
+        "version": "1.0.0", "not_after": "2027-01-01T00:00:00Z", "path": format!("/published/{id}"),
+    });
+    let retire = serde_json::json!({
+        "id": id, "retired_at": "2026-12-23T00:00:00Z", "reason": "superseded",
+        "retired_by": "fp:x", "newly_retired": true, "note": "a note",
+    });
+    let with_report = |answer: &Value| {
+        let mut full = answer.clone();
+        full["report"] = report.clone();
+        full
+    };
+    let any_answer = serde_json::json!({ "record_hash": hash, "report": report });
+    let cases: [(&str, Value, Value); 6] = [
+        ("bundle/pull", any_answer.clone(), Value::Null),
+        ("bundle/stage-clear", any_answer, Value::Null),
+        ("publication/freeze", freeze.clone(), freeze),
+        ("publication/list", list.clone(), list),
+        ("publication/publish", with_report(&publish), publish),
+        ("publication/retire", with_report(&retire), retire),
+    ];
     let all = services();
-    for name in [
-        "bundle/pull",
-        "bundle/stage-clear",
-        "publication/freeze",
-        "publication/list",
-        "publication/publish",
-        "publication/retire",
-    ] {
+    for (name, answer, expected) in cases {
         let body = all
             .iter()
             .find(|(candidate, _)| candidate.as_str() == name)
@@ -986,28 +1022,45 @@ fn the_publication_services_disclose_nothing_to_a_non_operator() {
             .get("disclosure")
             .unwrap_or_else(|| panic!("{name}: no disclosure block"));
         let declared = ServiceDisclosure::parse(block).unwrap();
-        let result = serde_json::json!({
-            "record_hash": "a".repeat(64),
-            "publications": [{ "id": "b".repeat(32), "bundle_name": "demo" }],
-        });
-        for class in [DisclosureClass::Principal, DisclosureClass::Public] {
-            let shaped = shape_result(class, Some(&declared), result.clone(), declared.bounds())
-                .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
-            assert_eq!(
-                shaped,
-                Value::Null,
-                "{name} disclosed something to {class:?}"
-            );
-        }
+        let names_principal_leaves = block.get("principal").is_some();
+        assert_eq!(
+            names_principal_leaves,
+            expected != Value::Null,
+            "{name}: the case and the item disagree on whether a principal reads anything"
+        );
+        let principal = shape_result(
+            DisclosureClass::Principal,
+            Some(&declared),
+            answer.clone(),
+            declared.bounds(),
+        )
+        .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+        assert_eq!(principal, expected, "{name}: what a principal reads");
+        assert!(
+            !principal.to_string().contains("report.json"),
+            "{name}: the refresh report reached a principal"
+        );
+        let public = shape_result(
+            DisclosureClass::Public,
+            Some(&declared),
+            answer.clone(),
+            declared.bounds(),
+        )
+        .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+        assert_eq!(
+            public,
+            Value::Null,
+            "{name} disclosed something to the public"
+        );
         let operator = shape_result(
             DisclosureClass::Operator,
             Some(&declared),
-            result.clone(),
+            answer.clone(),
             declared.bounds(),
         )
         .unwrap();
         assert_eq!(
-            operator, result,
+            operator, answer,
             "{name}: the operator must get the full answer"
         );
         assert!(

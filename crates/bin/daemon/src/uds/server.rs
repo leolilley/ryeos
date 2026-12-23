@@ -6807,7 +6807,12 @@ mod tests {
             b"learner-checkpoint",
         )
         .unwrap();
-        create_running_test_thread(&state, "T-bundle-1");
+        // A bundle event belongs to the identity the run belongs to, so the
+        // thread is started by a key the node has an owner for.
+        let mut params = make_create_params("T-bundle-1", "T-bundle-1");
+        params.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&params).unwrap();
+        state.threads.mark_running("T-bundle-1").unwrap();
         let cbt = generate_test_callback_with_context(
             &state,
             "T-bundle-1",
@@ -6856,7 +6861,7 @@ mod tests {
         );
         assert_eq!(
             rpc_ok(&append)["event"]["attribution"]["actor"],
-            "user:test",
+            OWNER_KEY,
             "actor must be the thread's recorded principal"
         );
         assert_eq!(
@@ -7915,6 +7920,7 @@ mod tests {
             max_invocations_per_boot: 8,
             max_lifetime_seconds: 300,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         grant.execution_presentation = serde_json::Value::Array(
             grant
