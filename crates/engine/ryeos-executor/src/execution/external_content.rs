@@ -4895,7 +4895,8 @@ mod tests {
     }
 
     /// Collects the events one closure emits, as their fields rendered to text.
-    struct EventCapture(std::sync::Mutex<Vec<BTreeMap<String, String>>>);
+    #[derive(Clone, Default)]
+    struct EventCapture(std::sync::Arc<std::sync::Mutex<Vec<BTreeMap<String, String>>>>);
 
     struct FieldCollector<'a>(&'a mut BTreeMap<String, String>);
 
@@ -4908,7 +4909,7 @@ mod tests {
         }
     }
 
-    impl tracing::Subscriber for std::sync::Arc<EventCapture> {
+    impl tracing::Subscriber for EventCapture {
         fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
             true
         }
@@ -4990,7 +4991,7 @@ mod tests {
                 rows[0].manifest_hash,
                 set.iter().next().unwrap().manifest_hash
             );
-            let capture = std::sync::Arc::new(EventCapture(Default::default()));
+            let capture = EventCapture::default();
             tracing::subscriber::with_default(capture.clone(), || {
                 bound.emit_binding_metrics("T-test");
             });
