@@ -359,6 +359,47 @@ fn journal_matches(
     Ok(())
 }
 
+/// What the effect does about the record on disk, given the completion that
+/// is the head now. A start that died after the completion was written finds
+/// the head already the successor: the journal's own recovery finished the
+/// transaction before the effect ran, so the effect applies nothing and only
+/// cleans up.
+#[derive(Debug, PartialEq, Eq)]
+enum EffectStep {
+    Apply,
+    AlreadyApplied,
+}
+
+fn effect_step(
+    head: Option<&str>,
+    named_prepared: &str,
+    named_successor: &str,
+    on_disk: Option<(Result<String>, &str)>,
+) -> Result<EffectStep> {
+    let landed = head == Some(named_successor);
+    let Some((digest, successor)) = on_disk else {
+        // The record was removed by an earlier run that finished the update.
+        ensure!(
+            landed,
+            "the prepared record is gone and the completion the receipt names is not the head"
+        );
+        return Ok(EffectStep::AlreadyApplied);
+    };
+    ensure!(
+        digest? == named_prepared,
+        "the prepared record on disk is not the one the receipt names"
+    );
+    ensure!(
+        successor == named_successor,
+        "the prepared record's successor is not the one the receipt names"
+    );
+    Ok(if landed {
+        EffectStep::AlreadyApplied
+    } else {
+        EffectStep::Apply
+    })
+}
+
 /// Apply the prepared record the receipt names, and nothing else. The record
 /// is the one `prepare` signed; one that no longer matches the receipt is
 /// refused, never overwritten.
@@ -382,27 +423,20 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
     let head =
         lillux::read_optional_regular_file_bounded_no_follow(&completion_path, 8 * 1024 * 1024)?
             .map(|bytes| lillux::sha256_hex(&bytes));
-    let Some(prepared) =
-        bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?
-    else {
-        // Applied by an earlier run that died before it was cleaned up: the
-        // completion the receipt names is already the head.
-        ensure!(
-            head.as_deref() == Some(named_successor.as_str()),
-            "the prepared record is gone and the completion the receipt names is not the head"
-        );
+    let on_disk = bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?;
+    let step = effect_step(
+        head.as_deref(),
+        &named_prepared,
+        &named_successor,
+        on_disk
+            .as_ref()
+            .map(|record| (record.digest(), record.successor_completion_digest())),
+    )?;
+    let Some(prepared) = on_disk else {
         bundle_set_update_stage::remove(ctx.app_root, ctx.request_digest)?;
         return Ok(json!({ "outcome": "applied", "note": "an earlier run finished this update" }));
     };
-    ensure!(
-        prepared.digest()? == named_prepared,
-        "the prepared record on disk is not the one the receipt names"
-    );
-    ensure!(
-        prepared.successor_completion_digest() == named_successor,
-        "the prepared record's successor is not the one the receipt names"
-    );
-    if head.as_deref() != Some(named_successor.as_str()) {
+    if step == EffectStep::Apply {
         crate::bundle_set_apply::apply_stopped_bundle_set_under(
             ctx.app_root,
             ctx.state_lock,
