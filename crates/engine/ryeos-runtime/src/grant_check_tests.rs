@@ -526,3 +526,26 @@ fn a_name_cover_answer_never_turns_a_refusal_into_an_admit() {
     assert!(!name_covers(LIST, RESET));
     assert!(check(&caller, LIST, &Target::undeclared()).is_err());
 }
+
+/// The no-key role's grant names no identity. An owned service it lists at
+/// scope own therefore reaches no record: not one with an owner, not one
+/// whose owner the call has yet to read, and not a new one the caller would
+/// own. Nor does the entry travel as a bare scope name, which reaches any
+/// owner.
+#[test]
+fn an_owned_service_at_scope_own_in_the_no_key_role_reaches_no_record() {
+    let keyless = grant(None, vec![entry(LIST, Scope::Own)]);
+    for target in [
+        owned_by(a()),
+        owned_by(b()),
+        Target::reachable(),
+        Target::caller_owned(Some(&keyless)),
+        Target::undeclared(),
+    ] {
+        assert!(
+            check(&keyless, LIST, &target).is_err(),
+            "the keyless caller reached {target:?}"
+        );
+    }
+    assert!(keyless.unnarrowed_names().is_empty());
+}
