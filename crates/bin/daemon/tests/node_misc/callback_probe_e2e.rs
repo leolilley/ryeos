@@ -101,6 +101,7 @@ requires:
   capabilities:
     declared:
       - ryeos.execute.graph.detached_child
+      - ryeos.execute.tool.cbprobe/probe
 config:
   start: launch
   nodes:
