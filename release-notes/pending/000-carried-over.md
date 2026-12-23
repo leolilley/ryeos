@@ -115,6 +115,8 @@ Grants are no longer narrowed to one request's arguments: the grant field `offli
 
 ## Upgrading an installed node from rc.1
 
+**An rc.1 node is set up again.** A node made with rc.1 has no genesis record, and this release writes none over an existing node (a re-init writes no grant). Step 5 below, `ryeos node reset authorization`, reads that record and refuses `reset_genesis_missing: ... set the node up again` on such a node, and the node keeps grants this release refuses. So the steps below do not complete on an rc.1 node. Set it up again instead, following the steps of the 0.5.x clean cut under `## Cuts` ("0.5.x to 0.6.0: fresh install required") with the rc.1 node in place of the 0.5.x one: write down what you will re-create (`ryeos vault list`, `ryeos remote list`, `ryeos bundle list`, `ryeos scheduler list`), stop the node, move its app root aside, install this release, run `ryeos`, re-create those things on the new node, and grant the new node again wherever the old one was granted, because its key is new. A new node is a first initialization: it writes its own genesis record and first grants. Nothing in the old app root carries to the new node by itself: before you move it aside, copy what you want to keep (the secrets' values from where they came from, your project directories, your own bundle sources and schedule files). The steps below are kept for a node that has a genesis record, which no rc.1 node has; they are the procedure for a node made by a release that writes one.
+
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
 
 1. Install the new release's binaries and bundle tree (package upgrade, or unpack the release archive). `<prefix>` below is where they are: `/usr` for the package (binaries in `/usr/bin`, bundles in `/usr/share/ryeos`).
@@ -125,6 +127,7 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. Re-issue the node's grants (this release changes the grant format and the admission token format; the re-init keeps the old grants, which this release refuses): with the node still stopped, `ryeos node reset authorization --confirm`, which writes the grant for the node's first holder. Every other key the node admitted (clients, remote nodes, token-admitted members) is admitted again once the node runs, with `ryeos authorize-client` or a new admission token; an admission token minted before this release and not yet claimed is refused as an unknown token, so mint it again. The grant and token entries under `## Cuts` carry the same step.
+   A node made with rc.1 has no genesis record and the re-init writes none, so this step refuses with `reset_genesis_missing` there; set that node up again as described above, and see the node genesis entry under Cuts.
 6. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
 7. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 158`, which is `--schema-cut-from 152 --schema-cut-to 158` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
    Then start a fresh operational store (its schema changes with this release): remove `state/operational.sqlite3`, its `-wal` and `-shm` sidecars and `state/operational.initialized`. Credential profiles, sync jobs, replay records and the CAS entry and admission-attestation indexes are lost; the operational store entry under `## Cuts` lists what to redo. Move `<app>/.ryeos/node/schedules/*.yaml` aside too, and register your own schedules again after start (the schedule entry under `## Cuts`).
@@ -560,7 +563,6 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
 
-
 ## Staged bundles are owned by the identity that staged them
 
 `bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
@@ -576,6 +578,7 @@ A call that has the node's key sign for its caller now needs `ryeos.sign.node.ou
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
+
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 

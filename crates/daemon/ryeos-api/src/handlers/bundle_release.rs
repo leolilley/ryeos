@@ -2613,12 +2613,12 @@ async fn run_release_graph(
 ) -> anyhow::Result<Value> {
     async {
         ryeos_app::execution_policy::authorize_standard_local_live_execution(&context.scopes)?;
-        let project_path = ryeos_app::live_project_path::admit_handler_live_path(
+        let admitted = ryeos_app::live_project_path::admit_handler_live_path(
             &state,
             &context,
             std::path::Path::new(&launch.project_path),
-        )?
-        .canonical;
+        )?;
+        let project_path = admitted.canonical().to_path_buf();
         let resolved_authority =
             ryeos_app::execution_policy::resolve_standard_local_live_authority(
                 &project_path,
@@ -2627,7 +2627,7 @@ async fn run_release_graph(
                 &state.isolation,
             )?;
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project_path.clone(),
+            admitted,
             Arc::clone(&state.engine),
             resolved_authority.project,
         )?;
@@ -4718,7 +4718,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_graph_callback_acts_for_the_launching_principal() {
+    async fn a_release_graph_callback_carries_its_launchers_grant_to_the_gate() {
         ryeos_engine::skip_without_live_bundles!();
         let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
@@ -4741,10 +4741,9 @@ mod tests {
         );
         assert!(operator_callback.verified);
         assert_eq!(operator_callback.authorized_key_class, local_client);
-        ryeos_app::operator_authority::require_admitted_operator(&state, &operator_callback)
-            .expect("an operator-launched graph's callback is the operator");
-        // The service passes the operator check and goes on to act; this
-        // composition has no release authority adapter, so it stops there.
+        // The service is admitted at the gate by the grant the callback
+        // carries and goes on to act; this composition has no release
+        // authority adapter, so it stops there.
         let proceeded = ryeos_app::state::test_support::call_service(
             &STATUS,
             json!({}),
@@ -4754,7 +4753,7 @@ mod tests {
         .await
         .expect_err("no release authority adapter in this composition");
         assert!(
-            !format!("{proceeded:#}").contains("configured local operator"),
+            !format!("{proceeded:#}").contains("missing_required_capability"),
             "{proceeded:#}"
         );
     }

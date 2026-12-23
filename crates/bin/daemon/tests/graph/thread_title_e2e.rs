@@ -48,9 +48,18 @@ fn capability(service: &str, scope: GrantScope) -> GrantCapability {
     capability
 }
 
+/// The file whose presence lets the planted tool end. A test writes it once the thread has
+/// been renamed (or, for a test that never renames, before it runs the tool).
+const RELEASE_FILE: &str = "release-title-tool";
+
+fn release_tool(project_dir: &Path) {
+    std::fs::write(project_dir.join(RELEASE_FILE), b"").expect("release the planted tool");
+}
+
 fn plant_title_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let tool_dir = project_dir.join(".ryeos").join("tools").join("titled");
     std::fs::create_dir_all(&tool_dir)?;
+    let release = project_dir.join(RELEASE_FILE);
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:
 #   category: titled
@@ -60,14 +69,21 @@ fn plant_title_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::R
 #   description: "print one json object"
 
 import json
+import os
 import time
 
-# Long enough for the test to rename the thread while it still runs: a
-# finished thread takes no more events.
-time.sleep(8)
+# Held open until the test says it has renamed the thread: a finished thread
+# takes no more events, and a fixed sleep let a slow runner end the thread
+# before the rename. The bound only stops a test that failed first from
+# leaving the tool running for ever.
+RELEASE = "@RELEASE@"
+deadline = time.time() + 120
+while not os.path.exists(RELEASE) and time.time() < deadline:
+    time.sleep(0.05)
 print(json.dumps({"msg": "ok"}))
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
+"#
+    .replace("@RELEASE@", release.to_str().expect("utf-8 project path"));
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(tool_dir.join("weekly_review.py"), signed)?;
     Ok(())
 }
@@ -129,6 +145,8 @@ async fn run_tool_as(
     key: &Ed25519SigningKey,
     project: &Path,
 ) -> (reqwest::StatusCode, Value) {
+    // No rename here: the tool may end as soon as it starts.
+    release_tool(project);
     let body = json!({
         "item_ref": TOOL,
         "ref_bindings": {},
@@ -196,7 +214,7 @@ async fn run_and_rename(
     };
     let while_running = async {
         let mut thread_id = None;
-        for _ in 0..80 {
+        for _ in 0..300 {
             let listed = owner_service(h, LIST, json!({})).await;
             thread_id = listed["rows"]
                 .as_array()
@@ -231,6 +249,8 @@ async fn run_and_rename(
             );
             rename_thread = renamed["thread"]["thread_id"].as_str().map(str::to_owned);
         }
+        // The rename is answered: the tool may end now.
+        release_tool(project);
         (thread_id, rename_thread)
     };
     let (run, (thread_id, rename_thread)) = tokio::join!(run, while_running);

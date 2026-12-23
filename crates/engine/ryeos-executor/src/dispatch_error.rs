@@ -869,16 +869,6 @@ fn source_owner_trust_refusal(
     }
 }
 
-/// The error behind any number of shared (cached) wrappers, which a cause
-/// chain does not descend into.
-fn unshared(error: &ryeos_engine::error::EngineError) -> &ryeos_engine::error::EngineError {
-    let mut error = error;
-    while let ryeos_engine::error::EngineError::Shared(inner) = error {
-        error = inner;
-    }
-    error
-}
-
 /// A launch item signed by a key the node revoked or retired is refused by the
 /// trust registry deep inside verification; it travels as an internal error's
 /// cause and is still a launch-policy refusal that keeps the registry's code.
@@ -891,10 +881,7 @@ pub(crate) fn signer_standing_refusal(
     };
     error.chain().find_map(|cause| {
         let trust = match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
-            Some(engine) => match unshared(engine) {
-                ryeos_engine::error::EngineError::Trust(trust) => trust,
-                _ => return None,
-            },
+            Some(engine) => engine.trust_refusal()?,
             None => cause.downcast_ref::<TrustError>()?,
         };
         trust.is_signer_standing().then_some(trust)

@@ -26,6 +26,7 @@ pub mod owner_filter;
 pub mod owner_resolvers;
 pub mod project_deploy;
 pub(crate) mod project_namespace;
+pub(crate) mod project_tree_read;
 pub mod published;
 pub mod publisher_server;
 pub mod read_envelope;
@@ -40,6 +41,7 @@ pub(crate) mod signature_check;
 pub mod surface_views;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+pub mod thread_inspection;
 pub mod timeline_host;
 
 pub use api_state::ApiState;

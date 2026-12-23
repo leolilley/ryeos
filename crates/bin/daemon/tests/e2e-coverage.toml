@@ -398,6 +398,10 @@ paths = ["bundles/directive/.ryeos/services/models/*", "crates/daemon/ryeos-api/
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
 
+[tests.staged_gates_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
+paths = ["crates/runtimes/graph/src/walker.rs"]
+
 [tests.thread_title_e2e]
 covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["bundles/core/.ryeos/services/threads/get.yaml", "crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs", "crates/daemon/ryeos-app/src/thread_lifecycle.rs", "crates/state/ryeos-state/src/queries.rs"]
@@ -591,6 +595,10 @@ paths = ["crates/engine/ryeos-engine/src/dispatch.rs", "crates/engine/ryeos-exec
 covers = ["ryeos-api", "ryeos-knowledge-runtime", "ryeos-project-capture"]
 paths = ["crates/state/ryeos-state/src/object_closure/**", "crates/state/ryeos-state/src/objects/**"]
 
+[tests.tree_read_e2e]
+covers = ["ryeos-api"]
+paths = ["crates/daemon/ryeos-api/src/project_tree_read.rs", "crates/daemon/ryeos-api/src/handlers/tree_list.rs", "crates/daemon/ryeos-api/src/handlers/blob_read.rs"]
+
 [tests.offline_operation_delivery_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
@@ -696,6 +704,10 @@ authority = true
 covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
+
+[tests.remote_sync_table_e2e]
+covers = ["ryeos-api", "ryeos-project-capture", "ryeos-state"]
+paths = ["crates/daemon/ryeos-api/src/remote/push.rs", "crates/state/ryeos-state/src/project_sync_receiver.rs"]
 
 [tests.remote_worker_run_refusals_e2e]
 covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]

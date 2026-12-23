@@ -21,6 +21,7 @@ pub mod admission_token;
 pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
+pub mod blob_read;
 pub mod bundle_catalog;
 pub mod bundle_catalog_publish;
 pub mod bundle_export;
@@ -155,6 +156,8 @@ pub mod scheduler_explain_fire;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_next_fires;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_reauthorize;
@@ -165,9 +168,11 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
+pub mod sync_table;
 pub mod system_routes;
 pub mod threads_attestation;
 pub mod threads_cancel;
@@ -188,6 +193,7 @@ pub mod threads_tree;
 pub mod tool_env_check;
 pub mod trace_branch;
 pub mod trace_inspect;
+pub mod tree_list;
 pub mod trust_list;
 pub mod usage_summary;
 pub mod usage_window;
@@ -220,6 +226,13 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         models_set_routing::DESCRIPTOR.service_ref,
         models_set_routing::LIMITS,
     ),
+    (tree_list::DESCRIPTOR.service_ref, tree_list::LIMITS),
+    (blob_read::DESCRIPTOR.service_ref, blob_read::LIMITS),
+    #[cfg(feature = "scheduling")]
+    (
+        scheduler_next_fires::DESCRIPTOR.service_ref,
+        scheduler_next_fires::LIMITS,
+    ),
 ];
 
 /// The limits the handler of `service_ref` reads from its signed item.
@@ -251,9 +264,12 @@ pub const ALL: &[ServiceDescriptor] = &[
     model_providers_validate::DESCRIPTOR,
     system_routes::DESCRIPTOR,
     ingest_ignore::DESCRIPTOR,
+    sync_table::DESCRIPTOR,
     objects_has::DESCRIPTOR,
     objects_put::DESCRIPTOR,
     objects_get::DESCRIPTOR,
+    tree_list::DESCRIPTOR,
+    blob_read::DESCRIPTOR,
     objects_get::ANY_DESCRIPTOR,
     objects_stage_chunk::DESCRIPTOR,
     objects_closure_describe::DESCRIPTOR,
@@ -462,6 +478,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_show_fires::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_next_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
