@@ -163,13 +163,13 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
     }
 }
 
-/// A snapshot that fails is a failure, not a write in progress: the run ends
-/// on its own, no outcome names an in-progress snapshot, and the head never
-/// holds the snapshot.
+/// A snapshot that finishes before its run ends is not reported as in
+/// progress: the run ends on its own, no outcome names an in-progress
+/// snapshot, and the head already holds the snapshot.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_snapshot_that_fails_is_not_reported_as_in_progress() {
+async fn a_snapshot_that_finishes_before_its_run_ends_is_not_reported_as_in_progress() {
     let script = format!(
-        "steps:\n  - tool_calls:\n      - {{ id: \"call_snap\", name: core_snapshot_create, arguments: {{ project_path: \"{{PROJECT_PATH}}/no-such-project\", message: \"{MESSAGE}\", allow_empty: true }} }}\n  - text: \"done\"\n"
+        "steps:\n  - tool_calls:\n      - {{ id: \"call_snap\", name: core_snapshot_create, arguments: {{ project_path: \"{{PROJECT_PATH}}\", message: \"{MESSAGE}\", allow_empty: true }} }}\n  - text: \"done\"\n"
     );
     let rig = start_rig(&script, RigOptions::default())
         .await
@@ -191,7 +191,7 @@ async fn a_snapshot_that_fails_is_not_reported_as_in_progress() {
         if let Ok(Some(record)) = rig.h.get_thread(&thread.thread_id).await {
             assert!(
                 find_in_progress(&record).is_none(),
-                "a failed snapshot was reported as in progress: {record}"
+                "a finished snapshot was reported as in progress: {record}"
             );
         }
     }
@@ -203,7 +203,7 @@ async fn a_snapshot_that_fails_is_not_reported_as_in_progress() {
     }
     let log = snapshot_log(&rig.h, &rig.project_str()).await;
     assert!(
-        !log.to_string().contains(MESSAGE),
-        "a failed snapshot reached the head: {log}"
+        log.to_string().contains(MESSAGE),
+        "the finished snapshot is not in the head: {log}"
     );
 }
