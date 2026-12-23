@@ -36,6 +36,7 @@ mod respawn_taken_port_e2e;
 mod restart_replay_e2e;
 mod scheduler_e2e;
 mod scheduler_owner_identity_e2e;
+mod set_aside_commands_e2e;
 mod state_span_tree;
 mod state_store_integration;
 mod stop_cause_e2e;

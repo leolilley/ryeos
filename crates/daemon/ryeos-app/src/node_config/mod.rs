@@ -179,6 +179,19 @@ impl UnadmittedCommand {
     }
 }
 
+/// The set-aside command `typed` names: the one with the most tokens among
+/// those `typed` starts with, so `thread list` names `thread list` and not
+/// `thread` when both are set aside.
+pub fn set_aside_command<'a>(
+    commands: &'a [UnadmittedCommand],
+    typed: &[String],
+) -> Option<&'a UnadmittedCommand> {
+    commands
+        .iter()
+        .filter(|command| command.is_typed_as(typed))
+        .max_by_key(|command| command.tokens.len())
+}
+
 /// Erased typed contribution returned by one registered node-config compiler.
 ///
 /// Each section owns admission of its concrete record into the typed snapshot.

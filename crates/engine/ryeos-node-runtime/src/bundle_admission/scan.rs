@@ -67,16 +67,18 @@ impl BundleNotAdmitted {
 
 /// The step that repairs a first holder with no usable grant. `genesis` is
 /// whether the key is the one the node's first run named, whose grant
-/// `ryeos renew-key` does not renew; `other_grant` is whether any other
-/// identity holds a grant that still loads.
-pub fn unavailable_repair(why: Unavailability, genesis: bool, other_grant: bool) -> String {
+/// `ryeos renew-key` does not renew; `other` is the key of another identity
+/// whose grant holds what the commands need, when there is one.
+pub fn unavailable_repair(why: Unavailability, genesis: bool, other: Option<&str>) -> String {
     let tail = "; until then none of the bundle's commands register";
-    if !other_grant {
+    let Some(other) = other else {
         return format!(
             "no other identity on this node holds a usable grant, so nothing can install these commands until a grant is restored{tail}"
         );
-    }
-    let reinstall = "another identity whose grant holds the capabilities the commands need re-installs the bundle with `ryeos bundle install`, or gives the first holder's key a new grant with `ryeos authorize-client`";
+    };
+    let reinstall = format!(
+        "{other}, whose grant holds the capabilities the commands need, re-installs the bundle with `ryeos bundle install` or gives the first holder's key a new grant with `ryeos authorize-client`"
+    );
     match (why, genesis) {
         (Unavailability::Lapsed, false) => format!(
             "the identity that granted it renews it with `ryeos renew-key` (a holder cannot renew its own grant){tail}"
@@ -94,7 +96,7 @@ fn other_installers(
     app_root: &Path,
     node: &crate::identity::NodeIdentity,
     except: &str,
-) -> Vec<Installer> {
+) -> Vec<(String, Installer)> {
     let dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
@@ -115,7 +117,7 @@ fn other_installers(
         };
         if let Ok(InstallerGrant::Held(installer)) = installer_if_granted(app_root, node, key, true)
         {
-            found.push(installer);
+            found.push((key.to_owned(), installer));
         }
     }
     found
@@ -163,10 +165,11 @@ pub fn scan_installed_bundles(
                 {
                     // Another identity counts only if its grant holds what
                     // this bundle's commands need.
-                    let other_grant = others
+                    let other = others
                         .iter()
-                        .any(|other| judge_installer(policy, other, &root).is_ok());
-                    let repair = unavailable_repair(why, genesis, other_grant);
+                        .find(|(_, other)| judge_installer(policy, other, &root).is_ok())
+                        .map(|(key, _)| key.as_str());
+                    let repair = unavailable_repair(why, genesis, other);
                     scan.not_admitted.push(BundleNotAdmitted {
                         bundle: name.clone(),
                         code: INSTALLER_GRANT_UNAVAILABLE.to_owned(),

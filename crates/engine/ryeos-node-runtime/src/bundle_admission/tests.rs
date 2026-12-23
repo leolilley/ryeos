@@ -292,23 +292,24 @@ mod install {
 #[test]
 fn the_repair_for_a_first_holder_with_no_usable_grant_depends_on_why() {
     use super::{Unavailability, unavailable_repair};
-    let absent = unavailable_repair(Unavailability::Absent, true, true);
+    let absent = unavailable_repair(Unavailability::Absent, true, Some("fp-two"));
     assert!(
-        absent.contains("re-installs the bundle with `ryeos bundle install`")
+        absent.contains("fp-two, whose grant holds")
+            && absent.contains("re-installs the bundle with `ryeos bundle install`")
             && absent.contains("`ryeos authorize-client`")
             && !absent.contains("renew-key"),
         "{absent}"
     );
-    let revoked = unavailable_repair(Unavailability::Revoked, true, true);
+    let revoked = unavailable_repair(Unavailability::Revoked, true, Some("fp-two"));
     assert_eq!(revoked, absent);
-    let lapsed_genesis = unavailable_repair(Unavailability::Lapsed, true, true);
+    let lapsed_genesis = unavailable_repair(Unavailability::Lapsed, true, Some("fp-two"));
     assert!(
         lapsed_genesis.contains("genesis grant cannot be renewed")
             && lapsed_genesis.contains("re-installs the bundle")
             && !lapsed_genesis.contains("renew-key"),
         "{lapsed_genesis}"
     );
-    let lapsed = unavailable_repair(Unavailability::Lapsed, false, true);
+    let lapsed = unavailable_repair(Unavailability::Lapsed, false, Some("fp-two"));
     assert!(
         lapsed.contains("the identity that granted it renews it with `ryeos renew-key`")
             && lapsed.contains("cannot renew its own grant"),
@@ -319,7 +320,7 @@ fn the_repair_for_a_first_holder_with_no_usable_grant_depends_on_why() {
         Unavailability::Revoked,
         Unavailability::Lapsed,
     ] {
-        let alone = unavailable_repair(why, true, false);
+        let alone = unavailable_repair(why, true, None);
         assert!(
             alone.contains("no other identity on this node holds a usable grant")
                 && !alone.contains("`ryeos "),

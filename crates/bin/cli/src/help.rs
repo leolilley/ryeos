@@ -588,10 +588,8 @@ fn set_aside_command_help(
     command_tokens: &[String],
     snapshot: &NodeConfigSnapshot,
 ) -> Option<crate::tty::Document> {
-    let command = snapshot
-        .unadmitted_commands
-        .iter()
-        .find(|command| command.is_typed_as(command_tokens))?;
+    let command =
+        ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, command_tokens)?;
     let mut document =
         crate::tty::Document::titled(format!("ryeos {} is set aside", command.tokens.join(" ")));
     let mut why = crate::tty::Section::named("not admitted");
@@ -1454,36 +1452,28 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_names_a_set_aside_command_in_place_of_a_missing_one() {
-        let snapshot = snapshot_with_a_set_aside_command();
-        let missing = crate::error::CliError::Local {
-            detail: "no command matches".into(),
-            fix: "run `ryeos help`".into(),
-        };
-        let crate::error::CliError::Local { detail, fix } =
-            crate::dispatcher::set_aside_in_place_of(
-                missing,
-                &["status".to_owned(), "--json".to_owned()],
-                &snapshot,
-            )
-        else {
-            panic!("a local refusal");
-        };
-        assert!(
-            detail.contains("is set aside") && detail.contains("bundle `core`"),
-            "{detail}"
-        );
-        assert!(fix.contains("ryeos.register.command.status"), "{fix}");
-        let untouched = crate::dispatcher::set_aside_in_place_of(
-            crate::error::CliError::Local {
-                detail: "no command matches".into(),
-                fix: String::new(),
-            },
-            &["other".to_owned()],
-            &snapshot,
-        );
-        assert!(
-            matches!(untouched, crate::error::CliError::Local { ref detail, .. } if detail == "no command matches")
+    fn the_longest_set_aside_command_the_user_typed_is_the_one_named() {
+        let mut snapshot = snapshot_with_a_set_aside_command();
+        let mut deeper = snapshot.unadmitted_commands[0].clone();
+        deeper.item = "thread-list".into();
+        deeper.tokens = vec!["thread".into(), "list".into()];
+        let mut shallow = deeper.clone();
+        shallow.item = "thread".into();
+        shallow.tokens = vec!["thread".into()];
+        snapshot.unadmitted_commands = vec![shallow, deeper];
+        let typed = ["thread".to_owned(), "list".to_owned()];
+        let named =
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, &typed)
+                .expect("one is named");
+        assert_eq!(named.item, "thread-list");
+        let help = set_aside_command_help(&typed, &snapshot).expect("help names it");
+        assert!(format!("{help:?}").contains("thread list"), "{help:?}");
+        let only = ["thread".to_owned()];
+        assert_eq!(
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, &only)
+                .unwrap()
+                .item,
+            "thread"
         );
     }
 
