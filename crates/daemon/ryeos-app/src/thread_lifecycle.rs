@@ -235,6 +235,65 @@ pub struct ThreadChainResult {
     pub edges: Vec<ThreadEdgeRecord>,
 }
 
+/// A list row's execution facts from the read of its thread: the facts and
+/// sealed acts, or, when the read failed, the kind's continuation, no follow-up,
+/// and the failure as the row's error, so one unreadable thread never fails
+/// the list.
+/// The row's error when its sealed acts cannot be read. The cause goes to the
+/// log, never into the row, where a path or an internal chain could be
+/// disclosed.
+const SEALED_ACTS_UNREADABLE: &str = "sealed_acts_unreadable";
+
+/// A row's error from its terminal summary and its unreadable seal: both stay.
+fn combine_row_errors(terminal: Option<String>, acts: Option<String>) -> Option<String> {
+    match (terminal, acts) {
+        (Some(terminal), Some(acts)) => Some(format!("{terminal}; {acts}")),
+        (terminal, acts) => terminal.or(acts),
+    }
+}
+
+fn list_row_facts(
+    continues: bool,
+    thread_id: &str,
+    read: Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)>,
+) -> (
+    ExecutionFacts,
+    Option<crate::thread_acts::SealedThreadActs>,
+    Option<String>,
+) {
+    match read {
+        Ok((facts, acts)) => (facts, acts, None),
+        Err(error) => (
+            ExecutionFacts {
+                supports_continuation: continues,
+                supports_operator_followup: false,
+            },
+            None,
+            {
+                tracing::warn!(thread_id, error = %format!("{error:#}"), "a thread's sealed acts could not be read");
+                Some(SEALED_ACTS_UNREADABLE.to_string())
+            },
+        ),
+    }
+}
+
+/// Whether a thread takes an operator follow-up: continuation, and then
+/// either the kind's own fact or, for a kind that reads its acts from the item,
+/// the follow-up mode its launch sealed (a thread that sealed none takes none).
+fn followup_fact(
+    continues: bool,
+    profile: &crate::kind_profiles::ThreadKindProfile,
+    sealed: Option<&crate::thread_acts::SealedThreadActs>,
+) -> bool {
+    if !continues {
+        return false;
+    }
+    if profile.acts_from_item {
+        return sealed.is_some_and(|acts| acts.takes_followup());
+    }
+    profile.supports_operator_followup
+}
+
 /// Daemon-authored execution facts decorated onto a client-facing thread
 /// projection. These are kind-policy values (mirroring what lifecycle
 /// enforcement already consults), composed here in the lifecycle layer — the
@@ -549,6 +608,10 @@ pub struct ThreadListView {
     #[serde(flatten)]
     pub item: ThreadListItem,
     pub execution: ExecutionFacts,
+    /// The acts the thread's item signed and its launch sealed, for a kind
+    /// that declares them per item; left out when nothing is sealed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acts: Option<crate::thread_acts::SealedThreadActs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFact>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6629,20 +6692,6 @@ impl ThreadLifecycleService {
             .is_some_and(|p| p.supports_continuation)
     }
 
-    /// Whether an operator follow-up (`threads.input`) can continue this kind.
-    /// Operator follow-up IMPLIES continuation — a kind that cannot continue at
-    /// all cannot accept operator input — so the effective fact is
-    /// `supports_continuation && supports_operator_followup`. That prevents a
-    /// non-continuable kind (which defaults `supports_operator_followup: true`)
-    /// from projecting the contradictory `{continuation: false, followup: true}`.
-    /// A graph is `{continuation: true, followup: false}` (machine only). Unknown
-    /// kinds fail closed.
-    pub fn supports_operator_followup_for_kind(&self, kind: &str) -> bool {
-        self.kind_profiles()
-            .get(kind)
-            .is_some_and(|p| p.supports_continuation && p.supports_operator_followup)
-    }
-
     /// Whether this thread takes an operator follow-up: continuation, and then
     /// either the kind's own fact or, for a kind that reads its acts from the
     /// item, the follow-up mode its launch sealed. A thread that sealed none
@@ -6652,18 +6701,10 @@ impl ThreadLifecycleService {
         kind: &str,
         thread_id: &str,
     ) -> Result<bool> {
-        let Some(profile) = self.kind_profiles().get(kind) else {
-            return Ok(false);
-        };
-        if !profile.supports_continuation {
-            return Ok(false);
-        }
-        if !profile.acts_from_item {
-            return Ok(profile.supports_operator_followup);
-        }
         Ok(self
-            .sealed_acts_of(kind, thread_id)?
-            .is_some_and(|acts| acts.takes_followup()))
+            .execution_for_thread(kind, thread_id)?
+            .0
+            .supports_operator_followup)
     }
 
     /// The refusal for an operator follow-up on a thread of a kind that reads
@@ -6717,11 +6758,54 @@ impl ThreadLifecycleService {
             .with_context(|| format!("read the acts sealed for thread {thread_id}"))
     }
 
-    fn execution_facts(&self, kind: &str) -> ExecutionFacts {
-        ExecutionFacts {
-            supports_continuation: self.supports_continuation_for_kind(kind),
-            supports_operator_followup: self.supports_operator_followup_for_kind(kind),
-        }
+    /// The execution facts of one thread, with the acts its launch sealed
+    /// (read once). Continuation is a fact of the kind. The operator follow-up
+    /// is the kind's own fact, or, for a kind that reads its acts from the item,
+    /// the follow-up mode the launch sealed; a thread that sealed none takes
+    /// none. There is no kind-level answer for follow-up, so a worker thread
+    /// cannot get one that its sealed acts contradict. Unknown kinds fail closed.
+    pub fn execution_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)> {
+        let acts = self.sealed_acts_of(kind, thread_id)?;
+        let profile = self.kind_profiles().get(kind);
+        let facts = ExecutionFacts {
+            supports_continuation: profile.is_some_and(|p| p.supports_continuation),
+            supports_operator_followup: profile
+                .is_some_and(|p| followup_fact(p.supports_continuation, p, acts.as_ref())),
+        };
+        Ok((facts, acts))
+    }
+
+    /// The execution facts of one thread (see [`Self::execution_for_thread`]).
+    pub fn execution_facts_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<ExecutionFacts> {
+        Ok(self.execution_for_thread(kind, thread_id)?.0)
+    }
+
+    /// The execution facts of one list row. A row whose sealed acts cannot be
+    /// read keeps its place: the read failure is that row's `error`, its
+    /// follow-up is `false` with that error beside it, and the other rows
+    /// are unaffected.
+    fn list_row_execution(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> (
+        ExecutionFacts,
+        Option<crate::thread_acts::SealedThreadActs>,
+        Option<String>,
+    ) {
+        list_row_facts(
+            self.supports_continuation_for_kind(kind),
+            thread_id,
+            self.execution_for_thread(kind, thread_id),
+        )
     }
 
     /// The count of operator inputs staged (not yet folded) for a thread, read
@@ -6774,19 +6858,7 @@ impl ThreadLifecycleService {
     /// not state-store row data. Single-thread path: for the top-level list use
     /// `decorate_list_items`, which batches the follow-waiter read.
     fn decorate_thread(&self, thread: ThreadDetail) -> Result<ThreadView> {
-        let acts = self.sealed_acts_of(&thread.kind, &thread.thread_id)?;
-        let mut execution = self.execution_facts(&thread.kind);
-        if let Some(acts) = &acts {
-            execution.supports_operator_followup =
-                execution.supports_continuation && acts.takes_followup();
-        } else if self
-            .kind_profiles()
-            .get(&thread.kind)
-            .is_some_and(|profile| profile.acts_from_item)
-        {
-            // Nothing sealed: the thread takes no follow-up, whatever the kind says.
-            execution.supports_operator_followup = false;
-        }
+        let (execution, acts) = self.execution_for_thread(&thread.kind, &thread.thread_id)?;
         let follow = self.follow_fact_for(
             &thread.thread_id,
             &thread.status,
@@ -6834,16 +6906,20 @@ impl ThreadLifecycleService {
     ) -> Vec<ThreadListView> {
         items
             .into_iter()
-            .map(|item| ThreadListView {
-                execution: self.execution_facts(&item.kind),
-                item,
-                follow: None,
-                project: None,
-                pending: 0,
-                facets: Default::default(),
-                title: None,
-                current_node: None,
-                error: None,
+            .map(|item| {
+                let (execution, acts, error) = self.list_row_execution(&item.kind, &item.thread_id);
+                ThreadListView {
+                    execution,
+                    acts,
+                    item,
+                    follow: None,
+                    project: None,
+                    pending: 0,
+                    facets: Default::default(),
+                    title: None,
+                    current_node: None,
+                    error,
+                }
             })
             .collect()
     }
@@ -6876,7 +6952,8 @@ impl ThreadLifecycleService {
         items
             .into_iter()
             .map(|item| {
-                let execution = self.execution_facts(&item.kind);
+                let (execution, acts, acts_error) =
+                    self.list_row_execution(&item.kind, &item.thread_id);
                 let follow = if item.status == ThreadStatus::Continued.as_str() {
                     by_parent
                         .get(item.thread_id.as_str())
@@ -6904,12 +6981,16 @@ impl ThreadLifecycleService {
                 let current_node = current_graph_nodes
                     .remove(&item.thread_id)
                     .map(|(node, step)| CurrentNode { node, step });
-                let error = terminal_error_previews
+                // Both causes stay: a failed thread's terminal summary and an
+                // unreadable seal.
+                let terminal = terminal_error_previews
                     .remove(&item.thread_id)
                     .and_then(|raw| terminal_error_summary(&raw));
+                let error = combine_row_errors(terminal, acts_error);
                 ThreadListView {
                     item,
                     execution,
+                    acts,
                     follow,
                     project,
                     pending,
@@ -10627,6 +10708,167 @@ mod tests {
         );
     }
 
+    fn worker_profile() -> crate::kind_profiles::ThreadKindProfile {
+        crate::kind_profiles::ThreadKindProfile {
+            root_executable: true,
+            supports_interrupt: false,
+            supports_continuation: true,
+            supports_operator_followup: false,
+            acts_from_item: true,
+            retirement_fence: false,
+            listing: Default::default(),
+        }
+    }
+
+    fn sealed(
+        interrupt: &str,
+        followup: &str,
+        decline: &str,
+    ) -> crate::thread_acts::SealedThreadActs {
+        crate::thread_acts::SealedThreadActs {
+            interrupt: interrupt.to_string(),
+            followup: followup.to_string(),
+            decline: decline.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_worker_thread_follow_up_is_its_sealed_follow_up_mode() {
+        // The kind's own boolean is never read for a kind that takes its acts
+        // from the item: the sealed follow-up mode alone decides.
+        let mut profile = worker_profile();
+        // Even a stray `true` on the profile is never read.
+        profile.supports_operator_followup = true;
+        for (acts, expected) in [
+            (Some(sealed("mid_turn", "mid_turn", "in_reply")), true),
+            (Some(sealed("none", "between_turns", "next_prompt")), true),
+            (Some(sealed("mid_turn", "none", "none")), false),
+            (Some(sealed("none", "none", "none")), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                followup_fact(true, &profile, acts.as_ref()),
+                expected,
+                "{acts:?}"
+            );
+        }
+        assert!(
+            !followup_fact(false, &profile, Some(&sealed("none", "mid_turn", "none"))),
+            "a kind that cannot continue takes no follow-up"
+        );
+    }
+
+    #[test]
+    fn a_kind_with_its_own_follow_up_fact_ignores_sealed_acts() {
+        let mut profile = worker_profile();
+        profile.acts_from_item = false;
+        profile.supports_operator_followup = true;
+        assert!(followup_fact(true, &profile, None));
+        profile.supports_operator_followup = false;
+        assert!(!followup_fact(
+            true,
+            &profile,
+            Some(&sealed("mid_turn", "mid_turn", "in_reply"))
+        ));
+    }
+
+    #[test]
+    fn a_list_row_carries_the_sealed_modes_only_when_something_is_sealed() {
+        let row = |acts| ThreadListView {
+            item: ThreadListItem {
+                thread_id: "T-w".to_string(),
+                chain_root_id: "T-w".to_string(),
+                kind: "worker_execution".to_string(),
+                status: "running".to_string(),
+                item_ref: "worker_execution:demo".to_string(),
+                launch_mode: "managed_async".to_string(),
+                current_site_id: "site:test".to_string(),
+                origin_site_id: "site:test".to_string(),
+                upstream_thread_id: None,
+                successor_thread_id: None,
+                requested_by: None,
+                project_root: None,
+                project_authority: None,
+                lifecycle_authority: None,
+                admitted_launch_capsule_hash: None,
+                created_at: "t".to_string(),
+                updated_at: "t".to_string(),
+            },
+            execution: ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: true,
+            },
+            acts,
+            follow: None,
+            project: None,
+            pending: 0,
+            facets: Default::default(),
+            title: None,
+            current_node: None,
+            error: None,
+        };
+        let sealed_row =
+            serde_json::to_value(row(Some(sealed("none", "between_turns", "next_prompt"))))
+                .unwrap();
+        assert_eq!(
+            sealed_row["acts"],
+            json!({"interrupt": "none", "followup": "between_turns", "decline": "next_prompt"})
+        );
+        assert!(
+            serde_json::to_value(row(None))
+                .unwrap()
+                .get("acts")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn one_unreadable_row_names_its_failure_and_leaves_the_others() {
+        let malformed = serde_json::json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "none"}
+        }}});
+        let read = |launch: Option<&Value>| -> Result<(ExecutionFacts, Option<crate::thread_acts::SealedThreadActs>)> {
+            let acts = match launch {
+                Some(value) => crate::thread_acts::SealedThreadActs::from_runtime_launch(
+                    &json!({"runtime_data": value}),
+                )?,
+                None => None,
+            };
+            let profile = worker_profile();
+            let facts = ExecutionFacts {
+                supports_continuation: true,
+                supports_operator_followup: followup_fact(true, &profile, acts.as_ref()),
+            };
+            Ok((facts, acts))
+        };
+        let good = json!({"worker_execution": {"thread_acts": {
+            "interrupt": {"mode": "none"}, "followup": {"mode": "between_turns"},
+            "decline": {"reason": "none"}
+        }}});
+        let rows: Vec<_> = [Some(&good), Some(&malformed), None]
+            .into_iter()
+            .map(|launch| list_row_facts(true, "T-row", read(launch)))
+            .collect();
+        assert!(rows[0].0.supports_operator_followup && rows[0].2.is_none() && rows[0].1.is_some());
+        assert!(!rows[1].0.supports_operator_followup && rows[1].1.is_none());
+        assert_eq!(
+            rows[1].2.as_deref(),
+            Some("sealed_acts_unreadable"),
+            "the row names a fixed text, never the cause"
+        );
+        assert_eq!(
+            combine_row_errors(Some("Error: compile graph".into()), rows[1].2.clone()).as_deref(),
+            Some("Error: compile graph; sealed_acts_unreadable"),
+            "a failed thread keeps its terminal summary beside the seal failure"
+        );
+        assert_eq!(
+            combine_row_errors(Some("x".into()), None).as_deref(),
+            Some("x")
+        );
+        assert_eq!(combine_row_errors(None, None), None);
+        assert!(!rows[2].0.supports_operator_followup && rows[2].2.is_none());
+    }
+
     #[test]
     fn thread_view_omits_absent_follow_and_zero_pending() {
         // A non-follow, un-steered thread pays nothing for the new fields.
@@ -10650,6 +10892,7 @@ mod tests {
                 created_at: "t".to_string(),
                 updated_at: "t".to_string(),
             },
+            acts: None,
             execution: ExecutionFacts {
                 supports_continuation: true,
                 supports_operator_followup: true,
@@ -10698,6 +10941,7 @@ mod tests {
                 created_at: "t0".to_string(),
                 updated_at: "t1".to_string(),
             },
+            acts: None,
             execution: ExecutionFacts {
                 supports_continuation: true,
                 supports_operator_followup: false,

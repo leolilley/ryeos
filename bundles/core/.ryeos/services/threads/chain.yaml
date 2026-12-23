@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:13Z:fc5462760bd0452199745dc942bf0f079cfd83e2558c031c32b2033b4b754e8b:ed25519.Y5COGCNEDTcadGXkmXYfqki5UHZPftMnWCZWP5ruHAIRVZUxU3K0/sJ79YvsyM6A0ArT+JTTTjbVoV8LigcZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T19:58:22Z:77ba0792fb7736984e970ff9eb341e6b58135a07c0a3180f645d05046fd1f135:ed25519.j/R6RKYiUF0IYfh5EsofsjMHjqPV4uj0QNfGJy7jRtWKS88QEQV/fiK8HFFtvlciCLMWjsSdFUKrW6U8VELEAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "chain"
 kind: service
@@ -33,6 +33,9 @@ disclosure:
     - "/threads/*/pending"
     - "/threads/*/execution/supports_continuation"
     - "/threads/*/execution/supports_operator_followup"
+    - "/threads/*/acts/interrupt"
+    - "/threads/*/acts/followup"
+    - "/threads/*/acts/decline"
     - "/threads/*/follow/role"
     - "/threads/*/follow/display_state"
     - "/threads/*/follow/phase"

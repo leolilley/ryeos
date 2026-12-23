@@ -280,6 +280,7 @@ jobs:
         with:
           # The release-notes check below reads the tags to find the last release.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install checksum-pinned workflow and shell linters
         run: ./scripts/ci/install-static-linters.sh "$RUNNER_TEMP/ryeos-linters"
@@ -355,6 +356,22 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
           python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
             check --to HEAD --version "$version"
+
+      # The stable range above starts at the previous stable tag, where one clean-cut entry covers
+      # every cut, so it never asks whether each cut has its own entry. The next rc starts at the
+      # newest rc tag and does ask. Report only until next carries every entry; the follow-up
+      # change turns it into `check`.
+      - name: Every cut since the newest rc tag has its own entry (report only)
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/bin/daemon/Cargo.toml | head -n 1)"
+          rc="$(python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            next-rc --to HEAD --version "$version")"
+          if [ -n "$rc" ]; then
+            python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+              report --to HEAD --version "$rc"
+          else
+            echo "no rc tag of $version is reachable: nothing to check"
+          fi
 
       - name: The official publisher claims check refuses unverifiable documents (planted trees)
         run: python3 -I -B ./.ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
@@ -491,6 +508,9 @@ jobs:
       - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
         run: python3 -B tests/development/test_always_job_selection.py
 
+      - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
+        run: python3 -B tests/development/test_reuse_merge_check.py
+
       - name: Check composition daemon features match their bundle sets
         run: |
           python3 -B scripts/release/test-check-composition-daemon-features.py
@@ -556,6 +576,9 @@ jobs:
 
       - name: Check supervised smoke tool
         run: python3 -I -B tests/development/supervised_smoke_tests.py
+
+      - name: Check that only a job with no checkout may write to the repository's actions
+        run: python3 -I -B tests/development/ci_permissions_check.py
 
       - name: Check bundle-set membership
         run: ./scripts/pkg/test-bundle-sets.sh
@@ -751,6 +774,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -2642,7 +2667,7 @@ jobs:
     needs: [reuse, bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every workspace-test job to succeed
         env:
@@ -2841,7 +2866,7 @@ jobs:
     needs: [reuse, bundles, crash-archive, crash-phase]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every crash qualification job to succeed
         env:
@@ -3270,7 +3295,7 @@ jobs:
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
     # coverage map: then the full matrix, as on next).
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
       # `true` runs the full matrix (every full CI, and a merge gate whose classify selected
       # process_scope or could not decide it); `false` is a gate that runs only the authority
@@ -4342,16 +4367,53 @@ jobs:
           done
           exit "$failed"
 
+  # A merge gate whose static policy or lint job fails can never be green: its branch is fixed and
+  # gated again. These two jobs stop the run then, so jobs not yet started do not start and the
+  # running ones end. They hold the only write permission in the workflow, check nothing out and
+  # run nothing from the branch; `tests/development/ci_permissions_check.py` keeps it so. A red in
+  # any other job stops nothing, so a builder still sees every failing test of a run.
+  stop-after-static-policy:
+    name: Stop the run after a red static policy
+    needs: [reuse, static-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.static-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-rust-policy:
+    name: Stop the run after a red lint
+    needs: [reuse, rust-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.rust-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   # The one check a merge into next waits on. A merge_gates dispatch on the staging tip runs the jobs its
   # classification selects; this job fails when any of them failed or was cancelled, or when a job that every
   # gate runs did not succeed, so the check keeps one name whatever the classifier selected. `land` in
-  # tools/merge-one.sh reads this job's conclusion on the exact sha.
+  # tools/merge-one.sh reads the RUN's conclusion on the exact sha and needs `success`, never this job
+  # alone. The job's `if` is `!cancelled()`, not `always()`: a run that was cancelled (by hand, or by the
+  # stopper jobs above after a red static policy or lint) does not schedule it, so the run ends at once
+  # and the ref is free to regate; the run's conclusion is then `cancelled`, which no tool reads as
+  # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
   merge-gate:
     name: Merge gate
     needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
     steps:
       - name: Require every selected job to succeed
         env:

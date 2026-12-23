@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T12:59:38Z:dadb9d73fc75485f6fa8c0813c689bc26ca26ffaafe6b2ce1ecb96e13233e231:ed25519.pp5Bib/VTfKz0VPNEIsXtsLKWoOmwCTSUyi+CM3KTZgkXTTdpdEVF7ox80sQ+O2KBCE7U+8HcvgcyCzT//UbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T03:34:14Z:a06466be6a57a789f7eadbb4ca10eccac6224a30f70778e456fed3a04b6339e1:ed25519.rQguf1e/33X31dxxrHhz4vJ4WS6xEDv1tZGwaxbfFRoMsVf7Bz0aSRcitLVVLVl9EhJHOChUT9XBr05xTPcHAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:
@@ -21,11 +21,14 @@ execution:
   thread_profile:
     name: worker_execution
     root_executable: true
-    supports_interrupt: false
+    # Continuation is a property of the chain (the chain-fold and resume
+    # policies read it for every kind, and for a thread that sealed no acts),
+    # not an act a tool can decline, so it stays a fact of the kind.
     supports_continuation: true
-    supports_operator_followup: false
-    # The acts a thread takes are the ones its item signed and its launch
-    # sealed (`config.thread_acts`), read per thread.
+    # Interrupt, follow-up and decline are the acts the thread's item signed
+    # and its launch sealed (`config.thread_acts`), read per thread. The kind
+    # declares no interrupt or follow-up fact of its own, and the loader
+    # refuses one declared beside this key.
     acts_from_item: true
   hooks:
     authored_path: [hooks]

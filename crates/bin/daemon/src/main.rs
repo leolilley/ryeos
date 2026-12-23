@@ -4069,6 +4069,19 @@ fn main() -> Result<()> {
             provider_environment,
         ))
     }));
+    finish_run(runtime, composition, result)
+}
+
+/// What follows the run on the process's way out, in order: hold unresolved
+/// native custody (ending with status 70 when it cannot be resolved), close
+/// the composition, drain the runtime, then end with the exit status a
+/// latched or rollover stop recorded (75 for a completed rollover) or one of
+/// a restart-inhibited failure.
+fn finish_run(
+    runtime: tokio::runtime::Runtime,
+    mut composition: DaemonSelectedComposition,
+    result: std::thread::Result<Result<()>>,
+) -> Result<()> {
     if composition.has_unresolved_custody() {
         // Exit 70 while the composition and runtime still own every
         // unresolved source; neither Drop nor runtime shutdown runs.
@@ -10134,6 +10147,9 @@ mod restart_skipped_tests;
 
 #[cfg(test)]
 mod exit_custody_tests;
+
+#[cfg(all(test, feature = "test-support"))]
+mod exit_custody_native_tests;
 
 #[cfg(test)]
 mod selected_composition_tests {
