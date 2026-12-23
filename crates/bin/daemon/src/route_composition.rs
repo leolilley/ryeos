@@ -49,10 +49,11 @@ pub struct ComposedRoutes {
 pub fn compose_route_table(
     snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
     public_routes: &PublicRoutesPolicy,
+    no_key_holds: &[String],
     ui: Arc<ryeos_ui::UiState>,
     kinds: &KindRegistry,
 ) -> Result<ComposedRoutes> {
-    compose_route_table_from(&snapshot.routes, public_routes, ui, kinds)
+    compose_route_table_from(&snapshot.routes, public_routes, no_key_holds, ui, kinds)
 }
 
 /// Compile the route table for a set of route items, with the response
@@ -62,15 +63,24 @@ pub fn compose_route_table(
 /// its id; one it does not name is left out of the table, so its path is
 /// answered as any unknown path is, and is returned in `skipped`. A public
 /// route must be keyless and static; one that is not refuses the table.
+///
+/// `no_key_holds` is what the node's no-key role holds, read when the table
+/// is composed (at boot, and for a candidate configuration). A keyless route
+/// lends its launches authority on behalf of a caller who holds only that
+/// role, so a keyless route lending a capability the role lacks refuses the
+/// table (`route_lends_beyond_no_key_role`). A role narrowed after a node
+/// booted therefore refuses such a route at the node's next boot.
 pub fn compose_route_table_from(
     routes: &[RawRouteSpec],
     public_routes: &PublicRoutesPolicy,
+    no_key_holds: &[String],
     ui: Arc<ryeos_ui::UiState>,
     kinds: &KindRegistry,
 ) -> Result<ComposedRoutes> {
     let mut served: Vec<RawRouteSpec> = Vec::with_capacity(routes.len());
     let mut skipped = Vec::new();
     for raw in routes {
+        refuse_lending_beyond_no_key_role(raw, no_key_holds)?;
         if raw.public {
             if raw.auth != "none" || raw.response.mode != "static" {
                 anyhow::bail!(
@@ -93,6 +103,32 @@ pub fn compose_route_table_from(
     }
     let table = build_table(&served, ui, kinds)?;
     Ok(ComposedRoutes { table, skipped })
+}
+
+/// Stable code for a keyless route that lends a capability the node's no-key
+/// role does not hold.
+pub const ROUTE_LENDS_BEYOND_NO_KEY_ROLE: &str = "route_lends_beyond_no_key_role";
+
+fn refuse_lending_beyond_no_key_role(raw: &RawRouteSpec, no_key_holds: &[String]) -> Result<()> {
+    if raw.auth != "none" {
+        return Ok(());
+    }
+    let Some(authority) = &raw.authority else {
+        return Ok(());
+    };
+    for capability in &authority.capabilities {
+        if !no_key_holds
+            .iter()
+            .any(|held| ryeos_runtime::authorizer::cap_matches(held, capability))
+        {
+            anyhow::bail!(
+                "{ROUTE_LENDS_BEYOND_NO_KEY_ROLE}: keyless route `{}` lends `{capability}`, \
+                 which the node's no-key role does not hold",
+                raw.id
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Stable code for a public route the node's policy does not name.
@@ -172,14 +208,24 @@ mod tests {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
         let routes = shipped_routes();
         let policy = PublicRoutesPolicy::as_shipped();
-        let at_boot =
-            compose_route_table_from(&routes, &policy, Arc::new(ryeos_ui::UiState::new()), &kinds)
-                .expect("the shipped routes compose")
-                .table;
-        let prospective =
-            compose_route_table_from(&routes, &policy, Arc::new(ryeos_ui::UiState::new()), &kinds)
-                .expect("the shipped routes compose")
-                .table;
+        let at_boot = compose_route_table_from(
+            &routes,
+            &policy,
+            &[],
+            Arc::new(ryeos_ui::UiState::new()),
+            &kinds,
+        )
+        .expect("the shipped routes compose")
+        .table;
+        let prospective = compose_route_table_from(
+            &routes,
+            &policy,
+            &[],
+            Arc::new(ryeos_ui::UiState::new()),
+            &kinds,
+        )
+        .expect("the shipped routes compose")
+        .table;
         assert!(!at_boot.fingerprint().is_empty());
         assert_eq!(at_boot.fingerprint(), prospective.fingerprint());
         assert_eq!(at_boot.all.len(), routes.len());
@@ -207,7 +253,7 @@ mod tests {
 
     fn public_route(id: &str, path: &str) -> RawRouteSpec {
         let mut raw: RawRouteSpec = serde_yaml::from_str(&format!(
-            "id: {id}\npath: {path}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\npublic: true\n"
+            "id: {id}\npath: {path}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\npublic: true\nrequired_caps: [ryeos.serve.route.{id}]\n"
         ))
         .expect("a public route parses");
         raw.source_file = std::path::PathBuf::from(format!("/test/{id}.yaml"));
@@ -231,8 +277,14 @@ mod tests {
 
     fn compose(routes: &[RawRouteSpec], policy: &PublicRoutesPolicy) -> ComposedRoutes {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
-        compose_route_table_from(routes, policy, Arc::new(ryeos_ui::UiState::new()), &kinds)
-            .expect("compose")
+        compose_route_table_from(
+            routes,
+            policy,
+            &[],
+            Arc::new(ryeos_ui::UiState::new()),
+            &kinds,
+        )
+        .expect("compose")
     }
 
     #[test]
@@ -275,12 +327,59 @@ mod tests {
         let error = compose_route_table_from(
             &[keyed],
             &naming(&["public/front"]),
+            &[],
             Arc::new(ryeos_ui::UiState::new()),
             &kinds,
         )
         .err()
         .expect("a keyed public route is refused");
         assert!(error.to_string().contains("signed public"), "{error:#}");
+    }
+
+    fn keyless_lending_route(capability: &str) -> RawRouteSpec {
+        let mut raw: RawRouteSpec = serde_yaml::from_str(&format!(
+            "id: hooks/lend\npath: /hooks/lend\nmethods: [POST]\nauth: none\n\
+             response:\n  mode: launch\nauthority:\n  capabilities: [{capability}]\n"
+        ))
+        .expect("a lending route parses");
+        raw.source_file = std::path::PathBuf::from("/test/hooks/lend.yaml");
+        raw
+    }
+
+    /// A keyless route lends on behalf of a caller holding only the no-key
+    /// role, so it may lend only what that role holds. The table is composed
+    /// at boot from the role as it then reads, so a role narrowed under an
+    /// already-served lending route refuses that route at the next boot.
+    #[test]
+    fn a_keyless_route_lending_beyond_the_no_key_role_refuses_the_table() {
+        let lent = "ryeos.execute.tool.hooks/receive";
+        let route = keyless_lending_route(lent);
+        let wide = vec!["ryeos.execute.tool.hooks/*".to_owned()];
+        assert!(refuse_lending_beyond_no_key_role(&route, &wide).is_ok());
+
+        // The role narrowed: the same route, composed again, is refused and
+        // the refusal names the capability.
+        let narrowed = vec!["ryeos.execute.service.health/status".to_owned()];
+        let kinds = ryeos_engine::test_support::load_live_kind_registry();
+        let error = compose_route_table_from(
+            &[route],
+            &PublicRoutesPolicy::as_shipped(),
+            &narrowed,
+            Arc::new(ryeos_ui::UiState::new()),
+            &kinds,
+        )
+        .err()
+        .expect("a route lending beyond the no-key role is refused");
+        let text = format!("{error:#}");
+        assert!(text.starts_with(ROUTE_LENDS_BEYOND_NO_KEY_ROLE), "{text}");
+        assert!(text.contains(lent), "{text}");
+    }
+
+    #[test]
+    fn a_keyed_route_lends_by_its_callers_grant_not_the_no_key_role() {
+        let mut route = keyless_lending_route("ryeos.execute.tool.hooks/receive");
+        route.auth = "hmac".into();
+        assert!(refuse_lending_beyond_no_key_role(&route, &[]).is_ok());
     }
 
     /// Only the public-page bundle signs a route public. Every other shipped

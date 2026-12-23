@@ -71,6 +71,16 @@ impl Role {
     }
 }
 
+/// The capability names the node's no-key role holds at a scope that reaches
+/// every owner: what a keyless caller holds, read from the live role now.
+pub fn no_key_holds(
+    engine: &Engine,
+    policy: &crate::node_policy::sections::caller_roles::CallerRolesPolicy,
+    node_fingerprint: &str,
+) -> Result<Vec<String>, RoleRefusal> {
+    Ok(no_key_grant(engine, policy, node_fingerprint)?.unnarrowed_names())
+}
+
 /// What a caller with no key holds: the role the live `caller_roles` policy
 /// names for it, read now, each capability at the role's scope. The anonymous
 /// identity is no identity: it owns no record and no owner check names it, so
