@@ -248,11 +248,14 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
             );
         }
     }
-    // The capture itself refused the pipe: its own error is in the run's
-    // records or the daemon's log, so the failure is the snapshot's and not a
-    // tool that never ran.
-    const CAPTURE_REFUSAL: &str = "special file";
-    let mut records = rig.h.stderr_so_far();
+    // The snapshot's own walk refused the pipe, so the failure is the
+    // snapshot's and not a tool that never ran. The sentence is raised by
+    // `visit_from_open_directory` in `lillux`'s `secure_fs.rs`, which the
+    // snapshot service reaches through `visit_regular_files_bounded`, and the
+    // tool reports it in its result.
+    const CAPTURE_REFUSAL: &str =
+        "secure project walk encountered a symlink, special file, or disappearing entry";
+    let mut records = String::new();
     for (_, kind, payload) in chain_event_list(&rig.h, &id).await {
         assert!(
             !payload.to_string().contains("snapshot_in_progress"),
@@ -267,7 +270,7 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
     }
     assert!(
         records.contains(CAPTURE_REFUSAL),
-        "the snapshot capture's own refusal ({CAPTURE_REFUSAL}) is nowhere in the run's records or the daemon log: {detail}"
+        "the snapshot walk's own refusal ({CAPTURE_REFUSAL}) is not in the run's events or threads: {detail}"
     );
     let log = snapshot_log(&rig.h, &rig.project_str()).await;
     assert!(
