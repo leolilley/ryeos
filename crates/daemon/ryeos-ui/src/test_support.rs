@@ -1159,6 +1159,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
         source_file: "/test/route.yaml".into(),
         authority: None,
         public: false,
+        required_caps: Vec::new(),
     };
     vec![
         route(

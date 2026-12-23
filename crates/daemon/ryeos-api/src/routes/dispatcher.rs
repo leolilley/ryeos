@@ -317,6 +317,12 @@ pub async fn route_dispatcher_from_ingress(
         }
         return error.into_response();
     }
+    // A route that reaches no service names what its caller must hold.
+    if let Err(error) =
+        crate::routes::route_caps::require_route_caps(&app_state.authorizer, &route, &principal)
+    {
+        return error.into_response();
+    }
     if let Some(timings) = launch_timings.as_ref() {
         timings.record_top_level_since_start("http_request_to_principal");
         timings.mark("principal_resolved");

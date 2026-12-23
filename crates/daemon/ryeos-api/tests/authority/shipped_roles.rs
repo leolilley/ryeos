@@ -149,7 +149,7 @@ fn the_caller_roles_check_reads_each_named_role_and_refuses_one_the_node_lacks()
 
 #[tokio::test]
 async fn a_keyless_request_holds_exactly_the_no_key_role_and_no_identity() {
-    use ryeos_api::routes::invocation::{CompiledRouteInvocation, RouteInvocationResult};
+    use ryeos_api::routes::invocation::RouteInvocationResult;
 
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();

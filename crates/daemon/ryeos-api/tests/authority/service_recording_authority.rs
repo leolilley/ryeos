@@ -275,6 +275,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         source_file: "/test/identity-public-key.yaml".into(),
         authority: None,
         public: false,
+        required_caps: Vec::new(),
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
@@ -349,6 +350,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         source_file: "/test/identity-public-key-failure.yaml".into(),
         authority: None,
         public: false,
+        required_caps: Vec::new(),
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
