@@ -758,6 +758,10 @@ paths = ["crates/daemon/ryeos-app/src/run_deadline.rs"]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-knowledge-runtime", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
 
+[tests.run_launched_acts_e2e]
+covers = ["ryeos-api"]
+paths = ["crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-api/src/handlers/authorize_key.rs", "crates/daemon/ryeos-api/src/handlers/renew_key.rs", "crates/daemon/ryeos-api/src/handlers/revoke_key.rs"]
+
 [tests.scheduler_authority_e2e]
 covers = ["ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs", "crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
