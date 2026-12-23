@@ -201,7 +201,7 @@ fn role(yaml: &str) -> Role {
 #[test]
 fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
     let one = role(
-        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     assert_eq!(
         first_holder_custody_rule(&one).unwrap(),
@@ -209,10 +209,12 @@ fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
             accepted: vec![KeyCustody::HardwareStore]
         })
     );
-    let none = role("capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n");
+    let none = role(
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+    );
     assert_eq!(first_holder_custody_rule(&none).unwrap(), None);
     let two = role(
-        "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     let error = first_holder_custody_rule(&two).unwrap_err();
     assert_eq!(code(&error), "profile_genesis_role_custody_ambiguous");
@@ -251,6 +253,61 @@ fn a_first_holder_entry_needs_the_local_socket_exactly_when_the_table_says_so() 
 }
 
 #[test]
+fn a_first_holder_holds_each_exact_grant_service_on_the_local_socket_only() {
+    use ryeos_node_runtime::condition::Condition;
+    let capabilities = super::first_holder_offline_capabilities();
+    for name in super::EXACT_LOCAL_SERVICE_CAPABILITIES {
+        let entries: Vec<_> = capabilities
+            .iter()
+            .filter(|capability| capability.name == name)
+            .collect();
+        assert_eq!(entries.len(), 1, "one entry for {name}");
+        assert_eq!(
+            entries[0].conditions,
+            vec![Condition::LocalSocket {}],
+            "{name}"
+        );
+        assert!(!entries[0].pass_on, "{name}");
+    }
+}
+
+#[test]
+fn the_exact_grant_names_genesis_writes_are_the_shipped_items_that_declare_one() {
+    fn collect(dir: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text
+                    .lines()
+                    .any(|line| line.trim_end() == "exact_grant: true")
+                {
+                    let body: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+                    for name in body["required_caps"].as_sequence().unwrap() {
+                        found.insert(name.as_str().unwrap().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let mut declared = std::collections::BTreeSet::new();
+    for bundle in std::fs::read_dir(bundles).unwrap() {
+        let services = bundle.unwrap().path().join(".ryeos/services");
+        if services.is_dir() {
+            collect(&services, &mut declared);
+        }
+    }
+    let written: std::collections::BTreeSet<String> = super::EXACT_LOCAL_SERVICE_CAPABILITIES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(declared, written);
+}
+
+#[test]
 fn a_first_holder_holds_the_role_change_scope_exactly_and_kept() {
     use ryeos_node_runtime::condition::Condition;
     let capabilities = super::first_holder_offline_capabilities();
@@ -264,5 +321,17 @@ fn a_first_holder_holds_the_role_change_scope_exactly_and_kept() {
     assert!(
         super::ROLE_CHANGE_SCOPE
             .starts_with(ryeos_node_runtime::identity::OFFLINE_OPERATION_SCOPE_PREFIX)
+    );
+}
+
+#[test]
+fn a_fresh_first_holder_holds_the_bundle_event_reset_scope_without_a_condition() {
+    let entry = super::first_holder_offline_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "ryeos.offline.node.reset.bundle-events")
+        .expect("a first holder holds the bundle-event reset");
+    assert!(
+        entry.conditions.is_empty(),
+        "the reset is not local-socket-only, so its entry carries no condition"
     );
 }

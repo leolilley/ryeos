@@ -358,6 +358,9 @@ impl Proof {
 pub enum GrantRefusalReason {
     /// No entry of the grant matches it.
     NoCapability,
+    /// The capability is met only by an entry that names it exactly, and
+    /// the grant has none (a wildcard entry does not cover it).
+    NoExactEntry,
     /// The matching entry's scope does not reach the target's owner.
     ScopeOutside { scope: Scope },
     /// The matching entry is narrowed to other resources.
@@ -402,7 +405,9 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Grant(refusal) => match refusal.reason {
-                GrantRefusalReason::NoCapability => "capability_missing",
+                GrantRefusalReason::NoCapability | GrantRefusalReason::NoExactEntry => {
+                    "capability_missing"
+                }
                 GrantRefusalReason::ScopeOutside { .. } => "scope_outside",
                 GrantRefusalReason::ResourceOutside { .. } => "resource_outside",
                 GrantRefusalReason::ConditionUnmet { .. } => "condition_unmet",
@@ -419,6 +424,9 @@ fn grant_message(refusal: &GrantRefusal) -> String {
         GrantRefusalReason::NoCapability => {
             format!("unauthorized: caller is missing a required capability (need one of: {need})")
         }
+        GrantRefusalReason::NoExactEntry => format!(
+            "unauthorized: {need} is met only by a grant entry that names it exactly; a wildcard entry does not cover it"
+        ),
         GrantRefusalReason::ScopeOutside { scope } => format!(
             "unauthorized: the caller holds {need} at scope {}, which does not reach this owner",
             scope.label()
@@ -479,7 +487,7 @@ impl Authorizer {
             let mut refusal: Option<Refusal> = None;
             let mut admitted = None;
             for required in &clause.any_of {
-                match judge_required(grant, required, target) {
+                match judge_required(grant, required, clause.exact, target) {
                     Ok(clause_proof) => {
                         admitted = Some(clause_proof);
                         break;
@@ -493,6 +501,11 @@ impl Authorizer {
                     return Err(match refusal {
                         Some(Refusal::Grant(mut grant_refusal)) => {
                             grant_refusal.required = clause.any_of.clone();
+                            if clause.exact
+                                && grant_refusal.reason == GrantRefusalReason::NoCapability
+                            {
+                                grant_refusal.reason = GrantRefusalReason::NoExactEntry;
+                            }
                             Refusal::Grant(grant_refusal)
                         }
                         Some(machine) => machine,
@@ -528,13 +541,20 @@ fn stronger(kept: Option<Refusal>, found: Refusal) -> Refusal {
 fn judge_required(
     grant: &CallerGrant,
     required: &str,
+    exact: bool,
     target: &Target,
 ) -> Result<ClauseProof, Refusal> {
     let pattern = RequiredPattern::parse(required);
     let matching: Vec<&GrantEntry> = grant
         .entries
         .iter()
-        .filter(|entry| pattern.matches(&entry.capability))
+        .filter(|entry| {
+            if exact {
+                entry.capability == required
+            } else {
+                pattern.matches(&entry.capability)
+            }
+        })
         .collect();
     let Some(top) = matching
         .iter()

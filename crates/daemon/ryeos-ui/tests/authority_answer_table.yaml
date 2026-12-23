@@ -200,6 +200,42 @@ rows:
   changes_with: ''
   not_reached: the handler's own check (check_caller for each entry's body at its parties, authority_log_read.rs) needs a signed log; the table's node is built without a genesis, so every admitted call stops `authority_log_unsigned` (typed 503), an answer an owner could act on; the per-body answers are tested in authority_log_read_tests.rs
 - kind: service
+  id: blob/read
+  gap: none
+  params:
+    path: src/main.rs
+    root:
+      kind: project_head
+      project:
+        kind: named
+        name: placeholder
+  today:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
+- kind: service
   id: bundle-catalog/export-recovery
   gap: none
   today:
@@ -466,7 +502,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/bootstrap
   gap: none
@@ -495,7 +531,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/catalog-remote-publish
   gap: none
@@ -524,7 +560,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/catalog-request-publication
   gap: none
@@ -553,7 +589,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-build
   gap: none
@@ -582,7 +618,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-capture
   gap: none
@@ -640,7 +676,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/core-seed-qualify
   gap: none
@@ -698,7 +734,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-capture
   gap: none
@@ -727,7 +763,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-finalize
   gap: none
@@ -756,7 +792,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/generation-qualify
   gap: none
@@ -785,7 +821,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/genesis-set-compose
   gap: none
@@ -814,7 +850,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/input-inspect
   gap: none
@@ -843,7 +879,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/request-authorization
   gap: none
@@ -872,7 +908,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/request-tree-signing
   gap: none
@@ -901,7 +937,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/set-compose
   gap: none
@@ -930,7 +966,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/status
   gap: none
@@ -959,7 +995,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/submit
   gap: none
@@ -988,7 +1024,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-build
   gap: none
@@ -1017,7 +1053,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-qualify
   gap: none
@@ -1046,7 +1082,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-release-authorization
   gap: none
@@ -1075,7 +1111,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
+  not_reached: the table's placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it
 - kind: service
   id: bundle-release/substrate-release-finalize
   gap: none
@@ -1282,13 +1318,13 @@ rows:
   gap: none
   today:
     g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: refuse:publication_signer_not_operator
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g04_other: refuse:publication_signer_not_operator
+    g05_second_key: refuse:publication_signer_not_operator
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:publication_signer_not_operator
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -1297,14 +1333,14 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: refuse:publication_signer_not_operator
     g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:publication_signer_not_operator
-    g07_remote_node: refuse:publication_signer_not_operator
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
     g08_class: refuse:publication_signer_not_operator
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: bundle/remove
   gap: none
@@ -1391,35 +1427,35 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key and g08_class take the full grant''s answer, whose handler outcome is the same past the check; a remote or forwarded caller''s scope-own entries are dropped before the gate today, so shapes g06_remote_principal and g07_remote_node are refused missing_required_capability, and reach the same answer once they reach the gate'
   changes_with: AR-17
-  not_reached: 'the table''s placeholder request names no stage and no selector, and every shape that passes the gate stops on the input itself (the selector rule), an answer an owner could act on; who clears which stage is judged by capability scope and tested in authority_family_bundles'
+  not_reached: the table's placeholder request names no stage and no selector, and every shape that passes the gate stops on the input itself (the selector rule), an answer an owner could act on; who clears which stage is judged by capability scope and tested in authority_family_bundles
 - kind: service
   id: bundle/verify
   gap: none
   today:
-    g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g01_full: refuse:service_cap_denied
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g01_full: refuse:service_cap_denied
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: commands/dispatch
   gap: none
@@ -1780,8 +1816,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1791,14 +1827,14 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-11a
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: endorsements/record
   gap: none
@@ -2165,7 +2201,7 @@ rows:
   id: external-content/capture-product
   gap: none
   today:
-    g01_full: stopped:product_producer_root_missing
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
@@ -2176,7 +2212,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
     g04_other: stopped:internal
@@ -2189,7 +2225,6 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-15
-  not_reached: the handler holds no caller check of its own, since the gate judges the thread's owner and the placeholder thread has no producer root on the table's node, so every admitted call stops `product_producer_root_missing`, a typed answer an owner could act on; the real answers per identity are tested in `authority_family_products`
 - kind: service
   id: external-content/compose-product
   gap: none
@@ -2348,7 +2383,7 @@ rows:
     root: answer-table
     source: filesystem
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2359,7 +2394,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: refuse:service_cap_denied
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
@@ -2372,7 +2407,6 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-content/launch-content-qualification
   gap: none
@@ -2965,7 +2999,7 @@ rows:
   id: external-content/stranded
   gap: none
   today:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -2976,7 +3010,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: admit
+    g01_full: refuse:service_cap_denied
     g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: admit
@@ -3547,6 +3581,38 @@ rows:
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
+  id: identity/end-grant
+  gap: none
+  params:
+    ends_at: not-a-time
+    fingerprint: $exact_grant
+  today:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's placeholder request names an end that is not a time, and every shape whose scope reaches the grant stops on that input (`ends_at must be none or a canonical RFC 3339 UTC time`), an answer an owner could act on; another identity at scope own gets the answer an absent fingerprint gets; notice is judged by the role and tested in the ryeos-api end_grant tests
+- kind: service
   id: identity/grants/list
   gap: none
   today:
@@ -4019,6 +4085,66 @@ rows:
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g02_exact and g08_class now reach the handler, which stops at the thread''s missing model binding.'
   changes_with: AR-16b
   not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
+- kind: service
+  id: models/routing
+  gap: none
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+- kind: service
+  id: models/set-routing
+  gap: none
+  params:
+    body: ''
+    expected_hash: ''
+  today:
+    g01_full: stopped:model_routing_unsigned
+    g02_exact: stopped:model_routing_unsigned
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:model_routing_unsigned
+    g05_second_key: stopped:model_routing_unsigned
+    g06_remote_principal: stopped:model_routing_unsigned
+    g07_remote_node: stopped:model_routing_unsigned
+    g08_class: stopped:model_routing_unsigned
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:model_routing_unsigned
+    g02_exact: stopped:model_routing_unsigned
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:model_routing_unsigned
+    g05_second_key: stopped:model_routing_unsigned
+    g06_remote_principal: stopped:model_routing_unsigned
+    g07_remote_node: stopped:model_routing_unsigned
+    g08_class: stopped:model_routing_unsigned
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the handler's signature check on the sent file (models_set_routing.rs) stops every shape that holds the capability at `model_routing_unsigned`, an answer a caller can act on (not a defect); the table cannot sign a file for a caller, so model_routing_e2e carries the signer, stale-hash, size and capability refusals
 - kind: service
   id: node/doctor
   gap: none
@@ -4942,14 +5068,14 @@ rows:
   id: publication/freeze
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4966,18 +5092,19 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/list
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4998,14 +5125,14 @@ rows:
   id: publication/publish
   gap: none
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5019,22 +5146,22 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-  not_reached: 'the input is a signed publication record this table does not build; the handler''s own check (publication.rs operator_caller: no forwarded request, the node''s own operator) runs after the parse and is carried by its gate probe'
+  differs: true
+  why: the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before
+  changes_with: AR-42a1
+  not_reached: the handler's own checks come after the gate, which needs the manifest hash of the record to name its owner; the table sends no record, so every call stops `request_field_missing`, a typed answer an owner could act on; the verifier's owner and key checks are tested in the engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/retire
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:publication_malformed
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5051,6 +5178,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id, an answer an owner could act on; the owner's retire is tested in `authority_family_publication`
 - kind: service
   id: records/get
   gap: none
@@ -5252,7 +5380,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
 - kind: service
   id: remote/admit-principal
   gap: none
@@ -6378,6 +6506,38 @@ rows:
   changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; the table's node runs no scheduler service, so the handler stops `selected scheduler service is unavailable`; the scheduler e2e tests (node_misc scheduler_owner_identity_e2e) judge the listing by scope
 - kind: service
+  id: scheduler/next_fires
+  gap: none
+  params:
+    count: 1
+    schedule_id: answer-table
+  today:
+    g01_full: stopped:internal
+    g02_exact: stopped:authority_unavailable
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:internal
+    g02_exact: stopped:authority_unavailable
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:authority_unavailable
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: true
+  why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
+  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+- kind: service
   id: scheduler/pause
   gap: none
   params:
@@ -6671,6 +6831,34 @@ rows:
     g06_remote_principal: admit
     g07_remote_node: admit
     g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+- kind: service
+  id: system/sync-table
+  gap: empty-caps
+  today:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7322,6 +7510,41 @@ rows:
   changes_with: AR-17
   not_reached: the table's request names neither thread_id nor chain_root_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; authority_family_threads reads planted threads
 - kind: service
+  id: tree/list
+  gap: none
+  params:
+    root:
+      kind: project_head
+      project:
+        kind: named
+        name: placeholder
+  today:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_absent
+    g02_exact: stopped:project_head_absent
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:project_head_absent
+    g05_second_key: stopped:project_head_absent
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:project_head_absent
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's node has no pushed project head, so every admitted call stops `project_head_absent`, the typed answer an owner of the name would get for a name nothing was pushed to; the answers over a pushed head, for the owner, a second key and another identity, are tested in tests/project/tree_read_e2e.rs
+- kind: service
   id: trust/list
   gap: none
   today:
@@ -7354,13 +7577,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:trust_signer_unknown
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:trust_signer_unknown
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:trust_signer_unknown
+    g05_second_key: stopped:trust_signer_unknown
+    g06_remote_principal: stopped:trust_signer_unknown
+    g07_remote_node: stopped:trust_signer_unknown
+    g08_class: stopped:trust_signer_unknown
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7374,9 +7597,38 @@ rows:
     g08_class: stopped:trust_signer_unknown
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-11a
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no host path or signer on the node, and every shape that passes the gate stops on the input itself (trust_signer_unknown: no signer answer-table is pinned. List signers with ryeos trust list), an answer an owner could act on; the item is node-wide at scope any, so no owner decides it'
+- kind: service
+  id: ui/bootstrap
+  gap: no-caps
+  today:
+    g01_full: refuse:service_refused/no_browser_session
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: refuse:service_refused/no_browser_session
+    g02_exact: refuse:missing_required_capability
+    g03_none: refuse:missing_required_capability
+    g04_other: refuse:missing_required_capability
+    g05_second_key: refuse:missing_required_capability
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:missing_required_capability
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
   id: ui/invocations/dispatch
   gap: empty-caps

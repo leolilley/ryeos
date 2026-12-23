@@ -33,6 +33,7 @@ pub fn plant_release_catalog(
             namespace: catalog_namespace,
             publisher: &publisher,
             authorized_uploaders: &[operator],
+            frozen: false,
         }],
     )
 }

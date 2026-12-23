@@ -115,6 +115,8 @@ Grants are no longer narrowed to one request's arguments: the grant field `offli
 
 ## Upgrading an installed node from rc.1
 
+**An rc.1 node is set up again.** A node made with rc.1 has no genesis record, and this release writes none over an existing node (a re-init writes no grant). Step 5 below, `ryeos node reset authorization`, reads that record and refuses `reset_genesis_missing: ... set the node up again` on such a node, and the node keeps grants this release refuses. So the steps below do not complete on an rc.1 node. Set it up again instead, following the steps of the 0.5.x clean cut under `## Cuts` ("0.5.x to 0.6.0: fresh install required") with the rc.1 node in place of the 0.5.x one: write down what you will re-create (`ryeos vault list`, `ryeos remote list`, `ryeos bundle list`, `ryeos scheduler list`), stop the node, move its app root aside, install this release, run `ryeos`, re-create those things on the new node, and grant the new node again wherever the old one was granted, because its key is new. A new node is a first initialization: it writes its own genesis record and first grants. Nothing in the old app root carries to the new node by itself: before you move it aside, copy what you want to keep (the secrets' values from where they came from, your project directories, your own bundle sources and schedule files). The steps below are kept for a node that has a genesis record, which no rc.1 node has; they are the procedure for a node made by a release that writes one.
+
 Nothing in a newer release reaches an existing node by itself: at start the node verifies the bundles it already holds, and a release that changes their schema fails start ("verify bundle manifest for 'core': ... unknown variant ..."). Upgrade a stopped node from the new release's bundle tree:
 
 1. Install the new release's binaries and bundle tree (package upgrade, or unpack the release archive). `<prefix>` below is where they are: `/usr` for the package (binaries in `/usr/bin`, bundles in `/usr/share/ryeos`).
@@ -125,6 +127,7 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. Re-issue the node's grants (this release changes the grant format and the admission token format; the re-init keeps the old grants, which this release refuses): with the node still stopped, `ryeos node reset authorization --confirm`, which writes the grant for the node's first holder. Every other key the node admitted (clients, remote nodes, token-admitted members) is admitted again once the node runs, with `ryeos authorize-client` or a new admission token; an admission token minted before this release and not yet claimed is refused as an unknown token, so mint it again. The grant and token entries under `## Cuts` carry the same step.
+   A node made with rc.1 has no genesis record and the re-init writes none, so this step refuses with `reset_genesis_missing` there; set that node up again as described above, and see the node genesis entry under Cuts.
 6. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
 7. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 158`, which is `--schema-cut-from 152 --schema-cut-to 158` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
    Then start a fresh operational store (its schema changes with this release): remove `state/operational.sqlite3`, its `-wal` and `-shm` sidecars and `state/operational.initialized`. Credential profiles, sync jobs, replay records and the CAS entry and admission-attestation indexes are lost; the operational store entry under `## Cuts` lists what to redo. Move `<app>/.ryeos/node/schedules/*.yaml` aside too, and register your own schedules again after start (the schedule entry under `## Cuts`).
@@ -481,7 +484,7 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 
 ## Trace, usage window, record and external-content reads are judged by capability scope
 
-`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged.
+`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The three are exact-grant services: a wildcard entry (`*`) no longer covers them (see "Exact-grant services" below).
 
 ## Project, object and revision services are judged by capability scope
 
@@ -560,7 +563,6 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
 
-
 ## Staged bundles are owned by the identity that staged them
 
 `bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
@@ -576,6 +578,7 @@ A call that has the node's key sign for its caller now needs `ryeos.sign.node.ou
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
+
 
 ## A delegation's tombstone is revoked by its delegator's identity or at scope any
 
@@ -609,16 +612,9 @@ Detector: none: a claim field the remote already reads; no stored record changes
 Operator steps:
 - An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
+## Exact-grant services
 
-## The lifecycle verbs are command items, and first run reads its defaults from them
-
-`ryeos init`, `ryeos start`, `ryeos stop` and `ryeos node host setup` are now command items of the core bundle that resolve from the installed package, before any node config loads, with or without a node. `ryeos stop` still reaches a node whose config no longer verifies. A bare `ryeos` with no node runs the init item. The init item names the profile a first run takes (`standard`) and the rule for the bundle tree (beside the binary); each shipped profile names its host class, by whether the machine has a host service: `local` where runit or systemd can supervise the sandbox, `hosted` in a plain container. `--node-profile`, `--host-class` and `--source` still override them.
-
-`ryeos node host setup` no longer requires its four numbers. Each one not given is derived from the node profile's `host_setup` rules over the machine (a share of the measured memory or process limit, a share of the node's memory ceiling, or a stated value; every shipped profile keeps one eighth of the node's memory ceiling for the daemon), and the command shows where each number came from. The four flags remain as overrides.
-
-The help for these four comes from their items: `ryeos --help`, `ryeos help` and `ryeos <command> --help` show each item's description, usage, options and examples, and nothing else keeps a copy. An item that does not verify, or shares its name with another, is listed by its name and refusal code only. With no install, help lists the built-in commands and says that these four come from the installed package.
-
-A first initialization (`ryeos init`, or a bare `ryeos` with no node) now shows its plan before it writes anything: the profile, the host class, the measured host service and how start and stop supervise the node, the bundle source, whether the node can be sealed, each with where it came from, the init item's and the profile's signed content hash and signer, and, when the chosen class runs jobs without the node's process sandbox, a sentence saying so with the profile field. On a terminal it asks, default no. **A first initialization without a terminal (`--non-interactive`, `--json`, or none) is refused `init_plan_unconfirmed` unless it names the new flag `--confirm-plan`**: add it to scripts, installers and container entrypoints that create a node. `--json` reports carry the plan as `plan`. An existing node is never asked, so an entrypoint that runs `ryeos init` on every boot needs the flag only for its first.
+`external-content/stranded`, `external-content/import` and `external-content/capture-product` declare `exact_grant: true`: only a grant entry that names the capability exactly meets it, and a wildcard entry (`*` or `ryeos.execute.service.external-content/*`) never does. A grant written at init holds each by an exact entry with the `local_socket` condition, so the operator's own use on the node's machine is unchanged and the same grant on a forwarded request is refused `condition_unmet`. A grant or role that holds the exact name with no condition works remotely. Detector: a `*` holder refused `capability_missing` on one of the three, naming the exact capability. Operator steps: a node initialised before this build has no exact entries; grant each key that needs them the exact capability, or init a new node.
 
 ## Local lifecycle commands no longer compare `RYEOS_CLIENT_KEY` with the operator key
 
@@ -631,6 +627,14 @@ A graph run now records its state variables beside each checkpoint, and the new 
 Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
+
+## The doctor's node policy row lists the schemas the build reads
+
+`ryeos node doctor`'s `node_policy` row now also lists `section_schemas`: for each node-policy section, the schema numbers this build reads, so the schema set a node runs is read from the node itself.
+
+Detector: none: a new field in a read-only report; no stored record changes
+Operator steps:
+- None.
 
 ## Cuts
 
@@ -780,11 +784,15 @@ Operator steps: None: the adapter and the daemon ship together in the node archi
 
 A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family is refused `provider_family_unregistered` at resume, and one sealed without `capabilities` fails to decode; both go through the same load check a record does.
 
+The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
+
 Detector: D3b, D6, D8
 
 Operator steps:
 - If you ship your own provider records, rename `family` to the wire shape (`anthropic_messages` becomes `content_blocks`, `google_generate_content` becomes `generate_content`), add `capabilities` (`seed: false` for `content_blocks` and `generate_content`), and re-sign. The shipped records already carry both.
 - A thread paused under an older snapshot (its sealed provider snapshot names a retired family or has no `capabilities`) is not resumable: reset it or re-launch the directive so a fresh snapshot is sealed.
+- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
+- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema core/protocol
 
@@ -1374,7 +1382,7 @@ Operator steps:
 
 ### bundle-resign core
 
-The core bundle is re-signed by nine changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
+The core bundle is re-signed by eight changes in this release. Installing the release brings all of them: an existing node takes them through the re-init in "Upgrading an installed node from rc.1".
 
 - Recording depth: the protocol kind schema requires a `recording_depth` on every protocol, all the shipped protocols are re-signed with theirs, the runtime and worker kind schemas gain `recording_depths` (the runtime kind also `recording_depth_judged_by`), the worker-execution runtime carries `recording_depth_judged_by: launched_worker`, and the method runtime protocol is opaque. The per-kind effects are in the `kind-schema core/protocol`, `core/runtime` and `core/worker` entries.
 - Isolation adapter protocol: the core manifest's isolation adapter declaration moves from `ryeos.isolation-adapter/v17` to `v18`, the protocol that adds the optional target-not-executed status document. The rc.2 adapter and daemon speak v18 and the core bundle is re-signed to declare it, so an installed node takes the rc.2 core bundle together with the rc.2 node.
@@ -1384,7 +1392,6 @@ The core bundle is re-signed by nine changes in this release. Installing the rel
 - Roles: core gains the `role` kind (`kind-schema core/role`), and the `node` kind no longer treats `node/roles/` as node config (`kind-schema core/node`). See those entries.
 - The full role: core ships `node/roles/full.yaml`, a role item holding every capability (`*`) at scope any for a key not held in a browser's non-extractable store (custody `file`, `hardware_store` or `node_volume_file`). It is data: an owner may replace the wildcard with a list. No grant names it yet, so no node's answers change.
 - The node's own role: core ships `node/roles/node-own.yaml`, a role item for the node's own key holding the acts the node makes on itself that the capability check judges: today only `ryeos.execute.service.maintenance/gc` at scope any, the capability the shipped node policies give the node's own maintenance schedule, for a key held on the node's own volume (custody `node_volume_file`). The node's calls to peers (judged by each peer's grant to this node) and its signatures over receipts and records (not capability acts) are not in it. It is data: an owner may replace the list. No grant names it yet, so no node's answers change.
-- Command help options: a command item's `help` gains `options`, a list of `{flag, summary}` entries (each flag `--` then a name, listed once, no other field), and the `init`, `start`, `stop` and `node host setup` items are re-signed with theirs, corrected usage lines and examples. A `ryeos` of an earlier build refuses these items as unknown fields, so the CLI and the bundle tree move together, as the re-init in "Upgrading an installed node from rc.1" already does.
 - Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Detector: D3b
@@ -1436,15 +1443,6 @@ Operator steps:
 - A config of your own at `config:ryeos/ui/item-titles` now does nothing: move its names into `display_name` blocks on the kind schemas (see the kind-schema entries) and remove it.
 
 Detector: D3b
-
-### kind-schema directive/directive
-
-The kind schema gains a `display_name` block that names its items for the core item listing: the authored title, then the first heading. The list and the item inspector read the name from this declaration, and the UI's separate item-titles config is removed. Behaviour change: an item now names itself only from its kind's `display_name` block, so graph and tool items, and items of kinds you wrote yourself, that carry an authored title now list by their derived bare-id name; graph and tool declare no `display_name` (ruling 1.157), and nothing shipped changes.
-
-Detector: D3b
-Operator steps:
-- None beyond "Upgrading an installed node from rc.1" for the shipped kind schemas: they are re-signed with the release's bundle set.
-- To keep authored names for a kind of your own, add `display_name: {authored: [title]}` (optionally `heading: true`) to its kind schema and re-sign it. Unknown keys in the block are refused.
 
 ### kind-schema knowledge/knowledge
 

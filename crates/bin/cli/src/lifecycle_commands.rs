@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
 //!   - `ryeos node reset authorization` — retire grants and restore the operator
@@ -275,6 +276,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "external-content-bindings"],
         summary: "Discard predecessor external-content bindings",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "reset", "bundle-events"],
+        summary: "Retire bundle-event chains written before they were keyed by owner",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -639,6 +645,10 @@ pub async fn try_dispatch(
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
+        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("bundle-events") => {
+            run_node_bundle_event_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
         ("node", Some("large-objects"))
             if argv.get(2).map(String::as_str) == Some("purge-quarantine") =>
         {
@@ -950,6 +960,37 @@ impl NodePolicyGenerationResetArgs {
     }
 }
 
+/// Apply the image-seed reset signed by `signer`. The node judges the signer
+/// and the request first; only then are the sections the reset takes from the
+/// profile recorded, and only then is the reset applied. A refused reset
+/// writes nothing. A stop between the record and the apply leaves a record
+/// that clears itself, because the generation the reset did not replace still
+/// holds the section; a stop after the apply loses nothing.
+fn apply_image_seed_reset(
+    app_root: &Path,
+    host: &crate::offline_apply::CliHost,
+    signer: &lillux::crypto::Ed25519SigningKey,
+    arguments: serde_json::Value,
+    policy_generation: String,
+    not_reapplied: Vec<ryeos_node::unreapplied_sections::NotReappliedSection>,
+) -> Result<ryeos_node::offline_operation::LocalApplied> {
+    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(app_root)?;
+    let mut not_reapplied = Some(not_reapplied);
+    host.apply_signed_judged(
+        app_root,
+        signer,
+        "node.reset.policy-generation",
+        arguments,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
+        &mut |state_lock| {
+            let entries = not_reapplied.take().unwrap_or_default();
+            crate::node_upgrade::write_not_reapplied_locked(app_root, state_lock, entries)
+                .context("record the operator sections this reset takes from the profile")
+        },
+    )
+}
+
 fn run_node_policy_generation_reset_command(
     argv: &[String],
     console: &crate::tty::Console,
@@ -992,12 +1033,11 @@ fn run_node_policy_generation_reset_command(
         &policy_carry,
     )
     .context("compute the policy generation the image seed would install")?;
-    // The operator sections this reset takes from the profile are recorded
-    // first, so the doctor row names them until they are re-applied or the
-    // shipped value is accepted.
-    ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
-    crate::client_key::require_operator_key(&app_root)?;
-    crate::node_upgrade::record_not_reapplied_for_reset(
+    // The operator sections this reset takes from the profile are read from
+    // the generation it replaces now, and recorded once the node has judged
+    // the reset and before it applies it, so the doctor row names them until
+    // they are re-applied or the shipped value is accepted.
+    let not_reapplied = crate::node_upgrade::not_reapplied_for_reset(
         &app_root,
         &source,
         &args.node_profile,
@@ -1005,15 +1045,19 @@ fn run_node_policy_generation_reset_command(
         &args.keep_sections,
         &args.reset_sections,
     )
-    .context("record the operator sections this reset takes from the profile")?;
+    .context("read the operator sections this reset takes from the profile")?;
     let host = crate::offline_apply::CliHost::new()
         .with_image_seed(source.clone(), substrate_image_digest);
-    let applied = host.apply(
+    let key_path = crate::transport::signing::client_signing_key_path(&app_root)?;
+    let signer = lillux::crypto::load_signing_key(&key_path)
+        .with_context(|| format!("load the signing key {}", key_path.display()))?;
+    let applied = apply_image_seed_reset(
         &app_root,
-        "node.reset.policy-generation",
+        &host,
+        &signer,
         arguments,
-        std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::from([("policy_generation".to_owned(), policy_generation)]),
+        policy_generation,
+        not_reapplied,
     )?;
 
     if args.json {
@@ -1479,6 +1523,100 @@ fn run_node_external_content_reset_command(
     } else {
         console.text(&format!(
             "External-content binding cutover complete: retired {bindings} binding head(s).\nAll required realizations must be imported and rebound before launch.\n"
+        ))?;
+    }
+    Ok(())
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node reset bundle-events",
+    about = "Retire bundle-event chains written before they were keyed by owner",
+    long_about = "Retire every bundle-event chain and idempotency head that has no owner in its name. After the upgrade that keyed bundle events by the identity that ran them, no caller can read the older ones; they stay on disk and keep what they hold alive until this is run. The daemon must be stopped. Heads keyed by owner are untouched, and the next garbage collection frees the objects only the retired heads reached. --dry-run only counts.",
+    no_binary_name = true
+)]
+struct NodeBundleEventResetArgs {
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Count the heads without retiring them.
+    #[arg(long)]
+    dry_run: bool,
+
+    /// Required acknowledgement that the older bundle-event chains are discarded.
+    #[arg(long)]
+    confirm: bool,
+
+    /// Emit structured JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_node_bundle_event_reset_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
+    let Some(args) = parse_or_render_help::<NodeBundleEventResetArgs>(argv, console)? else {
+        return Ok(());
+    };
+    if !args.dry_run && !args.confirm {
+        anyhow::bail!("retiring the older bundle-event chains requires --confirm");
+    }
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    let (heads, unrecognised, native_connections) = if args.dry_run {
+        // A preview changes nothing, so it is not an operation: it only needs
+        // the existing lock held read-only to prove the daemon is stopped.
+        let config =
+            ryeos_node_runtime::config::Config::load(&ryeos_node_runtime::config::ConfigSources {
+                app_root: Some(app_root.clone()),
+                ..Default::default()
+            })
+            .context("load local node configuration for bundle-event reset")?;
+        let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire_existing_read_only(
+            &ryeos_node_runtime::state_lock::default_lock_path(&config.app_root),
+        )
+        .context("bundle-event reset requires the daemon to be stopped")?;
+        let reset = ryeos_app::offline_native::reset_bundle_events(&config, &state_lock, true)
+            .context("reset bundle events through the offline native host")?;
+        (
+            serde_json::json!(reset.heads),
+            serde_json::json!(reset.unrecognised),
+            serde_json::json!(reset.facts.tickets_issued),
+        )
+    } else {
+        let host = crate::offline_apply::CliHost::new();
+        let applied = host.apply(
+            &app_root,
+            "node.reset.bundle-events",
+            serde_json::json!({}),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        )?;
+        (
+            applied.result["heads"].clone(),
+            applied.result["unrecognised"].clone(),
+            applied.result["native_connections"].clone(),
+        )
+    };
+    let unrecognised_note = match unrecognised.as_u64() {
+        Some(0) | None => String::new(),
+        Some(count) => format!(" {count} head(s) of an unrecognised shape were left in place."),
+    };
+    if args.json {
+        crate::tty::write_json(&serde_json::json!({
+            "status": if args.dry_run { "inspected" } else { "retired" },
+            "heads": heads,
+            "unrecognised": unrecognised,
+            "native_connections": native_connections,
+        }))?;
+    } else if args.dry_run {
+        console.text(&format!(
+            "Bundle-event reset preview: {heads} older head(s) would be retired.{unrecognised_note}\n"
+        ))?;
+    } else {
+        console.text(&format!(
+            "Bundle-event reset complete: retired {heads} older head(s). The next garbage collection frees what only they reached.{unrecognised_note}\n"
         ))?;
     }
     Ok(())
@@ -6250,6 +6388,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
         )
     });
     rows.push(crate::doctor_record_keys::key_links_retired(app_root));
+    rows.push(crate::doctor_hook_layer::hook_layer_renamed(app_root));
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
@@ -7133,7 +7272,10 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
         Ok(snapshot) => check(
             "node_policy",
             OK,
-            serde_json::json!({ "generation_digest": snapshot.generation_digest() }),
+            serde_json::json!({
+                "generation_digest": snapshot.generation_digest(),
+                "section_schemas": node_policy_section_schemas(),
+            }),
         ),
         Err(error) => check(
             "node_policy",
@@ -7141,6 +7283,24 @@ fn node_policy_check(app_root: &std::path::Path) -> ryeos_core_tools::actions::d
             node_policy_failure_detail(app_root, error),
         ),
     }
+}
+
+/// The schema numbers this build reads for each node-policy section, by
+/// section name: the schema set the node runs, as its own build states it.
+/// A section whose body carries no schema lists none.
+fn node_policy_section_schemas() -> serde_json::Value {
+    let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+    serde_json::Value::Object(
+        table
+            .sections()
+            .map(|section| {
+                (
+                    section.name().to_owned(),
+                    serde_json::json!(section.accepted_schemas()),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The finding for a section stored at a schema this release no longer reads:
@@ -7571,6 +7731,15 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn the_doctor_row_lists_the_schemas_this_build_reads_for_every_policy_section() {
+        let schemas = node_policy_section_schemas();
+        let map = schemas.as_object().unwrap();
+        let table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        assert_eq!(map.len(), table.sections().count());
+        assert_eq!(map["self_enrolment"], serde_json::json!([1]));
     }
 
     #[test]
@@ -8948,7 +9117,7 @@ mod tests {
                     .map(|name| (*name).to_owned())
                     .collect::<Vec<_>>()
             };
-            crate::node_upgrade::record_not_reapplied_for_reset(
+            let entries = crate::node_upgrade::not_reapplied_for_reset(
                 &self.app_root,
                 &self.shipped,
                 "standard",
@@ -8957,6 +9126,7 @@ mod tests {
                 &names(reset),
             )
             .unwrap();
+            crate::node_upgrade::write_not_reapplied(&self.app_root, entries).unwrap();
             let mut options = doctor_init_options(&self.app_root, true);
             options.policy_carry =
                 ryeos_node_runtime::node_policy::generation::PolicyCarryChoices {
@@ -9001,6 +9171,106 @@ mod tests {
         let row = node.row();
         assert_eq!(row.status, WARN, "{}", row.detail);
         assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+    }
+
+    #[test]
+    fn a_permitted_image_seed_reset_applies_and_records_its_section() {
+        use ryeos_core_tools::actions::doctor::{NA, WARN};
+        let node = OperatorAppliedNode::new();
+        assert_eq!(node.row().status, NA);
+        let workspace = ryeos_engine::test_support::workspace_root();
+        // The real command: the node's own operator key signs it, the node
+        // judges it ready, the record is written under the lock the
+        // application holds, and the reset applies.
+        run_node_policy_generation_reset_command(
+            &[
+                "--source".to_owned(),
+                workspace.join("bundles").display().to_string(),
+                "--node-profile".to_owned(),
+                "standard".to_owned(),
+                "--host-class".to_owned(),
+                "local".to_owned(),
+                "--app-root".to_owned(),
+                node.app_root.display().to_string(),
+                "--reset-section".to_owned(),
+                "ui_browser_sessions".to_owned(),
+                "--confirm".to_owned(),
+            ],
+            &node.console,
+        )
+        .expect("a reset the node permits applies");
+        let row = node.row();
+        assert_eq!(row.status, WARN, "{}", row.detail);
+        assert_eq!(row.detail["sections"][0]["section"], "ui_browser_sessions");
+    }
+
+    #[test]
+    fn a_reset_the_node_refuses_changes_no_node_file() {
+        use ryeos_core_tools::actions::doctor::NA;
+        let node = OperatorAppliedNode::new();
+        let node_key = ryeos_node::unreapplied_sections::load_node_signing_key(&node.app_root)
+            .expect("the node key");
+        let entries_in_log = |app_root: &Path| {
+            ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+                app_root,
+                &node_key.public_key(),
+            )
+            .expect("open the authority log")
+            .entries()
+            .len()
+        };
+        let before = entries_in_log(&node.app_root);
+
+        // A key the node holds no grant for is refused with its typed code
+        // before anything is signed, and nothing is written to the node's
+        // ledger.
+        let entries = || {
+            crate::node_upgrade::not_reapplied_for_reset(
+                &node.app_root,
+                &node.shipped,
+                "standard",
+                "local",
+                &[],
+                &["ui_browser_sessions".to_owned()],
+            )
+            .unwrap()
+        };
+        let stranger_dir = tempfile::tempdir().unwrap();
+        let stranger_path = stranger_dir.path().join("stranger.pem");
+        lillux::crypto::create_signing_key(&stranger_path).unwrap();
+        let stranger = lillux::crypto::load_signing_key(&stranger_path).unwrap();
+        let seed_digest = ryeos_node::offline_operation::seed::seed_tree_digest(&node.shipped)
+            .expect("measure the image seed");
+        let arguments = serde_json::to_value(
+            ryeos_node::offline_operation::handlers::PolicyReplaceArguments {
+                seed_digest,
+                node_profile: "standard".to_owned(),
+                host_class: "local".to_owned(),
+                substrate_image_digest: "sha256:image".to_owned(),
+                trust_documents: Default::default(),
+                policy_carry: Default::default(),
+                invalidate_bindings: Vec::new(),
+            },
+        )
+        .unwrap();
+        let host = crate::offline_apply::CliHost::new()
+            .with_image_seed(node.shipped.clone(), "sha256:image".to_owned());
+        let error = apply_image_seed_reset(
+            &node.app_root,
+            &host,
+            &stranger,
+            arguments,
+            "unused".to_owned(),
+            entries(),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("offline_operation_signer_ungranted"),
+            "{error:#}"
+        );
+        assert_eq!(entries_in_log(&node.app_root), before);
+
+        assert_eq!(node.row().status, NA, "a refused reset recorded sections");
     }
 
     #[test]
@@ -9712,6 +9982,7 @@ mod tests {
                 ),
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
+                ends_at: None,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
             })),
         }

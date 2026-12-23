@@ -26,6 +26,7 @@ pub mod disclosure;
 pub mod engine_init;
 
 pub mod grant_body;
+mod grant_file;
 pub mod grant_revocation;
 pub mod identity;
 pub mod in_place_roots;

@@ -73,3 +73,66 @@ fn the_shipped_node_own_role_holds_only_the_node_acts_on_itself() {
     assert!(!role.expiry_required);
     assert!(role.limits.is_empty());
 }
+
+/// The two model-routing capabilities are held by `full` through its wildcard,
+/// which no role file names one by one, and by no other shipped role.
+#[test]
+fn the_routing_capabilities_belong_to_the_full_role_and_to_no_other_shipped_role() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let routing = [
+        "ryeos.execute.service.models/routing",
+        "ryeos.execute.service.models/set-routing",
+    ];
+    let full = Role::read_live(&state.engine, "full", state.identity.fingerprint())
+        .expect("the shipped full role loads");
+    assert!(
+        full.capabilities
+            .iter()
+            .any(|capability| capability.name == "*" && capability.scope == GrantScope::Any),
+        "full holds every capability through its wildcard"
+    );
+    for other in ["node-own", "mcp-server"] {
+        let role = Role::read_live(&state.engine, other, state.identity.fingerprint())
+            .unwrap_or_else(|error| panic!("the shipped {other} role loads: {error:#}"));
+        for capability in &role.capabilities {
+            assert!(
+                capability.name != "*" && !routing.contains(&capability.name.as_str()),
+                "{other} must not hold {}",
+                capability.name
+            );
+        }
+    }
+}
+
+/// A person's role names the role they keep after a grant ends, and that role
+/// names none of its own, so reading `full` reads the leaver role too.
+#[test]
+fn the_shipped_full_role_names_the_leaver_role_that_holds_only_the_log_read() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let fingerprint = state.identity.fingerprint();
+    let full = Role::read_live(&state.engine, "full", fingerprint)
+        .expect("full loads, and the leaver role it names loads");
+    assert_eq!(
+        full.leaver_role,
+        ryeos_node_runtime::role::LeaverRole::Named("leaver".to_owned())
+    );
+    let leaver = Role::read_live(&state.engine, "leaver", fingerprint)
+        .expect("the shipped leaver role loads");
+    assert_eq!(
+        leaver.leaver_role,
+        ryeos_node_runtime::role::LeaverRole::None
+    );
+    let names: Vec<&str> = leaver
+        .capabilities
+        .iter()
+        .map(|capability| capability.name.as_str())
+        .collect();
+    assert_eq!(names, ["ryeos.execute.service.authority-log/read"]);
+    assert_eq!(leaver.capabilities[0].scope, GrantScope::Own);
+    for name in ["node-own", "mcp-server"] {
+        let role = Role::read_live(&state.engine, name, fingerprint).unwrap();
+        assert_eq!(role.leaver_role, ryeos_node_runtime::role::LeaverRole::None);
+    }
+}

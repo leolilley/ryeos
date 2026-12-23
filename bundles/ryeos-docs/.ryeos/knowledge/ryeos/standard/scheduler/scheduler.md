@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:02Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:ed25519.iXPVjgzk2+9n7TtpbLUiwtTVDklxvaBQHz6+qUC/CUOjfj6y0Msy+ftZOuX6MCy+wk3Pz8QFz7u6ch3vYQQwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:17:08Z:7edfeb334c804f31f5f6a62f3f25e3b650e05ec3b8d1a663a94b1722c0f69c3b:ed25519.Jp33BwOmlEOlkesNS9sOve/vqMq3PR19iKmcOOCM9yrb6xah2+eekYqVvBzGJKRPfKtuFII33KMEOUcTx0lwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -9,9 +9,10 @@ description: >
 
 # Scheduler
 
-The independently selected scheduling capability registers capsule-producing
-subprocess tools for one-shot or recurring execution. In-process services and
-method dispatch are not eligible dispatch targets. Selecting scheduling grants
+The independently selected scheduling capability registers items for one-shot
+or recurring execution. A scheduled item must run as its own process and
+produce an admitted launch capsule: directives, graphs and subprocess tools do.
+In-process services and method dispatch are not eligible dispatch targets. Selecting scheduling grants
 no execution authority; authenticated registration and each fire still require
 their exact capability grants.
 
@@ -271,7 +272,7 @@ clears.
   in-process maintenance/gc service cannot be dispatched by this capsule path
 
 Service and command descriptors are owned by the scheduling bundle. This
-reference remains with the existing Standard knowledge content owner; reading
+reference lives in the `ryeos-docs` bundle; reading
 it is not a runtime dependency of scheduling. Source configuration and this
 example do not establish signed admission, filesystem confinement or a
 qualified operation. The source-only composition migration leaves generated

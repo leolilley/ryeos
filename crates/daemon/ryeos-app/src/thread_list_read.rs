@@ -284,6 +284,7 @@ mod tests {
                 created_at: signed.created_at.clone(),
                 updated_at: signed.updated_at.clone(),
             },
+            acts: None,
             execution: ExecutionFacts {
                 supports_continuation: false,
                 supports_operator_followup: false,

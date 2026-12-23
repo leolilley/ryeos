@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T14:08:06Z:fbf4c8cb4b51b09e6c918320ff97288c917496e298135005d3005e706111a9e6:ed25519.FgkBbUTBDGopYMbG4+l0qqlcwlWEqRtmiQ0f4NLA9QjCaxQvVHkSCWg7O7BUn/sInnsTHkrvUzvLR9CqRI3PCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T23:01:27Z:9eb9895a531beb90c6869e856dea009b1bbb107117814e88c2180c9b673338da:ed25519.oZ2sXSX8A4ZbEhc3tgCFihEsZA/MtI/v3v67zukO/DxMBEOaPiT1vyVts2mGlumL/UP4IBFdo2xEjs3Ip1fEAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -229,6 +229,7 @@ policies:
       max_invocations_per_boot: 10000
       max_lifetime_seconds: 604800
       max_request_bytes: 1048576
+      max_collect_result_bytes: 262144
     producer_resource_ceiling:
       maximum_wall_time_ms: 600000
       maximum_stdout_bytes: 6291456
@@ -297,12 +298,12 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 2
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
@@ -312,6 +313,14 @@ policies:
     # generated, in seconds. Code holds the bounds, at least one hour and at
     # most max_lifetime_days.
     index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations

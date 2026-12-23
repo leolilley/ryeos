@@ -100,6 +100,16 @@ path = "tests/authority_family_products.rs"
 name = "authority_family_projects"
 path = "tests/authority_family_projects.rs"
 
+[[test]]
+name = "authority_family_publication"
+path = "tests/authority_family_publication.rs"
+
+# Reads the guard's classification in ryeos-api's tests and the shared probe
+# modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_path_services"
+path = "tests/authority_family_path_services.rs"
+
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
 name = "authority_family_bundles"
@@ -137,3 +147,7 @@ path = "tests/signature_wording_guard.rs"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "shipped_bindings_no_free_path"
+path = "tests/shipped_bindings_no_free_path.rs"
