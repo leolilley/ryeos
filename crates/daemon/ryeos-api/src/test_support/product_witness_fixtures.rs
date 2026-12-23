@@ -140,3 +140,32 @@ pub fn plant_product_witness(
         evidence,
     }
 }
+
+/// Publish a node-signed product qualification whose product belongs to
+/// `owner_principal` and return its attestation hash. The qualification is
+/// structurally valid; its probes, verifier realization and witness are not
+/// held on the node, so only owner reads and the gate can use it.
+pub fn plant_product_qualification(state: &AppState, owner_principal: &str) -> String {
+    let evidence =
+        ryeos_state::external_content::products::qualification::test_support::product_qualification_evidence(
+            owner_principal,
+        )
+        .unwrap();
+    let signer = NodeIdentitySigner::from_identity(&state.identity);
+    let attestation = evidence
+        .sign_attestation(
+            &signer,
+            "2026-09-07T00:00:00Z".to_owned(),
+            Some("2099-01-01T00:00:00Z".to_owned()),
+        )
+        .unwrap();
+    let authority = state.state_store.pinned_state_authority().unwrap();
+    let guard = authority.acquire_exclusive_guard(true).unwrap();
+    let hash = authority
+        .cas_store()
+        .unwrap()
+        .store_object(&attestation.to_value())
+        .unwrap();
+    drop(guard);
+    hash
+}

@@ -15,6 +15,7 @@
 
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
+use ryeos_api::test_support::product_witness_fixtures::plant_product_qualification;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
@@ -44,6 +45,10 @@ struct Family {
     any: Ed25519SigningKey,
     none: Ed25519SigningKey,
     other: Ed25519SigningKey,
+    /// The key a published qualification belongs to.
+    holder: Ed25519SigningKey,
+    /// A node-signed qualification of the holder's product.
+    real: String,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
@@ -60,6 +65,9 @@ fn plant() -> Family {
         ..
     } = planted_node();
     let (own, any, none, other) = (key(0xf1), key(0xf2), key(0xf3), key(0xf4));
+    let holder = key(0xf5);
+    let real = plant_product_qualification(&state, &format!("fp:{}", fingerprint(&holder)));
+    scoped_grant_until(&state, &holder, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &own, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &any, &caps, GrantScope::Any, UNTIL);
     local_grant(&state, &none, &[], UNTIL);
@@ -69,6 +77,8 @@ fn plant() -> Family {
         any,
         none,
         other,
+        holder,
+        real,
         _owner,
         _tmp,
     }
@@ -79,18 +89,26 @@ fn hash(digit: char) -> String {
 }
 
 fn export_params() -> Value {
+    export_params_for(&hash('a'))
+}
+
+fn export_params_for(qualification: &str) -> Value {
     json!({
         "remote": "origin",
-        "qualification_hash": hash('a'),
+        "qualification_hash": qualification,
         "acceptance_policy_ref": "config:fixtures/acceptance",
     })
 }
 
 fn candidate_params() -> Value {
+    candidate_params_for(&hash('a'))
+}
+
+fn candidate_params_for(attestation: &str) -> Value {
     json!({
         "activation_ref": "activation",
         "coordinate_id": "coordinate",
-        "attestation_hash": hash('a'),
+        "attestation_hash": attestation,
         "runtime_manifest_hash": hash('b'),
         "required_claims": [],
         "remote_testimony": null,
@@ -162,6 +180,29 @@ async fn check_the_family() {
             reached(&any),
             "{service}: a scope-any holder reaches the handler: {any}"
         );
+    }
+
+    // A real qualification is judged at the identity that owns its product.
+    // Another identity at scope own gets the whole answer an absent hash
+    // gets; scope any and the owner's own key reach the handler.
+    for (service, params_for) in [
+        (EXPORT, export_params_for as fn(&str) -> Value),
+        (CANDIDATE, candidate_params_for),
+    ] {
+        let absent = cell(&family, &family.own, service, params_for(&hash('e'))).await;
+        let hidden = cell(&family, &family.own, service, params_for(&family.real)).await;
+        assert_eq!(hidden.0, "stopped:not_found", "{service}: {}", hidden.1);
+        assert_eq!(
+            hidden, absent,
+            "{service}: another identity's qualification answers exactly as an absent one"
+        );
+        for (name, signer) in [("scope any", &family.any), ("the owner", &family.holder)] {
+            let (answer, detail) = cell(&family, signer, service, params_for(&family.real)).await;
+            assert!(
+                reached(&answer),
+                "{service}: {name} reaches the handler for a real qualification: {answer} {detail}"
+            );
+        }
     }
 
     // A testimony is judged at the identity that issued it.
