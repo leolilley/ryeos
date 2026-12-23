@@ -252,7 +252,10 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
     // snapshot's and not a tool that never ran. The sentence is raised by
     // `lillux`'s secure file open (`secure_fs.rs`) when the capture opens the
     // pipe, and the tool reports it in its result as an error.
-    const CAPTURE_REFUSAL: &str = "secure input is not a regular file";
+    let capture_refusal = format!(
+        "secure input is not a regular file: {}/not-a-regular-file",
+        rig.project_str()
+    );
     let mut records = String::new();
     for (_, kind, payload) in chain_event_list(&rig.h, &id).await {
         assert!(
@@ -267,14 +270,15 @@ async fn a_snapshot_that_fails_stays_a_failure_and_is_not_reported_as_in_progres
         }
     }
     assert!(
-        records.contains(CAPTURE_REFUSAL),
-        "the snapshot capture's own refusal ({CAPTURE_REFUSAL}) is not in the run's events or threads: {}",
+        records.contains(&capture_refusal),
+        "the snapshot capture's own refusal ({capture_refusal}) is not in the run's events or threads: {}",
         records
             .match_indices("core_snapshot_create")
-            .map(
-                |(at, _)| records[at.saturating_sub(200)..(at + 1500).min(records.len())]
-                    .to_string()
-            )
+            .map(|(at, _)| {
+                let from = records.floor_char_boundary(at.saturating_sub(200));
+                let to = records.floor_char_boundary((at + 1500).min(records.len()));
+                records[from..to].to_string()
+            })
             .collect::<Vec<_>>()
             .join("\n---\n")
     );
