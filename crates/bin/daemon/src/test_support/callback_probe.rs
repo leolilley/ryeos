@@ -107,6 +107,28 @@ pub fn plant_probe_tool(
     probe_binary: &Path,
     authority: &ProbeAuthority,
 ) -> Result<()> {
+    plant_probe_tool_with(project, signer, probe_binary, authority, false)
+}
+
+/// Like [`plant_probe_tool`], but the tool names its binary relative to the
+/// project root it runs from, so the same planted tool also runs when a launch
+/// is pinned to a snapshot and the project is materialized elsewhere.
+pub fn plant_relocatable_probe_tool(
+    project: &Path,
+    signer: &Ed25519SigningKey,
+    probe_binary: &Path,
+    authority: &ProbeAuthority,
+) -> Result<()> {
+    plant_probe_tool_with(project, signer, probe_binary, authority, true)
+}
+
+fn plant_probe_tool_with(
+    project: &Path,
+    signer: &Ed25519SigningKey,
+    probe_binary: &Path,
+    authority: &ProbeAuthority,
+    relocatable: bool,
+) -> Result<()> {
     let ai = project.join(".ryeos");
     std::fs::create_dir_all(ai.join("tools").join(PROBE_BUNDLE))
         .context("create probe tool dir")?;
@@ -133,11 +155,15 @@ pub fn plant_probe_tool(
     std::fs::create_dir_all(&planted_dir).context("create probe binary dir")?;
     let planted = planted_dir.join("ryeos-callback-probe");
     std::fs::copy(probe_binary, &planted).context("copy the probe binary into the project")?;
-    let command = serde_json::to_string(
-        planted
-            .to_str()
-            .context("probe binary path must be UTF-8")?,
-    )?;
+    let command = if relocatable {
+        serde_json::to_string("${project_path}/probe-bin/ryeos-callback-probe")?
+    } else {
+        serde_json::to_string(
+            planted
+                .to_str()
+                .context("probe binary path must be UTF-8")?,
+        )?
+    };
     let mut tool = format!(
         "category: \"{PROBE_BUNDLE}\"\nversion: \"1.0.0\"\ntool_type: \"subprocess\"\n\
          executor_id: \"@subprocess\"\n\

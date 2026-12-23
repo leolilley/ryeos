@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
 use common::callback_probe::{
-    PROBE_TOOL_REF, ProbeAuthority, ProbeOutcome, parse_probe_outcome, plant_probe_tool,
+    PROBE_TOOL_REF, ProbeAuthority, ProbeOutcome, parse_probe_outcome, plant_relocatable_probe_tool,
 };
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ async fn a_branch_keeps_the_anchors_base_across_a_daemon_restart() -> Result<()>
     let (mut h, fixture) = DaemonHarness::start_fast().await?;
 
     let source = tempfile::tempdir()?;
-    plant_probe_tool(
+    plant_relocatable_probe_tool(
         source.path(),
         &fixture.publisher,
         Path::new(PROBE_BINARY),
@@ -243,7 +243,7 @@ fn pinned_snapshot_of(thread: &Value) -> String {
 async fn a_launch_on_a_restored_head_has_the_restored_snapshot_as_its_base() -> Result<()> {
     let (h, fixture) = DaemonHarness::start_fast().await?;
     let source = tempfile::tempdir()?;
-    plant_probe_tool(
+    plant_relocatable_probe_tool(
         source.path(),
         &fixture.publisher,
         Path::new(PROBE_BINARY),
