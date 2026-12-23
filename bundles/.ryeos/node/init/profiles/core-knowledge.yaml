@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:3b1b420d9e47a522736a4528aa1942f6b01720e350deb27c097b9b9dcaec8405:ed25519.ulAlr5+d7ha8rWA8LQvzWAv0/TUwZCnif2fqI2zjQZOb+WyOoSlPmAke/7UEkDOX1BUrxErOU+PQyTl7wIxmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:d1591466c6b6147c47910212d5aa98e6ddf50b1f2e510607cfca2c1cd29c80a2:ed25519.2ErVZTN68pvJLWYSYrHgo7wMopIPhoCWSwxpZlTg9etECYkcUjW4dPElE0yXlG4eaKykPPN9WKXeS7QBQ2YQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -76,7 +76,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

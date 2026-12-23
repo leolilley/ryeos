@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:94aa292e02282c75d38fcc41b5d34e3a5cf04d6fad7a3cb9821e90497b4ca93d:ed25519.+cE4w3ZQWIIdDytZWj6SadNmCfVUOCzILKYzHVsc/m9os+0o54ZaDkKXEJoDcXAcMqowVGJ31uQ55EDDpx6cBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:f03f0b18c3f5c1049329948b844f5b8f32ca19db200fa71b8bf2ad28cb09dc3d:ed25519.MGewE80FGfHAKW8DxksEGBMyFG0jVp43uRF/3X12+JFt3+OZzam078tWc36b3b8jdodC9KTUqV9TsOfgdf37AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -76,7 +76,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

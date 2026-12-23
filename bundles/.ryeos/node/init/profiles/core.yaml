@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:fc21f0b22f8ca1eb0e5396cc683a9f9cfb30957fc7a9bfcad953001fdb4932c3:ed25519.VAUJ7y3v16n5uF3De4jJsNE/eU053Z6efECvaN4wBZY4IILI3uLHk+8IjhGYwMORtdauHmlc5AWkAp2AoNZ3Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:81184c15913153bf80e7558f030e8fd1c43889e7c339e2e1bf6c78c4acc5959b:ed25519.8PUPTG0DQT4x7OoF7U8g+9OLKiAYsihKbMqdaLlYmDqre5mpmpfAmpr8mAB/l1waVZ8hb+2UQh3rhue6U5SDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -75,7 +75,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

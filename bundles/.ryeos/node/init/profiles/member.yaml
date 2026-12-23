@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:20Z:77a67c1b88a12cc41c3d1f3855968304870c20d4455092de1c3e0423b9cc6922:ed25519.3sfeEKxchUglYM5VjWJoXzEz5QIAlqefiQvb5bcsBjWairvtd0zCU+Y7+d/ygowOXZsOg+jyLlmBueoy4f40Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:b50b57d2208923dee1fe9512e48098e69d2a52c833e31435cce420ece2a1e3c9:ed25519.UQluRmNsix3pcxoNjyivMzWhVtPrAiGaXXJcO8HWXXRO5p1xoueddqdANdwhjlF0iQ/udhyflTp1msNg0cDoBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -87,7 +87,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

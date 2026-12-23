@@ -214,6 +214,8 @@ pub struct NodePolicySectionSchemaStale {
     pub reset_section_needed: bool,
     pub profile: Option<String>,
     pub host_class: Option<String>,
+    /// What the section says to do after the replacement, if anything.
+    pub after_reset: Option<&'static str>,
 }
 
 impl NodePolicySectionSchemaStale {
@@ -257,6 +259,9 @@ impl std::fmt::Display for NodePolicySectionSchemaStale {
             self.required,
             self.cure_command(),
         )?;
+        if let Some(after) = self.after_reset {
+            write!(formatter, "; then {after}")?;
+        }
         if self.reset_section_needed {
             write!(
                 formatter,
@@ -1093,6 +1098,10 @@ fn load_policy_generation_from_directory(
                     .is_none_or(|sections| sections.contains(&stale.section)),
                 profile: None,
                 host_class: None,
+                after_reset: policy_table
+                    .sections()
+                    .find(|section| section.name() == stale.section)
+                    .and_then(|section| section.after_reset()),
             }
             .into()
         },
@@ -2356,6 +2365,48 @@ mod tests {
             "{}",
             stale.cure_command()
         );
+    }
+
+    #[test]
+    fn a_stale_command_registration_names_the_init_that_admits_commands_and_no_other_section_does()
+    {
+        let fixture = CarryFixture::new();
+        let section = crate::node_policy::sections::command_registration::SECTION_NAME;
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(section).unwrap();
+        body["schema"] = serde_json::json!(1);
+        body["bundle_source_caps"] = serde_json::json!({"core": []});
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-1 section does not load");
+        let stale = error
+            .downcast_ref::<NodePolicySectionSchemaStale>()
+            .expect("the refusal is typed")
+            .clone();
+        assert_eq!((stale.stored, stale.required), (1, 2));
+        let message = stale
+            .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()))
+            .to_string();
+        assert!(
+            message.contains("ryeos node reset policy-generation --node-profile standard")
+                && message.contains("then run `ryeos init`"),
+            "{message}"
+        );
+        // The replacement the printed command makes validates.
+        fixture
+            .cut(&PolicyCarryChoices::default())
+            .expect("the replacement validates");
+
+        // Another stale section is not told to run an init.
+        let other = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
+        let mut installed = fixture.profile.policies().clone();
+        let body = installed.get_mut(other).unwrap();
+        body["schema"] = serde_json::json!(5);
+        body.as_object_mut().unwrap().remove("max_art_grants");
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-5 section does not load");
+        assert!(!error.to_string().contains("ryeos init"), "{error}");
     }
 
     #[test]

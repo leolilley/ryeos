@@ -220,6 +220,24 @@ mod install {
     }
 
     #[test]
+    fn an_entry_whose_condition_is_unmet_is_refused_naming_the_condition() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", DEMO)]);
+        let mut held = installer_holding(&[("*", Scope::Any)]);
+        held.grant.entries[0].conditions = Judged::Unmet {
+            fact: "custody".to_owned(),
+            wanted: "file".to_owned(),
+            found: "unknown".to_owned(),
+        };
+        let refusal = node.admit(&held, bundle.path()).unwrap_err();
+        let ActRefusal::Refused { code, detail } = &refusal else {
+            panic!("{refusal:?}");
+        };
+        assert_eq!(*code, CAPABILITY_MISSING);
+        assert!(detail.contains("custody"), "{detail}");
+    }
+
+    #[test]
     fn a_wildcard_entry_at_scope_any_holds_what_a_command_needs() {
         let node = node();
         let bundle = bundle_with(&[("a.yaml", DEMO)]);

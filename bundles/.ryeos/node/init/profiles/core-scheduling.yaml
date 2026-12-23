@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:7465d1c86f4aa38527f8ca1d826651fcb3f1aef09a6dfd688a0570b84317ebcd:ed25519.UNJJfSbc4o+bAE2HAFBL3+K4zIKx1+DmyXVDA2RBmtl/7umtn5tlLiF7TfFKxrELOfTbRiwQ984NHOfZqvRyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:944bd5b0234847a0f11b23103733b9f2801166aeaa7acaa734927f6fbadf2acf:ed25519.OH2j0tZIb7+l3K7TKHA5xZWEpLIbqR8nO3TXs0H/cS8WFS5rVsjhquMpy+uk3mS1+aW9Y/+K95ZjOD3fCo/8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -76,7 +76,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:a6ac6fa097758c8cb61ac382bec9b0b8018bb4486d0a396b8483b3725592985b:ed25519.td5LrDhk0LMVXrXTXltz6AC39HT8aAAy9r2P5RPmYPhN+Eofxn2J2CfuDeHrk9W6jzchY5cSICE64Qip3B5jAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:75a9af0e7f335f65f4e9914d84b636780026efb0a66e9a5e5e6d8361d96c6ec3:ed25519.onasAAWQidILXDje7NForxn+iMZ7RDskA0prpBqv6kJC1z++SGWGPH0H+vgcF6ujAir+03jxDqr5KMNhTQlyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -81,7 +81,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

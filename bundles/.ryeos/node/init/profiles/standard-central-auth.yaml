@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:20Z:531097c3c84b7978c61d493c3624f90dee94ec5e9e24af335cf8ef193af9108a:ed25519.A2L/h+B9PsVYloqI8vH8ejuLUqKpADMap+DsSSEKHzgsDCpcWch1ADzWSswS0K7B6zvjsb9lUIZJwqt3cTknCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:74df37fe0ff394aa87e3dc275f7785d7dc864555311c008948d4ab5a1ab2f985:ed25519.wkvxmz6aCfKgOqKZllQFdtT3uMCnpLh+4rh/XBiE+sX9Eb6pPOAaiOvTrSfOk6J0A2S6j9I5OUd/9LAFqmMDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -81,7 +81,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

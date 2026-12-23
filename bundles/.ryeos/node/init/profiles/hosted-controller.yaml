@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T07:47:19Z:57f012158540b9df8b40c8cecc95ad63711825a697a2acb7bf24da2f8d728f0a:ed25519.IizK3bfP3jDSO2wDvlmu+x1vVN42GNaBySUxwCye8BkLT8v0pFhbRlf43kNjj/hHyvOJs4IcRlQFm4JocjOICA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:19:17Z:218b1220b0ce9f0bfcda7b42d36c2774d55b3a1046e03781c7d15f55d1978d80:ed25519.uZIboF0P100a7km528w7eTbwUg5pP2pxpLfF60uCbOTHS8onNirYlOqqSEs4qyohXRiibGHlIaXNDtz1Svu1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -80,7 +80,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root

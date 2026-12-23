@@ -939,6 +939,74 @@ fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_comma
 }
 
 #[test]
+fn a_first_holder_grant_that_states_no_custody_still_admits_core() {
+    // A grant written before custody was stated on issuance carries none; the
+    // node finds where the operator key is held (on its own volume), so the
+    // full role's custody condition is met.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let keys_dir = ryeos_engine::roots::RuntimeRoot::new(state.clone()).authorized_keys_dir();
+    let fingerprint = &report.user_key_fingerprint;
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let held = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        &keys_dir,
+        &identity,
+    )
+    .unwrap()
+    .expect("the first holder's grant");
+    let node_principal = ryeos_node_runtime::identity::identity_of_key(
+        &TrustStore::load_node_registry(&state).unwrap(),
+        identity.fingerprint(),
+    )
+    .unwrap();
+    super::genesis::write_genesis_grant(
+        &keys_dir,
+        &held.public_key,
+        &held.content,
+        None,
+        &node_principal,
+        &node,
+        &lillux::time::iso8601_now(),
+        None,
+    )
+    .unwrap();
+    let held = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        &keys_dir,
+        &identity,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        held.issued.custody.is_none(),
+        "the rewritten grant states no custody"
+    );
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    let left = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        fingerprint,
+        &init_policy_authority(&state),
+    )
+    .unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(record.exists());
+}
+
+#[test]
 fn a_node_started_before_init_sets_core_commands_aside_and_init_recovers_them() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");

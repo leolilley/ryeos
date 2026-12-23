@@ -4613,6 +4613,60 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_command_registration_policy_at_the_old_schema_plans_the_policy_replacement() {
+        use ryeos_node_runtime::node_policy::NodePolicySection;
+        use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationPolicySection;
+        // What the node's policy compile says of a stored section that still
+        // carries the removed per-bundle list at the old schema: the typed
+        // schema refusal, naming the section and both numbers, read before
+        // the body.
+        let context = ryeos_node_runtime::node_policy::NodePolicyContext {
+            section: "command_registration".to_owned(),
+            source_file: std::path::PathBuf::from("/policies/command_registration.yaml"),
+            signer_fingerprint: String::new(),
+        };
+        let error = CommandRegistrationPolicySection
+            .parse_record(
+                &context,
+                &json!({
+                    "schema": 1,
+                    "claim_rules": [],
+                    "system_source_caps": [],
+                    "bundle_source_caps": {"core": []}
+                }),
+            )
+            .err()
+            .expect("the old schema is refused");
+        let reason = format!("{error:#}");
+        assert!(
+            reason.contains("`command_registration` node policy is stored at schema 1")
+                && reason.contains("requires schema 2"),
+            "{reason}"
+        );
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement { reason };
+        let plan = build_plan(&facts);
+        let init_steps: Vec<&Step> = plan
+            .steps
+            .iter()
+            .filter(|step| step.kind == "init")
+            .collect();
+        assert!(!init_steps.is_empty(), "{:?}", plan.steps);
+        assert!(
+            init_steps
+                .iter()
+                .all(|step| step_replaces_policy_generation(step))
+        );
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("stored at schema 1")),
+            "{:?}",
+            plan.findings
+        );
+    }
+
+    #[test]
     fn a_missing_destructive_flag_is_refused_and_named() {
         let mut facts = settled();
         facts.policy = Health::NeedsReplacement {
@@ -5730,7 +5784,7 @@ mod tests {
 
     fn command_registration_body(system: serde_json::Value) -> serde_json::Value {
         json!({
-            "schema": 1,
+            "schema": 2,
             "claim_rules": [],
             "system_source_caps": system
         })

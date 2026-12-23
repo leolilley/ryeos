@@ -35,7 +35,7 @@ impl CommandRegistrationAuthority {
         let raw: CommandRegistrationPolicyDocument = serde_json::from_value(body.clone())
             .context("failed to parse command registration policy record")?;
         anyhow::ensure!(
-            raw.schema == 1,
+            raw.schema == 2,
             "command registration policy schema is not current"
         );
         let canonical_system_caps = raw
@@ -79,11 +79,17 @@ pub struct CommandRegistrationPolicySection;
 
 impl NodePolicySection for CommandRegistrationPolicySection {
     fn accepted_schemas(&self) -> &'static [u32] {
-        &[1]
+        &[2]
     }
 
     fn name(&self) -> &'static str {
         SECTION_NAME
+    }
+
+    fn after_reset(&self) -> Option<&'static str> {
+        Some(
+            "run `ryeos init` (or `ryeos node upgrade`, which plans both): no installed bundle's commands register until an init admits them",
+        )
     }
 
     fn parse(
@@ -141,7 +147,7 @@ pub fn parses(body: &Value) -> bool {
 /// The body of a section that grants no registration authority.
 pub fn grants_nothing() -> Value {
     serde_json::json!({
-        "schema": 1,
+        "schema": 2,
         "claim_rules": [],
         "system_source_caps": []
     })
@@ -153,7 +159,7 @@ mod tests {
 
     fn body(system: &[&str]) -> serde_json::Value {
         json!({
-            "schema": 1,
+            "schema": 2,
             "claim_rules": [],
             "system_source_caps": system,
         })
@@ -165,7 +171,7 @@ mod tests {
         assert!(super::widens(&shipped, &body(&["a", "b"])));
         assert!(!super::widens(&shipped, &body(&[])));
         assert!(!super::widens(&shipped, &shipped));
-        assert!(super::widens(&shipped, &json!({"schema": 1})));
+        assert!(super::widens(&shipped, &json!({"schema": 2})));
     }
 
     #[test]
@@ -180,7 +186,7 @@ mod tests {
     #[test]
     fn a_body_of_another_schema_does_not_parse() {
         let mut other = super::grants_nothing();
-        other["schema"] = json!(2);
+        other["schema"] = json!(1);
         assert!(!super::parses(&other));
         assert!(super::widens(&super::grants_nothing(), &other));
     }
@@ -188,7 +194,7 @@ mod tests {
     #[test]
     fn the_grants_nothing_body_parses_and_a_bare_schema_does_not() {
         assert!(super::parses(&super::grants_nothing()));
-        assert!(!super::parses(&json!({"schema": 1})));
+        assert!(!super::parses(&json!({"schema": 2})));
         assert!(!super::widens(
             &super::grants_nothing(),
             &super::grants_nothing()

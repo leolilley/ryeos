@@ -293,20 +293,25 @@ pub fn judge_installer(
     let mut judged = std::collections::BTreeSet::new();
     for (item, caps) in required_by_items(policy, bundle_root)? {
         for cap in caps {
-            let held = Authorizer::new()
-                .check(
-                    &installer.grant,
-                    &AuthorizationPolicy::require(&cap),
-                    &Target::undeclared(),
-                )
-                .ok()
-                .and_then(|proof| proof.scope_of(&cap).cloned());
-            if held != Some(Scope::Any) {
+            let checked = Authorizer::new().check(
+                &installer.grant,
+                &AuthorizationPolicy::require(&cap),
+                &Target::undeclared(),
+            );
+            let why = match &checked {
+                Ok(proof) if proof.scope_of(&cap) == Some(&Scope::Any) => None,
+                Ok(proof) => Some(format!(
+                    "held only at scope {}",
+                    proof.scope_of(&cap).map_or("none", Scope::label)
+                )),
+                Err(refusal) => Some(refusal.to_string()),
+            };
+            if let Some(why) = why {
                 return Err(ActRefusal::Refused {
                     code: CAPABILITY_MISSING,
                     detail: format!(
                         "command item `{item}` needs `{cap}` at scope any, which the installer \
-                         {} does not hold",
+                         {} does not hold ({why})",
                         installer.identity
                     ),
                 });
