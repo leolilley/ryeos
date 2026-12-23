@@ -132,7 +132,7 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor() {
         !dispatch.status.success()
             && shown.contains("is set aside")
             && shown.contains("bundle `core`")
-            && shown.contains("ryeos init"),
+            && shown.contains("ryeos bundle install"),
         "{shown}"
     );
     let row = doctor_row(app, home);

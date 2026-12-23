@@ -1444,7 +1444,7 @@ mod tests {
             shown.contains("is set aside")
                 && shown.contains("bundle `core`")
                 && shown.contains("bundle_command_not_admitted")
-                && shown.contains("ryeos init")
+                && shown.contains("ryeos bundle install")
                 && shown.contains("ryeos doctor"),
             "{shown}"
         );
