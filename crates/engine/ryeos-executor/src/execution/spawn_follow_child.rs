@@ -43,7 +43,6 @@ use ryeos_app::thread_lifecycle::{
 };
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal, ProjectContext};
-use ryeos_runtime::authorizer::{AuthorizationPolicy, canonical_cap};
 
 /// Bound on A→B→C→… follow recursion, enforced ONLY here at admission by walking
 /// the server-side follow-waiter lineage (never a caller-supplied depth). Distinct
@@ -215,46 +214,26 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let child_ref = CanonicalRef::parse(&child.item_ref)
             .with_context(|| format!("follow: invalid child item_ref '{}'", child.item_ref))?;
 
-        // Parent execute authority over the child (wildcard-aware), checked FIRST so
-        // an unauthorized follow is refused before any runtime resolution. The
-        // follow-child launch policy re-checks this too, but fail fast here so a
-        // parent that could never dispatch the child never suspends behind it.
-        let child_execute_cap = canonical_cap(&child_ref.kind, &child_ref.bare_id, "execute");
-        let policy = AuthorizationPolicy::require_all(&[&child_execute_cap]);
-        if state
-            .authorizer
-            .check_thread(
-                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
-                &policy,
-            )
-            .is_err()
-        {
-            bail!(
-                "follow admission denied: parent lacks execute authority '{child_execute_cap}' over \
-             child '{}'",
-                child.item_ref
-            );
-        }
-
-        for (binding_name, binding_ref) in &child.ref_bindings {
-            let canonical = CanonicalRef::parse(binding_ref).with_context(|| {
-                format!("follow: invalid ref binding '{binding_name}' value '{binding_ref}'")
-            })?;
-            let required = canonical_cap(&canonical.kind, &canonical.bare_id, "execute");
-            let policy = AuthorizationPolicy::require_all(&[&required]);
-            if state
-                .authorizer
-                .check_thread(
-                    &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
-                    &policy,
-                )
-                .is_err()
-            {
-                bail!(
-                    "follow admission denied: parent lacks execute authority '{required}' over \
-                     ref binding '{binding_name}'"
-                );
-            }
+        // Parent execute authority over the child and over each ref binding,
+        // checked FIRST so an unauthorized follow is refused before any runtime
+        // resolution. It is the check an inline callback runs, so both refuse
+        // with the same typed code. The follow-child launch policy re-checks
+        // the child's cap too, but fail fast here so a parent that could never
+        // dispatch the child never suspends behind it.
+        let kinds = &cap.provenance.request_engine().kinds;
+        super::runtime_dispatch::enforce_callback_caps(
+            &child.item_ref,
+            &cap.effective_caps,
+            &state.authorizer,
+            kinds,
+        )?;
+        for binding_ref in child.ref_bindings.values() {
+            super::runtime_dispatch::enforce_callback_caps(
+                binding_ref,
+                &cap.effective_caps,
+                &state.authorizer,
+                kinds,
+            )?;
         }
         canonical_children.push(child_ref);
     }

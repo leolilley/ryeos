@@ -1576,7 +1576,10 @@ fn validate_hook_identity_authority(
 /// the requested item ref. Uses the unified `Authorizer` for wildcard
 /// and implication expansion. An empty cap-set is deny-all — the
 /// trust-boundary default for tokens minted without a composition step.
-fn enforce_callback_caps(
+/// The one check that a thread holds the execute capability of an item it
+/// calls, shared by an inline callback and a follow child's admission, so both
+/// refuse with the same typed `missing_cap` naming the capability.
+pub(crate) fn enforce_callback_caps(
     item_id: &str,
     effective_caps: &[String],
     authorizer: &ryeos_runtime::authorizer::Authorizer,

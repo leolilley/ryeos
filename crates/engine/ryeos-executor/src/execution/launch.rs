@@ -3969,13 +3969,11 @@ fn apply_follow_child_hybrid(
     // Admission: the parent must itself hold execute authority over the child
     // item — a follow child may only run what the parent could have dispatched.
     if !parent_matches_value(child_execute_cap) {
-        return Err(BuildAndLaunchError::CapabilityRejected {
-            reason: format!(
-                "follow-child admission denied for `{item_ref}`: parent lacks execute authority \
-                 `{child_execute_cap}` — refusing to launch a child the parent cannot itself \
-                 dispatch"
-            ),
-        });
+        return Err(BuildAndLaunchError::LaunchPreparation(Box::new(
+            DispatchError::MissingCap {
+                required: child_execute_cap.to_owned(),
+            },
+        )));
     }
 
     let mut effective: BTreeSet<String> = BTreeSet::new();
@@ -15176,7 +15174,13 @@ mod tests {
         // parent holds no execute authority over the child item → admission denied
         // before any run-set is computed.
         let parent = caps(&["ryeos.execute.tool.other"]);
-        assert!(apply_policy(&[], &[], hybrid(&parent), CHILD_EXEC).is_err());
+        match apply_policy(&[], &[], hybrid(&parent), CHILD_EXEC) {
+            Err(BuildAndLaunchError::LaunchPreparation(inner)) => match *inner {
+                DispatchError::MissingCap { required } => assert_eq!(required, CHILD_EXEC),
+                other => panic!("expected missing_cap, got {other:?}"),
+            },
+            other => panic!("expected a launch refusal, got {other:?}"),
+        }
     }
 
     fn write_materializer_fixture(
