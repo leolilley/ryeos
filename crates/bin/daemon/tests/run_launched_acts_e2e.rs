@@ -323,3 +323,198 @@ async fn a_launched_run_cannot_revoke_a_grant() {
         "the same revoke as a direct request: {status} {direct:#}"
     );
 }
+
+/// A schedule the owner registers (never due within the test) and pauses by a
+/// direct request, so a launched run resuming it or reauthorizing it has
+/// something to act on. Returns its id.
+async fn owner_paused_schedule(
+    h: &DaemonHarness,
+    owner: &Ed25519SigningKey,
+    project: &std::path::Path,
+) -> &'static str {
+    let id = "run-acts-schedule";
+    let (status, body) = post_as(
+        h,
+        owner,
+        project,
+        "service:scheduler/register",
+        json!({
+            "schedule_id": id,
+            "item_ref": "graph:noop_run",
+            "ref_bindings": {},
+            "schedule_type": "interval",
+            "expression": "86400",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": project.display().to_string(),
+            "capabilities": ["ryeos.execute.graph.noop_run", "ryeos.read.project.live"],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_only",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
+    )
+    .await;
+    assert!(status.is_success(), "register: {status} {body:#}");
+    let (status, body) = post_as(
+        h,
+        owner,
+        project,
+        "service:scheduler/pause",
+        json!({"schedule_id": id}),
+    )
+    .await;
+    assert!(status.is_success(), "pause: {status} {body:#}");
+    id
+}
+
+async fn schedule_is_enabled(
+    h: &DaemonHarness,
+    owner: &Ed25519SigningKey,
+    project: &std::path::Path,
+    id: &str,
+) -> bool {
+    let (status, body) = post_as(
+        h,
+        owner,
+        project,
+        "service:scheduler/explain",
+        json!({"schedule_id": id}),
+    )
+    .await;
+    assert!(status.is_success(), "explain: {status} {body:#}");
+    find(&body, "enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_resume_a_paused_schedule() {
+    let params = json!({"schedule_id": "run-acts-schedule"});
+    let (h, owner, project) = rig(&[
+        ("resume_run", one_act_graph("scheduler/resume", &params)),
+        ("noop_run", one_act_graph("identity/public_key", &json!({}))),
+    ])
+    .await;
+    let id = owner_paused_schedule(&h, &owner, &project).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:resume_run", json!({})).await;
+    let enabled = schedule_is_enabled(&h, &owner, &project, id).await;
+    assert_refused_as_not_fresh("a launched run resumes a schedule", status, &body);
+    assert!(!enabled, "the run resumed the schedule");
+    let (status, direct) = post_as(&h, &owner, &project, "service:scheduler/resume", params).await;
+    assert!(
+        status.is_success(),
+        "the same resume as a direct request: {status} {direct:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_reauthorize_a_schedule() {
+    let params = json!({"schedule_id": "run-acts-schedule"});
+    let (h, owner, project) = rig(&[
+        (
+            "reauth_run",
+            one_act_graph("scheduler/reauthorize", &params),
+        ),
+        ("noop_run", one_act_graph("identity/public_key", &json!({}))),
+    ])
+    .await;
+    let id = owner_paused_schedule(&h, &owner, &project).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:reauth_run", json!({})).await;
+    let enabled = schedule_is_enabled(&h, &owner, &project, id).await;
+    assert_refused_as_not_fresh("a launched run reauthorizes a schedule", status, &body);
+    assert!(!enabled, "the run changed the schedule's authority");
+    let (status, direct) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:scheduler/reauthorize",
+        params,
+    )
+    .await;
+    assert!(
+        status.is_success(),
+        "the same reauthorize as a direct request: {status} {direct:#}"
+    );
+}
+
+/// A parent graph that detaches a child graph, which makes the act.
+fn detaching_graph(child: &str) -> String {
+    format!(
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.graph.{child}
+      - ryeos.execute.service.identity/authorize-key
+config:
+  start: spawn
+  state: {{control: errored, act: errored}}
+  nodes:
+    spawn:
+      node_type: action
+      detach: true
+      action:
+        item_id: "graph:{child}"
+        ref_bindings: {{}}
+        params: {{}}
+      assign: {{control: ok}}
+      next: {{type: unconditional, to: report}}
+    report:
+      node_type: return
+      output:
+        control: "${{state.control}}"
+        act: "${{state.act}}"
+"#
+    )
+}
+
+/// The same hole from a detached spawned child: the child's own result is not
+/// returned to its parent, so the proof is what the node holds afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_child_of_a_launched_run_cannot_issue_a_grant() {
+    let wide = Ed25519SigningKey::from_seed(&[0x64; 32]);
+    let params = json!({
+        "public_key": public_key_text(&wide),
+        "label": "child-issued",
+        "scopes": ["ryeos.execute.service.vault/set"],
+    });
+    let (h, owner, project) = rig(&[
+        (
+            "issue_child",
+            one_act_graph("identity/authorize-key", &params),
+        ),
+        ("detach_parent", detaching_graph("issue_child")),
+    ])
+    .await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:detach_parent", json!({})).await;
+    eprintln!("a launched run detaches a child: {status}; body={body:#}");
+    assert!(status.is_success(), "the launch failed: {body:#}");
+    assert_eq!(
+        find(&body, "control").and_then(Value::as_str),
+        Some("ok"),
+        "the parent did not detach its child: {body:#}"
+    );
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+    while !grant_file(&h, &wide).exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(
+        !grant_file(&h, &wide).exists(),
+        "a detached child of a launched run issued a grant"
+    );
+}
