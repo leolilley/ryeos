@@ -2377,7 +2377,10 @@ fn detect_renamed_node_hooks(app_root: &Path) -> Observed<Vec<StoredRecordFindin
             file: file.display().to_string(),
             found: "config:ryeos-runtime/hooks/operator".to_owned(),
             expected: "config:ryeos-runtime/hooks/node".to_owned(),
-            cure: ryeos_engine::hooks::hook_layer_renamed_cure(app_root),
+            cure: ryeos_engine::hooks::hook_layer_renamed_cure(
+                Some(app_root),
+                file.with_file_name("node.yaml").exists(),
+            ),
         }]),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(format!("{}: {error}", file.display())),

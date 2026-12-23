@@ -18,7 +18,10 @@ pub(crate) fn hook_layer_renamed(app_root: &Path) -> CheckResult {
             json!({
                 "code": ROW,
                 "file": file.display().to_string(),
-                "fix": ryeos_engine::hooks::hook_layer_renamed_cure(app_root),
+                "fix": ryeos_engine::hooks::hook_layer_renamed_cure(
+                Some(app_root),
+                file.with_file_name("node.yaml").exists(),
+            ),
             }),
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -59,5 +62,33 @@ mod tests {
         let fix = row.detail["fix"].as_str().unwrap();
         assert!(fix.contains("hooks/node.yaml"), "{fix}");
         assert!(fix.contains("`node:`"), "{fix}");
+        assert!(
+            fix.contains(ryeos_engine::hooks::NODE_HOOKS_SIGN_COMMAND),
+            "{fix}"
+        );
+        assert!(fix.contains("rename"), "{fix}");
+    }
+
+    #[test]
+    fn a_node_holding_both_files_is_told_to_merge_not_to_rename_over_its_node_hooks() {
+        let app = tempfile::tempdir().unwrap();
+        let file = ryeos_engine::hooks::renamed_node_hooks_file(app.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "category: ryeos-runtime/hooks\n").unwrap();
+        std::fs::write(
+            file.with_file_name("node.yaml"),
+            "category: ryeos-runtime/hooks\n",
+        )
+        .unwrap();
+        let row = hook_layer_renamed(app.path());
+        assert_eq!(row.status, FAIL);
+        let fix = row.detail["fix"].as_str().unwrap();
+        assert!(fix.contains("do not rename over it"), "{fix}");
+        assert!(fix.contains("delete"), "{fix}");
+        assert!(!fix.starts_with("rename"), "{fix}");
+        assert!(
+            fix.contains(ryeos_engine::hooks::NODE_HOOKS_SIGN_COMMAND),
+            "{fix}"
+        );
     }
 }

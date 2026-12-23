@@ -614,16 +614,46 @@ pub fn renamed_node_hooks_file(app_root: &std::path::Path) -> std::path::PathBuf
         .join(format!("{RENAMED_NODE_HOOKS_ID}.yaml"))
 }
 
-/// What the node's owner does about [`renamed_node_hooks_file`]: the same
-/// text the launch refusal, doctor and the upgrade plan give.
-pub fn hook_layer_renamed_cure(app_root: &std::path::Path) -> String {
-    let old = renamed_node_hooks_file(app_root);
+/// The command that signs the node hook source under node trust: run from
+/// the node's app root, it signs the node-space item with the operator key.
+pub const NODE_HOOKS_SIGN_COMMAND: &str = "ryeos sign config:ryeos-runtime/hooks/node";
+
+/// What the node's owner does about [`renamed_node_hooks_file`]: the one
+/// text the launch refusal, doctor and the upgrade plan give. `app_root`
+/// prefixes the paths when the caller knows it (doctor, the upgrade plan);
+/// a launch names them from the app root. `node_file_present` says whether
+/// `node.yaml` already holds hooks, which a rename would overwrite.
+pub fn hook_layer_renamed_cure(
+    app_root: Option<&std::path::Path>,
+    node_file_present: bool,
+) -> String {
+    let old = match app_root {
+        Some(root) => renamed_node_hooks_file(root),
+        None => std::path::Path::new(crate::AI_DIR)
+            .join("config")
+            .join(format!("{RENAMED_NODE_HOOKS_ID}.yaml")),
+    };
     let new = old.with_file_name("node.yaml");
+    let edit = if node_file_present {
+        format!(
+            "{} already holds node hooks, so do not rename over it: move every hook under \
+             the `operator:` key of {} into the `hooks` of its `node:` key (and the \
+             capabilities its `requires` declares), then delete {}",
+            new.display(),
+            old.display(),
+            old.display()
+        )
+    } else {
+        format!(
+            "rename {} to {} and rename its top key `operator:` to `node:`",
+            old.display(),
+            new.display()
+        )
+    };
     format!(
-        "rename {} to {}, rename its top key `operator:` to `node:`, and sign it again; \
-         until then every launch on this node is refused `{HOOK_LAYER_RENAMED}`",
-        old.display(),
-        new.display()
+        "{edit}; then, in the node's app root, run `{NODE_HOOKS_SIGN_COMMAND}`, which signs \
+         it with the operator key; until then every launch on this node is refused \
+         `{HOOK_LAYER_RENAMED}`"
     )
 }
 
@@ -812,11 +842,11 @@ pub fn capture_effective_hook_plan(
         }
     }
     if present_item_snapshot(snapshots, RENAMED_NODE_HOOKS_INPUT)?.is_some() {
+        let node_file_present = present_item_snapshot(snapshots, "node")?.is_some();
         return Err(HookPlanError(format!(
-            "{HOOK_LAYER_RENAMED}: this node holds its own hooks at \
-             `config/{RENAMED_NODE_HOOKS_ID}.yaml`; the node hook layer reads \
-             `config/ryeos-runtime/hooks/node.yaml` with the top key `node:`. Rename the \
-             file and its key, and sign it again"
+            "{HOOK_LAYER_RENAMED}: this node holds its own hooks under the layer's earlier \
+             name; {}",
+            hook_layer_renamed_cure(None, node_file_present)
         )));
     }
     if let Some((value, contributor)) = present_item_snapshot(snapshots, "node")? {
@@ -1304,6 +1334,12 @@ mod tests {
         assert!(error.starts_with(HOOK_LAYER_RENAMED), "{error}");
         assert!(error.contains("hooks/operator.yaml"), "{error}");
         assert!(error.contains("hooks/node.yaml"), "{error}");
+        // The launch gives the one shared repair text, naming the command.
+        assert!(
+            error.ends_with(&hook_layer_renamed_cure(None, false)),
+            "{error}"
+        );
+        assert!(error.contains(NODE_HOOKS_SIGN_COMMAND), "{error}");
         // The same snapshots without the earlier file capture a plan.
         snapshots.insert(
             RENAMED_NODE_HOOKS_INPUT.to_string(),
@@ -1318,6 +1354,113 @@ mod tests {
             &snapshots,
         )
         .unwrap();
+    }
+
+    fn audit_hooks() -> Value {
+        serde_json::json!({
+            "requires": {"capabilities": {"declared": ["ryeos.execute.tool.test/audit"]}},
+            "hooks": [{
+                "id": "audit",
+                "target": {"kind": "graph", "event": "graph_completed"},
+                "result": "observation",
+                "action": {"item_id": "tool:test/audit"}
+            }]
+        })
+    }
+
+    fn hook_source(key: &str, body: Value) -> Value {
+        let mut source = serde_json::json!({
+            "category": HOOK_SOURCE_CATEGORY,
+            "schema": HOOK_SOURCE_SCHEMA,
+        });
+        source[key] = body;
+        source
+    }
+
+    fn capture_with(
+        snapshots: &BTreeMap<String, LaunchConfigSnapshotWire>,
+    ) -> Result<EffectiveHookPlan, HookPlanError> {
+        let events = known_events();
+        capture_effective_hook_plan(
+            "graph",
+            events.get("graph").unwrap().clone(),
+            &events,
+            None,
+            vec!["ryeos.execute.tool.test/audit".to_string()],
+            snapshots,
+        )
+    }
+
+    /// Applying the cure as written (the earlier source's body moved under
+    /// the `node:` key of `node.yaml`, the earlier file gone, the item signed
+    /// under node trust) gives a plan whose node layer holds the same hooks.
+    #[test]
+    fn applying_the_cure_keeps_the_nodes_hooks() {
+        let mut before = absent_snapshots();
+        before.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            node_snapshot(hook_source("operator", audit_hooks())),
+        );
+        let refused = capture_with(&before).unwrap_err().to_string();
+        assert!(refused.contains("rename"), "{refused}");
+        let mut after = absent_snapshots();
+        after.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", audit_hooks())),
+        );
+        let plan = capture_with(&after).unwrap();
+        let ids: Vec<&str> = plan
+            .node
+            .hooks
+            .iter()
+            .map(|hook| hook.id.as_str())
+            .collect();
+        assert_eq!(ids, ["audit"]);
+        assert_eq!(
+            plan.node.dispatch_caps,
+            vec!["ryeos.execute.tool.test/audit".to_string()]
+        );
+    }
+
+    /// With `node.yaml` already present the launch says to merge, never to
+    /// rename over it, and the merged source keeps both sets of hooks.
+    #[test]
+    fn a_node_holding_both_files_is_told_to_merge_and_the_merge_keeps_both() {
+        let mut both = absent_snapshots();
+        both.insert(
+            RENAMED_NODE_HOOKS_INPUT.to_string(),
+            node_snapshot(hook_source("operator", audit_hooks())),
+        );
+        let mut kept = audit_hooks();
+        kept["hooks"][0]["id"] = "kept".into();
+        both.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", kept.clone())),
+        );
+        let refused = capture_with(&both).unwrap_err().to_string();
+        assert!(refused.contains("do not rename over it"), "{refused}");
+        assert!(
+            refused.ends_with(&hook_layer_renamed_cure(None, true)),
+            "{refused}"
+        );
+        let mut merged = kept;
+        merged["hooks"]
+            .as_array_mut()
+            .unwrap()
+            .push(audit_hooks()["hooks"][0].clone());
+        let mut after = absent_snapshots();
+        after.insert(
+            "node".to_string(),
+            node_snapshot(hook_source("node", merged)),
+        );
+        let plan = capture_with(&after).unwrap();
+        let ids: Vec<&str> = plan
+            .node
+            .hooks
+            .iter()
+            .map(|hook| hook.id.as_str())
+            .collect();
+        assert_eq!(ids, ["kept", "audit"]);
     }
 
     #[test]
