@@ -25,6 +25,11 @@ fn stranger() -> Ed25519SigningKey {
 /// `uploader` (a raw 64-hex fingerprint) for it, or the fixture's own key when
 /// `uploader` is `None`.
 async fn start(uploader: Option<String>) -> DaemonHarness {
+    start_catalog(uploader, false).await
+}
+
+/// [`start`], with the namespace frozen or not.
+async fn start_catalog(uploader: Option<String>, frozen: bool) -> DaemonHarness {
     let (harness, _) = DaemonHarness::start_fast_bundle_source_with(
         move |state_path, _, fixture| {
             let publisher = fixture.node.public_key();
@@ -38,6 +43,7 @@ async fn start(uploader: Option<String>) -> DaemonHarness {
                     namespace: NAMESPACE,
                     publisher: &publisher,
                     authorized_uploaders: &[uploader],
+                    frozen,
                 }],
             )
         },
@@ -146,4 +152,26 @@ async fn a_publish_from_an_unlisted_key_is_refused_with_the_same_code() {
     .await;
     assert_eq!(status, 403, "{body:#}");
     assert_eq!(body["code"], "catalog_uploader_not_authorized", "{body:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_or_publish_to_a_frozen_catalog_is_refused_with_its_own_code() {
+    // The listed key, so the refusal is the freeze and not the list.
+    let h = start_catalog(None, true).await;
+    let (status, body) = service(&h, "service:bundle-catalog/upload", upload()).await;
+    assert_eq!(status, 409, "{body:#}");
+    assert_eq!(body["code"], "catalog_namespace_frozen", "{body:#}");
+    let (status, body) = service(
+        &h,
+        "service:bundle-catalog/publish",
+        json!({
+            "catalog_namespace": NAMESPACE,
+            "candidate_publication_attestation_hash": "a".repeat(64),
+            "expected_catalog_head": null,
+            "upload_session_id": "no-such-session",
+        }),
+    )
+    .await;
+    assert_eq!(status, 409, "{body:#}");
+    assert_eq!(body["code"], "catalog_namespace_frozen", "{body:#}");
 }
