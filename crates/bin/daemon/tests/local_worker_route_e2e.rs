@@ -51,6 +51,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         let stderr = h.drain_stderr_nonblocking().await;
+        let threads = failure_threads(&h).await;
         let modes = modes_under(&[
             project.path(),
             &h.state_path
@@ -58,7 +59,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
                 .join(local_worker_route::BUNDLE),
         ]);
         panic!(
-            "the run did not succeed: {status}\nbody={body:#}\n--- owners and modes (uid:gid mode path) ---\n{modes}\n--- daemon stderr ---\n{stderr}"
+            "the run did not succeed: {status}\nbody={body:#}\n--- owners and modes (uid:gid mode path) ---\n{modes}\n--- threads (diagnostics, detail, chain) ---\n{threads}\n--- daemon stderr ---\n{stderr}"
         );
     }
     assert!(
@@ -89,6 +90,36 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
         .expect("collect");
     assert_eq!(keys.len(), 1, "exactly one provider-call record: {keys:?}");
     assert_eq!(keys[0].len(), 64, "the cache key is a sha256: {keys:?}");
+}
+
+/// The failed run's answer only points at its thread's diagnostics, and the
+/// runtime's own warnings (a refused settlement names its reason there) never
+/// reach the daemon's stderr, so read them through the public services.
+async fn failure_threads(h: &DaemonHarness) -> String {
+    let Ok(threads) = h.list_threads(20).await else {
+        return "the thread list could not be read".to_owned();
+    };
+    let mut out = String::new();
+    for thread in threads {
+        for (service, params) in [
+            (
+                "service:threads/diagnostics",
+                serde_json::json!({"thread_id": thread.thread_id}),
+            ),
+            (
+                "service:threads/get",
+                serde_json::json!({"thread_id": thread.thread_id}),
+            ),
+            (
+                "service:events/chain_replay",
+                serde_json::json!({"chain_root_id": thread.chain_root_id}),
+            ),
+        ] {
+            let answer = h.post_execute(service, ".", params).await;
+            out.push_str(&format!("{} {service}: {answer:?}\n", thread.thread_id));
+        }
+    }
+    out
 }
 
 /// Owner and mode of every entry under `roots`, for a failure message: the
