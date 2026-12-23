@@ -2077,6 +2077,7 @@ mod tests {
             max_invocations_per_boot: 1,
             max_lifetime_seconds: 5,
             max_request_bytes: 4096,
+            max_collect_result_bytes: 4096,
         };
         let delegated_budget =
             |stored_grant: Option<crate::callback_token::AdmittedWorkloadClientGrant>,

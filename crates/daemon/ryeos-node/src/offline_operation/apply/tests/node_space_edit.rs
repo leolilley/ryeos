@@ -10,8 +10,8 @@ use crate::offline_operation::node_space_edit::{NODE_ROLES_DIR, ROLE_CHANGE_KIND
 use ryeos_node_runtime::authority_log::AuthorityLog;
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
-const ROLE: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\nexpiry_required: true\n";
-const WIDER: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.vault/list\n    scope: any\nexpiry_required: true\n";
+const ROLE: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\nexpiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+const WIDER: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.vault/list\n    scope: any\nexpiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
 const SIGNED_AT: &str = "2026-12-22T00:00:00Z";
 
 /// A fixture whose log has a head, and a key whose grant does not hold the

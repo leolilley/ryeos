@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-22T18:34:45Z:d42f51494cded8b9704d9dc91a12a3080ec39b5928d9df26794cdcefcb353dc1:ed25519.fJ4uQzStGnLptlDUckY93Xhons7Fq/oe7XtxGfE/rmgE9YDEHp96jIETEhKon4kj0otqrplfTp+EqPSiphz9Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "next_fires"
+kind: service
+endpoint: scheduler.next_fires
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.scheduler/next_fires"]
+schema:
+  schedule_id: string
+  count: integer
+# max_count is the most fire times one answer carries. A larger count is refused
+# as next_fires_count_over_limit with the count and this limit. A change takes
+# effect at the next start.
+limits:
+  max_count: 50
+description: "The next fire times of a schedule, as the planner computes them: each strictly after the one before, ending early where the schedule's lifetime ends or when it is paused or a one-shot has fired"
+disclosure:
+  principal:
+    - /schedule_id
+    - /now
+    - /next_fires
+  max_items: 50

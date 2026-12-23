@@ -103,8 +103,8 @@ fn plant(root: &Path, name: &str, body: &str, signer: Option<&lillux::crypto::Ed
     std::fs::write(directory.join(format!("{name}.yaml")), text).unwrap();
 }
 
-const BODY: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\nexpiry_required: true\n";
-const WIDER: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.vault/list\n    scope: any\nexpiry_required: true\n";
+const BODY: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\nexpiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+const WIDER: &str = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.vault/list\n    scope: any\nexpiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
 
 fn capability_count(source: &RoleSource) -> usize {
     source.body["capabilities"].as_sequence().unwrap().len()

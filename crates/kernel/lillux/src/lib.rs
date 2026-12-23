@@ -9,6 +9,7 @@ pub mod descriptor_seals;
 pub mod digest;
 pub mod environment;
 pub mod exec;
+pub mod executable_checks;
 #[cfg(unix)]
 pub mod fatal_signal;
 pub mod guest_account;
@@ -56,6 +57,8 @@ pub mod test_hooks;
 pub mod time;
 pub mod traversal_limit;
 pub mod tree_entry;
+#[cfg(unix)]
+pub mod tty;
 pub mod userns_probe;
 pub mod vault;
 

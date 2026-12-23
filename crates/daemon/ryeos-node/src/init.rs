@@ -68,10 +68,14 @@ mod completion_chain;
 mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
+mod profile_defaults;
 mod rollback;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
+pub use profile_defaults::{
+    ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
+};
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -1464,7 +1468,9 @@ fn run_init_under_lock_on_storage(
         selected_generation,
     ) {
         (None, None) => {
-            bail!("node initialization requires an explicit publisher-signed --node-profile")
+            bail!(
+                "init_node_profile_missing: node initialization requires an explicit publisher-signed --node-profile"
+            )
         }
         (None, Some(selected)) if opts.replace_node_policy_generation => Some(
             ryeos_node_runtime::node_policy::generation::prepare_schema_cut_carrying_operator_policy(
@@ -7655,11 +7661,20 @@ mod tests {
         let facts = crate::offline_operation::read_facts(state).unwrap();
         let spec = crate::offline_operation::table::lookup(operation).unwrap();
         let now = lillux::time::unix_secs_now();
+        // Every request names the grant its signer holds.
+        let grant_digest = std::fs::read(
+            crate::offline_operation::authorized_keys_dir(state).join(format!(
+                "{}.toml",
+                compute_fingerprint(&operator.public_key())
+            )),
+        )
+        .ok()
+        .map(|bytes| lillux::sha256_hex(&bytes));
         let body = RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
             signer_fingerprint: compute_fingerprint(&operator.public_key()),
-            signer_grant_digest: None,
+            signer_grant_digest: grant_digest,
             signer_origin_site_id: None,
             operation: operation.to_owned(),
             arguments,
@@ -8944,3 +8959,6 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
+#[cfg(test)]
+#[path = "init/profile_missing_tests.rs"]
+mod profile_missing_tests;

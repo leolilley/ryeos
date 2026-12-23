@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T00:11:17Z:081d1b8e58e8e9049db1f231b880495a38d3bb213df84557bd5bbd70d34b178d:ed25519.FyECZimodEwiqzpCjbW//i8yDzAL2vZHjJ4OTRmOGdMcPXjQxtLQrG9eC3Y73gjkbP9/648SBoKEp++hqzq+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T02:23:54Z:d7146a1c94251662c4fddf1b1f8d8c76e3d9ae2d08201e7b4d17d324cb9deb4e:ed25519.dTuRsooCoYPYwYDKZc6wqELCzIKStsh8K4mh7S6crQ2hONtkssjIUveGZX1ZLWctA55buRfqYsFgehmeYVcLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -19,3 +19,7 @@ capabilities:
       - fact: custody
         accepted: [file, hardware_store, node_volume_file]
 expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: leaver

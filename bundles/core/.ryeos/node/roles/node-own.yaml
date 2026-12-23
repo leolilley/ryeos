@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:39Z:0d8de127cc61d2cce90cb9d321875f096345e156694081d8993f1257d65ff4f3:ed25519.46rKWhCI3S+c/dsLBY96oT9+OsoN3xHK4ziSB4fZWglEc2JEPy4KYQgpc8FttDPM9Fc5YZpOF+Nxr9fNHN0TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T02:23:54Z:2c9f07d09eb84aa69e39a4ae7d9449263045c74e824048ee3c2a4e3c0aa2a413:ed25519.r7VDJ0WmlxrjIKw8eeNthOzrFg1LKt9/hA31vFlzqujKSuItudwsf5lRKwdRNtZ/cBS49pAtSaqWFQWIdOOyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The node's own role: the acts the node makes on itself that the one check
 # judges. Today that is the work its own maintenance schedules start, which
 # the shipped node policies name as garbage collection; a node-owned schedule
@@ -14,3 +14,7 @@ capabilities:
       - fact: custody
         accepted: [node_volume_file]
 expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none

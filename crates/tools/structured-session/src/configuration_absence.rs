@@ -155,7 +155,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn links_unsafe_ancestors_and_fifo_refuse_without_reading_contents() {
-        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
         let candidate = root.path().join("config");
         let mut inventory = empty();
@@ -163,8 +163,7 @@ mod tests {
         symlink(root.path().join("absent-target"), &candidate).unwrap();
         assert!(require_absent(&inventory, "/unused", "/unused").is_err());
         std::fs::remove_file(&candidate).unwrap();
-        let fifo = std::ffi::CString::new(candidate.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        lillux::tree_entry::test_support::make_fifo(&candidate).unwrap();
         assert!(require_absent(&inventory, "/unused", "/unused").is_err());
         std::fs::remove_file(&candidate).unwrap();
         let parent = root.path().join("parent");

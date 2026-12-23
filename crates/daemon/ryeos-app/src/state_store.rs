@@ -1217,7 +1217,7 @@ impl StateStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "state_store/qualification_transcript_publication_tests.rs"]

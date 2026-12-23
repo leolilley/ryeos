@@ -925,7 +925,7 @@ mod tests {
             builtin: empty_layer(),
             infrastructure: empty_layer(),
             context: empty_layer(),
-            operator: empty_layer(),
+            node: empty_layer(),
             project: empty_layer(),
             sources: Vec::new(),
         }
