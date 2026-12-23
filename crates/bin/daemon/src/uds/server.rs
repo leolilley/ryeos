@@ -781,7 +781,12 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a callback capability"))?;
             let owner = callback_launch_owner
                 .ok_or_else(|| anyhow!("provider_attempt_settle requires a launch owner"))?;
-            accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner)
+            let outcome =
+                accounting::handle_provider_attempt_settle(&clean_params, state, cap, owner);
+            if let Err(error) = &outcome {
+                accounting::log_settle_refusal(&cap.thread_id, &clean_params, error);
+            }
+            outcome
         }
         "runtime.provider_attempt_release_unissued" => {
             let cap = callback_cap.as_ref().ok_or_else(|| {
