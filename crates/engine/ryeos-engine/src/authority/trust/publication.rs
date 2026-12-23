@@ -76,8 +76,6 @@ pub fn is_normalised_file_mode(mode: u32) -> bool {
 /// Object kind the frozen manifest carries, so the content store's
 /// reachability walk can follow its entries to their blobs.
 pub const PUBLICATION_MANIFEST_KIND: &str = "publication_manifest";
-/// Root kind of a publication that serves a frozen bundle export.
-pub const PUBLICATION_ROOT_BUNDLE_EXPORT: &str = "bundle_export";
 /// What every record states about retiring and copying.
 pub const PUBLICATION_STATEMENT: &str = "published by the owner of this content; retiring it stops this node serving it; copies already taken are not recalled and remain verifiable against the owner's signature";
 /// What the tombstone and the capability report state about who retired.
@@ -240,9 +238,26 @@ pub fn is_publication_id(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PublicationRoot {
-    pub kind: String,
-    pub manifest_hash: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PublicationRoot {
+    /// A frozen bundle export, named by its manifest hash.
+    BundleExport { manifest_hash: String },
+    /// A recorded run, named by its chain root id and the head digest it was
+    /// read at.
+    RecordedRun {
+        chain_root_id: String,
+        head_digest: String,
+    },
+}
+
+impl PublicationRoot {
+    /// The manifest hash of a bundle export, or `None` for any other root.
+    pub fn bundle_export_manifest_hash(&self) -> Option<&str> {
+        match self {
+            Self::BundleExport { manifest_hash } => Some(manifest_hash),
+            Self::RecordedRun { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,8 +327,7 @@ impl PublicationRecord {
             id: id.to_owned(),
             nonce: nonce.to_owned(),
             node_fingerprint: node_fingerprint.to_owned(),
-            root: PublicationRoot {
-                kind: PUBLICATION_ROOT_BUNDLE_EXPORT.to_owned(),
+            root: PublicationRoot::BundleExport {
                 manifest_hash: manifest_hash.to_owned(),
             },
             bundle_name: bundle_name.to_owned(),
@@ -343,10 +357,28 @@ impl PublicationRecord {
         if !is_publication_hash(&self.node_fingerprint) {
             return malformed("node_fingerprint is not a fingerprint");
         }
-        if self.root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT
-            || !is_publication_hash(&self.root.manifest_hash)
-        {
-            return malformed("root must be a bundle_export naming a manifest hash");
+        match &self.root {
+            PublicationRoot::BundleExport { manifest_hash } => {
+                if !is_publication_hash(manifest_hash) {
+                    return malformed("a bundle_export root must name a manifest hash");
+                }
+            }
+            PublicationRoot::RecordedRun {
+                chain_root_id,
+                head_digest,
+            } => {
+                if chain_root_id.is_empty()
+                    || chain_root_id.len() > 128
+                    || chain_root_id.contains(['\0', '/'])
+                {
+                    return malformed("a recorded_run root must name a chain root id");
+                }
+                if !is_publication_hash(head_digest) {
+                    return malformed(
+                        "a recorded_run root must name the head digest it was read at",
+                    );
+                }
+            }
         }
         if self.bundle_name.is_empty()
             || self.bundle_name.len() > 128
@@ -935,7 +967,13 @@ impl PublicationLedger {
                     PublicationStatus::Live(_)
                 )
             })
-            .map(|stored| stored.record.root.manifest_hash.clone())
+            .filter_map(|stored| {
+                stored
+                    .record
+                    .root
+                    .bundle_export_manifest_hash()
+                    .map(str::to_owned)
+            })
             .collect();
         hashes.sort();
         hashes.dedup();
@@ -1219,10 +1257,10 @@ pub struct FrozenExportOwners<'a> {
 
 impl RootOwners for FrozenExportOwners<'_> {
     fn owner_of(&self, root: &PublicationRoot) -> Result<PrincipalId, PublicationRefusal> {
-        if root.kind != PUBLICATION_ROOT_BUNDLE_EXPORT {
+        let Some(manifest_hash) = root.bundle_export_manifest_hash() else {
             return Err(PublicationRefusal::RootUnknown);
-        }
-        let record = load_freeze(self.app_root, &self.node_key, &root.manifest_hash)?
+        };
+        let record = load_freeze(self.app_root, &self.node_key, manifest_hash)?
             .ok_or(PublicationRefusal::RootUnknown)?;
         record
             .owner

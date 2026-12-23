@@ -891,7 +891,7 @@ pub(super) fn follow_waiter_for_admission() -> runtime_db::FollowWaiter {
     }
 }
 
-pub(super) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
+pub(crate) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRecord {
     let captured_history_policy = (thread_id == chain_root_id).then(|| {
         let hash = "a".repeat(64);
         ryeos_state::objects::CapturedThreadHistoryPolicy {

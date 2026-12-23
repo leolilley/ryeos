@@ -8,7 +8,8 @@ use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Judged, S
 use ryeos_state::principal_id::PrincipalId;
 use serde_json::Value;
 
-use super::{CAPABILITY, answer, max_items_of};
+use super::{CAPABILITY, answer};
+use crate::handlers::service_bounds::max_items_of;
 
 const BOUND: usize = 1000;
 

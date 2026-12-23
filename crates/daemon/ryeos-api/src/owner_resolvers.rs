@@ -123,11 +123,16 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     )
 }
 
-/// What a publication covers, named by the manifest hash of a frozen export:
-/// the identity that froze it. A hash the node never froze is absent.
-fn publication_root(state: &AppState, manifest_hash: &str) -> Result<RecordOwner, String> {
+/// What a publication covers: a frozen export, named by its manifest hash (the
+/// identity that froze it; a hash the node never froze is absent), or a
+/// recorded run, named by its chain root id (the identity stamped on the run).
+/// A thread id is never a 64-digit hash, so the two forms do not meet.
+fn publication_root(state: &AppState, named: &str) -> Result<RecordOwner, String> {
+    if !lillux::valid_hash(named) {
+        return thread(state, named);
+    }
     let node_key = state.identity.signing_key().public_key();
-    let frozen = ryeos_engine::trust::load_freeze(&state.config.app_root, &node_key, manifest_hash)
+    let frozen = ryeos_engine::trust::load_freeze(&state.config.app_root, &node_key, named)
         .map_err(internal)?;
     Ok(match frozen {
         None => RecordOwner::Absent,

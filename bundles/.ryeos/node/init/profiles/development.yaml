@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:2072b4606510e3a715ea17bdda6411e5c925d56fa7c32b4595aa8844e951a623:ed25519.MpjZwCVKdNPzfpxVDIWT0VOWSEOvH03ZX9UPNjQE0QqxEP2OlwiRKcZlndFo+ZI41OLaU+Ct3+497kS/+1flAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:10:16Z:c8a114361f09bc042f01beb8d17ed2d07edbb842d5e67fb7c1e56bc00d659ad4:ed25519.+UWHpTcqsWAV6wKpxjUfA81dsCo5MIdbrZ4PKvGZTOIZQicxUS7nHdxKZVFlJ5v3Dt+rYtuMwiw0s1se9mvODg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -229,6 +229,7 @@ policies:
       max_invocations_per_boot: 10000
       max_lifetime_seconds: 604800
       max_request_bytes: 1048576
+      max_collect_result_bytes: 262144
     producer_resource_ceiling:
       maximum_wall_time_ms: 600000
       maximum_stdout_bytes: 6291456
