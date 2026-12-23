@@ -312,7 +312,7 @@ fn callback_execution_context(
     crate::executor::ExecutionContext,
     Option<ryeos_app::handler_context::HandlerContext>,
 )> {
-    use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, ProjectContext};
+    use ryeos_engine::contracts::{PlanContext, ProjectContext};
 
     let callback_subject_authority = child_provenance.subject_resolution_authority();
     let callback_project_context = if matches!(
