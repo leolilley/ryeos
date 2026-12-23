@@ -91,3 +91,103 @@ fn a_bundle_with_no_command_item_admits_an_empty_list() {
     let act = admission_act(app.path(), &key, "core", bundle.path(), installer(), &[]).unwrap();
     assert_eq!(act.act["commands"], serde_json::json!([]));
 }
+
+mod install {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::authority_log::trim::Retention;
+    use crate::state_lock::{StateLock, default_lock_path};
+
+    const RETENTION: Retention = Retention {
+        body_retention_secs: 1_000,
+        envelope_retention_secs: 1_000,
+        max_bytes: 1 << 30,
+    };
+
+    fn authority(named: &[&str]) -> CommandRegistrationAuthority {
+        CommandRegistrationAuthority {
+            claim_rules: Vec::new(),
+            system_source_caps: Vec::new(),
+            bundle_source_caps: named
+                .iter()
+                .map(|name| ((*name).to_owned(), Vec::new()))
+                .collect::<BTreeMap<_, _>>(),
+        }
+    }
+
+    struct Node {
+        dir: tempfile::TempDir,
+        lock: StateLock,
+        key: lillux::crypto::Ed25519SigningKey,
+    }
+
+    fn node() -> Node {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = StateLock::acquire(&default_lock_path(dir.path())).unwrap();
+        Node {
+            dir,
+            lock,
+            key: node_key(1),
+        }
+    }
+
+    impl Node {
+        fn admit(
+            &self,
+            authority: &CommandRegistrationAuthority,
+            bundle: &Path,
+        ) -> Result<Envelope, ActRefusal> {
+            let applier = Applier {
+                app_root: self.dir.path(),
+                held: &self.lock,
+                node_key: &self.key,
+                retention: Some(&RETENTION),
+                now: 10,
+            };
+            admit_installed_bundle(
+                &applier,
+                Admission::Gated,
+                installer(),
+                authority,
+                "core",
+                bundle,
+            )
+        }
+
+        fn digests(&self) -> BTreeSet<String> {
+            admitted_digests(self.dir.path(), "core", &self.key.public_key())
+        }
+    }
+
+    #[test]
+    fn a_named_bundle_is_admitted_by_one_logged_act() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", "one")]);
+        let envelope = node.admit(&authority(&["core"]), bundle.path()).unwrap();
+        assert_eq!(envelope.kind, BUNDLE_INSTALL_KIND);
+        assert!(node.digests().contains(&lillux::cas::sha256_hex(b"one")));
+    }
+
+    #[test]
+    fn a_bundle_with_a_command_the_policy_does_not_name_writes_nothing() {
+        let node = node();
+        let bundle = bundle_with(&[("a.yaml", "one")]);
+        let refusal = node.admit(&authority(&[]), bundle.path()).unwrap_err();
+        assert!(
+            matches!(&refusal, ActRefusal::Refused { code, .. } if *code == NOT_AUTHORIZED),
+            "{refusal:?}"
+        );
+        assert!(node.digests().is_empty());
+        assert!(!node.dir.path().join(record_relative_path("core")).exists());
+    }
+
+    #[test]
+    fn a_bundle_with_no_command_installs_whether_or_not_the_policy_names_it() {
+        let node = node();
+        let bundle = tempfile::tempdir().unwrap();
+        node.admit(&authority(&[]), bundle.path()).unwrap();
+        assert!(node.digests().is_empty());
+        assert!(node.dir.path().join(record_relative_path("core")).is_file());
+    }
+}
