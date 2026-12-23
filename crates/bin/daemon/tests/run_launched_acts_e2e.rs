@@ -1069,3 +1069,62 @@ async fn a_launched_run_cannot_use_the_ui_dispatch_as_a_relay() {
     )
     .await;
 }
+
+/// What each hidden act answers a direct request with, printed so the cause of
+/// its failure inside a run can be told from the run's own opaque record.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnose_the_hidden_acts_with_direct_requests() {
+    let (h, owner, project) = rig(&[]).await;
+    let victim = owner_issues(&h, &owner, &project, 0x65).await;
+    let renew = json!({"fingerprint": fingerprint(&victim)});
+    let (status, body) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:identity/renew-key",
+        renew.clone(),
+    )
+    .await;
+    eprintln!("DIAG renew-key: {status} {body:#}");
+    let relay = json!({"tokens": ["renew-key"], "ref_bindings": {}, "arguments": renew});
+    let (status, body) = post_as(&h, &owner, &project, "service:commands/dispatch", relay).await;
+    eprintln!("DIAG commands/dispatch: {status} {body:#}");
+    let mint = json!({
+        "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
+        "root_ref": "config:ryeos/ui/presentation",
+    });
+    let (status, body) = post_as(&h, &owner, &project, "service:ui/launch/mint", mint).await;
+    eprintln!("DIAG ui/launch/mint: {status} {body:#}");
+    let registration = json!({
+        "schedule_id": "run-registered",
+        "item_ref": "directive:test/hello",
+        "ref_bindings": {"model": "directive:test/hello"},
+        "schedule_type": "interval",
+        "expression": "3600",
+        "params": {},
+        "timezone": "UTC",
+        "misfire_policy": "skip",
+        "overlap_policy": "allow",
+        "lateness_grace_secs": 60,
+        "enabled": false,
+        "capabilities": ["ryeos.execute.directive.test/*"],
+        "execution_policy": {
+            "schema_version": 2,
+            "ownership": "daemon_owned",
+            "recovery": "restart_recoverable",
+            "response": "accepted",
+            "target": {"kind": "here"},
+            "environment": {"kind": "none"},
+            "project": {"kind": "projectless"}
+        },
+    });
+    let (status, body) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:scheduler/register",
+        registration,
+    )
+    .await;
+    eprintln!("DIAG scheduler/register: {status} {body:#}");
+}
