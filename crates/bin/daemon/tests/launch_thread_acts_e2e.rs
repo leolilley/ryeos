@@ -85,6 +85,10 @@ fn write_sealed_vault_names(
     node: &Ed25519SigningKey,
     principals: &[String],
 ) -> Result<()> {
+    // The policy requires the principal entries sorted and unique.
+    let mut principals = principals.to_vec();
+    principals.sort();
+    principals.dedup();
     let list = json!({"principals": principals, "capabilities": []});
     let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
     let body = serde_yaml::to_string(&json!({
