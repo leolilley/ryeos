@@ -1566,6 +1566,38 @@ mod tests {
     }
 
     #[test]
+    fn a_collected_child_at_the_ceiling_fits_one_frame() {
+        // Escaping can grow a string six-fold; the cap counts encoded bytes,
+        // so the largest admitted child is the ceiling plus its fixed fields.
+        let child = WorkloadClientCollectedChild {
+            thread_id: "T-".to_owned() + &"c".repeat(254),
+            status: "completed".to_owned(),
+            kind: "tool".to_owned(),
+            item_ref: "tool:".to_owned() + &"p/".repeat(120),
+            created_at: "2026-12-23T00:00:00.000000000Z".to_owned(),
+            started_at: Some("2026-12-23T00:00:00.000000000Z".to_owned()),
+            finished_at: Some("2026-12-23T00:00:00.000000000Z".to_owned()),
+            result: Some(WorkloadClientCollectedResult {
+                outcome_code: Some("x".repeat(256)),
+                result: Some(serde_json::json!(
+                    "\u{1}".repeat(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES / 6 - 1)
+                )),
+                error: None,
+            }),
+        };
+        assert!(
+            child
+                .result_within_cap(MAX_WORKLOAD_CLIENT_COLLECT_RESULT_BYTES)
+                .unwrap()
+        );
+        let encoded = serde_json::to_vec(&child).unwrap().len();
+        assert!(
+            encoded < MAX_WORKLOAD_CLIENT_FRAME_BYTES,
+            "{encoded} bytes do not fit one frame"
+        );
+    }
+
+    #[test]
     fn a_result_is_measured_against_the_cap_the_grant_carries() {
         let child = |text: &str| WorkloadClientCollectedChild {
             thread_id: "T-child".to_owned(),

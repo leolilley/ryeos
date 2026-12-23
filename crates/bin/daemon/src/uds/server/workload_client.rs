@@ -247,7 +247,7 @@ pub(super) fn prepare_for_dedicated_boot(
         max_invocations_per_boot: request.max_invocations_per_boot,
         max_lifetime_seconds: request.max_lifetime_seconds,
         max_request_bytes: node_policy.max_request_bytes,
-        max_collect_result_bytes: node_policy.max_collect_result_bytes,
+        max_collect_result_bytes: admitted_collect_cap(node_policy),
     };
     let grant_digest = grant.digest()?;
 
@@ -583,6 +583,14 @@ fn present_admitted_executions(
     let presentation = Value::Array(presentation);
     ryeos_runtime::workload_client::validate_execution_presentation(&presentation)?;
     Ok(presentation)
+}
+
+/// The collect cap a grant carries: the node policy's own value, fixed at
+/// admission.
+fn admitted_collect_cap(
+    node_policy: &ryeos_runtime::workload_client::WorkloadClientNodePolicy,
+) -> u32 {
+    node_policy.max_collect_result_bytes
 }
 
 fn digest_value(value: &impl serde::Serialize) -> Result<String> {
@@ -1435,6 +1443,27 @@ mod tests {
             ryeos_runtime::workload_client::WORKLOAD_COLLECT_RESULT_TOO_LARGE_CODE
         );
         assert!(!retryable);
+    }
+
+    #[test]
+    fn the_policys_collect_cap_is_the_one_the_grant_carries() {
+        let policy: ryeos_runtime::workload_client::WorkloadClientNodePolicy =
+            serde_json::from_value(json!({
+                "protocol": ryeos_runtime::workload_client::WORKLOAD_CLIENT_PROTOCOL,
+                "delegation_cap_ceiling": ["ryeos.execute.*"],
+                "allowed_effect_classes": ["live"],
+                "allowed_workspace_access": ["immutable_current_generation"],
+                "max_executions": 1,
+                "max_ref_bindings_per_execution": 0,
+                "max_calls_per_execution": 1,
+                "max_in_flight": 2,
+                "max_invocations_per_boot": 8,
+                "max_lifetime_seconds": 300,
+                "max_request_bytes": 4096,
+                "max_collect_result_bytes": 1234,
+            }))
+            .unwrap();
+        assert_eq!(admitted_collect_cap(&policy), 1234);
     }
 
     #[test]
