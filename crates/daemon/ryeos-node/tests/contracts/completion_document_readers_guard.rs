@@ -9,8 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use crate::rust_source_text;
 
 const NAMES: &[&str] = &["init-completion.json", "init_completion_path("];
 

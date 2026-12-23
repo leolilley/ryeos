@@ -5,6 +5,9 @@
 //! share a process; a test that does stays its own binary with its reason in
 //! `Cargo.toml`.
 
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
 mod completion_document_readers_guard;
 mod completion_reseal_callers_guard;
 mod composition_host_class_matrix;
