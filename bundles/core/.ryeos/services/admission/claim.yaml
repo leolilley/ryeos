@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-18T16:24:42Z:1503cbe0c7b8df00e2a024757f1d9c493c643482a49c1d80f5c2abd89ecc6832:ed25519.hMMnt+9IATHub/0WbYT/ejjH7rb4Qt/BxgYmHgkZrA+d9PijVpcSBC645nIlLEzKa2yCcI2YFBO5+Io2QrN0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T05:45:33Z:36eb6d5b19780a67eddc486b692ade05dbb92b55988100d5e1651219c558453d:ed25519.QYRxIkQWpCUocCfEWMxG3UI5j1vMnN5Vvc6LCb0mXSZY71KO6CUL2yKuEG7F3NkjE9TY5laVcG0zAQPaH7b8Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.claim
 owner:
   none: true
 issues_authority: true
-required_caps: []
+required_caps:
+  - ryeos.execute.service.admission/claim
 schema:
   protocol_version: number
   principal_class: string

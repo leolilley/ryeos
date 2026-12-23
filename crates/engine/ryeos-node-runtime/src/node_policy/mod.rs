@@ -371,6 +371,21 @@ pub fn default_authorization_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::authorization::NodeAuthorizationPolicy::standard())
 }
 
+/// The `caller_roles` record a node without the UI ships: a caller with no key
+/// holds the core `no-key` role, and no unknown key is given one. Exact test
+/// snapshots include it wherever a keyless request is dispatched.
+pub fn shipped_caller_roles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: None,
+            listed: None,
+            open: None,
+        },
+    })
+}
+
 /// A `client_address` policy record that trusts no proxy: the socket peer is
 /// the address. Exact test snapshots include it wherever a request is
 /// dispatched.

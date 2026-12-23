@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:7139580f55492707985541f6920a3e4456bed0453765300ad26c5d1fcac08d69:ed25519.xO4ebME6tUwzBHTk6wki2avnHpUq/1NAqw0oX4FjXH3U4biMETeRs3GGJOuElgX+Z5UzpCoA4ut5sdtO1S5tDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T05:45:33Z:7072c2183a05c2a3e754e53b8d2a8c86e0215edfb5aaa60af4fa2eb36e684dfe:ed25519.p0RNUHqkplwqanfZl/08M4hMswVrZJ+sdyh8Tz/Oihhxt3fQ2BZKXhKahS6m5+mOf6Vjo/gQZnld5hf34e6VDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: launch
 version: "1.0.0"
@@ -8,6 +8,8 @@ owner:
   none: true
 issues_authority: false
 availability: both
+required_caps:
+  - ryeos.execute.service.ui/launch
 disclosure:
   principal:
     - "/session_id"

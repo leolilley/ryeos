@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:45Z:94b2f496fc40e02b2d9c454b7c70a1da0775d8277ad7ce9a6073f160da206d16:ed25519./PAhdI8GYIs/sYIID6Cvbbx+pCGJcr2US7mdUhPVzp9wVtXC0sIHmuTR1Vy0ucWSr4RAERdbkDqDFCcrEPvnCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T05:45:33Z:b79f10d32be58707641a4d41d401a48d675b70e8774fe735d4de48d52127e678:ed25519.IB2KcCIaZDbmUC7p+PO3vVMSUppfRr5cLs2xg5QF11hw//peXOzE6lhAGZ1diD03RT+wKe+9otqs2rjsSAYGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.channel-attach
 owner:
@@ -6,7 +6,8 @@ owner:
 issues_authority: false
 availability: daemon_only
 record_thread: false
-required_caps: []
+required_caps:
+  - ryeos.execute.service.external-execution/channel-attach
 description: "Attach one authenticated protected supervisor occurrence"
 disclosure:
   principal:

@@ -146,3 +146,57 @@ fn the_caller_roles_check_reads_each_named_role_and_refuses_one_the_node_lacks()
         );
     }
 }
+
+#[tokio::test]
+async fn a_keyless_request_holds_exactly_the_no_key_role_and_no_identity() {
+    use ryeos_api::routes::invocation::{CompiledRouteInvocation, RouteInvocationResult};
+
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let verifier = ryeos_api::routes::invokers::compile_auth_invoker("none", None, "health/status")
+        .expect("the none verifier compiles");
+    let principal = match verifier
+        .invoke(ryeos_api::routes::invocation::RouteInvocationContext {
+            route_id: "health/status".into(),
+            method: axum::http::Method::GET,
+            uri: "/health".parse().unwrap(),
+            captures: Default::default(),
+            headers: axum::http::HeaderMap::new(),
+            body_raw: vec![],
+            input: serde_json::Value::Null,
+            principal: None,
+            workspace_lifeline: None,
+            launch_timings: None,
+            state: state.clone(),
+            publication: None,
+            webhook_dedupe: std::sync::Arc::new(
+                ryeos_api::routes::webhook_dedupe::WebhookDedupeStore::new(),
+            ),
+            arrival: Default::default(),
+        })
+        .await
+        .expect("a keyless caller is the anonymous identity")
+    {
+        RouteInvocationResult::Principal(principal) => principal,
+        _ => panic!("the none verifier answers with a principal"),
+    };
+    let role = Role::read_live(&state.engine, "no-key", state.identity.fingerprint()).unwrap();
+    let mut held = principal.scopes.clone();
+    held.sort();
+    let mut names: Vec<String> = role.capabilities.iter().map(|c| c.name.clone()).collect();
+    names.sort();
+    assert_eq!(
+        held, names,
+        "a keyless caller's scopes are the no-key role's"
+    );
+    let context = principal.handler_context();
+    assert!(!context.verified);
+    let grant = context
+        .caller_grant
+        .expect("the no-key role's grant rides along");
+    assert_eq!(
+        grant.identity, None,
+        "the anonymous identity owns no record"
+    );
+    assert_eq!(grant.entries.len(), names.len());
+}

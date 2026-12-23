@@ -27,9 +27,31 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        // A request that carries no key is the anonymous identity, holding
+        // the no-key role the live `caller_roles` policy names, read now: no
+        // identity, so it owns no record, and the role's capabilities that
+        // reach any owner as its scopes. There is no caller that holds
+        // nothing.
+        let unavailable = |cause: String| {
+            RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"))
+        };
+        let policy = ctx
+            .state
+            .node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+            .map_err(|error| unavailable(format!("{error:#}")))?;
+        let grant = ryeos_node_runtime::role_gate::no_key_grant(
+            &ctx.state.engine,
+            policy,
+            ctx.state.identity.fingerprint(),
+        )
+        .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+        let scopes = grant.unnarrowed_names();
+        let grant = serde_json::to_string(&grant)
+            .map_err(|error| unavailable(format!("encode the no-key grant: {error}")))?;
         Ok(RouteInvocationResult::Principal(RoutePrincipal {
             id: format!("route:{}", ctx.route_id),
-            scopes: vec![],
+            scopes,
             verifier_key: "none",
             verified: false,
             authorized_key_class: None,
@@ -37,7 +59,10 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
             authenticated_grant_authority: None,
             minted_session_grant: None,
             source_address: None,
-            metadata: BTreeMap::new(),
+            metadata: BTreeMap::from([(
+                crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+                grant,
+            )]),
         }))
     }
 }
@@ -172,6 +197,7 @@ mod tests {
             external_candidate_imports: Arc::new(Default::default()),
             node_policy: Arc::new(
                 ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+                    ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                     ryeos_node_runtime::node_policy::default_launch_trust_record(),
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -214,7 +240,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn none_verifier_always_succeeds() {
+    async fn a_keyless_caller_whose_no_key_role_does_not_read_is_refused() {
         let compiled = CompiledNoneVerifier;
         let (_tmp, _store_owner, state) = build_test_state();
         let ctx = crate::routes::invocation::RouteInvocationContext {
@@ -233,14 +259,13 @@ mod tests {
             webhook_dedupe: Arc::new(crate::routes::webhook_dedupe::WebhookDedupeStore::new()),
             arrival: Default::default(),
         };
-        let result = compiled.invoke(ctx).await.unwrap();
-        match result {
-            RouteInvocationResult::Principal(p) => {
-                assert_eq!(p.verifier_key, "none");
-                assert!(!p.verified);
-                assert_eq!(p.id, "route:test-route");
-            }
-            other => panic!("expected Principal, got {:?}", other.variant_name()),
-        }
+        // This state installs no bundle, so the policy's `no-key` role is not
+        // one it can read: the request is refused, never run holding nothing.
+        let refusal = match compiled.invoke(ctx).await {
+            Err(RouteDispatchError::Internal(detail)) => detail,
+            Err(other) => panic!("unexpected refusal {other:?}"),
+            Ok(result) => panic!("admitted: {:?}", result.variant_name()),
+        };
+        assert!(refusal.starts_with("no_key_role_unavailable"), "{refusal}");
     }
 }

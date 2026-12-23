@@ -71,6 +71,41 @@ impl Role {
     }
 }
 
+/// What a caller with no key holds: the role the live `caller_roles` policy
+/// names for it, read now, each capability at the role's scope. The anonymous
+/// identity is no identity: it owns no record and no owner check names it, so
+/// a scope-own entry reaches nothing and only scope any reaches a service that
+/// acts on no owner's record. No other fact is known of such a caller, so a
+/// condition is judged on none.
+pub fn no_key_grant(
+    engine: &Engine,
+    policy: &crate::node_policy::sections::caller_roles::CallerRolesPolicy,
+    node_fingerprint: &str,
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RoleRefusal> {
+    let role = Role::read_live(engine, &policy.no_key, node_fingerprint)?;
+    Ok(CallerGrant {
+        identity: None,
+        entries: role_entries(&policy.no_key, &role, &RequestFacts::default()).collect(),
+    })
+}
+
+/// The entries `role`, named `name`, gives a grant that names it.
+fn role_entries<'a>(
+    name: &'a str,
+    role: &'a Role,
+    facts: &'a RequestFacts,
+) -> impl Iterator<Item = GrantEntry> + 'a {
+    role.capabilities.iter().map(move |capability| GrantEntry {
+        capability: capability.name.clone(),
+        scope: capability.scope.for_check(),
+        resources: None,
+        conditions: judged(judge_all(&capability.conditions, facts)),
+        source: EntrySource::Role {
+            name: name.to_owned(),
+        },
+    })
+}
+
 /// The refusal for a `caller_roles` field naming a role the node does not
 /// install, or one whose item does not read.
 pub const CALLER_ROLE_UNKNOWN: &str = "caller_role_unknown";
@@ -158,13 +193,7 @@ pub fn caller_grant_from(
         .collect();
     for name in &grant.roles {
         let role = read(name)?;
-        entries.extend(role.capabilities.iter().map(|capability| GrantEntry {
-            capability: capability.name.clone(),
-            scope: capability.scope.for_check(),
-            resources: None,
-            conditions: judged(judge_all(&capability.conditions, facts)),
-            source: EntrySource::Role { name: name.clone() },
-        }));
+        entries.extend(role_entries(name, &role, facts));
     }
     Ok(CallerGrant { identity, entries })
 }
