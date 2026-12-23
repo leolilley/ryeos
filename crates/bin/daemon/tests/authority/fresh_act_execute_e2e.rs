@@ -12,8 +12,9 @@
 //!   `/execute` started, calling back into the node) is refused
 //!   `fresh_request_required`: the run is not the person's own request;
 //! - the same service reached through a kind's alias from a different root
-//!   item is refused `fresh_request_required`: only the request's own root
-//!   item carries the act.
+//!   item is refused before the service acts: the service step admits only
+//!   the compiled handler of the item the request named, and only that
+//!   root item carries the act.
 
 use ryeosd::test_support as common;
 
@@ -354,8 +355,10 @@ async fn a_fresh_act_service_reached_through_an_alias_is_refused() {
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let target = revoked_by_alias();
 
-    // The request's root item is the alias kind's item, not the service, so
-    // the hop that lands on the service carries no act.
+    // The request's root item is the alias kind's item, not the service.
+    // The service step admits only the compiled handler for the item it was
+    // asked to run, so the hop that lands on the service is refused there,
+    // before any act is read; were it not, the hop would carry no act.
     let (status, body) = execute_as(
         &h,
         &operator,
@@ -372,8 +375,9 @@ async fn a_fresh_act_service_reached_through_an_alias_is_refused() {
         "the alias hop must not revoke the key: {status} {text}"
     );
     assert!(
-        text.contains(REFUSAL),
-        "the hop is refused for want of the person's own request: {status} {text}"
+        body.get("code").and_then(Value::as_str) == Some("service_descriptor_missing")
+            || text.contains(REFUSAL),
+        "the hop is refused before the service acts: {status} {text}"
     );
     assert!(
         still_authorized(&h, &target).await,
