@@ -101,48 +101,43 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
     plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
     let project = project.canonicalize().expect("canonical project");
 
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 8_000,
+    let (status, body) = common::schedule_at::register_at(
+        &h,
+        8_000,
+        json!({
+            "schedule_id": "live-guard-fire",
+            "item_ref": "tool:livecheck/py",
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": project.display().to_string(),
+            "capabilities": [
+                "ryeos.execute.tool.livecheck/py",
+                "ryeos.write.project.live"
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_write",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": "live-guard-fire",
-                "item_ref": "tool:livecheck/py",
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": project.display().to_string(),
-                "capabilities": [
-                    "ryeos.execute.tool.livecheck/py",
-                    "ryeos.write.project.live"
-                ],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {
-                        "kind": "live_direct",
-                        "access": "read_write",
-                        "child_policy": {"kind": "inherit"}
-                    }
-                },
-            }),
-        )
-        .await
-        .expect("register schedule");
+    .await
+    .expect("register schedule");
     assert!(status.is_success(), "register: {status}: {body}");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);

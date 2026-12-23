@@ -939,39 +939,34 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
         observe(&runtime, MAIN)?.is_some(),
         "a scheduling-selected boot must construct scheduler.sqlite3"
     );
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 5_000,
+    let (status, body) = common::schedule_at::register_at(
+        &h,
+        5_000,
+        serde_json::json!({
+            "schedule_id": REMEDY_SCHEDULE_ID,
+            "item_ref": "directive:test/hello",
+            "ref_bindings": {"model": "directive:test/hello"},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "overlap_policy": "skip",
+            "misfire_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "capabilities": ["ryeos.execute.directive.test/*"],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {"kind": "projectless"}
+            },
+        }),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            serde_json::json!({
-                "schedule_id": REMEDY_SCHEDULE_ID,
-                "item_ref": "directive:test/hello",
-                "ref_bindings": {"model": "directive:test/hello"},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "overlap_policy": "skip",
-                "misfire_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "capabilities": ["ryeos.execute.directive.test/*"],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {"kind": "projectless"}
-                },
-            }),
-        )
-        .await?;
+    .await?;
     anyhow::ensure!(
         status.is_success(),
         "scheduler/register refused with {status}: {body}"
