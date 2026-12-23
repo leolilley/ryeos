@@ -1,9 +1,9 @@
 //! `identity.grants.list`: the node's authorized-key grants, on the shared
 //! read envelope.
 //!
-//! The operator sees every grant file and every revocation tombstone. Any
-//! other verified key sees only the grants of keys whose owner is its own
-//! owner (its own grant and the grants of the other keys its owner's pinned
+//! A holder admitted at scope any sees every grant file and every revocation
+//! tombstone. A holder admitted at scope own sees only the grants of keys
+//! whose owner is its own owner (its own grant and the grants of the other keys its owner's pinned
 //! principal record adds). The filter runs before
 //! a row is built, so another owner's grant never reaches a row, a count, a
 //! revision or a cursor.
@@ -212,7 +212,10 @@ pub async fn handle(
             format!("limit must be between 1 and {MAX_LIMIT}"),
         ));
     }
-    let reach = if ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator() {
+    // Who reaches every grant is the scope the gate admitted the call at, not
+    // who the caller is: a holder at scope any sees all of them, a holder at
+    // scope own the grants of keys with its own owner.
+    let reach = if ctx.reaches_every_owner() {
         Reach::Everything
     } else {
         let resolved =

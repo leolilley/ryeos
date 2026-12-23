@@ -1,5 +1,5 @@
-//! `identity.grants.list`: the operator lists every grant, any other verified
-//! key only the grants of keys with its own owner, and a caller with no
+//! `identity.grants.list`: a holder at scope any lists every grant, a holder at
+//! scope own only the grants of keys with its own owner, and a caller with no
 //! verified key is refused.
 
 use ryeos_api::test_support as test_state;
@@ -119,7 +119,33 @@ fn operator_context(state: &AppState) -> HandlerContext {
     )
 }
 
-fn member_context(subject: &Ed25519SigningKey) -> HandlerContext {
+/// A key that holds the capability at scope own through its stored grant, as a
+/// member's key does: it reaches the grants of keys with its own owner.
+fn member_context(state: &AppState, subject: &Ed25519SigningKey) -> HandlerContext {
+    let identity = ryeos_app::project_owner::owner_for(state, &typed(subject))
+        .expect("the member's owner")
+        .principal;
+    HandlerContext::new_with_authority(
+        typed(subject),
+        Vec::new(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+    .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+        identity: Some(identity),
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: LIST_CAP.to_owned(),
+            scope: ryeos_runtime::grant_check::Scope::Own,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Direct,
+        }],
+    }))
+}
+
+/// A key that is not the operator and holds the capability at scope any.
+fn holder_at_scope_any(subject: &Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         typed(subject),
         vec![LIST_CAP.to_owned()],
@@ -197,7 +223,7 @@ async fn a_member_lists_its_own_grant_and_its_records_added_keys_only() {
     add_to_record_of(&mut state, &member, &added);
     let state = Arc::new(state);
 
-    let answer = list(&state, member_context(&member), json!({}))
+    let answer = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     let mut expected = vec![typed(&member), typed(&added)];
@@ -207,13 +233,13 @@ async fn a_member_lists_its_own_grant_and_its_records_added_keys_only() {
     assert_eq!(row(&answer, &added)["label"], "added");
 
     // The added key speaks for the same owner, so it sees the same rows.
-    let from_added = list(&state, member_context(&added), json!({}))
+    let from_added = list(&state, member_context(&state, &added), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&from_added), expected);
 
     // The key in no record sees its own grant alone.
-    let alone = list(&state, member_context(&other), json!({}))
+    let alone = list(&state, member_context(&state, &other), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&alone), vec![typed(&other)]);
@@ -227,13 +253,13 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let before = list(&state, member_context(&member), json!({}))
+    let before = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(before["page"]["total"], 1);
 
     grant(&state, &second, "second");
-    let after = list(&state, member_context(&member), json!({}))
+    let after = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&after), vec![typed(&member)]);
@@ -252,13 +278,37 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
 }
 
 #[tokio::test]
+async fn a_key_that_is_not_the_operator_but_holds_the_capability_at_scope_any_lists_every_grant() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (holder, second, third) = (key(41), key(42), key(43));
+    for (subject, label) in [(&holder, "holder"), (&second, "second"), (&third, "third")] {
+        grant(&state, subject, label);
+    }
+    let state = Arc::new(state);
+
+    // At scope any it reaches the grants of every owner, as the operator does.
+    let answer = list(&state, holder_at_scope_any(&holder), json!({}))
+        .await
+        .unwrap();
+    let listed = fingerprints(&answer);
+    for subject in [&holder, &second, &third] {
+        assert!(listed.contains(&typed(subject)), "{listed:?}");
+    }
+    // At scope own, the same key sees its own grant alone.
+    let own = list(&state, member_context(&state, &holder), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(fingerprints(&own), vec![typed(&holder)]);
+}
+
+#[tokio::test]
 async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (member, second) = (key(36), key(37));
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let before = list(&state, member_context(&member), json!({}))
+    let before = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(before["page"]["total"], 1);
@@ -275,7 +325,7 @@ async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() 
     )
     .unwrap();
 
-    let after = list(&state, member_context(&member), json!({}))
+    let after = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&after), vec![typed(&member)]);
@@ -306,7 +356,7 @@ async fn a_remote_node_grant_is_listed_to_the_operator_only() {
     assert_eq!(row(&operator, &peer)["principal_class"], "remote_node");
     assert_eq!(row(&operator, &peer)["label"], "peer");
 
-    let member_answer = list(&state, member_context(&member), json!({}))
+    let member_answer = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert!(!fingerprints(&member_answer).contains(&typed(&peer)));
@@ -342,7 +392,7 @@ async fn a_row_names_the_roles_its_grant_holds() {
     assert_eq!(row(&answer, &plain)["roles"], json!([]));
 
     // The holder reads its own roles too.
-    let own = list(&state, member_context(&with_role), json!({}))
+    let own = list(&state, member_context(&state, &with_role), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&own, &with_role)["roles"], json!(["reader"]));
@@ -397,7 +447,7 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
         Some(format!("site:{}", "c".repeat(64))),
     );
     for (who, ctx) in [
-        ("the added key", member_context(&added)),
+        ("the added key", member_context(&state, &added)),
         ("the added key forwarded as a remote principal", forwarded),
     ] {
         let (class, answer) = answer_for(ctx).await;
@@ -427,7 +477,7 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let whole = list(&state, member_context(&member), json!({}))
+    let whole = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&whole, &member)["issued"]["kind"], "passed_on");
@@ -524,7 +574,7 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
     let member = key(81);
     let error = list(
         &state,
-        member_context(&member),
+        member_context(&state, &member),
         json!({"cursor": first["page"]["next_cursor"]}),
     )
     .await
