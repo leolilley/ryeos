@@ -51,7 +51,9 @@ mod tests {
     use super::*;
 
     fn principal(seed: &str) -> PrincipalId {
-        PrincipalId::solo(&format!("fp:{}", lillux::cas::sha256_hex(seed.as_bytes()))).unwrap()
+        format!("pid:v1:{}", lillux::cas::sha256_hex(seed.as_bytes()))
+            .parse()
+            .unwrap()
     }
 
     #[test]

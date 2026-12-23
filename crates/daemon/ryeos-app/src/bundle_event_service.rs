@@ -581,11 +581,9 @@ mod tests {
     }
 
     fn person(name: &str) -> ryeos_state::principal_id::PrincipalId {
-        ryeos_state::principal_id::PrincipalId::solo(&format!(
-            "fp:{}",
-            lillux::cas::sha256_hex(name.as_bytes())
-        ))
-        .unwrap()
+        format!("pid:v1:{}", lillux::cas::sha256_hex(name.as_bytes()))
+            .parse()
+            .unwrap()
     }
 
     fn run_cap(thread_id: &str, chain_root_id: &str) -> CallbackCapability {

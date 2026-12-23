@@ -10056,11 +10056,9 @@ mod tests {
         let guard = authority.acquire_exclusive_guard(true).unwrap();
         let person = |name: &str| {
             BundleEventOwner::Principal(
-                crate::principal_id::PrincipalId::solo(&format!(
-                    "fp:{}",
-                    lillux::cas::sha256_hex(name.as_bytes())
-                ))
-                .unwrap(),
+                format!("pid:v1:{}", lillux::cas::sha256_hex(name.as_bytes()))
+                    .parse()
+                    .unwrap(),
             )
         };
         let request = |owner: &BundleEventOwner, chain: &str| BundleEventAppendRequest {

@@ -9,13 +9,14 @@ use crate::bundle_events::{
     append_bundle_event, read_bundle_event_chain, read_bundle_event_chain_page, scan_bundle_events,
 };
 use crate::objects::BundleEventAttribution;
-use crate::principal_id::PrincipalId;
 use crate::refs;
 use crate::signer::{Signer, TestSigner};
 
 fn person(name: &str) -> BundleEventOwner {
     BundleEventOwner::Principal(
-        PrincipalId::solo(&format!("fp:{}", lillux::cas::sha256_hex(name.as_bytes()))).unwrap(),
+        format!("pid:v1:{}", lillux::cas::sha256_hex(name.as_bytes()))
+            .parse()
+            .unwrap(),
     )
 }
 
