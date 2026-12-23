@@ -243,12 +243,22 @@ fn a_cursor_minted_for_another_owner_is_refused_with_the_typed_mismatch() {
 }
 
 #[test]
-fn a_ref_written_in_the_old_shape_is_read_by_no_owner() {
+fn a_ref_written_in_the_old_shape_is_listed_and_read_by_no_other_owner() {
     let store = store();
-    let a = person("a");
-    // A chain head under the old, ownerless name, as a node of the previous
-    // build left it.
-    let written = append(&store, &a, "a1", None);
+    let (a, b, z) = (person("a"), person("b"), person("z"));
+    append(&store, &a, "a1", None);
+    // An event under z's own chain `old_chain`, and the head a previous build
+    // left for the same chain under the old, ownerless name.
+    let mut request = request(&z, "z-old", None);
+    request.chain_id = "old_chain".to_string();
+    let written = append_bundle_event(
+        &store.cas_root,
+        &store.refs_root,
+        request,
+        &store.signer,
+        &store.trust,
+    )
+    .unwrap();
     let runtime = lillux::PinnedDirectory::open(store.cas_root.parent().unwrap())
         .unwrap()
         .unwrap();
@@ -256,7 +266,7 @@ fn a_ref_written_in_the_old_shape_is_read_by_no_owner() {
         .open_child_directory(std::ffi::OsStr::new("refs"))
         .unwrap()
         .unwrap();
-    let old_name = "shared-bundle/note/chains/chain_1";
+    let old_name = "shared-bundle/note/chains/old_chain";
     let lock = refs::GenericHeadLock::acquire_in_refs_directory(
         &refs_directory,
         crate::bundle_events::BUNDLE_EVENTS_NAMESPACE,
@@ -274,25 +284,54 @@ fn a_ref_written_in_the_old_shape_is_read_by_no_owner() {
         &lock,
     )
     .unwrap();
-    for owner in [a.clone(), person("b"), BundleEventOwner::Daemon] {
-        let chain = read(&store, &owner);
+
+    let scanned = |owner: &BundleEventOwner| -> Vec<(String, String)> {
+        scan_bundle_events(
+            &store.cas_root,
+            &store.refs_root,
+            owner,
+            "shared-bundle",
+            "note",
+            &store.trust,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|record| {
+            (
+                record.event.chain_id.clone(),
+                record.event.payload["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+    };
+    let read_old = |owner: &BundleEventOwner| {
+        read_bundle_event_chain(
+            &store.cas_root,
+            &store.refs_root,
+            owner,
+            "shared-bundle",
+            "note",
+            "old_chain",
+            &store.trust,
+        )
+        .unwrap()
+    };
+    // Scanned as every other owner, including the daemon's, the old ref is
+    // listed by none of them, and none reads it as a chain.
+    for owner in [&a, &b, &BundleEventOwner::Daemon] {
         assert!(
-            owner != a || chain == ["a1"],
-            "A reads only the chain written under A's segment"
+            scanned(owner).iter().all(|(chain, _)| chain != "old_chain"),
+            "{owner:?} lists the old ref"
         );
-        assert!(
-            owner == a || chain.is_empty(),
-            "the old ref reaches no other owner"
-        );
+        assert!(read_old(owner).is_empty(), "{owner:?} reads the old ref");
     }
-    let scanned = scan_bundle_events(
-        &store.cas_root,
-        &store.refs_root,
-        &person("b"),
-        "shared-bundle",
-        "note",
-        &store.trust,
-    )
-    .unwrap();
-    assert!(scanned.is_empty());
+    // z sees its own chain once, through its own segment, not through the old name.
+    assert_eq!(
+        scanned(&z)
+            .iter()
+            .filter(|(chain, _)| chain == "old_chain")
+            .count(),
+        1
+    );
+    assert_eq!(read_old(&z).len(), 1);
 }
