@@ -25,6 +25,15 @@ const OPERATION: &str = "node.allow-restart";
 /// A signed GET to an authenticated route of the daemon.
 async fn get(daemon: &DaemonHarness, path: &str) -> anyhow::Result<(reqwest::StatusCode, Value)> {
     let user_key = daemon.user_key.as_ref().expect("fast fixture operator key");
+    get_as(daemon, user_key, path).await
+}
+
+/// A signed GET made as `user_key`.
+async fn get_as(
+    daemon: &DaemonHarness,
+    user_key: &Ed25519SigningKey,
+    path: &str,
+) -> anyhow::Result<(reqwest::StatusCode, Value)> {
     let node_key = daemon.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new().get(format!("http://{}{path}", daemon.bind));
     for (name, value) in
@@ -42,7 +51,7 @@ async fn signed_delivery(
     daemon: &DaemonHarness,
     key: &Ed25519SigningKey,
 ) -> anyhow::Result<Delivery> {
-    let (status, report) = get(daemon, "/offline-operations/facts").await?;
+    let (status, report) = get_as(daemon, key, "/offline-operations/facts").await?;
     anyhow::ensure!(
         status.is_success(),
         "facts route answered {status}: {report}"
@@ -147,6 +156,87 @@ async fn a_request_submitted_with_stop_is_applied_when_the_node_starts_again() -
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0]["request_digest"], request_digest);
     assert_eq!(receipts[0]["operation"], OPERATION);
+    Ok(())
+}
+
+/// A signed POST of `body` made as `key`.
+async fn post_as(
+    daemon: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    path: &str,
+    body: Value,
+) -> anyhow::Result<(reqwest::StatusCode, Value)> {
+    let node_key = daemon.node_key.as_ref().expect("fast fixture node key");
+    let bytes = serde_json::to_vec(&body)?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{path}", daemon.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in common::build_signed_headers_for_bytes(key, node_key, "POST", path, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
+}
+
+/// A key that may queue an offline operation but holds no stop scope is
+/// refused `stop: now` with `offline_stop_scope_required`, nothing is queued
+/// and the node keeps serving; the same key queues the request without a stop.
+/// The holder of the stop scope stopping the node, and the restart applying
+/// what was queued, is the test above.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_only_key_is_refused_a_stop_and_nothing_is_queued() -> anyhow::Result<()> {
+    let queue_only = Ed25519SigningKey::from_seed(&[191_u8; 32]);
+    let grant_to = queue_only.clone();
+    let plant = move |state: &std::path::Path,
+                      _user: &std::path::Path,
+                      fixture: &common::fast_fixture::FastFixture|
+          -> anyhow::Result<()> {
+        common::fast_fixture::write_authorized_key_with_scopes(
+            state,
+            &grant_to,
+            &fixture.node,
+            &[
+                "ryeos.execute.service.offline-operations/submit",
+                "ryeos.execute.service.offline-operations/facts",
+                "ryeos.execute.service.offline-operations/status",
+                "ryeos.offline.node.allow-restart",
+            ],
+        )
+    };
+    let (daemon, _fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
+    let delivery = signed_delivery(&daemon, &queue_only).await?;
+
+    let (status, reply) = post_as(
+        &daemon,
+        &queue_only,
+        "/offline-operations",
+        body(&delivery, true),
+    )
+    .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
+    assert_eq!(reply["code"], "offline_stop_scope_required", "{reply}");
+    assert_eq!(
+        reply["required_scope"], "ryeos.execute.service.offline-operations/stop",
+        "{reply}"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (status, report) = get_as(&daemon, &queue_only, "/offline-operations").await?;
+    assert!(status.is_success(), "the node stopped without the scope");
+    assert!(report["queued"].as_array().expect("queued").is_empty());
+
+    // Queueing without a stop is still allowed to the same key.
+    let (status, reply) = post_as(
+        &daemon,
+        &queue_only,
+        "/offline-operations",
+        body(&delivery, false),
+    )
+    .await?;
+    assert!(status.is_success(), "{status}: {reply}");
+    assert_eq!(reply["stop"], "not_requested");
     Ok(())
 }
 
