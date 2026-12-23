@@ -503,6 +503,50 @@ fn shipped_fresh_act_items() -> Vec<(String, GateTerms)> {
     found
 }
 
+/// Every shipped service item states `requires_fresh_act` as true or false: the
+/// daemon refuses to start on one that does not, so a service added later is
+/// caught here, before a node is started.
+#[test]
+fn every_shipped_service_item_states_requires_fresh_act() {
+    fn items(directory: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                items(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                out.push(path);
+            }
+        }
+    }
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let mut files = Vec::new();
+    for bundle in std::fs::read_dir(&bundles)
+        .expect("the workspace's bundles")
+        .flatten()
+    {
+        items(&bundle.path().join(".ryeos/services"), &mut files);
+    }
+    assert!(
+        files.len() > 100,
+        "found only {} service items",
+        files.len()
+    );
+    let missing: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            let item: serde_yaml::Value =
+                serde_yaml::from_str(&std::fs::read_to_string(path).expect("read the item"))
+                    .expect("parse the item");
+            item["requires_fresh_act"].as_bool().is_none()
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(missing.is_empty(), "no requires_fresh_act: {missing:?}");
+}
+
 /// Each shipped service that declares `requires_fresh_act: true` is refused a
 /// call that is not the person's own, though the caller holds every capability
 /// it names, and is met by one that is. This is the one proof for the services
