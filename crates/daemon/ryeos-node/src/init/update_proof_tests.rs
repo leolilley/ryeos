@@ -267,3 +267,69 @@ fn the_proof_digest_is_pinned_and_a_changed_proof_changes_it() {
 
 const GOLDEN_PROOF_DIGEST: &str =
     "06b3b5d3bdd8612956f3c9532eef89c5b28a466f7d75445b967b99460c99428e";
+
+/// The completion document as the release before this one read it: unknown
+/// fields refused, no `update_proof`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct PreviousDocument {
+    body: serde_json::Value,
+    #[serde(default)]
+    request: Option<serde_json::Value>,
+    signature: String,
+}
+
+#[test]
+fn a_strict_copy_of_the_previous_parser_refuses_a_proof_typed_and_reads_a_document_without_one() {
+    let without = serde_json::json!({ "body": {}, "signature": "s" });
+    PreviousDocument::deserialize_from(&without).unwrap();
+    let with = serde_json::json!({ "body": {}, "signature": "s", "update_proof": {} });
+    let error = PreviousDocument::deserialize_from(&with).unwrap_err();
+    assert!(
+        error.to_string().contains("unknown field `update_proof`"),
+        "{error}"
+    );
+}
+
+impl PreviousDocument {
+    fn deserialize_from(value: &serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(value.clone())
+    }
+}
+
+/// Nothing that builds or judges an update by the person's request reads the
+/// completion's `operator_fingerprint`: that field is data the successor
+/// copies, never a decision. A read in code (not a comment) fails here.
+#[test]
+fn the_update_builders_and_judges_read_no_operator_fingerprint() {
+    let files = [
+        ("update_completion", include_str!("update_completion.rs")),
+        ("update_proof", include_str!("update_proof.rs")),
+        (
+            "bundle_set_update_op",
+            include_str!("../offline_operation/bundle_set_update_op.rs"),
+        ),
+        (
+            "applied_update",
+            include_str!("../offline_operation/applied_update.rs"),
+        ),
+        (
+            "bundle_set_update_prepared",
+            include_str!("../bundle_set_update_prepared.rs"),
+        ),
+        (
+            "bundle_set_update_start",
+            include_str!("../../../ryeos-api/src/remote/bundle_set_update_start.rs"),
+        ),
+    ];
+    for (name, text) in files {
+        for line in text.lines() {
+            let code = line.trim_start();
+            assert!(
+                code.starts_with("//") || !code.contains("operator_fingerprint"),
+                "{name} reads operator_fingerprint: {code}"
+            );
+        }
+    }
+}
