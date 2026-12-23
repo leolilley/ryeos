@@ -430,6 +430,26 @@ pub mod test_support {
             .collect()
     }
 
+    /// The context a caller that carries no node key arrives with: no
+    /// identity, unverified, holding exactly the no-key role the node's live
+    /// `caller_roles` policy names.
+    pub fn keyless_context(state: &AppState) -> crate::handler_context::HandlerContext {
+        let policy = state
+            .node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+            .expect("the node's caller_roles policy");
+        let grant = ryeos_node_runtime::role_gate::no_key_grant(
+            &state.engine,
+            policy,
+            state.identity.fingerprint(),
+        )
+        .expect("the no-key role reads");
+        let mut context = crate::handler_context::HandlerContext::anonymous();
+        context.scopes = grant.unnarrowed_names();
+        context.caller_grant = Some(grant);
+        context
+    }
+
     /// Call a service handler as the gate would have: the real check judges
     /// the context's grant against the capabilities the service's own item
     /// requires, and the handler receives the proof it made. A call the check

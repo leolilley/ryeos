@@ -93,10 +93,16 @@ pub fn no_key_grant(
     node_fingerprint: &str,
 ) -> Result<ryeos_runtime::grant_check::CallerGrant, RoleRefusal> {
     let role = Role::read_live(engine, &policy.no_key, node_fingerprint)?;
-    Ok(CallerGrant {
+    Ok(keyless_grant_of(&policy.no_key, &role))
+}
+
+/// The grant of a caller that carries no key and holds the role `name`:
+/// no identity, the role's entries judged on no request facts.
+pub fn keyless_grant_of(name: &str, role: &Role) -> CallerGrant {
+    CallerGrant {
         identity: None,
-        entries: role_entries(&policy.no_key, &role, &RequestFacts::default()).collect(),
-    })
+        entries: role_entries(name, role, &RequestFacts::default()).collect(),
+    }
 }
 
 /// The entries `role`, named `name`, gives a grant that names it.

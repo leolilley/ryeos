@@ -162,6 +162,26 @@ pub async fn live_surface_presentation_as(
     Ok((id, ctx, producer, coordinate))
 }
 
+/// The context of a caller that carries no key on a node with the UI
+/// installed: unverified, no identity, holding exactly the shipped `no-key-ui`
+/// role (the role the UI profiles name for a keyless request), read from its
+/// signed file in the workspace's bundles.
+pub fn keyless_ui_context() -> ryeos_app::handler_context::HandlerContext {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/ryeos-ui/.ryeos/node/roles/no-key-ui.yaml");
+    let text = std::fs::read_to_string(&path).expect("read the shipped no-key-ui role");
+    let body: serde_yaml::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
+            .expect("the no-key-ui role is YAML");
+    let role = ryeos_node_runtime::role::Role::parse("no-key-ui", &body)
+        .expect("the shipped no-key-ui role reads");
+    let grant = ryeos_node_runtime::role_gate::keyless_grant_of("no-key-ui", &role);
+    let mut context = ryeos_app::handler_context::HandlerContext::anonymous();
+    context.scopes = grant.unnarrowed_names();
+    context.caller_grant = Some(grant);
+    context
+}
+
 /// The node operator's launch authority: the context a project-bound launch
 /// mints under. A non-operator seat is refused project roots until the
 /// identity cut, so project-bound fixtures run as the configured operator.

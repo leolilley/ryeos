@@ -156,11 +156,14 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
         }
         let required_caps =
             ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
+        // A caller that carries no key reaches a service only through what
+        // its no-key role holds; one whose role does not cover the service is
+        // asked to authenticate before anything runs. The gate judges every
+        // caller, keyed or not, after this.
         if !required_caps.is_empty()
-            && !inv_ctx
-                .principal
-                .as_ref()
-                .is_some_and(|principal| principal.verified)
+            && !inv_ctx.principal.as_ref().is_some_and(|principal| {
+                principal.verified || keyless_holds(&inv_ctx.state, principal, &required_caps)
+            })
         {
             return Err(RouteDispatchError::Unauthorized);
         }
@@ -234,6 +237,23 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
             thread_id: result.recorded.then_some(result.invocation_id),
         })
     }
+}
+
+/// Whether a keyless principal's grant (its no-key role) covers every one of
+/// `required_caps` at some owner, judged by the one check.
+fn keyless_holds(
+    state: &ryeos_app::state::AppState,
+    principal: &crate::routes::invocation::RoutePrincipal,
+    required_caps: &[String],
+) -> bool {
+    let names: Vec<&str> = required_caps.iter().map(String::as_str).collect();
+    crate::routes::caller_check::check_principal(
+        &state.authorizer,
+        principal,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&names),
+        &ryeos_runtime::grant_check::Target::reachable(),
+    )
+    .is_ok()
 }
 
 #[cfg(test)]

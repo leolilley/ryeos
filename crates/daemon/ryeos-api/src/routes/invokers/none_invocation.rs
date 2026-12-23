@@ -1,6 +1,7 @@
 //! Auth invoker for the `none` verifier.
 //!
-//! Produces an anonymous principal with no scopes. Used for public routes.
+//! Produces the keyless principal: no identity, holding the node's no-key
+//! role. Used for routes a caller reaches without a key.
 
 use std::collections::BTreeMap;
 
@@ -27,23 +28,33 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
-        let (scopes, grant) = no_key_holding(&ctx.state)?;
-        Ok(RouteInvocationResult::Principal(RoutePrincipal {
-            id: format!("route:{}", ctx.route_id),
-            scopes,
-            verifier_key: "none",
-            verified: false,
-            authorized_key_class: None,
-            authenticated_origin_site_id: None,
-            authenticated_grant_authority: None,
-            minted_session_grant: None,
-            source_address: None,
-            metadata: BTreeMap::from([(
-                crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
-                grant,
-            )]),
-        }))
+        keyless_principal(&ctx.state, format!("route:{}", ctx.route_id))
+            .map(RouteInvocationResult::Principal)
     }
+}
+
+/// The principal a request that carries no node key arrives as: `id`, not
+/// verified, holding the node's no-key role (see [`no_key_holding`]).
+pub fn keyless_principal(
+    state: &ryeos_app::state::AppState,
+    id: String,
+) -> Result<RoutePrincipal, RouteDispatchError> {
+    let (scopes, grant) = no_key_holding(state)?;
+    Ok(RoutePrincipal {
+        id,
+        scopes,
+        verifier_key: "none",
+        verified: false,
+        authorized_key_class: None,
+        authenticated_origin_site_id: None,
+        authenticated_grant_authority: None,
+        minted_session_grant: None,
+        source_address: None,
+        metadata: BTreeMap::from([(
+            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+            grant,
+        )]),
+    })
 }
 
 /// What a caller that carries no node key holds: the no-key role the live

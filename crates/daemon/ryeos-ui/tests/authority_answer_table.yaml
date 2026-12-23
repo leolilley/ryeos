@@ -81,27 +81,27 @@ rows:
   changes_with: ''
 - kind: service
   id: admission/claim
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -3163,27 +3163,27 @@ rows:
   changes_with: AR-15
 - kind: service
   id: external-execution/channel-attach
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -3191,27 +3191,27 @@ rows:
   changes_with: ''
 - kind: service
   id: external-execution/channel-exchange
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -3459,27 +3459,27 @@ rows:
   changes_with: ''
 - kind: service
   id: health/status
-  gap: empty-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -3608,27 +3608,27 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: identity/public_key
-  gap: empty-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7491,27 +7491,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/launch
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false

@@ -25,7 +25,7 @@ async fn invalid_token_rejected() {
     let result = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": "nonexistent-token" }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         Arc::new(state),
     )
     .await;
@@ -47,7 +47,7 @@ async fn valid_token_consumed_and_session_returned() {
     let result = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         Arc::new(state),
     )
     .await;
@@ -67,7 +67,7 @@ async fn a_second_use_of_a_valid_token_is_refused() {
     let first = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token.clone() }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         state.clone(),
     )
     .await;
@@ -76,7 +76,7 @@ async fn a_second_use_of_a_valid_token_is_refused() {
     let second = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         state,
     )
     .await;
@@ -94,7 +94,7 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
             let error = ryeos_app::state::test_support::call_service(
                 &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
                 serde_json::json!({ "token": token }),
-                HandlerContext::anonymous(),
+                test_state::keyless_ui_context(),
                 state,
             )
             .await
@@ -109,7 +109,7 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
     ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": spent_token.clone() }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         state.clone(),
     )
     .await
@@ -169,7 +169,7 @@ async fn activated_cookie(state: ryeos_app::state::AppState) -> serde_json::Valu
     let val = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
-        HandlerContext::anonymous(),
+        test_state::keyless_ui_context(),
         Arc::new(state),
     )
     .await

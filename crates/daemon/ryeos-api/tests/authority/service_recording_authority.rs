@@ -14,6 +14,7 @@ use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::invocation::{
     CompiledRouteInvocation, RouteInvocationContext, RouteInvocationResult, RoutePrincipal,
 };
+use ryeos_api::routes::invokers::none_invocation::keyless_principal;
 use ryeos_api::routes::invokers::service_invocation::CompiledServiceInvocation;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
@@ -76,14 +77,15 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     services.register_raw("admission.claim", counting_handler);
     state.services = Arc::new(services);
 
+    let keyless = ryeos_app::state::test_support::keyless_context(&state);
     let principal = Principal {
         fingerprint: "fp:service-recording-test".to_string(),
-        scopes: Vec::new(),
+        scopes: keyless.scopes.clone(),
     };
     let execution = ExecutionContext {
         principal_fingerprint: principal.fingerprint.clone(),
         caller_scopes: principal.scopes.clone(),
-        caller_grant: None,
+        caller_grant: keyless.caller_grant.clone(),
         engine: state.engine.clone(),
         plan_ctx: PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -142,18 +144,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
         subject_kind: "service".to_string(),
         endpoint: "admission.claim".to_string(),
     };
-    let principal = RoutePrincipal {
-        id: "route:identity/public-key".to_string(),
-        scopes: Vec::new(),
-        verifier_key: "none",
-        verified: false,
-        authorized_key_class: None,
-        authenticated_origin_site_id: None,
-        authenticated_grant_authority: None,
-        minted_session_grant: None,
-        source_address: None,
-        metadata: Default::default(),
-    };
+    let principal = keyless_principal(&state, "route:identity/public-key".to_string()).unwrap();
     let result = invoker
         .invoke(RouteInvocationContext {
             route_id: "identity/public-key".into(),
@@ -221,10 +212,9 @@ async fn public_identity_bootstrap_is_unrecorded() {
             headers: HeaderMap::new(),
             body_raw: Vec::new(),
             input: json!({}),
-            principal: Some(RoutePrincipal::anonymous(
-                "route:identity/public-key".to_string(),
-                "none",
-            )),
+            principal: Some(
+                keyless_principal(&state, "route:identity/public-key".to_string()).unwrap(),
+            ),
             workspace_lifeline: None,
             launch_timings: None,
             state,
