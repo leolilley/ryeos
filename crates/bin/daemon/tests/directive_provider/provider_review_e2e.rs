@@ -1,6 +1,7 @@
 //! A provider record a person wrote without the `reviewed` field is refused
 //! when a directive is prepared against it, whether the record sits in the
-//! node's own space or in the project. The refusal names the record and the
+//! node's own space or in an installed bundle (a project may not contribute
+//! provider records at all). The refusal names the record and the
 //! line to add; the same record with the line launches.
 
 use ryeosd::test_support as common;
@@ -9,7 +10,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, register_workflow_bundles};
+use common::fast_fixture::{
+    FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+};
 use lillux::crypto::Ed25519SigningKey;
 
 const PROVIDER_DIR: &str = ".ryeos/config/ryeos-runtime/model-providers";
@@ -121,16 +124,22 @@ async fn node_space_run(reviewed: bool) -> (reqwest::StatusCode, serde_json::Val
     validate(&h, project.path()).await
 }
 
-async fn project_space_run(reviewed: bool) -> (reqwest::StatusCode, serde_json::Value) {
-    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-        register_workflow_bundles(state_path, fixture)
-    };
+async fn bundle_space_run(reviewed: bool) -> (reqwest::StatusCode, serde_json::Value) {
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_config_fixture_bundle(
+                state_path,
+                "fixture-provider-review-config",
+                fixture,
+                |bundle_root| plant_record(bundle_root, reviewed, &fixture.publisher),
+            )
+        };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start daemon");
+        .expect("start daemon with a bundle provider record");
     let project = tempfile::tempdir().expect("project tempdir");
     plant_routing_and_directive(project.path(), &fixture.publisher).expect("plant project items");
-    plant_record(project.path(), reviewed, &fixture.publisher).expect("plant project record");
     validate(&h, project.path()).await
 }
 
@@ -148,14 +157,14 @@ async fn a_node_record_with_the_reviewed_line_prepares() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_record_without_the_reviewed_field_is_refused_naming_the_line() {
-    let (status, body) = project_space_run(false).await;
-    assert_refused_naming_the_line(status, &body, "project");
+async fn a_bundle_record_without_the_reviewed_field_is_refused_naming_the_line() {
+    let (status, body) = bundle_space_run(false).await;
+    assert_refused_naming_the_line(status, &body, "bundle");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_record_with_the_reviewed_line_prepares() {
-    let (status, body) = project_space_run(true).await;
+async fn a_bundle_record_with_the_reviewed_line_prepares() {
+    let (status, body) = bundle_space_run(true).await;
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
     assert_eq!(body.get("validated"), Some(&serde_json::json!(true)));
 }
