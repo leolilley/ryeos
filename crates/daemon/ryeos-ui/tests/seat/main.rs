@@ -2,6 +2,7 @@
 
 mod operator_seat_class;
 mod operator_seat_inventory;
+mod seat_run_relay;
 mod ui_items_list_seats;
 mod ui_principals;
 mod ui_projects_seat;
