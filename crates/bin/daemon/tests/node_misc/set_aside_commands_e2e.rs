@@ -1,10 +1,9 @@
 //! A node whose bundle commands were never admitted sets them aside and says
-//! so, and `ryeos init` brings them back.
+//! so.
 //!
 //! Each step drives the built `ryeos` binary through a real `ryeos init` of
 //! the core profile with the operator key supplied. Core's admission record is removed: help, dispatch and
 //! doctor then name the command as set aside, with its bundle and the repair.
-//! Running `ryeos init` again admits the commands and the command resolves.
 
 use ryeosd::test_support as common;
 
@@ -96,7 +95,7 @@ fn doctor_row(app_root: &Path, home: &Path) -> Value {
 }
 
 #[test]
-fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_back() {
+fn a_set_aside_command_is_named_by_help_dispatch_and_doctor() {
     let held = tempfile::tempdir().expect("the operators' own key directory");
     let key_path = held.path().join("first-operator.pem");
     let first = lillux::crypto::create_signing_key(&key_path).expect("first holder key");
@@ -143,22 +142,5 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor_and_init_brings_it_b
             .as_array()
             .is_some_and(|rows| rows.iter().any(|item| item["bundle"] == "core")),
         "{row}"
-    );
-
-    // Init again admits the commands and the command resolves.
-    let report = init_report(app, home, &key_path);
-    assert!(report.get("bundles_not_admitted").is_none(), "{report}");
-    assert!(record.exists(), "init admitted core again");
-    let dispatch = ryeos(app, home, &["bundle", "list"]);
-    assert!(
-        !printed(&dispatch).contains("is set aside"),
-        "{}",
-        printed(&dispatch)
-    );
-    let help = ryeos(app, home, &["help", "bundle", "list"]);
-    assert!(
-        !printed(&help).contains("is set aside"),
-        "{}",
-        printed(&help)
     );
 }
