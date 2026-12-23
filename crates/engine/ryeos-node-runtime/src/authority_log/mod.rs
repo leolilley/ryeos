@@ -24,6 +24,7 @@ use crate::grant_body::PrincipalId;
 pub mod node_policies;
 pub mod node_roles;
 pub mod pin;
+pub mod position;
 mod store;
 pub mod trim;
 

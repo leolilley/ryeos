@@ -486,3 +486,65 @@ fn an_append_keeps_the_window_the_head_states() {
     .unwrap();
     assert_eq!(log.head().unwrap().body.envelope_window_secs, WINDOW);
 }
+
+fn position_of(log: &AuthorityLog, seq: u64) -> (u64, String, String) {
+    let entry = log
+        .entries()
+        .iter()
+        .find(|entry| entry.envelope.seq == seq)
+        .unwrap();
+    (
+        seq,
+        entry.envelope.hash().unwrap(),
+        entry.body.as_ref().unwrap().after.clone().unwrap(),
+    )
+}
+
+#[test]
+fn a_recorded_position_holds_with_its_body_with_only_its_envelope_and_behind_a_checkpoint() {
+    use super::position::PositionRefusal;
+    let node = node();
+    let mut log = node.plant(&[10, 20, 5_000]);
+    let (seq, hash, grant) = position_of(&log, 1);
+    log.position_holds(seq, &hash, &grant).unwrap();
+    // A wrong grant digest or envelope hash does not hold while the body is.
+    assert_eq!(
+        log.position_holds(seq, &hash, &"f".repeat(64)),
+        Err(PositionRefusal::GrantDiffers)
+    );
+    assert_eq!(
+        log.position_holds(seq, &"e".repeat(64), &grant),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    // After the body trim only the envelope is held.
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(100, 100_000, 1 << 30),
+        5_100,
+    )
+    .unwrap();
+    assert_eq!(log.entries()[0].read_body(|_| true), BodyRead::NotRetained);
+    log.position_holds(seq, &hash, &grant).unwrap();
+    assert_eq!(
+        log.position_holds(seq, &"e".repeat(64), &grant),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    // After the envelope trim a checkpoint covers it.
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(100, 1_000, 1 << 30),
+        5_200,
+    )
+    .unwrap();
+    assert!(log.entries().iter().all(|entry| entry.envelope.seq != seq));
+    log.position_holds(seq, &hash, &grant).unwrap();
+    // A position the log never had is refused, and one past the head too.
+    assert_eq!(
+        log.position_holds(1_000, &hash, &grant),
+        Err(PositionRefusal::PastHead)
+    );
+}
