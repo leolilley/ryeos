@@ -137,3 +137,7 @@ path = "tests/signature_wording_guard.rs"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "shipped_bindings_no_free_path"
+path = "tests/shipped_bindings_no_free_path.rs"
