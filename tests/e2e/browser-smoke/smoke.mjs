@@ -415,6 +415,14 @@ if (!documentItem.found) {
   console.log(`document offer: the seat may open documents: ${documentItem.disabled ? 'no (the launcher item is disabled)' : 'yes'} (${documentItem.tag}, role ${JSON.stringify(documentItem.role)})`);
   if (documentItem.disabled) failures.push('the launcher item "New presentation document" is disabled: the press check has no link to press');
   else {
+    // The seat requests made from here on, so a missing offer says whether the press led to a request
+    // and what the node answered.
+    const seatCalls = [];
+    const onSeatCall = async (response) => {
+      if (!response.url().endsWith('/ui/api/session/seat/open')) return;
+      seatCalls.push({ status: response.status(), request: (response.request().postData() ?? '').slice(0, 160), answer: (await response.text().catch(() => '')).slice(0, 240) });
+    };
+    page.on('response', onSeatCall);
     await page.evaluate(() => {
       const launcher = document.querySelector('[data-rune-a11y] [aria-label="Launch"]');
       const named = [...launcher.querySelectorAll('*')].filter((el) => /New presentation document/.test(`${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`));
@@ -431,11 +439,15 @@ if (!documentItem.found) {
       'the node confirms the document offer and the page offers an Open Surface link',
       60000,
     );
+    page.off('response', onSeatCall);
+    console.log(`document offer: seat requests after the press: ${JSON.stringify(seatCalls)}`);
     offerAppeared = offered;
     if (!offered) {
       failures.push('no Open Surface offer appeared within 60 s of pressing "New presentation document": there is no link for the press check, which is skipped');
       const status = await page.evaluate(() => [...document.querySelectorAll('[data-rune-a11y] *')].map((el) => (el.textContent || '').trim()).filter((text) => /Preparing|Preparation|prepared Surface/.test(text)).slice(0, 6));
       console.log(`document offer: no Open Surface link; the offer reads ${JSON.stringify(status)}`);
+      const mirrorText = await page.evaluate(() => [...new Set([...document.querySelectorAll('[data-rune-a11y] *')].filter((el) => el.children.length === 0).map((el) => (el.textContent || '').trim()).filter((text) => /document|presentation|surface|prepar/i.test(text)))].slice(0, 12));
+      console.log(`document offer: the mirror's text naming a document: ${JSON.stringify(mirrorText)}`);
     }
   }
 }
