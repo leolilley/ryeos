@@ -367,9 +367,12 @@ async fn check_the_family() {
         run_params(&family, 'd', RUN_OF_A, &family.b),
     )
     .await;
-    assert!(
-        !answer.starts_with("refuse:") && answer != "stopped:not_found",
-        "a scope-any submitter passes the gate for any run: {answer} {detail}"
+    // The gate lets the scope-any caller reach the handler for A's run; the
+    // handler then refuses the record because B's key, which signed it, does
+    // not act for the identity that owns the run.
+    assert_eq!(
+        answer, "refuse:publication_signer_not_owner",
+        "a scope-any submitter passes the gate for any run: {detail}"
     );
 
     // Retire.
