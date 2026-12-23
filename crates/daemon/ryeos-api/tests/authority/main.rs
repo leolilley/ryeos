@@ -9,6 +9,7 @@ mod credential_profiles_list;
 mod delegation_revoke;
 mod disclosure_class;
 mod disclosure_session_class;
+mod end_grant;
 mod endorsements_list_owner;
 mod fresh_act_route;
 mod grants_list;

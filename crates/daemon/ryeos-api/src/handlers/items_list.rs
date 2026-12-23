@@ -422,11 +422,12 @@ fn admit_project(
         reader.key(),
         ctx.caller_grant.as_ref(),
         &ctx.scopes,
-        &admitted.canonical,
+        admitted.canonical(),
     );
+    let (canonical, directory) = admitted.into_parts();
     Ok(AdmittedProject {
-        canonical: admitted.canonical,
-        directory: admitted.directory,
+        canonical,
+        directory,
         logical,
     })
 }

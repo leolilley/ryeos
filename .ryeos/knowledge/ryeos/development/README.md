@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:11Z:e6b2d2d444fd9cbce6ea6ef169f58de1bfc9561f97da0113198c9026bdd1c1db:ed25519.ir35AsKWj6YfQBKJqp9J1S4b2K7NqQa9gMYFgC89uU9xki1w07wa1oKz5t3AiylyvP3E0fl4voV/9M/d1GgtBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T08:07:30Z:dbc1f7dc833a170f55c49b7da00c8c9345fe1f947b6d5212f035735d9c0be42b:ed25519.JjKpw7BHpHvijvrTlVlIPHy7V4m9gZ4Dh1VvB3T60as1Jc21AbHeuRUylBjOp29PpAQxBaaaaOyTQE/ySZWpBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "README"
@@ -61,6 +61,6 @@ contributor guide rather than duplicating the product documentation.
   ambient character; the rejected neutral-palette/sidebar redesign is superseded.
 
 The installed worker-hosted execution contract lives at
-`knowledge:ryeos/core/execution/worker-hosted-execution` in Standard.
+`knowledge:ryeos/core/execution/worker-hosted-execution` in the `ryeos-docs` bundle.
 Provider-specific activation and operator knowledge belongs to the optional
 feature bundle that implements that provider integration.

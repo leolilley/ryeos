@@ -33,18 +33,13 @@ const MUST_ADMIT: &[&str] = &[
     "crates/daemon/ryeos-api/src/handlers/threads_input.rs",
     "crates/daemon/ryeos-api/src/handlers/tool_env_check.rs",
     "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
+    "crates/daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs",
+    "crates/daemon/ryeos-api/src/routes/invokers/launch_invocation.rs",
+    "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
 ];
 
 /// Files that name a live source without a key-supplied path, with why.
 const NEEDS_NO_ADMISSION: &[(&str, &str)] = &[
-    (
-        "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
-        "route-authored: the project path is in the operator-signed route's own source_config, and only its `${path.*}` captures can vary it; no key names it",
-    ),
-    (
-        "crates/daemon/ryeos-api/src/routes/invokers/launch_invocation.rs",
-        "route-authored, as dispatch_invocation.rs: the path is the signed route's source_config",
-    ),
     (
         "crates/daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
         "runs in a workspace the daemon materialised from a release source generation",
@@ -321,8 +316,8 @@ fn non_test_text(label: &str, text: &str) -> String {
 fn every_live_project_site_admits_its_path_or_is_named_with_a_reason() {
     // A new site or a moved exemption changes these counts and so fails here:
     // add the file to the right list, with a reason if it is exempt.
-    assert_eq!(MUST_ADMIT.len(), 8, "the must-admit list changed");
-    assert_eq!(NEEDS_NO_ADMISSION.len(), 29, "the exemption list changed");
+    assert_eq!(MUST_ADMIT.len(), 11, "the must-admit list changed");
+    assert_eq!(NEEDS_NO_ADMISSION.len(), 27, "the exemption list changed");
     let root = ryeos_engine::test_support::workspace_root();
     let mut files = Vec::new();
     workspace_files(&root, &root.join("crates"), &mut files);
@@ -618,7 +613,7 @@ fn items_effective_resolves_only_from_an_admitted_project_path() {
         .expect("items.effective builds the live authority from the project root");
     assert!(admit < first_use, "the path is admitted before it is used");
     assert!(
-        body[admit..first_use].contains(".canonical"),
+        body[admit..first_use].contains(".into_parts()"),
         "the root the engine receives is the admitted canonical path"
     );
     assert_eq!(
@@ -724,5 +719,48 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
     assert!(
         field.contains("SeatCaller::Direct { .. } =>"),
         "only a signed direct caller, which the gate has judged, may name a project"
+    );
+}
+
+/// An admission is built only by the admission functions in
+/// `live_project_path.rs`, and the confined-workspace admission, the only one
+/// that reads no registration, has the one production caller below. A hand-built
+/// `AdmittedLiveProject` would be a launch on a directory nothing admitted.
+#[test]
+fn an_admission_is_built_only_by_the_admission_functions() {
+    let root = ryeos_engine::test_support::workspace_root();
+    let mut files = Vec::new();
+    workspace_files(&root, &root.join("crates"), &mut files);
+    let mut builders = std::collections::BTreeSet::new();
+    let mut confined = std::collections::BTreeSet::new();
+    for file in &files {
+        let name = file.to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let body = non_test_text(&name, &text);
+        if body.contains("AdmittedLiveProject {") {
+            builders.insert(name.clone());
+        }
+        if body.contains("admit_confined_live_workspace(") {
+            confined.insert(name);
+        }
+    }
+    let expect = |list: &[&str]| -> std::collections::BTreeSet<String> {
+        list.iter().map(|path| (*path).to_owned()).collect()
+    };
+    assert_eq!(
+        builders,
+        expect(&["crates/daemon/ryeos-app/src/live_project_path.rs"]),
+        "only the admission functions construct an AdmittedLiveProject"
+    );
+    assert_eq!(
+        confined,
+        expect(&[
+            "crates/daemon/ryeos-app/src/live_project_path.rs",
+            "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
+            // The resume of a run that launch confined: it admits again the
+            // way the launch did, against the workspace recorded with the run.
+            "crates/engine/ryeos-executor/src/execution/runner.rs",
+        ]),
+        "the confined-workspace admission is called by the launch and by the resume of a confined run only"
     );
 }

@@ -9,16 +9,9 @@ use crate::{LifecycleProgressObserver, LocalLifecycleEnv};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StopOptions {
     pub force: bool,
+    /// How long to wait for the node to stop. No default: the caller names
+    /// it (the stop command item's setting, or a flag).
     pub timeout: Duration,
-}
-
-impl Default for StopOptions {
-    fn default() -> Self {
-        Self {
-            force: false,
-            timeout: Duration::from_secs(10),
-        }
-    }
 }
 
 /// The start of the error a stop gives when the node was asked to stop and

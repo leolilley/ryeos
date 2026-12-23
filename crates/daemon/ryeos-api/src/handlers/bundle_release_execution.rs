@@ -512,6 +512,8 @@ pub(crate) async fn execute_pinned_graph(
         &policy,
         &project_source,
         &project_ctx,
+        // A captured source tree, run as a pinned generation: no live root.
+        None,
         None,
         None,
         &context.fingerprint,

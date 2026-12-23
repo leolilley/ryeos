@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:56Z:a87af0d1426e402449bcd679eff472c395aca9ec58266124f90eb33cd540c772:ed25519./2yYwieytACipGvcZNOzi0E/XyBJQ8ib0hB3IAjz9HjTAdEuncBepFnPt7W59kItCZR7QieGEClHtL49kNCvCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:00:59Z:d844c47ccd7e82c1d9d014c745e3f8cde2d7b05d818a65289defc3bceb209ceb:ed25519.AP/tiH/NBJpD4GWAvADbx6vPUOTa9mygqvmPySB3zmikEeJko5Rv+llkE/4uSkOAspOOG9wBCYSxijFRMv78Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.status
 owner:
@@ -18,6 +18,7 @@ disclosure:
     - "/deployed"
     - "/deployed_snapshot_hash"
     - "/deployed_at"
+    - "/lost_roots/*"
     - "/project_sync_scope"
     - "/project_tree_hash"
     - "/effective_policy_hash"

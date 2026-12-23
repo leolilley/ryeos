@@ -1284,6 +1284,10 @@ fn resolve_offline_cwd(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[path = "offline_dispatch_node_hooks_tests.rs"]
+mod node_hooks_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
@@ -1396,17 +1400,17 @@ mod tests {
         ));
     }
 
-    struct Fixture {
+    pub(super) struct Fixture {
         _tmp: tempfile::TempDir,
-        system: PathBuf,
+        pub(super) system: PathBuf,
         project: PathBuf,
         bundle: PathBuf,
-        key: Ed25519SigningKey,
+        pub(super) key: Ed25519SigningKey,
         node_key: Ed25519SigningKey,
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             // Exec tests are re-entered in a subprocess. Their parent owns
             // cleanup because successful exec cannot run Rust destructors.
             let tmp = match std::env::var_os("RYEOS_CLIENT_EXEC_TEST_ROOT") {
@@ -1903,6 +1907,7 @@ else:
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
+            refused: Vec::new(),
             source: crate::help_source::HelpSource::BuiltinOnly,
         };
         let node = crate::help::SelectedNode {

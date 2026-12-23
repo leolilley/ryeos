@@ -2204,8 +2204,18 @@ async fn execute_prepared_item_ref(
             body,
         }
     })?;
+    // The launch is built on the directory its own admission opens. A seat
+    // reaches only the checkouts its identity registered, so the admission is
+    // judged for that identity alone.
+    let admitted = ryeos_app::live_project_path::admit_live_project_path(
+        state,
+        &exec_ctx.principal_fingerprint,
+        false,
+        &project_root,
+    )
+    .map_err(ryeos_app::live_project_path::LiveProjectPathRefusal::into_handler_error)?;
     let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-        project_root.clone(),
+        admitted,
         exec_ctx.engine.clone(),
         resolved_authority.project,
     )

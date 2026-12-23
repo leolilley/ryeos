@@ -7,8 +7,8 @@ fn provider_command_selection_preserves_core_lifecycle() {
         commands.iter().any(|command| command.tokens == ["setup"]),
         cfg!(feature = "model-provider-setup")
     );
+    // `init` is a command item of the installed package, not a built-in.
     for tokens in [
-        &["init"][..],
         &["identity"][..],
         &["node", "doctor"][..],
         &["node", "status"][..],

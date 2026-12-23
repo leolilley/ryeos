@@ -527,6 +527,7 @@ const BODY_KEYS: &[(&str, bool)] = &[
     ("conditions", true),
     ("created_at", true),
     ("expires_at", true),
+    ("ends_at", false),
     ("capabilities", false),
     ("issued", true),
     ("authorized_by", true),
