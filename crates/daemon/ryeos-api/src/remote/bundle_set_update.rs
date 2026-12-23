@@ -149,10 +149,11 @@ impl RemoteAuthority {
             BundleSetUpdateSelection::Channel {
                 set_name, channel, ..
             } => {
-                let value = client.execute_service_result(
+                let value = client.execute_service_result_with_total_timeout(
                     "service:bundle-catalog/resolve", &BTreeMap::new(), None,
                     &serde_json::json!({"catalog_namespace":request.catalog_namespace,"set_name":set_name,"channel":channel}),
-                    &ryeos_app::execution_policy::ExecutionPolicy::projectless(ryeos_app::execution_policy::ExecutionResponse::Wait), None).await?;
+                    &ryeos_app::execution_policy::ExecutionPolicy::projectless(ryeos_app::execution_policy::ExecutionResponse::Wait),
+                    super::client::CONTROL_PLANE_TIMEOUT, None).await?;
                 value
                     .get("catalog_publication_attestation_hash")
                     .and_then(|v| v.as_str())
@@ -165,12 +166,13 @@ impl RemoteAuthority {
             } => catalog_publication_attestation_hash.clone(),
         };
         let response = client
-            .objects_closure_get(
+            .objects_closure_get_with_total_timeout(
                 &crate::objects_read_scope::ReadRoot::CatalogPublication {
                     catalog_namespace: request.catalog_namespace.to_owned(),
                 },
                 std::slice::from_ref(&root),
                 self.closure_options.clone(),
+                super::client::BUNDLE_TRANSFER_REQUEST_TIMEOUT,
             )
             .await?;
         for entry in response.entries {

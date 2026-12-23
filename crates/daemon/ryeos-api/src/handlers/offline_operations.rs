@@ -157,7 +157,12 @@ fn submit_fetch_deadline(
         .checked_sub(now_secs)
         .filter(|left| *left > 0)?;
     let bounded = left.min(max_lifetime_secs.unwrap_or(u64::MAX));
-    Some(std::time::Duration::from_secs(bounded))
+    // The client's own caps for the two calls a fetch makes bound the whole
+    // submit however long the node lets a request live: a profile that allows
+    // a day must not let a remote hold a submit for a day.
+    let calls = crate::remote::client::CONTROL_PLANE_TIMEOUT
+        + crate::remote::client::BUNDLE_TRANSFER_REQUEST_TIMEOUT;
+    Some(std::time::Duration::from_secs(bounded).min(calls))
 }
 
 /// Run `work` to the end or to `deadline`, whichever comes first.
@@ -448,14 +453,24 @@ mod submit_deadline_tests {
     fn the_deadline_is_the_requests_own_time_left_bounded_by_the_nodes_maximum() {
         use std::time::Duration;
         assert_eq!(
-            submit_fetch_deadline(1_000, 400, Some(10_000)),
-            Some(Duration::from_secs(600))
+            submit_fetch_deadline(1_000, 800, Some(10_000)),
+            Some(Duration::from_secs(200))
         );
         assert_eq!(
             submit_fetch_deadline(1_000, 400, Some(100)),
             Some(Duration::from_secs(100))
         );
         assert_eq!(submit_fetch_deadline(1_000, 1_000, Some(100)), None);
+        // With no limits recorded, and a request a day from expiry, the
+        // client's caps (30 s control, 5 minutes transfer) are the bound.
+        assert_eq!(
+            submit_fetch_deadline(1_000 + 86_400, 1_000, None),
+            Some(Duration::from_secs(30 + 5 * 60))
+        );
+        assert_eq!(
+            submit_fetch_deadline(1_000 + 86_400, 1_000, Some(86_400)),
+            Some(Duration::from_secs(30 + 5 * 60))
+        );
         assert_eq!(submit_fetch_deadline(1_000, 2_000, None), None);
     }
 
