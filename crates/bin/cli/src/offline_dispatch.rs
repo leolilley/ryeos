@@ -1942,6 +1942,7 @@ else:
     fn help_shows_node_metadata_only_for_an_explicitly_selected_node() {
         ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
+        admit_registered_bundles(&fixture.system);
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
