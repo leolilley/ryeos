@@ -41,8 +41,8 @@ impl CompiledNodeConfigItem for CommandRecord {
         self.source_file = admission.source_file.clone();
         if let crate::node_config::loader::CommandGate::Bundle {
             bundle,
+            digest,
             admitted: false,
-            ..
         } = &admission.command_gate
         {
             let required_caps = ryeos_runtime::required_registration_caps(
@@ -60,6 +60,7 @@ impl CompiledNodeConfigItem for CommandRecord {
                 item: self.name.clone(),
                 required_caps,
                 file: self.source_file.display().to_string(),
+                digest: digest.clone(),
             });
             return Ok(());
         }

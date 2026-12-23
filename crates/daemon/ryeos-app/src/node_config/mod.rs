@@ -120,6 +120,9 @@ pub struct UnadmittedCommand {
     /// The capabilities the item's claims need to be admitted.
     pub required_caps: Vec<String>,
     pub file: String,
+    /// The digest of the item's signed bytes, the one an admission record
+    /// would list.
+    pub digest: String,
 }
 
 impl UnadmittedCommand {
@@ -147,6 +150,7 @@ impl UnadmittedCommand {
             "item": self.item,
             "required_caps": self.required_caps,
             "file": self.file,
+            "digest": self.digest,
             "fix": self.fix(),
         })
     }

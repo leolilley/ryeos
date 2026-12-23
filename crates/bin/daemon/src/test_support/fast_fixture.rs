@@ -703,6 +703,7 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -845,6 +846,7 @@ pub fn register_presigned_fixture_bundle(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
     Ok(())
 }
@@ -921,6 +923,7 @@ pub fn register_config_fixture_bundle(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(registration_dir.join(format!("{bundle_name}.yaml")), signed)?;
+    admit_fixture_bundle(state_path, bundle_name, &absolute_root, &fixture.node)?;
     authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
     Ok(())
 }
@@ -1051,6 +1054,7 @@ pub(super) fn register_bundle_record_at(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1069,6 +1073,7 @@ pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Res
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("ryeos-ui.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "ryeos-ui", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1635,6 +1640,34 @@ fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
         .map_err(|error| anyhow::anyhow!("{error}"))
         .context("validate direct-host fixture isolation policy")?;
     Ok(())
+}
+
+/// Write the node-signed admission record for the bundle installed at
+/// `bundle_root`, as an install's act leaves it.
+pub fn admit_fixture_bundle(
+    state_path: &Path,
+    bundle_name: &str,
+    bundle_root: &Path,
+    node: &Ed25519SigningKey,
+) -> Result<()> {
+    let installer = format!("pid:v1:{}", "ab".repeat(32)).parse()?;
+    let act = ryeos_node_runtime::bundle_admission::admission_act(
+        state_path,
+        node,
+        bundle_name,
+        bundle_root,
+        installer,
+        &[],
+    )?;
+    let write = &act.writes[0];
+    let target = state_path.join(&write.target);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+        anyhow::bail!("an admission record is put");
+    };
+    fs::write(target, bytes).context("write the fixture admission record")
 }
 
 /// Grant `bundle_name` an explicit (empty) command-registration authority in

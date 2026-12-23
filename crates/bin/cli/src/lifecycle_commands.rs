@@ -4405,6 +4405,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                         .and_then(|runtime| runtime.registered_generation_node_trust()),
                     &snapshot,
                 ));
+                checks.push(unadmitted_commands_check(&snapshot));
                 checks.push(remote_content_testimonies_check(&config.app_root));
                 checks.extend(bundle_state_checks(
                     &config.app_root,
@@ -4592,6 +4593,32 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 /// bundles and the node vault, read only. FAIL names each pin the next fresh
 /// operation through that binding would refuse; WARN names pins it could not
 /// decide (an unreadable vault).
+/// Doctor row for command items of installed bundles that no admission record
+/// lists: each is named with its typed code and the fix.
+fn unadmitted_commands_check(
+    snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    if snapshot.unadmitted_commands.is_empty() {
+        return check(
+            "bundle_commands",
+            OK,
+            serde_json::json!({ "note": "every command item of an installed bundle is admitted" }),
+        );
+    }
+    check(
+        "bundle_commands",
+        WARN,
+        serde_json::json!({
+            "unadmitted": snapshot
+                .unadmitted_commands
+                .iter()
+                .map(ryeos_app::node_config::UnadmittedCommand::report)
+                .collect::<Vec<_>>(),
+        }),
+    )
+}
+
 fn external_bindings_check(
     app_root: &std::path::Path,
     trust: Option<&ryeos_engine::trust::TrustStore>,
@@ -9015,6 +9042,7 @@ mod tests {
                 file: "/node/.ryeos/node/external_execution/w9.yaml".into(),
                 reason: "signed under retired schema 19".into(),
             }],
+            unadmitted_commands: Vec::new(),
         };
         let result = external_bindings_check(std::path::Path::new("/nonexistent"), None, &snapshot);
         assert_eq!(result.status, ryeos_core_tools::actions::doctor::FAIL);
