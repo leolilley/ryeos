@@ -19,11 +19,7 @@ use common::local_worker_route;
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-        local_worker_route::plant(
-            state_path,
-            fixture,
-            Path::new(env!("CARGO_BIN_EXE_ryeos-local-route-worker")),
-        )
+        local_worker_route::plant(state_path, fixture)
     };
     let (mut h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
         cmd.env(

@@ -24,12 +24,6 @@ name = "ryeos-callback-probe"
 path = "src/bin/ryeos-callback-probe.rs"
 required-features = ["test-support"]
 
-# Test-only worker executable behind `ryeosd::test_support::local_worker_route`.
-[[bin]]
-name = "ryeos-local-route-worker"
-path = "src/bin/ryeos-local-route-worker.rs"
-required-features = ["test-support"]
-
 [features]
 default = []
 scheduling = ["dep:ryeos-scheduler", "dep:ryeos-scheduler-service", "ryeos-api/scheduling", "ryeos-node/scheduling", "ryeos-ui/scheduling"]
