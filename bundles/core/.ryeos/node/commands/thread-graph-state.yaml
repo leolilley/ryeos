@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T17:28:23Z:051fce2d82d9d0cfad7efd0729ac2174482778fffe838cb3755b612b23da93f6:ed25519.59EB7BM9lw0BjFgvx//wvflmR85SsvS9CnDYw5joWt/ifAkG3ITuUwUE0YPam+4vDPKQqvxQ1vGw1WbD6v3hBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- graph-state
+description: A graph thread's state variables at one step (the latest step when none is named)
+help:
+  usage: "ryeos thread graph-state <thread-id> [--step <n>]"
+  examples:
+    - "ryeos thread graph-state T-123"
+    - "ryeos thread graph-state T-123 --step 2"
+forms:
+- slots:
+  - field: thread_id
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:threads/graph-state
