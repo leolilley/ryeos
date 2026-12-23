@@ -488,12 +488,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_pull.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/credential_profiles.rs
   function: abandon_login
   term: ctx.require_owner(

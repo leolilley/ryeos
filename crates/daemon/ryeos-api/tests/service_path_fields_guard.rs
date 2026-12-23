@@ -263,7 +263,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "source",
         Class::OperatorOnly,
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
-        "require_admitted_operator(",
+        "operator_caller(",
     ),
     (
         "bundle/verify",
