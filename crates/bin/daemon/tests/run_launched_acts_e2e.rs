@@ -33,6 +33,7 @@ const OWNER_SCOPES: &[&str] = &[
     "ryeos.execute.service.endorsements/record",
     "ryeos.execute.service.scheduler/explain",
     "ryeos.execute.service.ui/launch/mint",
+    "ryeos.execute.service.ui/invocations/dispatch",
     "ryeos.execute.service.commands/dispatch",
     "ryeos.read.project.live",
 ];
@@ -898,4 +899,19 @@ async fn a_detached_child_of_a_launched_run_cannot_issue_a_grant() {
         !grant_file(&h, &wide).exists(),
         "a detached child of a launched run issued a grant"
     );
+}
+
+/// A run whose item declares the UI dispatch capability must not be able to use
+/// the dispatch as a relay: the dispatch itself requires a fresh act, so the
+/// gate refuses a run's callback before the handler looks at the request. The
+/// run here is launched straight from a signed request (it holds no seat), so
+/// the proof is the gate's precedence, not the handler's session check; the
+/// direct-request control is the browser click on `resolve-approval`, which the
+/// seat e2e tests drive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_use_the_ui_dispatch_as_a_relay() {
+    let graph = one_act_graph("ui/invocations/dispatch", &json!({}));
+    let (h, owner, project) = rig(&[("dispatch_run", graph)]).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:dispatch_run", json!({})).await;
+    assert_refused_as_not_fresh("a launched run calls the UI dispatch", status, &body);
 }
