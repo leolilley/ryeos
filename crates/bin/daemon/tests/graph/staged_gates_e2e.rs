@@ -109,6 +109,30 @@ fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
     nodes
 }
 
+/// Each thread of the chain with the item it ran and the nodes it started, in
+/// order, with no de-duplication.
+fn steps_by_thread(events: &[(String, String, Value)]) -> Vec<(String, String, Vec<String>)> {
+    let mut threads: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (thread, kind, payload) in events {
+        if threads.iter().all(|(id, _, _)| id != thread) {
+            threads.push((thread.clone(), String::new(), Vec::new()));
+        }
+        let entry = threads
+            .iter_mut()
+            .find(|(id, _, _)| id == thread)
+            .expect("thread entry");
+        if kind == "thread_created" {
+            entry.1 = payload["item_ref"].as_str().unwrap_or_default().to_owned();
+        }
+        if kind == "graph_step_started" {
+            entry
+                .2
+                .push(payload["node"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    threads
+}
+
 async fn run(
     first_gate: &str,
     second_gate: &str,
@@ -139,6 +163,7 @@ async fn run(
         .expect("launch graph");
     let chain = wait_chain_settled(&rig, &id).await;
     let events = chain_event_list(&rig.h, &id).await;
+    eprintln!("steps by thread: {:#?}", steps_by_thread(&events));
     (rig, events, chain.len())
 }
 
