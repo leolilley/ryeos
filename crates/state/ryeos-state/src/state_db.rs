@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 
+use crate::bundle_event_owner::BundleEventOwner;
 use crate::bundle_events::{
     self, BundleEventAppendRequest, BundleEventAppendResult, BundleEventChainPage,
     BundleEventCursor, BundleEventRecord, BundleEventScanPage,
@@ -8785,6 +8786,7 @@ impl StateDb {
 
     pub fn read_bundle_event_chain(
         &self,
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         chain_id: &str,
@@ -8793,6 +8795,7 @@ impl StateDb {
         bundle_events::read_bundle_event_chain_pinned(
             &cas,
             &self._refs_directory,
+            owner,
             bundle_id,
             event_kind,
             chain_id,
@@ -8802,6 +8805,7 @@ impl StateDb {
 
     pub fn scan_bundle_events(
         &self,
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
     ) -> anyhow::Result<Vec<BundleEventRecord>> {
@@ -8809,6 +8813,7 @@ impl StateDb {
         bundle_events::scan_bundle_events_pinned(
             &cas,
             &self._refs_directory,
+            owner,
             bundle_id,
             event_kind,
             self.trust_store.as_ref(),
@@ -8819,6 +8824,7 @@ impl StateDb {
     // state boundary rather than being hidden in an unchecked options bag.
     pub fn read_bundle_event_chain_page(
         &self,
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         chain_id: &str,
@@ -8832,6 +8838,7 @@ impl StateDb {
             &cas,
             &self._refs_directory,
             self.trust_store.as_ref(),
+            owner,
             bundle_id,
             event_kind,
             chain_id,
@@ -8844,6 +8851,7 @@ impl StateDb {
 
     pub fn scan_bundle_events_page(
         &self,
+        owner: &BundleEventOwner,
         bundle_id: &str,
         event_kind: &str,
         cursor: Option<&BundleEventCursor>,
@@ -8856,6 +8864,7 @@ impl StateDb {
             &cas,
             &self._refs_directory,
             self.trust_store.as_ref(),
+            owner,
             bundle_id,
             event_kind,
             cursor,

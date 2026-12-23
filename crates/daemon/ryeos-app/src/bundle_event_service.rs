@@ -137,9 +137,11 @@ impl BundleEventService {
             &params.event_kind,
         )?;
         let actor = resolve_acting_principal(state_store, cap)?;
+        let owner = run_owner(state_store, cap)?;
         let attachments = capture_attachment_sources(&cap.project_path, &params.attachments)?;
         let result = state_store.append_bundle_event_with_attachments(
             BundleEventAppendRequest {
+                owner,
                 effective_bundle_id,
                 bundle_id: None,
                 event_kind: params.event_kind,
@@ -175,7 +177,9 @@ impl BundleEventService {
             &effective_bundle_id,
             &params.event_kind,
         )?;
+        let owner = run_owner(state_store, cap)?;
         let page = state_store.read_bundle_event_chain_page(
+            &owner,
             &effective_bundle_id,
             &params.event_kind,
             &params.chain_id,
@@ -205,7 +209,9 @@ impl BundleEventService {
             &effective_bundle_id,
             &params.event_kind,
         )?;
+        let owner = run_owner(state_store, cap)?;
         let page = state_store.scan_bundle_events_page(
+            &owner,
             &effective_bundle_id,
             &params.event_kind,
             params.cursor.as_ref(),
@@ -466,6 +472,24 @@ pub struct BundleEventActorUnresolved {
 /// Resolve the acting principal for the capability's thread from the daemon's
 /// own thread row (written at launch from the authenticated caller). Nothing
 /// in the request body can influence it.
+/// The identity the run belongs to: the owner stamped on its own thread. A
+/// request cannot name another, so a holder at any scope reaches the chains
+/// of its own run's owner only. A thread with no stamp is refused.
+fn run_owner(
+    state_store: &StateStore,
+    cap: &CallbackCapability,
+) -> anyhow::Result<ryeos_state::BundleEventOwner> {
+    state_store
+        .thread_owner(&cap.chain_root_id, &cap.thread_id)?
+        .map(ryeos_state::BundleEventOwner::Principal)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "bundle_event_owner_missing: thread {} carries no owner stamp",
+                cap.thread_id
+            )
+        })
+}
+
 fn resolve_acting_principal(
     state_store: &StateStore,
     cap: &CallbackCapability,
