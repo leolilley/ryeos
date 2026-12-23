@@ -93,6 +93,134 @@ async fn a_tool_appends_a_bundle_event_and_reads_it_back_attributed_to_the_calle
     );
 }
 
+// ── detached child ──────────────────────────────────────────────────────
+
+const DETACH_PARENT: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.graph.detached_child
+config:
+  start: launch
+  nodes:
+    launch:
+      node_type: action
+      detach: true
+      action:
+        item_id: "graph:detached_child"
+        ref_bindings: {}
+        params: {}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+      output: {launched: true}
+"#;
+
+const DETACHED_CHILD: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.tool.cbprobe/probe
+config:
+  start: record
+  nodes:
+    record:
+      action:
+        item_id: "tool:cbprobe/probe"
+        ref_bindings: {}
+        params:
+          callback: bundle_events_append
+          params:
+            event_kind: probe_event
+            chain_id: detached-chain
+            event_type: probe.recorded
+            payload: {note: "from the detached child"}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+"#;
+
+fn plant_graph(project: &Path, fixture: &FastFixture, name: &str, body: &str) {
+    let dir = project.join(".ryeos/graphs");
+    std::fs::create_dir_all(&dir).expect("graphs dir");
+    let signed = lillux::signature::sign_content(body, &fixture.publisher, "#", None);
+    std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");
+}
+
+/// A graph's detached child is its own chain root, started by the parent's
+/// acting key. Its bundle events belong to that key's owner, so the child
+/// appends (an unowned thread is refused) and the same caller reads the
+/// event back from a later, unrelated launch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_childs_bundle_event_is_owned_by_its_parents_caller() {
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state, _, fixture| register_workflow_bundles(state, fixture),
+        |_| {},
+    )
+    .await
+    .expect("start daemon with the workflow bundles");
+    let (_guard, project) = project_dir();
+    plant(
+        &project,
+        &fixture,
+        &ProbeAuthority::new().bundle_event(EVENT_KIND, &["append", "scan"]),
+    );
+    plant_graph(&project, &fixture, "detach_parent", DETACH_PARENT);
+    plant_graph(&project, &fixture, "detached_child", DETACHED_CHILD);
+    let caller = format!("fp:{}", fixture.user_fp());
+
+    let (status, body) = h
+        .post_execute(
+            "graph:detach_parent",
+            project.to_str().expect("UTF-8 project path"),
+            json!({}),
+        )
+        .await
+        .expect("launch the parent graph");
+    assert!(status.is_success(), "{body:#}");
+
+    // The parent returns at once; the child runs on its own thread.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    let events = loop {
+        let read = run_callback(
+            &h,
+            &project,
+            "bundle_events_read_chain",
+            json!({"event_kind": EVENT_KIND, "chain_id": "detached-chain"}),
+        )
+        .await
+        .expect("read_chain callback")
+        .accepted();
+        let events = read
+            .get("events")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !events.is_empty() {
+            break events;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the detached child recorded no event within 90s; parent answered {body:#}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    };
+    assert_eq!(events.len(), 1, "{events:#?}");
+    let event = &events[0]["event"];
+    assert_eq!(
+        event["payload"],
+        json!({"note": "from the detached child"}),
+        "{events:#?}"
+    );
+    assert_eq!(
+        event.pointer("/attribution/actor"),
+        Some(&json!(caller)),
+        "the detached child's event must name the parent's caller: {events:#?}"
+    );
+}
+
 // ── item authoring ──────────────────────────────────────────────────────
 
 fn graph_body(extra: &str) -> String {
