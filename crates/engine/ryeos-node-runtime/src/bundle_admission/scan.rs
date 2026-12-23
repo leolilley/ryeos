@@ -12,7 +12,8 @@ use ryeos_runtime::CommandRegistrationPolicy;
 
 use super::{
     AdmissionStatus, CAPABILITY_MISSING, Installer, InstallerGrant, Unavailability,
-    admission_status, command_items, first_holder_key, installer_if_granted, record_is_current,
+    admission_status, command_items, first_holder_key, installer_if_granted, judge_installer,
+    record_is_current,
 };
 use crate::act_applier::ActRefusal;
 
@@ -87,25 +88,37 @@ pub fn unavailable_repair(why: Unavailability, genesis: bool, other_grant: bool)
     }
 }
 
-fn other_usable_grant(app_root: &Path, node: &crate::identity::NodeIdentity, except: &str) -> bool {
+/// The installers other than `except` and the node's own key whose grants
+/// still load: the identities that could install a bundle in its place.
+fn other_installers(
+    app_root: &Path,
+    node: &crate::identity::NodeIdentity,
+    except: &str,
+) -> Vec<Installer> {
     let dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
-        return false;
+        return Vec::new();
     };
-    entries.flatten().any(|entry| {
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
         let path = entry.path();
         let Some(key) = path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .filter(|key| *key != except && path.extension().is_some_and(|ext| ext == "toml"))
+            .filter(|key| {
+                *key != except
+                    && *key != node.fingerprint()
+                    && path.extension().is_some_and(|ext| ext == "toml")
+            })
         else {
-            return false;
+            continue;
         };
-        matches!(
-            crate::identity::load_verified_authorized_key(key, &dir, node),
-            Ok(Some(_))
-        )
-    })
+        if let Ok(InstallerGrant::Held(installer)) = installer_if_granted(app_root, node, key, true)
+        {
+            found.push(installer);
+        }
+    }
+    found
 }
 
 /// The result of reading every installed bundle against one installer.
@@ -142,18 +155,23 @@ pub fn scan_installed_bundles(
         InstallerGrant::Held(installer) => installer,
         InstallerGrant::Unavailable { why, reason } => {
             let genesis = first_holder_key(app_root).ok().as_deref() == Some(holder_key);
-            let repair =
-                unavailable_repair(why, genesis, other_usable_grant(app_root, node, holder_key));
+            let others = other_installers(app_root, node, holder_key);
             for name in bundles {
                 let root = bundle_root(name);
                 if !command_items(&root)?.is_empty()
                     && !record_is_current(app_root, name, &root, node_key)?
                 {
+                    // Another identity counts only if its grant holds what
+                    // this bundle's commands need.
+                    let other_grant = others
+                        .iter()
+                        .any(|other| judge_installer(policy, other, &root).is_ok());
+                    let repair = unavailable_repair(why, genesis, other_grant);
                     scan.not_admitted.push(BundleNotAdmitted {
                         bundle: name.clone(),
                         code: INSTALLER_GRANT_UNAVAILABLE.to_owned(),
                         reason: reason.clone(),
-                        repair: repair.clone(),
+                        repair,
                     });
                 }
             }

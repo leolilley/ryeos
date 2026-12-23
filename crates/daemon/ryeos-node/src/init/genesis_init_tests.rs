@@ -997,7 +997,8 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
 }
 
 #[test]
-fn the_shared_scan_names_the_lost_first_holder_grant_the_upgrade_plan_reads() {
+fn the_shared_scan_names_the_lost_first_holder_grant_and_counts_no_node_own_grant_as_another_installer()
+ {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let report = run_init(&make_opts(&state)).expect("init");
@@ -1030,27 +1031,7 @@ fn the_shared_scan_names_the_lost_first_holder_grant_the_upgrade_plan_reads() {
         core.code,
         ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
     );
-    assert!(core.repair.contains("re-installs the bundle"), "{core:?}");
-    // With no other identity holding a usable grant the text says so and
-    // names no command.
-    for entry in fs::read_dir(&grants).unwrap().flatten() {
-        fs::remove_file(entry.path()).unwrap();
-    }
-    let alone = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
-        &state,
-        &identity,
-        &node.public_key(),
-        &report.user_key_fingerprint,
-        &policy,
-        &names,
-    )
-    .unwrap();
-    let core = alone.not_admitted.iter().find(|left| left.bundle == "core");
-    let core = core.expect("core is reported");
-    assert!(
-        core.repair.contains("no other identity") && !core.repair.contains("`ryeos "),
-        "{core:?}"
-    );
+    assert!(core.repair.contains("no other identity"), "{core:?}");
 }
 
 #[test]
