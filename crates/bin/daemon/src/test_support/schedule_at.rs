@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::DaemonHarness;
 
 const ATTEMPTS: usize = 4;
+const PAST: &str = "schedule_timestamp_past";
 
 /// Post `service:scheduler/register` with `params["expression"]` set to
 /// `margin_ms` after the clock read made for this attempt.
@@ -32,7 +33,15 @@ pub async fn register_at(
         let (status, body) = h
             .post_execute("service:scheduler/register", ".", params.clone())
             .await?;
-        if attempt < ATTEMPTS && body.to_string().contains("schedule_timestamp_past") {
+        // The refusal's own `code` field, never text that merely quotes it.
+        if attempt < ATTEMPTS
+            && status == reqwest::StatusCode::BAD_REQUEST
+            && body.get("code").and_then(Value::as_str) == Some(PAST)
+        {
+            eprintln!(
+                "register_at: attempt {attempt} of {ATTEMPTS} refused as {PAST} \
+                 with a {margin_ms} ms margin; retrying with a fresh time"
+            );
             continue;
         }
         return Ok((status, body));
