@@ -133,6 +133,9 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
         maximum_file_bytes: 1024 * 1024,
         maximum_total_bytes: 4 * 1024 * 1024,
     };
+    // The node account reads these trees in the real-isolation mode.
+    common::process_scopes::hand_over(inputs.path())?;
+    common::process_scopes::hand_over(guest_stage.path())?;
     let (mut harness, fixture) = DaemonHarness::start_fast_with(
         |state, _user, fixture| {
             common::fast_fixture::register_workflow_bundles(state, fixture)?;
@@ -151,6 +154,7 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
                 None,
                 None,
             );
+            common::process_scopes::hand_over(bundles.path())?;
             runtime_qualification::write_guest_runtime_sources_for(
                 &bundle.root,
                 &identity,
@@ -215,6 +219,7 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
         &recipe,
         &borrowed,
     )?;
+    common::process_scopes::hand_over(project.path())?;
     let producer = public_service_execute_producer(&harness, project.path()).await?;
     let captured = public_qualification::production_service(
         &harness,
