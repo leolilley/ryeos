@@ -7650,11 +7650,20 @@ mod tests {
         let facts = crate::offline_operation::read_facts(state).unwrap();
         let spec = crate::offline_operation::table::lookup(operation).unwrap();
         let now = lillux::time::unix_secs_now();
+        // Every request names the grant its signer holds.
+        let grant_digest = std::fs::read(
+            crate::offline_operation::authorized_keys_dir(state).join(format!(
+                "{}.toml",
+                compute_fingerprint(&operator.public_key())
+            )),
+        )
+        .ok()
+        .map(|bytes| lillux::sha256_hex(&bytes));
         let body = RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
             signer_fingerprint: compute_fingerprint(&operator.public_key()),
-            signer_grant_digest: None,
+            signer_grant_digest: grant_digest,
             signer_origin_site_id: None,
             operation: operation.to_owned(),
             arguments,
