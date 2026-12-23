@@ -1758,6 +1758,7 @@ pub(crate) fn reset_execution_history_for_test(
         host: &BareHost,
         node: &node,
         arrived_local: false,
+        receipt: None,
     })
 }
 
@@ -3285,6 +3286,7 @@ managed_activation:
                 host: &BareHost,
                 node: &node,
                 arrived_local: false,
+                receipt: None,
             })
         };
         // A node whose bindings already match its bundles: the effect and its
@@ -3369,6 +3371,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: false,
+            receipt: None,
         })
         .unwrap_err();
         assert!(
@@ -3449,6 +3452,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: true,
+            receipt: None,
         };
         let logged = || {
             ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, node.verifying_key())

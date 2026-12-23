@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::bundle_apply;
 use super::bundle_set_update_op;
-use super::contract::{RequestBody, SignedRequest};
+use super::contract::{RequestBody, SignedReceipt, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
     FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
@@ -75,6 +75,10 @@ pub struct HandlerContext<'a> {
     pub node: &'a NodeIdentity,
     /// Whether the request arrived on the node's operator socket.
     pub arrived_local: bool,
+    /// The receipt already written for this request, set only for the effect
+    /// of a receipt-first operation, which can then check that what it is
+    /// about to make is what the receipt names.
+    pub receipt: Option<&'a SignedReceipt>,
 }
 
 impl HandlerContext<'_> {

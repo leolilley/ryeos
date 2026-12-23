@@ -1226,6 +1226,7 @@ impl<'a> Applier<'a> {
             host: self.host,
             node: self.node,
             arrived_local: candidate.arrived_local,
+            receipt: None,
         };
         let outcome = self.run_handler(spec, &context, state, &mut pending, persists);
         let (receipt, _) = match outcome {
@@ -1416,7 +1417,11 @@ impl<'a> Applier<'a> {
                     }
                     receipt
                 };
-                let result = bound_result(effect(context)?);
+                let with_receipt = HandlerContext {
+                    receipt: Some(&receipt),
+                    ..*context
+                };
+                let result = bound_result(effect(&with_receipt)?);
                 Ok((receipt, result))
             }
         }
