@@ -38,6 +38,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     let project = common::process_scopes::tempdir().expect("project tempdir");
     local_worker_route::plant_directive(project.path(), "test/local_route", &fixture)
         .expect("plant directive");
+    adopt(project.path());
     let (status, body) = tokio::time::timeout(
         std::time::Duration::from_secs(60),
         h.post_execute(
@@ -52,7 +53,15 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         let stderr = h.drain_stderr_nonblocking().await;
-        panic!("the run did not succeed: {status}\nbody={body:#}\n--- daemon stderr ---\n{stderr}");
+        let modes = modes_under(&[
+            project.path(),
+            &h.state_path
+                .join(".ryeos/bundles")
+                .join(local_worker_route::BUNDLE),
+        ]);
+        panic!(
+            "the run did not succeed: {status}\nbody={body:#}\n--- owners and modes (uid:gid mode path) ---\n{modes}\n--- daemon stderr ---\n{stderr}"
+        );
     }
     assert!(
         body["result"]["result"]
@@ -82,4 +91,48 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
         .expect("collect");
     assert_eq!(keys.len(), 1, "exactly one provider-call record: {keys:?}");
     assert_eq!(keys[0].len(), 64, "the cache key is a sha256: {keys:?}");
+}
+
+/// Owner and mode of every entry under `roots`, for a failure message: the
+/// node's refusals do not name the path they were refused on.
+fn modes_under(roots: &[&Path]) -> String {
+    use std::os::unix::fs::MetadataExt as _;
+    fn walk(path: &Path, out: &mut String) {
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            out.push_str(&format!(
+                "{}:{} {:o} {}\n",
+                meta.uid(),
+                meta.gid(),
+                meta.mode() & 0o7777,
+                path.display()
+            ));
+            if meta.is_dir()
+                && let Ok(entries) = std::fs::read_dir(path)
+            {
+                for entry in entries.flatten() {
+                    walk(&entry.path(), out);
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    for root in roots {
+        walk(root, &mut out);
+    }
+    out
+}
+
+/// In the real process-scope mode the test process is an administrator and the
+/// node runs as another account: hand it the project the test just filled in,
+/// so the node can write beside the planted items. Nothing without that mode.
+fn adopt(path: &Path) {
+    if let Some(account) = std::env::var_os(common::process_scopes::SCOPE_ACCOUNT_ENV) {
+        let status = std::process::Command::new("chown")
+            .arg("-R")
+            .arg(account)
+            .arg(path)
+            .status()
+            .expect("run chown");
+        assert!(status.success(), "chown of {} failed", path.display());
+    }
 }
