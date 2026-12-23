@@ -3251,7 +3251,10 @@ pub(crate) mod tests {
         .unwrap()
         .project;
         let provenance = ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
-            project.path().canonicalize().unwrap(),
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(
+                &project.path().canonicalize().unwrap(),
+            )
+            .unwrap(),
             minimal_engine(),
             authority,
         )

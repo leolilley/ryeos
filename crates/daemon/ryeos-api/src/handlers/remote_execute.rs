@@ -100,7 +100,8 @@ pub async fn handle(
             // operator).
             let canonical =
                 ryeos_app::live_project_path::admit_handler_live_path(&state, &ctx, path)?
-                    .canonical;
+                    .into_parts()
+                    .0;
             let ref_str = config::local_project_identity(&canonical)
                 .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?
                 .to_owned();

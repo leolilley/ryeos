@@ -13,6 +13,10 @@ pub mod external_execution;
 mod inspection_cleanup;
 pub use inspection_cleanup::MAX_INSPECTION_COPY_GROUP_PHYSICAL_REGISTRATIONS;
 pub(crate) use inspection_cleanup::{InspectionCopyCleanup, InspectionCopyDisposal};
+mod thread_failure_reason;
+#[cfg(test)]
+mod thread_failure_reason_guard_tests;
+pub use thread_failure_reason::FailureRecord;
 mod original_deadline;
 mod original_native;
 pub(crate) use original_inspection::RuntimeInspectionReferenceRelease;
@@ -1068,6 +1072,7 @@ pub struct RuntimeThreadHistoryDiscardReport {
     pub hook_dispatch_ledger: usize,
     pub runtime_action_intents: usize,
     pub recovery_waits: usize,
+    pub thread_failure_reasons: usize,
     pub thread_launch_claims: usize,
     pub thread_launch_epochs: usize,
     pub execution_workspaces: usize,
@@ -1090,6 +1095,7 @@ impl RuntimeThreadHistoryDiscardReport {
             self.hook_dispatch_ledger,
             self.runtime_action_intents,
             self.recovery_waits,
+            self.thread_failure_reasons,
             self.thread_launch_claims,
             self.thread_launch_epochs,
             self.execution_workspaces,
@@ -2239,6 +2245,13 @@ CREATE INDEX IF NOT EXISTS idx_thread_runtime_chain_root
 
 CREATE INDEX IF NOT EXISTS idx_thread_runtime_workspace_view
     ON thread_runtime(workspace_id, workspace_view_identity, thread_id);
+
+-- Why a launch failed for a thread that has no runtime row yet: the reason is
+-- kept here, once, and read back beside the runtime row's own.
+CREATE TABLE IF NOT EXISTS thread_failure_reason (
+    thread_id TEXT PRIMARY KEY,
+    failure_diagnostics TEXT NOT NULL
+);
 
 -- One serialized allocation index over every exact resource-bearing process
 -- occurrence. Operational thread/session tables retain their own lifecycle
@@ -5505,6 +5518,24 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     sqlite_schema::ColumnSpec {
                         name: "created_at_ms",
                         col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                ],
+            },
+            sqlite_schema::TableSpec {
+                name: "thread_failure_reason",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "thread_id",
+                        col_type: "TEXT",
+                        pk: true,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "failure_diagnostics",
+                        col_type: "TEXT",
                         pk: false,
                         not_null: true,
                     },
@@ -17388,6 +17419,7 @@ impl RuntimeDb {
                     hook_dispatch_ledger: count(connection, "hook_dispatch_ledger")?,
                     runtime_action_intents: count(connection, "runtime_action_intent")?,
                     recovery_waits: count(connection, "thread_recovery_wait")?,
+                    thread_failure_reasons: count(connection, "thread_failure_reason")?,
                     thread_launch_claims: count(connection, "thread_launch_claim")?,
                     thread_launch_epochs: count(connection, "thread_launch_epoch")?,
                     execution_workspaces: count(connection, "execution_workspace")?,
@@ -17420,6 +17452,7 @@ impl RuntimeDb {
                 hook_dispatch_ledger: conn.execute("DELETE FROM hook_dispatch_ledger", [])?,
                 runtime_action_intents: conn.execute("DELETE FROM runtime_action_intent", [])?,
                 recovery_waits: conn.execute("DELETE FROM thread_recovery_wait", [])?,
+                thread_failure_reasons: conn.execute("DELETE FROM thread_failure_reason", [])?,
                 thread_runtime: conn.execute("DELETE FROM thread_runtime", [])?,
             };
             conn.execute(
@@ -20420,6 +20453,10 @@ impl RuntimeDb {
                         params![&thread_id],
                     )?;
                     deleted += conn.execute(
+                        "DELETE FROM thread_failure_reason WHERE thread_id=?1",
+                        params![&thread_id],
+                    )?;
+                    deleted += conn.execute(
                         "DELETE FROM thread_commands WHERE thread_id=?1",
                         params![&thread_id],
                     )?;
@@ -21376,53 +21413,6 @@ impl RuntimeDb {
             }
             self.get_runtime_info(thread_id)?
                 .ok_or_else(|| anyhow::anyhow!("thread_runtime row disappeared for {thread_id}"))
-        })
-    }
-
-    /// Record why the thread's launch failed, once. Returns whether this call
-    /// wrote the document: a thread that already holds one, or has no runtime
-    /// row, is left unchanged and reports `false`.
-    pub fn record_thread_failure_diagnostics(
-        &self,
-        thread_id: &str,
-        diagnostics: &ThreadFailureDiagnostics,
-    ) -> Result<bool> {
-        diagnostics.validate()?;
-        let encoded =
-            serde_json::to_string(diagnostics).context("encode thread failure diagnostics")?;
-        self.conn.with_sql(|conn| {
-            let changed = conn.execute(
-                "UPDATE thread_runtime SET failure_diagnostics=?2
-                  WHERE thread_id=?1 AND failure_diagnostics IS NULL",
-                params![thread_id, encoded],
-            )?;
-            Ok(changed == 1)
-        })
-    }
-
-    /// The stored failure diagnostics of the thread, or `None` when none was
-    /// recorded. A stored document of another version or beyond its bound is
-    /// an error.
-    pub fn read_thread_failure_diagnostics(
-        &self,
-        thread_id: &str,
-    ) -> Result<Option<ThreadFailureDiagnostics>> {
-        self.conn.with_sql(|conn| {
-            let text: Option<Option<String>> = conn
-                .query_row(
-                    "SELECT failure_diagnostics FROM thread_runtime WHERE thread_id = ?1",
-                    params![thread_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            text.flatten()
-                .map(|raw| {
-                    let diagnostics: ThreadFailureDiagnostics = serde_json::from_str(&raw)
-                        .context("decode stored thread failure diagnostics")?;
-                    diagnostics.validate()?;
-                    Ok(diagnostics)
-                })
-                .transpose()
         })
     }
 
@@ -25689,6 +25679,7 @@ mod tests {
                 dev: 1,
                 ino: 1,
             }),
+            confined_workspace: None,
         };
         let runtime_key = lillux::crypto::Ed25519SigningKey::from_seed(&[21; 32]);
         let runtime_document =
@@ -34005,26 +33996,88 @@ mod tests {
         db.insert_thread_runtime("t", "t").unwrap();
         assert_eq!(db.read_thread_failure_diagnostics("t").unwrap(), None);
         let first = ThreadFailureDiagnostics::new("spawn", "spawn item: no such file");
-        assert!(db.record_thread_failure_diagnostics("t", &first).unwrap());
+        assert_eq!(
+            db.record_thread_failure_diagnostics("t", &first).unwrap(),
+            FailureRecord::Written
+        );
         assert_eq!(
             db.read_thread_failure_diagnostics("t").unwrap(),
             Some(first.clone())
         );
         let second = ThreadFailureDiagnostics::new("spawn", "a different reason");
-        assert!(
-            !db.record_thread_failure_diagnostics("t", &second).unwrap(),
+        assert_eq!(
+            db.record_thread_failure_diagnostics("t", &second).unwrap(),
+            FailureRecord::AlreadyHeld,
             "a second write is refused"
         );
         assert_eq!(
             db.read_thread_failure_diagnostics("t").unwrap(),
             Some(first)
         );
-        // A thread without a runtime row records nothing and reads nothing.
-        assert!(
-            !db.record_thread_failure_diagnostics("missing", &second)
-                .unwrap()
+    }
+
+    #[test]
+    fn a_thread_that_never_started_keeps_its_first_failure_reason() {
+        let (_tmp, db) = fresh_db();
+        assert_eq!(db.read_thread_failure_diagnostics("early").unwrap(), None);
+        let first = ThreadFailureDiagnostics::new("admit", "the first reason");
+        let second = ThreadFailureDiagnostics::new("spawn", "the second reason");
+        assert_eq!(
+            db.record_thread_failure_diagnostics("early", &first)
+                .unwrap(),
+            FailureRecord::Written
         );
-        assert_eq!(db.read_thread_failure_diagnostics("missing").unwrap(), None);
+        assert_eq!(
+            db.record_thread_failure_diagnostics("early", &second)
+                .unwrap(),
+            FailureRecord::AlreadyHeld
+        );
+        assert_eq!(
+            db.read_thread_failure_diagnostics("early").unwrap(),
+            Some(first.clone())
+        );
+
+        // A runtime row that appears later does not replace the reason held
+        // before the start, and a later write finds it held.
+        db.insert_thread_runtime("early", "early").unwrap();
+        assert_eq!(
+            db.record_thread_failure_diagnostics("early", &second)
+                .unwrap(),
+            FailureRecord::AlreadyHeld
+        );
+        assert_eq!(
+            db.read_thread_failure_diagnostics("early").unwrap(),
+            Some(first)
+        );
+    }
+
+    #[test]
+    fn a_reason_held_in_the_failure_table_goes_with_its_chain_and_with_a_reset() {
+        let (_tmp, db) = fresh_db();
+        let reason = ThreadFailureDiagnostics::new("admit", "a reason");
+        for thread in ["a", "b"] {
+            db.record_thread_failure_diagnostics(thread, &reason)
+                .unwrap();
+        }
+        assert_eq!(
+            db.inspect_thread_history_discard()
+                .unwrap()
+                .thread_failure_reasons,
+            2
+        );
+        db.fixture_delete_chain_runtime("chain", &["a".to_owned()])
+            .unwrap();
+        assert_eq!(
+            db.inspect_thread_history_discard()
+                .unwrap()
+                .thread_failure_reasons,
+            1
+        );
+        assert_eq!(db.read_thread_failure_diagnostics("a").unwrap(), None);
+        assert_eq!(
+            db.read_thread_failure_diagnostics("b").unwrap(),
+            Some(reason)
+        );
     }
 
     #[test]
