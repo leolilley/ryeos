@@ -3581,6 +3581,38 @@ rows:
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-11a
 - kind: service
+  id: identity/end-grant
+  gap: none
+  params:
+    ends_at: not-a-time
+    fingerprint: $exact_grant
+  today:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's placeholder request names an end that is not a time, and every shape whose scope reaches the grant stops on that input (`ends_at must be none or a canonical RFC 3339 UTC time`), an answer an owner could act on; another identity at scope own gets the answer an absent fingerprint gets; notice is judged by the role and tested in the ryeos-api end_grant tests
+- kind: service
   id: identity/grants/list
   gap: none
   today:
@@ -3668,38 +3700,6 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-- kind: service
-  id: identity/end-grant
-  gap: none
-  params:
-    fingerprint: $exact_grant
-    ends_at: not-a-time
-  today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
-    g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: stopped:method_invalid_arg
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
-    g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: stopped:method_invalid_arg
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-  not_reached: 'the table''s placeholder request names an end that is not a time, and every shape whose scope reaches the grant stops on that input (`ends_at must be none or a canonical RFC 3339 UTC time`), an answer an owner could act on; another identity at scope own gets the answer an absent fingerprint gets; notice is judged by the role and tested in the ryeos-api end_grant tests'
 - kind: service
   id: identity/renew-key
   gap: none
@@ -5147,7 +5147,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before'
+  why: the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before
   changes_with: AR-42a1
   not_reached: the handler's own checks come after the gate, which needs the manifest hash of the record to name its owner; the table sends no record, so every call stops `request_field_missing`, a typed answer an owner could act on; the verifier's owner and key checks are tested in the engine publication tests and `authority_family_publication`
 - kind: service
@@ -6509,8 +6509,8 @@ rows:
   id: scheduler/next_fires
   gap: none
   params:
-    schedule_id: answer-table
     count: 1
+    schedule_id: answer-table
   today:
     g01_full: stopped:internal
     g02_exact: stopped:authority_unavailable
