@@ -70,6 +70,9 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> (u16, 
         )
         .await
         .expect("post /execute");
+    if status.as_u16() >= 500 {
+        eprintln!("node log tail:\n{}", h.stderr_tail(60));
+    }
     (status.as_u16(), body)
 }
 
