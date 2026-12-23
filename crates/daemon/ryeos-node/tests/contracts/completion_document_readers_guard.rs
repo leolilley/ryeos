@@ -49,6 +49,12 @@ const READERS: &[(&str, &str)] = &[
         "crates/daemon/ryeos-node/src/offline_operation/bundle_set_update_op.rs",
         "bytes",
     ),
+    // The head's digest, to tell whether an outcome record's restored
+    // completion is still the head.
+    (
+        "crates/daemon/ryeos-node/src/bundle_set_update_outcome.rs",
+        "bytes",
+    ),
     // Existence only.
     (
         "crates/engine/ryeos-node-runtime/src/act_applier/mod.rs",

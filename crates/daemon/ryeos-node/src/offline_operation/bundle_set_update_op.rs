@@ -27,6 +27,8 @@ use crate::bundle_set_update_prepared::{self, BundleSetUpdatePrepared, PREPARED_
 use crate::bundle_set_update_stage::{self, BundleSetUpdateStage, StageReadError};
 use crate::init::update_proof::GrantPosition;
 
+use crate::bundle_set_update_outcome::{self, BundleSetUpdateOutcome, OUTCOME_SCHEMA};
+
 use super::applied_update;
 use super::contract::is_digest;
 use super::host::BundleSetUpdatePrepare;
@@ -474,22 +476,53 @@ fn abandoned(
 ) -> Result<Value> {
     let truncated = paths.len() > MAX_ABANDONED_PATHS;
     paths.truncate(MAX_ABANDONED_PATHS);
+    let record = BundleSetUpdateOutcome {
+        schema: OUTCOME_SCHEMA.to_owned(),
+        request_digest: ctx.request_digest.to_owned(),
+        outcome: "abandoned".to_owned(),
+        reason: reason.code().to_owned(),
+        prepared_digest: named_prepared.to_owned(),
+        successor_completion_digest: named_successor.to_owned(),
+        restored_completion_digest: head.map(str::to_owned),
+        live_bundle_set_digest: live_set.to_owned(),
+        missing: paths,
+        missing_truncated: truncated,
+    };
+    bundle_set_update_outcome::write(ctx.app_root, ctx.node.signing_key(), &record)?;
+    finish_abandoned(ctx, &record)
+}
+
+/// Report an abandoned update and clean up its stage and prepared record.
+/// Run by the effect that decided it and again by any later start that finds
+/// the record, so it is the same each time and applies nothing.
+fn finish_abandoned(ctx: &HandlerContext<'_>, record: &BundleSetUpdateOutcome) -> Result<Value> {
     eprintln!(
-        "bundle-set update {} abandoned: {}; old set {live_set} is live; send a new update to apply it",
-        ctx.request_digest,
-        reason.code()
+        "bundle-set update {} abandoned: {}; old set {} is live; send a new update to apply it",
+        ctx.request_digest, record.reason, record.live_bundle_set_digest
     );
     clean(ctx.app_root, ctx.request_digest)?;
-    Ok(json!({
-        "outcome": "abandoned",
-        "reason": reason.code(),
-        "prepared_digest": named_prepared,
-        "successor_completion_digest": named_successor,
-        "restored_completion_digest": head,
-        "live_bundle_set_digest": live_set,
-        "missing": paths,
-        "missing_truncated": truncated,
-    }))
+    Ok(record.result())
+}
+
+/// The outcome record a start already wrote for this request, if any. One
+/// that names another prepared record than the receipt's is refused, never
+/// overwritten.
+fn recorded_outcome(
+    ctx: &HandlerContext<'_>,
+    named_prepared: &str,
+) -> Result<Option<BundleSetUpdateOutcome>> {
+    let node_key = ctx.node.signing_key().public_key();
+    let Some(record) =
+        bundle_set_update_outcome::read(ctx.app_root, ctx.request_digest, &node_key)?
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        record.prepared_digest == named_prepared,
+        "the outcome record names prepared record {}, not {named_prepared}, which the receipt names",
+        record.prepared_digest
+    );
+    Ok(Some(record))
 }
 
 /// Apply the prepared record the receipt names, and nothing else. The record
@@ -510,6 +543,9 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
     };
     let named_prepared = text("prepared_digest")?;
     let named_successor = text("successor_completion_digest")?;
+    if let Some(record) = recorded_outcome(ctx, &named_prepared)? {
+        return finish_abandoned(ctx, &record);
+    }
     let node_key = ctx.node.signing_key().public_key();
     let on_disk_first =
         bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?;
@@ -536,6 +572,7 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
     )?;
     let Some(prepared) = on_disk else {
         bundle_set_update_stage::remove(ctx.app_root, ctx.request_digest)?;
+        bundle_set_update_outcome::remove_all(ctx.app_root)?;
         return Ok(json!({ "outcome": "applied", "note": "an earlier run finished this update" }));
     };
     if step == EffectStep::Apply {
@@ -558,6 +595,8 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
         )?;
     }
     clean(ctx.app_root, ctx.request_digest)?;
+    // The applied set makes every abandoned-update record moot.
+    bundle_set_update_outcome::remove_all(ctx.app_root)?;
     Ok(json!({
         "outcome": "applied",
         "successor_completion_digest": named_successor,
