@@ -150,7 +150,8 @@ pub struct StoredRecordFinding {
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
     /// `provider config charge cap`, `key link`, `registry pin`,
-    /// `remote pin`, `authorized-key grant` or `admission token`.
+    /// `remote pin`, `authorized-key grant`, `admission token` or
+    /// `node hook source`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2354,6 +2355,7 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     found.extend(detect_accounting_ledger(app_root)?);
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
+    found.extend(detect_renamed_node_hooks(app_root)?);
     found.extend(detect_registry_pin_fingerprints(app_root)?);
     found.extend(remote_pins::detect_remote_pins(app_root)?);
     found.extend(crate::node_upgrade_grants::detect_stale_grants(app_root)?);
@@ -2361,6 +2363,25 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
         app_root,
     )?);
     Ok(found)
+}
+
+/// The node's own hook source at the node hook layer's earlier item path.
+/// Nothing in the plan renames it (the owner signs it again), so it is a
+/// finding the owner cures by hand, with the text doctor and the launch
+/// refusal give.
+fn detect_renamed_node_hooks(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
+    let file = ryeos_engine::hooks::renamed_node_hooks_file(app_root);
+    match std::fs::symlink_metadata(&file) {
+        Ok(_) => Ok(vec![StoredRecordFinding {
+            record_kind: "node hook source",
+            file: file.display().to_string(),
+            found: "config:ryeos-runtime/hooks/operator".to_owned(),
+            expected: "config:ryeos-runtime/hooks/node".to_owned(),
+            cure: ryeos_engine::hooks::hook_layer_renamed_cure(app_root),
+        }]),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
 }
 
 /// Reader 7: every file left in `<app>/.ryeos/node/trust/links/`. Key links
@@ -6313,6 +6334,23 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.yaml"), "schema: ryeos/registry-pin/v1\n").unwrap();
         assert!(detect_stored_records(app.path()).is_err());
+    }
+
+    #[test]
+    fn a_node_hook_source_at_the_earlier_path_is_a_finding_naming_the_rename() {
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(detect_stored_records(app.path()), Ok(Vec::new()));
+        let file = ryeos_engine::hooks::renamed_node_hooks_file(app.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "category: ryeos-runtime/hooks\n").unwrap();
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["node hook source"]);
+        assert!(
+            found[0].file.ends_with("hooks/operator.yaml"),
+            "{:?}",
+            found[0]
+        );
+        assert!(found[0].cure.contains("hooks/node.yaml"), "{:?}", found[0]);
     }
 
     #[test]

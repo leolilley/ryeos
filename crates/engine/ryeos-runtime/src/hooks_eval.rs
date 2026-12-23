@@ -422,7 +422,7 @@ mod tests {
                     ..make_hook("infra", "graph_step_completed")
                 }],
                 context: vec![make_hook("context", "graph_step_completed")],
-                operator: vec![make_hook("operator", "graph_step_completed")],
+                node: vec![make_hook("node", "graph_step_completed")],
                 project: vec![make_hook("project", "graph_step_completed")],
             },
             &schemas(),
@@ -436,7 +436,7 @@ mod tests {
                 HookLayer::Builtin,
                 HookLayer::Infrastructure,
                 HookLayer::Context,
-                HookLayer::Operator,
+                HookLayer::Node,
                 HookLayer::Project,
             ]
         );

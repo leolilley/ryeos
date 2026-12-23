@@ -303,7 +303,7 @@ fn empty_hook_plan() -> Value {
         "builtin":{"hooks":[],"dispatch_caps":[]},
         "infrastructure":{"hooks":[],"dispatch_caps":[]},
         "context":{"hooks":[],"dispatch_caps":[]},
-        "operator":{"hooks":[],"dispatch_caps":[]},
+        "node":{"hooks":[],"dispatch_caps":[]},
         "project":{"hooks":[],"dispatch_caps":[]},
         "sources":[]
     })
