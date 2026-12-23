@@ -48,7 +48,7 @@ impl CatalogUploaderRefusal {
 
     pub const fn message(self) -> &'static str {
         match self {
-            Self::NotListed => "the caller is not a listed uploader of this catalog",
+            Self::NotListed => "the principal is not a listed uploader of this catalog",
             Self::Frozen => "this catalog namespace is frozen",
         }
     }

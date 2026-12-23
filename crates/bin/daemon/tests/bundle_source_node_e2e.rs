@@ -111,10 +111,7 @@ async fn an_upload_from_an_unlisted_key_is_refused_with_its_code_and_opens_no_se
     let h = start(Some(stranger_fp)).await;
     let (status, body) = service(&h, "service:bundle-catalog/upload", upload()).await;
     assert_eq!(status, 403, "{body:#}");
-    assert!(
-        body.to_string().contains("catalog_uploader_not_authorized"),
-        "{body:#}"
-    );
+    assert_eq!(body["code"], "catalog_uploader_not_authorized", "{body:#}");
     assert!(
         !body.to_string().contains("upload_session_id"),
         "a refused upload named a session: {body:#}"
@@ -148,8 +145,5 @@ async fn a_publish_from_an_unlisted_key_is_refused_with_the_same_code() {
     )
     .await;
     assert_eq!(status, 403, "{body:#}");
-    assert!(
-        body.to_string().contains("catalog_uploader_not_authorized"),
-        "{body:#}"
-    );
+    assert_eq!(body["code"], "catalog_uploader_not_authorized", "{body:#}");
 }
