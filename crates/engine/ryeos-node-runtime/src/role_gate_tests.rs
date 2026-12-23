@@ -23,7 +23,7 @@ fn a_named_role_adds_its_capabilities_and_the_handed_on_names_have_no_repeats() 
     let reader = role(
         "reader",
         &format!(
-            "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\n"
+            "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
         ),
     );
     let caller = caller_grant_from(
@@ -48,7 +48,7 @@ fn every_role_capability_is_an_entry_with_its_scope_and_judged_conditions() {
     let narrowed = role(
         "narrowed",
         &format!(
-            "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\n"
+            "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
         ),
     );
     let off_socket = caller_grant_from(
@@ -220,7 +220,7 @@ fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entr
     const STRANDED: &str = "ryeos.execute.service.external-content/stranded";
     let star = role(
         "star",
-        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     let check = |grant: &GrantContent, local_socket: bool| {
         let facts = RequestFacts {

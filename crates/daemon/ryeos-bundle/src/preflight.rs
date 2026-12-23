@@ -2992,7 +2992,7 @@ dispatch:
         let layout = BundleLayout::new("test-bundle");
         layout.sign_and_write(
             "node/roles/full.yaml",
-            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
         );
         let failures = collect_node_config_failures(
             &layout.ai_dir,
