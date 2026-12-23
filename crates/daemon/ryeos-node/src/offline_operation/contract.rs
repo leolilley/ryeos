@@ -283,6 +283,13 @@ pub struct ReceiptBody {
     /// Digest of every grant an authorization reset discarded, recorded
     /// before the grants were replaced. Empty for every other operation.
     pub discarded_grant_digests: Vec<String>,
+    /// The signer's public key as the grant held it when the request was
+    /// applied, tagged `<algorithm>:<base64>`. Set by operations whose
+    /// applied effect later stands for the signer's consent, so a reader can
+    /// verify the request itself without the signer's grant. Absent on every
+    /// other receipt, which keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_public_key: Option<String>,
     pub recorded_at: String,
 }
 

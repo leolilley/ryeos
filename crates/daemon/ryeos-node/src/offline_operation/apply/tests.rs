@@ -1759,6 +1759,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
                 measured_preconditions: BTreeMap::new(),
                 result: json!({ "effect": "follows this receipt" }),
                 discarded_grant_digests: vec![grant],
+                signer_public_key: None,
             },
         )
         .unwrap();
@@ -2131,6 +2132,7 @@ fn a_node_that_died_between_the_receipt_and_the_intent_record_still_makes_the_ef
                 measured_preconditions: BTreeMap::new(),
                 result: json!({ "effect": "follows this receipt" }),
                 discarded_grant_digests: Vec::new(),
+                signer_public_key: None,
             },
         )
         .unwrap();

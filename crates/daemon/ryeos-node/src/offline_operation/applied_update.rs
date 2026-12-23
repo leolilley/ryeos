@@ -48,6 +48,12 @@ pub enum Refusal {
     OtherOperation,
     /// The receipt's signer is not the one named.
     SignerDiffers,
+    /// The receipt records no signer key, or one whose fingerprint is not the
+    /// signer's.
+    SignerKeyDiffers,
+    /// The embedded request does not verify under the recorded key, or is not
+    /// the request the receipt and the caller name.
+    RequestSignatureInvalid,
     /// The receipt does not record a prepared update (a refusal or another
     /// shape).
     NotPrepared,
@@ -68,6 +74,12 @@ impl std::fmt::Display for Refusal {
                 f.write_str("the receipt is for an operation other than a bundle-set update")
             }
             Self::SignerDiffers => f.write_str("the receipt's signer is not the one named"),
+            Self::SignerKeyDiffers => f.write_str(
+                "the receipt's recorded signer key is missing or is not the signer's key",
+            ),
+            Self::RequestSignatureInvalid => {
+                f.write_str("the request's signature does not verify under the recorded key")
+            }
             Self::NotPrepared => f.write_str("the receipt does not record a prepared update"),
             Self::SuccessorDiffers => f.write_str("the receipt names another successor completion"),
             Self::GrantNotInLog => {
@@ -107,6 +119,7 @@ impl AppliedUpdate {
 /// What is judged about one receipt, with the ledger and the log already read.
 fn judge(
     receipt: Option<SignedReceipt>,
+    request_digest: &str,
     signer_fingerprint: &str,
     successor: Option<&str>,
     grant_in_log: impl Fn(&str) -> bool,
@@ -118,6 +131,23 @@ fn judge(
     }
     if body.signer_fingerprint != signer_fingerprint {
         return Err(Refusal::SignerDiffers);
+    }
+    // The person's own signature, not the node's word for it: the key the
+    // receipt recorded must be the signer's, and the request must verify under
+    // it. No grant or trust record is read, so a grant revoked since does not
+    // change the answer.
+    let key = receipt
+        .body
+        .signer_public_key
+        .as_deref()
+        .and_then(|text| lillux::crypto::PublicKey::parse(text).ok())
+        .filter(|key| lillux::crypto::fingerprint(key) == signer_fingerprint)
+        .ok_or(Refusal::SignerKeyDiffers)?;
+    if receipt.body.request.digest().ok().as_deref() != Some(request_digest)
+        || receipt.body.request_digest != request_digest
+        || receipt.body.request.verify_signature(&key).is_err()
+    {
+        return Err(Refusal::RequestSignatureInvalid);
     }
     let result = &receipt.body.result;
     if result.get("outcome").and_then(Value::as_str) != Some(OUTCOME_PREPARED) {
@@ -167,14 +197,20 @@ pub fn check(
     let log =
         ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, node.verifying_key())
             .map_err(unreadable)?;
-    judge(receipt, signer_fingerprint, successor, |grant| {
-        log.entries().iter().any(|entry| {
-            entry
-                .body
-                .as_ref()
-                .is_some_and(|b| b.after.as_deref() == Some(grant))
-        })
-    })
+    judge(
+        receipt,
+        request_digest,
+        signer_fingerprint,
+        successor,
+        |grant| {
+            log.entries().iter().any(|entry| {
+                entry
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b.after.as_deref() == Some(grant))
+            })
+        },
+    )
 }
 
 #[cfg(test)]

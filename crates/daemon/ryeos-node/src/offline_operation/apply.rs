@@ -1387,6 +1387,7 @@ impl<'a> Applier<'a> {
                         measured_preconditions: pending.measured_preconditions.clone(),
                         result: result.clone(),
                         discarded_grant_digests: Vec::new(),
+                        signer_public_key: None,
                     },
                 )?;
                 Ok((receipt, result))
@@ -1409,6 +1410,7 @@ impl<'a> Applier<'a> {
                                 .receipt_result
                                 .unwrap_or_else(|| json!({ "effect": "follows this receipt" })),
                             discarded_grant_digests: prepared.discarded_grant_digests,
+                            signer_public_key: prepared.signer_public_key,
                         },
                     )?;
                     pending.phase = Phase::Receipted;

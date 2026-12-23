@@ -168,6 +168,9 @@ pub struct Prepared {
     /// say than that the effect follows (the digest of what the effect will
     /// write, for one). `None` records that the effect follows.
     pub receipt_result: Option<Value>,
+    /// The signer's public key, for an operation whose receipt must let a
+    /// reader verify the request without the signer's grant.
+    pub signer_public_key: Option<String>,
 }
 
 impl Prepared {
@@ -176,6 +179,7 @@ impl Prepared {
         Self {
             discarded_grant_digests,
             receipt_result: None,
+            signer_public_key: None,
         }
     }
 }

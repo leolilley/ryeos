@@ -202,6 +202,7 @@ impl<'a> Ledger<'a> {
                 measured_preconditions: draft.measured_preconditions,
                 result: draft.result,
                 discarded_grant_digests: draft.discarded_grant_digests,
+                signer_public_key: draft.signer_public_key,
                 recorded_at: lillux::time::iso8601_now(),
             },
             self.node.signing_key(),
@@ -231,6 +232,7 @@ pub(super) struct ReceiptDraft {
     pub measured_preconditions: std::collections::BTreeMap<String, String>,
     pub result: Value,
     pub discarded_grant_digests: Vec<String>,
+    pub signer_public_key: Option<String>,
 }
 
 #[cfg(test)]
@@ -278,6 +280,7 @@ mod tests {
             measured_preconditions: Default::default(),
             result: serde_json::json!({"tag": tag}),
             discarded_grant_digests: Vec::new(),
+            signer_public_key: None,
         }
     }
 
