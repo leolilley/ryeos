@@ -99,10 +99,10 @@ fn supplied_key(dir: &Path) -> std::path::PathBuf {
 /// Every file under the node's authority log and its grant files, by relative
 /// path and content digest: a run that wrote genesis again or rewrote a grant
 /// changes it.
-fn authority_files(app_root: &Path) -> std::collections::BTreeMap<String, String> {
+fn authority_files(app_root: &Path, dirs: &[&str]) -> std::collections::BTreeMap<String, String> {
     let ai = app_root.join(ryeos_engine::AI_DIR);
     let mut found = std::collections::BTreeMap::new();
-    let mut pending = vec![ai.join("node/authority-log"), ai.join("node/auth")];
+    let mut pending = dirs.iter().map(|dir| ai.join(dir)).collect::<Vec<_>>();
     while let Some(path) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&path) else {
             continue;
@@ -132,7 +132,7 @@ fn assert_second_init_writes_no_genesis(
     holder: Option<&str>,
 ) {
     init_report(app_root, home, key, holder);
-    let before = authority_files(app_root);
+    let before = authority_files(app_root, &["node/authority-log", "node/auth"]);
     assert!(
         before
             .keys()
@@ -142,7 +142,7 @@ fn assert_second_init_writes_no_genesis(
     init_report(app_root, home, key, holder);
     assert_eq!(
         before,
-        authority_files(app_root),
+        authority_files(app_root, &["node/authority-log", "node/auth"]),
         "a second init wrote genesis again or changed a grant"
     );
 }
@@ -195,14 +195,14 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
     );
     let printed_plan = printed(&plan);
     let digest = printed_plan
-        .split(|c: char| !(c.is_ascii_hexdigit() || c == ':' || c == 's' || c == 'h' || c == 'a'))
-        .find(|word| {
-            word.strip_prefix("sha256:")
-                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        })
-        .unwrap_or_else(|| panic!("the plan prints a digest: {printed_plan}"))
+        .lines()
+        .find_map(|line| line.strip_prefix("plan digest: "))
+        .unwrap_or_else(|| panic!("the plan prints its digest: {printed_plan}"))
+        .trim()
         .to_owned();
-    let before = authority_files(app);
+    // The grants are what a re-admission must leave alone; admitting core is
+    // itself a logged act, so the log is not compared here.
+    let before = authority_files(app, &["node/auth"]);
     let applied = ryeos(
         app,
         home,
@@ -213,6 +213,8 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
             text(app),
             "--source",
             text(&bundles),
+            "--replace-node-policy-generation",
+            "--replace-substrate-identity",
             "--confirm",
             &digest,
         ],
@@ -221,7 +223,7 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
     assert!(record.exists(), "the upgrade's init admitted core again");
     assert_eq!(
         before,
-        authority_files(app),
-        "the upgrade's init wrote genesis again or changed a grant"
+        authority_files(app, &["node/auth"]),
+        "the upgrade's init changed a grant"
     );
 }
