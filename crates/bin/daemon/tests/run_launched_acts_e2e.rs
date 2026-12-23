@@ -33,6 +33,7 @@ const OWNER_SCOPES: &[&str] = &[
     "ryeos.execute.service.scheduler/reauthorize",
     "ryeos.execute.service.vault/set",
     "ryeos.read.project.live",
+    "ryeos.write.project.live",
 ];
 
 fn public_key_text(key: &Ed25519SigningKey) -> String {
