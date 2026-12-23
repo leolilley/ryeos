@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-23T05:56:16Z:b097ecba6486acf2c37981b485cda14a91d2606bd3129397e3a9c5e0b18bd9ae:ed25519.BfqeARpbsvYBAT19eujSjyDDSV2t1bF8HjkZ+PCxevsUE17Rx3qTDGST8+RlvWYjA568UYcd/5mZQtiWarz7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T06:53:28Z:e893a31f75d9cf9357e646e4ec63ebc4fb9cbf1c2b2d25f1f2008744b2e84634:ed25519./GCrRXDXWmmOdvc8dC5zQBoEUcs9fYJxeb3OU2wXAI1dZa51O6jmsw9WihJAwLduvKP23i9p2p+b/Is6hylnCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -205,7 +205,7 @@ expect "recorded, not yet passed" ended "$cleared" admit
 
 sleep 8
 expect "after the end the leaver role gives" ended "$kept" admit
-expect "after the end the direct capability is gone" ended "$cleared" refuse
+expect "after the end the direct capability is gone" ended "$cleared" refuse missing_required_capability
 
 got="$(as_key operator identity/revoke-key "{\"fingerprint\":\"$(fingerprint_of revoked)\",\"reason\":\"ar44b1 end proof\"}")"
 if [[ "${got%% *}" == 200 ]]; then
@@ -214,8 +214,8 @@ else
     note "FAIL revoking: ${got:0:400}"
     exit 1
 fi
-expect "revoked, at once" revoked "$kept" refuse
-expect "revoked, at once" revoked "$cleared" refuse
+expect "revoked, at once" revoked "$kept" refuse grant_revoked
+expect "revoked, at once" revoked "$cleared" refuse grant_revoked
 
 got="$(as_key operator identity/grants/list '{}')"
 if [[ "${got%% *}" == 200 && "$got" == *"\"ends_at\":\"$ends_at\""* && "$got" == *'"data_kept_until"'* ]]; then
