@@ -183,6 +183,15 @@ pub struct HandlerContext {
     /// it is never serialized and never caller input.
     #[serde(skip)]
     pub signed_request_digest: Option<String>,
+    /// Whether this call is itself an act of the person it acts for: set only
+    /// by the entry that authenticated the request (the signed invokers, the
+    /// browser-session invoker, the stopped-node host), never by a handler.
+    /// A service item that declares `requires_fresh_act: true` is refused when
+    /// it is false. Nested work (a run's callback, a detached or followed
+    /// child) never carries it. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub fresh_act: bool,
     /// Site of the node that forwarded this request under a delegation the
     /// caller signed. The caller is the delegating principal; this names the
     /// node that acted for it. `None` for every request that was not
@@ -298,6 +307,7 @@ impl HandlerContext {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -331,6 +341,7 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -365,6 +376,7 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -400,6 +412,7 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: Some(authenticated_grant_authority),
             signed_request_digest: None,
+            fresh_act: false,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -525,6 +538,18 @@ impl HandlerContext {
     pub fn with_signed_request_digest(mut self, digest: Option<String>) -> Self {
         self.signed_request_digest = digest;
         self
+    }
+
+    /// Record that this call is itself the act of the person it acts for.
+    /// Only an entry that authenticated the request calls it.
+    pub fn with_fresh_act(mut self, fresh: bool) -> Self {
+        self.fresh_act = fresh;
+        self
+    }
+
+    /// Whether this call is itself the act of the person it acts for.
+    pub fn is_fresh_act(&self) -> bool {
+        self.fresh_act
     }
 
     /// Record the node that forwarded this request under the caller's
@@ -992,6 +1017,10 @@ impl HandlerContext {
         narrowed.service_limits = crate::service_registry::ServiceLimits::default();
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
+        // Nested work is neither the request that launched it nor the
+        // person's own act: the fact and the digest end here.
+        narrowed.fresh_act = false;
+        narrowed.signed_request_digest = None;
         // A nested execution's own service calls are bound by the executor
         // from that execution's chain, never from this caller's.
         narrowed.invoking_chain_root = None;

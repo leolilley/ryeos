@@ -39,6 +39,21 @@ struct BoundInvocation {
     /// Whether the bound entry is a source a project-authored item declared.
     /// Read from the retained compiled binding, never from the request.
     project_authored_source: bool,
+    /// Whether the bound entry is something a person did (an affordance fired
+    /// by a selection, an input or a command), read from the retained compiled
+    /// binding and never from the request. Only then does the target keep the
+    /// browser request's fresh-act fact; a route or a source never does.
+    person_event: bool,
+}
+
+/// Whether a compiled affordance producer is a person's own event. Exhaustive,
+/// so a producer added later must be decided here.
+fn producer_is_a_persons_event(producer: CompiledUiProducer) -> bool {
+    match producer {
+        CompiledUiProducer::Selection | CompiledUiProducer::Input | CompiledUiProducer::Tokens => {
+            true
+        }
+    }
 }
 
 pub(crate) fn validate_prepared_operation_binding(
@@ -362,6 +377,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         dispatch_mode(bound.target.dispatch_class),
         &ctx,
         &invocation_ctx,
+        bound.person_event,
     )
     .with_seat_reader(crate::seat_auth::seat_thread_reader(&attachment)?);
 
@@ -1276,6 +1292,7 @@ fn resolve_binding_request(
                 }
             }
             Ok(BoundInvocation {
+                person_event: false,
                 project_authored_source: false,
                 target: surface_route.target.clone(),
                 params: Value::Object(params.clone()),
@@ -1299,6 +1316,7 @@ fn resolve_binding_request(
                     )
                 })?;
             Ok(BoundInvocation {
+                person_event: false,
                 project_authored_source: source.project_authored,
                 target: source.target.clone(),
                 params: bind_source_parameters(source, params, markers)?,
@@ -1419,6 +1437,7 @@ fn resolve_binding_request(
             };
             let params = resolve_session_markers(&params, markers)?;
             Ok(BoundInvocation {
+                person_event: producer_is_a_persons_event(actual_producer),
                 project_authored_source: false,
                 target: target.clone(),
                 params,
@@ -1744,15 +1763,20 @@ fn select_trusted_handler_context(
     dispatch_mode: UiDispatchMode,
     browser_context: &HandlerContext,
     invocation_context: &HandlerContext,
+    person_event: bool,
 ) -> HandlerContext {
+    // The target keeps the browser request's fresh-act fact only for a person's
+    // own event; this dispatch never creates the fact, it only keeps or drops
+    // what the browser-session invoker set on the request it served.
+    let fresh_act = browser_context.is_fresh_act() && person_event;
     match dispatch_mode {
         // These services intentionally operate on the transient browser
         // session and therefore need its session:<id> principal.
-        UiDispatchMode::SessionLocal => browser_context.clone(),
+        UiDispatchMode::SessionLocal => browser_context.clone().with_fresh_act(fresh_act),
         // Ordinary verified services execute under the durable principal and
         // scopes sealed into the execution context. Supplying the browser
         // session context here would create an identity mismatch.
-        UiDispatchMode::Verified => invocation_context.clone(),
+        UiDispatchMode::Verified => invocation_context.clone().with_fresh_act(fresh_act),
     }
 }
 
@@ -3252,11 +3276,41 @@ mod tests {
             UiDispatchMode::Verified,
             &browser_context,
             &invocation_context,
+            false,
         );
 
         assert_eq!(selected.fingerprint, invocation_context.fingerprint);
         assert_eq!(selected.scopes, invocation_context.scopes);
         assert!(selected.verified);
+    }
+
+    #[test]
+    fn the_target_keeps_the_fresh_act_only_for_a_persons_event() {
+        let browser_context = HandlerContext::new("session:session-1".to_string(), vec![], false)
+            .with_fresh_act(true);
+        let invocation_context = HandlerContext::new(
+            "fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+            vec!["ui.read".to_string()],
+            true,
+        );
+        for mode in [UiDispatchMode::Verified, UiDispatchMode::SessionLocal] {
+            let kept =
+                select_trusted_handler_context(mode, &browser_context, &invocation_context, true);
+            assert!(kept.is_fresh_act(), "a person's event keeps the fact");
+            let dropped =
+                select_trusted_handler_context(mode, &browser_context, &invocation_context, false);
+            assert!(!dropped.is_fresh_act(), "anything else drops it");
+        }
+        // The dispatch never creates the fact: a request that carried none
+        // hands none on, even for a person's event.
+        let plain = HandlerContext::new("session:session-1".to_string(), vec![], false);
+        let selected = select_trusted_handler_context(
+            UiDispatchMode::Verified,
+            &plain,
+            &invocation_context,
+            true,
+        );
+        assert!(!selected.is_fresh_act());
     }
 
     #[test]
@@ -3272,6 +3326,7 @@ mod tests {
             UiDispatchMode::SessionLocal,
             &browser_context,
             &invocation_context,
+            false,
         );
 
         assert_eq!(selected.fingerprint, browser_context.fingerprint);

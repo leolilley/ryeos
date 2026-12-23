@@ -9361,6 +9361,9 @@ fn standalone_operator_handler_context(
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+    // The stopped-node host is the operator's own act at the console, from the
+    // key it loaded.
+    .with_fresh_act(true)
 }
 
 /// Finish a standalone native host. A refusal keeps its owners inside the
