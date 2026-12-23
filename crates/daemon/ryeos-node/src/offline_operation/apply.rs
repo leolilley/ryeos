@@ -1404,7 +1404,9 @@ impl<'a> Applier<'a> {
                         ReceiptDraft {
                             request: request.clone(),
                             measured_preconditions: pending.measured_preconditions.clone(),
-                            result: json!({ "effect": "follows this receipt" }),
+                            result: prepared
+                                .receipt_result
+                                .unwrap_or_else(|| json!({ "effect": "follows this receipt" })),
                             discarded_grant_digests: prepared.discarded_grant_digests,
                         },
                     )?;

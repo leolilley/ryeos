@@ -2770,9 +2770,7 @@ pub(super) fn bundle_state_remove_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
         &arguments.bundle_id,
         arguments.namespace.as_deref(),
     )?;
-    Ok(Prepared {
-        discarded_grant_digests: vec![digest],
-    })
+    Ok(Prepared::discarding(vec![digest]))
 }
 
 pub(super) fn bundle_state_remove_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -2829,9 +2827,7 @@ pub(super) fn authorization_reset_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
     }
     // The operator must be known before the receipt promises the swap.
     operator_public(ctx)?;
-    Ok(Prepared {
-        discarded_grant_digests: digests,
-    })
+    Ok(Prepared::discarding(digests))
 }
 
 pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -3030,12 +3026,11 @@ pub(super) fn authorization_revoke_prepare(ctx: &HandlerContext<'_>) -> Result<P
             anyhow::bail!("{}: {error}", error.code());
         }
     }
-    Ok(Prepared {
-        discarded_grant_digests: plan
-            .into_iter()
+    Ok(Prepared::discarding(
+        plan.into_iter()
             .filter_map(|step| step.grant_digest)
             .collect(),
-    })
+    ))
 }
 
 pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Value> {

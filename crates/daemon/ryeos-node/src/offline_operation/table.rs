@@ -160,6 +160,20 @@ impl VerifiedInputs {
 /// and is appended before the effect runs.
 pub struct Prepared {
     pub discarded_grant_digests: Vec<String>,
+    /// What the receipt records as its result, when the operation has more to
+    /// say than that the effect follows (the digest of what the effect will
+    /// write, for one). `None` records that the effect follows.
+    pub receipt_result: Option<Value>,
+}
+
+impl Prepared {
+    /// A receipt that lists what the effect will discard and nothing else.
+    pub fn discarding(discarded_grant_digests: Vec<String>) -> Self {
+        Self {
+            discarded_grant_digests,
+            receipt_result: None,
+        }
+    }
 }
 
 pub type EffectFn = fn(&HandlerContext<'_>) -> Result<Value>;
