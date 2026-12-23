@@ -358,8 +358,9 @@ pub fn store_journal(app_root: &Path, journal: &BundleSetJournal) -> anyhow::Res
 
 /// Where a caller stages the candidate trees and registrations it passes to
 /// [`apply_stopped_bundle_set`] for transaction `transaction_id`. The
-/// transaction copies them into its own root and consumes them, and
-/// [`consume_journal`] removes whatever is left of this directory.
+/// transaction copies them into its own root and leaves them in place, so a
+/// restore can apply again from the same record; they stay until
+/// [`consume_journal`] removes this directory.
 pub fn prepared_sources_root(app_root: &Path, transaction_id: &str) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
@@ -1026,8 +1027,9 @@ fn materialize_new_candidates(
             action.new_registration_staging_path.as_deref().unwrap(),
         )?;
         // The caller's sources live outside the transaction root, so they are
-        // copied in through a sibling and consumed only once the transaction
-        // holds its own verified generation.
+        // copied in through a sibling. They stay where they are until
+        // `consume_journal` closes the transaction, so a restore can apply
+        // again from the same prepared record.
         stage_exact_tree(
             &tree_source,
             &tree_target,
@@ -1039,8 +1041,6 @@ fn materialize_new_candidates(
             &registration_target,
             action.new_registration_digest.as_deref().unwrap(),
         )?;
-        remove_tree_if_present(&tree_source)?;
-        remove_file_if_present(&registration_source)?;
     }
     Ok(())
 }
@@ -1682,7 +1682,7 @@ pub enum OwnRecovery {
     /// The start consumes the journal itself once the new completion verifies.
     CompletedNew,
     /// The journal was before the completion write; the old set is back and
-    /// the prepared sources went with the journal.
+    /// they are kept for the update's own re-apply, and `consume_journal` takes them.
     RestoredOld,
 }
 
@@ -2610,9 +2610,8 @@ mod tests {
         assert_new_generation(&set);
         assert_transaction_consumed(&set);
 
-        // Killed after the sources were copied in (they are consumed then):
-        // the old set is back and the sources are gone, so the same record
-        // cannot apply again.
+        // Killed after the sources were copied in: they are kept, so the same
+        // record applies again from them.
         let set = stopped_set();
         let app = set.root.path();
         {
@@ -2625,7 +2624,13 @@ mod tests {
         );
         assert_old_generation(&set);
         assert!(load_journal(app).unwrap().is_none());
-        assert!(set.sources.iter().all(|source| !source.exists()));
+        assert!(set.sources.iter().all(|source| source.exists()));
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, None);
+        }
+        assert_new_generation(&set);
+        assert_transaction_consumed(&set);
 
         // Another transaction's journal is never touched, and with none
         // open there is nothing to do.

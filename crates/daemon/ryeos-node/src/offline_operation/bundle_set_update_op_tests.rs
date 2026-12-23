@@ -225,3 +225,60 @@ fn the_effect_skips_an_apply_the_journal_already_finished_and_refuses_a_record_t
     assert!(step(Some("old"), held(&"x".repeat(64), "s".repeat(64).leak())).is_err());
     assert!(step(Some("old"), held(&prepared, "y".repeat(64).leak())).is_err());
 }
+
+#[test]
+fn prepared_sources_that_are_gone_or_wrong_end_the_update_with_a_closed_reason() {
+    use ryeos_app::bundle_set_transaction::{
+        BundleSetActionKind, PreparedBundleSetAction, StoppedBundleSetApplyRequest,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let tree = root.join("prepared/core.tree");
+    let registration = root.join("prepared/core.yaml");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("file"), b"tree").unwrap();
+    std::fs::write(&registration, b"registration").unwrap();
+    let action = PreparedBundleSetAction {
+        bundle_name: "core".into(),
+        kind: BundleSetActionKind::Replace,
+        old_tree_digest: None,
+        new_tree_digest: Some(ryeos_app::bundle_transaction::tree_digest(&tree).unwrap()),
+        old_registration_digest: None,
+        new_registration_digest: Some(lillux::sha256_hex(b"registration")),
+        new_tree_source: Some(tree.clone()),
+        new_registration_source: Some(registration.clone()),
+    };
+    let apply = StoppedBundleSetApplyRequest {
+        transaction_id: "a".repeat(64),
+        selection_hash: "b".repeat(64),
+        expected_active_selection: None,
+        old_completion_hash: "c".repeat(64),
+        old_completion_bytes: Vec::new(),
+        new_completion_hash: "d".repeat(64),
+        new_completion_bytes: Vec::new(),
+        old_installed_set_digest: "e".repeat(64),
+        new_installed_set_digest: "f".repeat(64),
+        old_catalog_high_water: Default::default(),
+        new_catalog_high_water: Default::default(),
+        catalog_rollback: None,
+        actions: vec![action],
+    };
+    check_prepared_sources(root, &apply).unwrap();
+    // A source changed by another hand.
+    std::fs::write(tree.join("file"), b"changed").unwrap();
+    let (reason, paths) = check_prepared_sources(root, &apply).unwrap_err();
+    assert_eq!(reason.code(), "prepared_sources_digest_mismatch");
+    assert_eq!(paths, vec!["prepared/core.tree".to_owned()]);
+    // A source that is gone.
+    std::fs::remove_file(&registration).unwrap();
+    std::fs::remove_dir_all(&tree).unwrap();
+    let (reason, paths) = check_prepared_sources(root, &apply).unwrap_err();
+    assert_eq!(reason.code(), "prepared_sources_missing");
+    assert_eq!(
+        paths,
+        vec![
+            "prepared/core.tree".to_owned(),
+            "prepared/core.yaml".to_owned()
+        ]
+    );
+}

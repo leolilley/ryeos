@@ -27,8 +27,6 @@ use crate::bundle_set_update_prepared::{self, BundleSetUpdatePrepared, PREPARED_
 use crate::bundle_set_update_stage::{self, BundleSetUpdateStage, StageReadError};
 use crate::init::update_proof::GrantPosition;
 
-use ryeos_app::bundle_set_transaction::OwnRecovery;
-
 use super::applied_update;
 use super::contract::is_digest;
 use super::host::BundleSetUpdatePrepare;
@@ -402,20 +400,96 @@ fn effect_step(
     })
 }
 
-/// Whether every prepared source the record names is still on disk.
-fn prepared_sources_present(
+/// Why an update ends `abandoned`. Closed: a new cause is a new variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AbandonReason {
+    PreparedSourcesMissing,
+    PreparedSourcesDigestMismatch,
+}
+
+impl AbandonReason {
+    fn code(self) -> &'static str {
+        match self {
+            Self::PreparedSourcesMissing => "prepared_sources_missing",
+            Self::PreparedSourcesDigestMismatch => "prepared_sources_digest_mismatch",
+        }
+    }
+}
+
+/// Most paths an abandoned outcome lists.
+const MAX_ABANDONED_PATHS: usize = 64;
+
+/// The prepared sources the record names, checked before an apply that needs
+/// them: each is present and has the digest the record's action committed to.
+/// On failure, the reason and the offending paths relative to the app root.
+fn check_prepared_sources(
+    app_root: &std::path::Path,
     apply: &ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest,
-) -> bool {
-    apply.actions.iter().all(|action| {
-        action
-            .new_tree_source
-            .as_ref()
-            .is_none_or(|path| path.exists())
-            && action
-                .new_registration_source
-                .as_ref()
-                .is_none_or(|path| path.exists())
-    })
+) -> std::result::Result<(), (AbandonReason, Vec<String>)> {
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(app_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let mut missing = Vec::new();
+    let mut wrong = Vec::new();
+    for action in &apply.actions {
+        if let Some(path) = &action.new_tree_source {
+            match ryeos_app::bundle_transaction::tree_digest(path) {
+                Ok(digest) if Some(&digest) == action.new_tree_digest.as_ref() => {}
+                _ if !path.exists() => missing.push(relative(path)),
+                _ => wrong.push(relative(path)),
+            }
+        }
+        if let Some(path) = &action.new_registration_source {
+            match lillux::read_regular_file_bounded_no_follow(path, 256 * 1024) {
+                Ok(bytes)
+                    if Some(&lillux::sha256_hex(&bytes))
+                        == action.new_registration_digest.as_ref() => {}
+                _ if !path.exists() => missing.push(relative(path)),
+                _ => wrong.push(relative(path)),
+            }
+        }
+    }
+    if !missing.is_empty() {
+        return Err((AbandonReason::PreparedSourcesMissing, missing));
+    }
+    if !wrong.is_empty() {
+        return Err((AbandonReason::PreparedSourcesDigestMismatch, wrong));
+    }
+    Ok(())
+}
+
+/// The update's terminal outcome when its prepared sources are gone or wrong:
+/// the old set is live, nothing is retried, and a new request is needed.
+fn abandoned(
+    ctx: &HandlerContext<'_>,
+    reason: AbandonReason,
+    mut paths: Vec<String>,
+    named_prepared: &str,
+    named_successor: &str,
+    live_set: &str,
+    head: Option<&str>,
+) -> Result<Value> {
+    let truncated = paths.len() > MAX_ABANDONED_PATHS;
+    paths.truncate(MAX_ABANDONED_PATHS);
+    eprintln!(
+        "bundle-set update {} abandoned: {}; old set {live_set} is live; send a new update to apply it",
+        ctx.request_digest,
+        reason.code()
+    );
+    clean(ctx.app_root, ctx.request_digest)?;
+    Ok(json!({
+        "outcome": "abandoned",
+        "reason": reason.code(),
+        "prepared_digest": named_prepared,
+        "successor_completion_digest": named_successor,
+        "restored_completion_digest": head,
+        "live_bundle_set_digest": live_set,
+        "missing": paths,
+        "missing_truncated": truncated,
+    }))
 }
 
 /// Apply the prepared record the receipt names, and nothing else. The record
@@ -440,19 +514,12 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
     let on_disk_first =
         bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?;
     if let Some(record) = &on_disk_first {
-        let settled = ryeos_app::bundle_set_transaction::recover_own_transaction(
+        // After its own restore the update applies again below from the same
+        // record and sources, which stay until the journal closes.
+        ryeos_app::bundle_set_transaction::recover_own_transaction(
             ctx.app_root,
             &record.apply.new_completion_hash,
         )?;
-        // After its own restore the update applies again below from the same
-        // record and sources. They are gone when the kill came after they
-        // were copied into the transaction.
-        if settled == OwnRecovery::RestoredOld {
-            ensure!(
-                prepared_sources_present(&record.apply),
-                "the interrupted update was put back to the old set and its prepared sources were already consumed"
-            );
-        }
     }
     let completion_path = ryeos_app::bundle_set_transaction::init_completion_path(ctx.app_root);
     let head =
@@ -472,6 +539,17 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
         return Ok(json!({ "outcome": "applied", "note": "an earlier run finished this update" }));
     };
     if step == EffectStep::Apply {
+        if let Err((reason, paths)) = check_prepared_sources(ctx.app_root, &prepared.apply) {
+            return abandoned(
+                ctx,
+                reason,
+                paths,
+                &named_prepared,
+                &named_successor,
+                &prepared.apply.old_installed_set_digest,
+                head.as_deref(),
+            );
+        }
         crate::bundle_set_apply::apply_stopped_bundle_set_under(
             ctx.app_root,
             ctx.state_lock,
