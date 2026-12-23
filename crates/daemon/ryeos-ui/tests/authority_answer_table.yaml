@@ -1317,8 +1317,8 @@ rows:
   id: bundle/pull
   gap: none
   today:
-    g01_full: stopped:publication_request_form_invalid
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g01_full: refuse:publication_signer_not_operator
+    g02_exact: refuse:publication_signer_not_operator
     g03_none: refuse:missing_required_capability
     g04_other: refuse:publication_signer_not_operator
     g05_second_key: refuse:publication_signer_not_operator
