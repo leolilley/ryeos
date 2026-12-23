@@ -1117,14 +1117,23 @@ pub async fn execute_service_verified(
     // 5. Cap enforcement, in every mode: a stopped-node call is judged by
     // the same check as a live one, from the caller's stored grant.
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
-    let exact = ryeos_app::service_registry::extract_exact_grant(&verified.resolved.metadata.extra)
-        .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    let terms = ryeos_app::service_gate::GateTerms::from_item(
+        required_caps.clone(),
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    // A service that must be the person's own act is refused, before anything
+    // is recorded, when the call is not one: a run's callback, a detached child
+    // and a followed child carry no fresh act.
+    let fresh_act = local_handler_context
+        .as_ref()
+        .is_some_and(|context| context.is_fresh_act());
     let proof = crate::service_gate::judge(
         &state.authorizer,
         ctx,
         service_ref,
-        &required_caps,
-        exact,
+        &terms,
+        fresh_act,
         &acts,
     )?;
     let effective_caps = required_caps.clone();

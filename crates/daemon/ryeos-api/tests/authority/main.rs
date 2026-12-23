@@ -11,6 +11,7 @@ mod disclosure_class;
 mod disclosure_session_class;
 mod end_grant;
 mod endorsements_list_owner;
+mod fresh_act_route;
 mod grants_list;
 mod keyless_answers;
 mod local_grant_reconciliation;

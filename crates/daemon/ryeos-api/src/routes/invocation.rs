@@ -137,9 +137,15 @@ impl RoutePrincipal {
                 self.authenticated_origin_site_id.clone(),
             ),
         };
+        // The call is the person's own act when an entry authenticated this
+        // very request: a signed invoker (it records the request's digest) or
+        // the browser-session invoker (the only one that mints a session
+        // grant). Nothing else sets it, and narrowing clears it.
+        let fresh_act = signed_request_digest.is_some() || self.minted_session_grant.is_some();
         context
             .with_minted_session_grant(self.minted_session_grant.clone())
             .with_signed_request_digest(signed_request_digest)
+            .with_fresh_act(fresh_act)
             .with_delegated_via(self.metadata.get(DELEGATED_VIA_METADATA_KEY).cloned())
             .with_source_address(self.source_address)
             .with_forwarding_scopes(

@@ -183,6 +183,21 @@ pub struct HandlerContext {
     /// it is never serialized and never caller input.
     #[serde(skip)]
     pub signed_request_digest: Option<String>,
+    /// Whether this call is itself an act of the person it acts for: set only
+    /// by the entry that authenticated the request (the signed invokers, the
+    /// browser-session invoker, the stopped-node host), never by a handler.
+    /// A service item that declares `requires_fresh_act: true` is refused when
+    /// it is false. Nested work (a run's callback, a detached or followed
+    /// child) never carries it. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub fresh_act: bool,
+    /// The fresh act of the request that authenticated this caller, held for
+    /// the one in-process service step of the request's root item. It is not
+    /// the fresh act itself: nothing reads it as one, and narrowing clears it.
+    /// Local dispatch context only: never serialized and never caller input.
+    #[serde(skip)]
+    root_fresh_act: Option<crate::root_fresh_act::RootFreshAct>,
     /// Site of the node that forwarded this request under a delegation the
     /// caller signed. The caller is the delegating principal; this names the
     /// node that acted for it. `None` for every request that was not
@@ -298,6 +313,8 @@ impl HandlerContext {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -331,6 +348,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -365,6 +384,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: None,
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -400,6 +421,8 @@ impl HandlerContext {
             authenticated_origin_site_id,
             authenticated_grant_authority: Some(authenticated_grant_authority),
             signed_request_digest: None,
+            fresh_act: false,
+            root_fresh_act: None,
             delegated_via: None,
             source_address: None,
             forwarding_scopes: None,
@@ -524,6 +547,55 @@ impl HandlerContext {
     /// caller.
     pub fn with_signed_request_digest(mut self, digest: Option<String>) -> Self {
         self.signed_request_digest = digest;
+        self
+    }
+
+    /// Record that this call is itself the act of the person it acts for.
+    /// Only an entry that authenticated the request calls it.
+    pub fn with_fresh_act(mut self, fresh: bool) -> Self {
+        self.fresh_act = fresh;
+        self
+    }
+
+    /// Whether this call is itself the act of the person it acts for.
+    pub fn is_fresh_act(&self) -> bool {
+        self.fresh_act
+    }
+
+    /// What this request's own act is, read before the context is narrowed
+    /// for nested work: `Some` only when an entry authenticated this very
+    /// request.
+    pub fn request_fresh_act(&self) -> Option<crate::root_fresh_act::RootFreshAct> {
+        self.fresh_act
+            .then(|| crate::root_fresh_act::RootFreshAct::new(self.signed_request_digest.clone()))
+    }
+
+    /// Hold the request's own act for its root service step.
+    pub fn holding_root_fresh_act(
+        mut self,
+        act: Option<crate::root_fresh_act::RootFreshAct>,
+    ) -> Self {
+        self.root_fresh_act = act;
+        self
+    }
+
+    /// Take the request's own act out of the context, whether it is held
+    /// beside it or still set on it by an ingress that does not narrow, and
+    /// leave a context that carries none.
+    pub fn take_request_act(&mut self) -> Option<crate::root_fresh_act::RootFreshAct> {
+        let held = self.root_fresh_act.take();
+        let set = self.request_fresh_act();
+        self.fresh_act = false;
+        self.signed_request_digest = None;
+        held.or(set)
+    }
+
+    /// The context of the request's root in-process service step: the act and
+    /// the digest the request was signed under, given back.
+    pub fn with_root_service_act(mut self, act: crate::root_fresh_act::RootFreshAct) -> Self {
+        self.fresh_act = true;
+        self.signed_request_digest = act.into_request_digest();
+        self.root_fresh_act = None;
         self
     }
 
@@ -992,6 +1064,11 @@ impl HandlerContext {
         narrowed.service_limits = crate::service_registry::ServiceLimits::default();
         // A seat reader belongs to the one call its seat made.
         narrowed.seat_reader = None;
+        // Nested work is neither the request that launched it nor the
+        // person's own act: the fact and the digest end here.
+        narrowed.fresh_act = false;
+        narrowed.root_fresh_act = None;
+        narrowed.signed_request_digest = None;
         // A nested execution's own service calls are bound by the executor
         // from that execution's chain, never from this caller's.
         narrowed.invoking_chain_root = None;

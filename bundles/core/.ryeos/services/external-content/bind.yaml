@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:44Z:f872edc153f2c5210ccc839dcf9bdc0b75067e74904349a920983e884c006c9c:ed25519.Au4YgCY7S3EUGVdjnypvwa4XzClR68NxEdRqa+KXUc1wFXo4FFz/WCBC9dPXFsEgTOYk3Tkq1f/KfwZwlb7lCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:49ab689a6c5853acaab2de5c3b0937d2462047ab38a477d0615cf62e5486138a:ed25519.UtqvTJ5a6cYtWPkktE7DIWAsW4f0obUR0KMY4cPpYJ6Aegfm8BznDm88De5Eoy/ccLJtzUUNrztBZPn9+DVfBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bind
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/bind"]
 schema:
   staging_id: string

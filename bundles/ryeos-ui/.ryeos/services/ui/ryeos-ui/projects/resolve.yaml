@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:dd4c8f5c8cc748228c5ef5681c1b7f5908548794818442f650dceb2af7d6c61a:ed25519.TdqPRwsm2esKSGLK+nNV6Mh0I8kLlCuqEoDQNjdLOoLSn44VpQUas6DQY0XX4OUxnwxoesoQ80FHdh5HVlalAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:383e86766f8a29442001998f9ae89abd89ad4f02c82333c713b686966b4ba28e:ed25519.qJZSdZJGJCBB8WQJ5cTVDducAOVx0hQNAITyMi1PS+vfzY0ukwbjpil0pllzFH2u3BF0MunkFNplviiL6JAPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/projects/resolve"]
 name: ryeos-ui/projects/resolve
@@ -9,6 +9,7 @@ owner:
   record_kind: project
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

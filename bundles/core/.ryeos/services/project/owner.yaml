@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:47Z:feb143a9b59c48649006b93462944c2d72c5bfc3bcaa79d2676968ae2b156e7b:ed25519.wvARvOf0w4lTevpYnl5adKHsiC5mP1vCTwOFs+IQkFIt4op/DNFud38fS3eWFxPN/Qw98Ze4z8Mz1d/Ib1+vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:407f2c0940432ed6e7137b7d14ec62a3f395c2ceba5bdddb50fbea22391b47f3:ed25519.P9RJsrSJrg4ECqMGor7/3CWUDPfU7f5RlA7NQ7ZPJhE4v+4tHp02fbH99ETCzkuT2f65wHhGk+5ae0Tz3ZzjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.owner
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.project/owner"]
 schema: {}

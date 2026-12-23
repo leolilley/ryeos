@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:2e1d8e30139bf12a0767abb405233dc43b8872290d32b8ccf1bd861fd47360db:ed25519.VL/DSBcnOLzmUOMi1nSVR6gUSFH/5cI6ifLfOmznBvXa9s8LG10cihkCUKcNtSc8QCkbXLjSs/HolhxwGdwlDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:bad32db7e63ca8ed15dab8d576b3b241f0dbc02c49f7abc8a23e9f55e768977e:ed25519.AxUSoQNgDrU1RRGNUF7SVEHN/UXsf9ITTdKovf4RL/iWy/jsmDXDSiJXxhHy9pwh/qxB6raZQ4KsHFYrXjkKAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: request-tree-signing
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.request-tree-signing
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/request-tree-signing"]
 schema:
