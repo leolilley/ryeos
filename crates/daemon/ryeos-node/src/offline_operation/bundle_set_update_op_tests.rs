@@ -80,25 +80,28 @@ fn stage_for(arguments: &BundleSetUpdateArguments) -> BundleSetUpdateStage {
 #[test]
 fn a_request_with_no_stage_a_bad_stage_or_a_mismatched_stage_is_refused_with_its_code() {
     let arguments = parse(exact()).unwrap();
-    let code = |value: Value| value["code"].as_str().unwrap().to_owned();
+    let code = |found: Result<BundleSetUpdateStage, (&'static str, &'static str)>| match found {
+        Ok(_) => "accepted".to_owned(),
+        Err((code, _)) => code.to_owned(),
+    };
     assert_eq!(
-        code(decide(&arguments, Ok(None))),
+        code(check_stage(&arguments, Ok(None))),
         BUNDLE_SET_UPDATE_UNSTAGED
     );
     assert_eq!(
-        code(decide(&arguments, Err(()))),
+        code(check_stage(&arguments, Err(()))),
         BUNDLE_SET_UPDATE_STAGE_UNVERIFIED
     );
     let mut other = stage_for(&arguments);
     other.expected_bundle_set = "f".repeat(64);
     assert_eq!(
-        code(decide(&arguments, Ok(Some(other)))),
+        code(check_stage(&arguments, Ok(Some(other)))),
         BUNDLE_SET_UPDATE_STAGE_MISMATCH
     );
     let mut other = stage_for(&arguments);
     other.allow_catalog_rollback = !arguments.allow_catalog_rollback;
     assert_eq!(
-        code(decide(&arguments, Ok(Some(other)))),
+        code(check_stage(&arguments, Ok(Some(other)))),
         BUNDLE_SET_UPDATE_STAGE_MISMATCH
     );
 }
@@ -106,11 +109,14 @@ fn a_request_with_no_stage_a_bad_stage_or_a_mismatched_stage_is_refused_with_its
 #[test]
 fn a_stage_that_resolved_another_set_than_the_request_selected_is_refused() {
     let arguments = parse(exact()).unwrap();
-    let code = |value: Value| value["code"].as_str().unwrap().to_owned();
+    let code = |found: Result<BundleSetUpdateStage, (&'static str, &'static str)>| match found {
+        Ok(_) => "accepted".to_owned(),
+        Err((code, _)) => code.to_owned(),
+    };
     let mut other = stage_for(&arguments);
     other.set_hash = "9".repeat(64);
     assert_eq!(
-        code(decide(&arguments, Ok(Some(other)))),
+        code(check_stage(&arguments, Ok(Some(other)))),
         BUNDLE_SET_UPDATE_STAGE_MISMATCH
     );
     // A channel that pinned a catalog head must resolve to it.
@@ -125,13 +131,13 @@ fn a_stage_that_resolved_another_set_than_the_request_selected_is_refused() {
     let mut other = stage_for(&arguments);
     other.catalog_publication_attestation_hash = "9".repeat(64);
     assert_eq!(
-        code(decide(&arguments, Ok(Some(other)))),
+        code(check_stage(&arguments, Ok(Some(other)))),
         BUNDLE_SET_UPDATE_STAGE_MISMATCH
     );
     let agreeing = stage_for(&arguments);
     assert_eq!(
-        code(decide(&arguments, Ok(Some(agreeing)))),
-        BUNDLE_SET_UPDATE_UNSTAGED
+        code(check_stage(&arguments, Ok(Some(agreeing)))),
+        "accepted"
     );
 }
 
@@ -148,8 +154,7 @@ fn a_refused_request_leaves_no_record_behind() {
     let mut stage = stage_for(&arguments);
     stage.request_digest = digest.clone();
     bundle_set_update_stage::write(&root, node.signing_key(), &stage).unwrap();
-    let outcome = settle(&root, &digest, &key, &arguments).unwrap();
-    assert_eq!(outcome["outcome"], "refused");
+    clean(&root, &digest).unwrap();
     assert!(
         bundle_set_update_stage::read(&root, &digest, &key)
             .unwrap()
@@ -159,8 +164,11 @@ fn a_refused_request_leaves_no_record_behind() {
     // A record that does not verify is removed too.
     let other = NodeIdentity::create(&root.join("k/other.pem")).unwrap();
     bundle_set_update_stage::write(&root, other.signing_key(), &stage).unwrap();
-    let outcome = settle(&root, &digest, &key, &arguments).unwrap();
-    assert_eq!(outcome["code"], BUNDLE_SET_UPDATE_STAGE_UNVERIFIED);
+    assert!(matches!(
+        bundle_set_update_stage::read(&root, &digest, &key),
+        Err(StageReadError::Unverified(_))
+    ));
+    clean(&root, &digest).unwrap();
     assert!(
         bundle_set_update_stage::read(&root, &digest, &key)
             .unwrap()

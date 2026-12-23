@@ -125,6 +125,27 @@ impl StageReplace {
     }
 }
 
+/// What `node.bundle-set.update` asks the host to prepare: the exact
+/// transaction input for installing the staged set, with the node-signed
+/// successor completion built and kept in it. The set check against the
+/// request's expected set is the host's, before any receipt.
+pub struct BundleSetUpdatePrepare<'a> {
+    pub app_root: &'a Path,
+    /// Held by the application for the whole call.
+    pub state_lock: &'a StateLock,
+    pub node: &'a NodeIdentity,
+    /// The request as the person signed it.
+    pub request: &'a crate::offline_operation::contract::SignedRequest,
+    pub request_digest: &'a str,
+    /// The public key the request verified under, tagged.
+    pub signer_public_key: &'a str,
+    /// Where the signer's grant digest stands in the authority log.
+    pub grant_position: crate::init::update_proof::GrantPosition,
+    pub arguments: &'a crate::offline_operation::bundle_set_update_op::BundleSetUpdateArguments,
+    /// The stage, its record verified under the node's key.
+    pub stage: &'a crate::bundle_set_update_stage::BundleSetUpdateStage,
+}
+
 pub trait OfflineHost {
     /// The image seed this process was started with, if any. Policy
     /// replacement refuses without one.
@@ -194,6 +215,18 @@ pub trait OfflineHost {
     fn apply_staged_bundle(&self, _request: StagedBundleApply<'_>) -> Result<Value> {
         bail!(
             "this process cannot apply staged bundles; the operation is applied when the daemon starts"
+        )
+    }
+
+    /// Build the transaction input for a bundle set update, or refuse with a
+    /// `HandlerRefusal`. Only the daemon can compose the node's
+    /// configuration, so a process without it cannot prepare one.
+    fn prepare_bundle_set_update(
+        &self,
+        _request: BundleSetUpdatePrepare<'_>,
+    ) -> Result<ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest> {
+        bail!(
+            "this process cannot prepare bundle set updates; the operation is applied when the daemon starts"
         )
     }
 }

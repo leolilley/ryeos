@@ -173,3 +173,16 @@ fn a_receipt_without_a_signer_key_keeps_its_old_bytes() {
     let back: SignedReceipt = serde_json::from_str(&text).unwrap();
     assert!(back.body.signer_public_key.is_none());
 }
+
+#[test]
+fn a_key_the_handler_hands_back_must_be_the_request_signers() {
+    let request = Parts::proper().receipt().body.request;
+    let own = person().public_key().to_tagged_string();
+    let other = signing_key_from_seed(&[8; 32])
+        .public_key()
+        .to_tagged_string();
+    super::super::apply::check_prepared_signer_key(&request, Some(&own)).unwrap();
+    super::super::apply::check_prepared_signer_key(&request, None).unwrap();
+    assert!(super::super::apply::check_prepared_signer_key(&request, Some(&other)).is_err());
+    assert!(super::super::apply::check_prepared_signer_key(&request, Some("not a key")).is_err());
+}

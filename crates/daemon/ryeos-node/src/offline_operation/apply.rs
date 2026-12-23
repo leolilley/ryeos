@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -1416,6 +1416,7 @@ impl<'a> Applier<'a> {
                     self.receipt_of(&pending.request_digest)?
                 } else {
                     let prepared = prepare(context)?;
+                    check_prepared_signer_key(request, prepared.signer_public_key.as_deref())?;
                     pending.discarded_grant_digests = prepared.discarded_grant_digests.clone();
                     let (receipt, _) = self.ledger().append(
                         state,
@@ -1456,6 +1457,26 @@ impl<'a> Applier<'a> {
 
 /// Measure every fact the request pins and compare. The facts are measured
 /// from the volume, so a running node and a stopped one answer alike.
+/// A key a `prepare` hands back for the receipt is the signer's: its
+/// fingerprint is the request's signer and the request verifies under it. A
+/// receipt that recorded any other key would let a later check trust the
+/// wrong one, so the applier, not the handler, vouches for it before any
+/// receipt is written.
+pub(super) fn check_prepared_signer_key(request: &SignedRequest, key: Option<&str>) -> Result<()> {
+    let Some(text) = key else {
+        return Ok(());
+    };
+    let key = lillux::crypto::PublicKey::parse(text)
+        .map_err(|_| anyhow!("the handler returned a signer key that does not parse"))?;
+    ensure!(
+        lillux::crypto::fingerprint(&key) == request.body.signer_fingerprint,
+        "the handler returned a signer key that is not the request signer's"
+    );
+    request
+        .verify_signature(&key)
+        .context("the request does not verify under the key the handler returned")
+}
+
 pub(super) fn check_pins(
     app_root: &Path,
     spec: &OperationSpec,

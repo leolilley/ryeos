@@ -10,16 +10,27 @@
 //!
 //! Applying works from the node's own staging only. A request with no staged
 //! material is refused `bundle_set_update_unstaged` and nothing is fetched.
+//!
+//! The operation is receipt-first, and a receipt never stands for a refusal:
+//! every check that can refuse runs in `prepare`, which builds and signs the
+//! exact successor completion and keeps the whole transaction input in a
+//! node-signed prepared record before the receipt names it. `effect` applies
+//! that record and nothing else, so a start that dies between the two
+//! finishes the same transaction.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bundle_set_update::BundleSetUpdateSelection;
+use crate::bundle_set_update_prepared::{self, BundleSetUpdatePrepared, PREPARED_SCHEMA};
 use crate::bundle_set_update_stage::{self, BundleSetUpdateStage, StageReadError};
+use crate::init::update_proof::GrantPosition;
 
+use super::applied_update;
 use super::contract::is_digest;
-use super::table::HandlerContext;
+use super::host::BundleSetUpdatePrepare;
+use super::table::{HandlerContext, HandlerRefusal, Prepared};
 
 /// The stable code of a request whose set was never staged.
 pub const BUNDLE_SET_UPDATE_UNSTAGED: &str = "bundle_set_update_unstaged";
@@ -113,47 +124,15 @@ impl BundleSetUpdateArguments {
     }
 }
 
-fn refused(arguments: &BundleSetUpdateArguments, code: &str, detail: &str) -> Value {
-    json!({
-        "outcome": "refused",
-        "code": code,
-        "catalog_remote": arguments.catalog_remote,
-        "expected_bundle_set": arguments.expected_bundle_set,
-        "detail": detail,
-        "note": "nothing was fetched, installed or registered",
-    })
-}
+/// A request whose signer's grant digest is not in the authority log.
+pub const BUNDLE_SET_UPDATE_GRANT_UNRECORDED: &str = "bundle_set_update_grant_unrecorded";
 
-/// Apply the staged set. The stage comes from the node's own staging, found by
-/// the request's digest; a request with none is refused without fetching, and
-/// a stage that does not name this request's remote, namespace and expected
-/// set is refused. Applying a found stage is not built yet, so a request with
-/// a stage is refused too, and the stage is left in place.
-pub(super) fn bundle_set_update(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let arguments: BundleSetUpdateArguments = ctx.arguments()?;
-    arguments.validate()?;
-    let node_key = ctx.node.signing_key().public_key();
-    settle(ctx.app_root, ctx.request_digest, &node_key, &arguments)
-}
+/// A request whose bundle set, once built from the staged objects, is not the
+/// one the person signed.
+pub const BUNDLE_SET_UPDATE_SET_MISMATCH: &str = "bundle_set_update_set_mismatch";
 
-/// Look the stage up and decide. A disk fault is a handler failure: the request
-/// is not used up and the next start tries again. Every outcome so far refuses
-/// the request, so its record is of no further use and is removed with it.
-fn settle(
-    app_root: &std::path::Path,
-    request_digest: &str,
-    node_key: &lillux::crypto::PublicKey,
-    arguments: &BundleSetUpdateArguments,
-) -> Result<Value> {
-    let found = match bundle_set_update_stage::read(app_root, request_digest, node_key) {
-        Ok(found) => Ok(found),
-        Err(StageReadError::Unverified(_)) => Err(()),
-        Err(StageReadError::Io(error)) => return Err(error),
-    };
-    let outcome = decide(arguments, found);
-    bundle_set_update_stage::remove(app_root, request_digest)?;
-    Ok(outcome)
-}
+/// A request whose arguments do not validate.
+pub const BUNDLE_SET_UPDATE_ARGUMENTS_INVALID: &str = "bundle_set_update_arguments_invalid";
 
 /// Whether the stage's resolved coordinate is the one the request selected:
 /// an exact selection names all five hashes; a channel selection that pinned
@@ -182,25 +161,23 @@ fn coordinate_matches(arguments: &BundleSetUpdateArguments, stage: &BundleSetUpd
     }
 }
 
-/// What a request gets, from the stage lookup alone. `Err` is a record that
-/// did not verify.
-fn decide(
+/// The stage this request was made for, or the code and detail of why it
+/// cannot be used. `Err` in `found` is a record that did not verify.
+fn check_stage(
     arguments: &BundleSetUpdateArguments,
     found: Result<Option<BundleSetUpdateStage>, ()>,
-) -> Value {
+) -> Result<BundleSetUpdateStage, (&'static str, &'static str)> {
     let Ok(found) = found else {
-        return refused(
-            arguments,
+        return Err((
             BUNDLE_SET_UPDATE_STAGE_UNVERIFIED,
             "the stage record does not verify under this node's key",
-        );
+        ));
     };
     let Some(stage) = found else {
-        return refused(
-            arguments,
+        return Err((
             BUNDLE_SET_UPDATE_UNSTAGED,
             "no staged material exists for this request",
-        );
+        ));
     };
     if stage.catalog_remote != arguments.catalog_remote
         || stage.catalog_namespace != arguments.catalog_namespace
@@ -208,17 +185,221 @@ fn decide(
         || stage.allow_catalog_rollback != arguments.allow_catalog_rollback
         || !coordinate_matches(arguments, &stage)
     {
-        return refused(
-            arguments,
+        return Err((
             BUNDLE_SET_UPDATE_STAGE_MISMATCH,
             "the stage was made for a different remote, namespace, set, expected set or rollback permission",
+        ));
+    }
+    Ok(stage)
+}
+
+/// Drop what a refused request leaves: its stage and any prepared record.
+fn clean(app_root: &std::path::Path, request_digest: &str) -> Result<()> {
+    bundle_set_update_stage::remove(app_root, request_digest)?;
+    bundle_set_update_prepared::remove(app_root, request_digest)
+}
+
+/// Where in the authority log the signer's grant digest stands: the newest
+/// entry whose `after` is that digest.
+fn grant_position(
+    app_root: &std::path::Path,
+    node_key: &lillux::crypto::PublicKey,
+    grant_digest: &str,
+) -> Result<Option<GrantPosition>> {
+    let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, node_key)
+        .context("read the authority log")?;
+    let found = log
+        .entries()
+        .iter()
+        .rev()
+        .find(|entry| {
+            entry
+                .body
+                .as_ref()
+                .is_some_and(|body| body.after.as_deref() == Some(grant_digest))
+        })
+        .map(|entry| entry.envelope.clone());
+    found
+        .map(|envelope| {
+            Ok(GrantPosition {
+                seq: envelope.seq,
+                envelope_hash: envelope.hash()?,
+            })
+        })
+        .transpose()
+}
+
+/// Everything that can refuse, before any receipt. A typed refusal from here
+/// leaves nothing recorded as applied and is not retried; a read fault is a
+/// plain error and the next start tries again.
+pub(super) fn bundle_set_update_prepare(ctx: &HandlerContext<'_>) -> Result<Prepared> {
+    let arguments: BundleSetUpdateArguments = ctx.arguments()?;
+    if let Err(error) = arguments.validate() {
+        clean(ctx.app_root, ctx.request_digest)?;
+        return Err(HandlerRefusal::error(
+            BUNDLE_SET_UPDATE_ARGUMENTS_INVALID,
+            format!("{error:#}"),
+        ));
+    }
+    let node_key = ctx.node.signing_key().public_key();
+    let found = match bundle_set_update_stage::read(ctx.app_root, ctx.request_digest, &node_key) {
+        Ok(found) => Ok(found),
+        Err(StageReadError::Unverified(_)) => Err(()),
+        Err(StageReadError::Io(error)) => return Err(error),
+    };
+    let stage = match check_stage(&arguments, found) {
+        Ok(stage) => stage,
+        Err((code, detail)) => {
+            clean(ctx.app_root, ctx.request_digest)?;
+            return Err(HandlerRefusal::error(code, detail));
+        }
+    };
+    let body = &ctx.request;
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &body.signer_fingerprint,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+    )?
+    .context("the signer holds no grant")?;
+    ctx.signed
+        .verify_signature(&grant.public_key)
+        .context("the request does not verify under the signer's grant key")?;
+    let grant_digest = body
+        .signer_grant_digest
+        .as_deref()
+        .context("the request names no grant digest")?;
+    let Some(position) = grant_position(ctx.app_root, &node_key, grant_digest)? else {
+        clean(ctx.app_root, ctx.request_digest)?;
+        return Err(HandlerRefusal::error(
+            BUNDLE_SET_UPDATE_GRANT_UNRECORDED,
+            "the signer's grant digest is not in the authority log",
+        ));
+    };
+    let signer_public_key = grant.public_key.to_tagged_string();
+    let apply = ctx
+        .host
+        .prepare_bundle_set_update(BundleSetUpdatePrepare {
+            app_root: ctx.app_root,
+            state_lock: ctx.state_lock,
+            node: ctx.node,
+            request: ctx.signed,
+            request_digest: ctx.request_digest,
+            signer_public_key: &signer_public_key,
+            grant_position: position,
+            arguments: &arguments,
+            stage: &stage,
+        })
+        .inspect_err(|error| {
+            // A refusal made by the host's checks ends the request like any
+            // other; its stage goes with it.
+            if error.downcast_ref::<HandlerRefusal>().is_some() {
+                let _ = clean(ctx.app_root, ctx.request_digest);
+            }
+        })?;
+    let prepared = BundleSetUpdatePrepared {
+        schema: PREPARED_SCHEMA.to_owned(),
+        request_digest: ctx.request_digest.to_owned(),
+        signer_fingerprint: body.signer_fingerprint.clone(),
+        apply,
+    };
+    let prepared_digest =
+        bundle_set_update_prepared::write(ctx.app_root, ctx.node.signing_key(), &prepared)?;
+    Ok(Prepared {
+        discarded_grant_digests: Vec::new(),
+        receipt_result: Some(applied_update::prepared_result(
+            prepared.successor_completion_digest(),
+            &prepared_digest,
+            &arguments.expected_bundle_set,
+        )),
+        signer_public_key: Some(signer_public_key),
+    })
+}
+
+/// The journal is the one the prepared record asked for.
+fn journal_matches(
+    journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
+    apply: &ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest,
+) -> Result<()> {
+    ensure!(
+        journal.selection_hash == apply.selection_hash
+            && journal.new_installed_set_digest == apply.new_installed_set_digest
+            && journal.old_catalog_high_water == apply.old_catalog_high_water
+            && journal.new_catalog_high_water == apply.new_catalog_high_water
+            && journal.catalog_rollback == apply.catalog_rollback
+            && journal.actions.len() == apply.actions.len(),
+        "the transaction journal differs from the prepared record"
+    );
+    for (journal_action, admitted) in journal.actions.iter().zip(&apply.actions) {
+        ensure!(
+            journal_action.bundle_name == admitted.bundle_name
+                && journal_action.kind == admitted.kind
+                && journal_action.old_tree_digest == admitted.old_tree_digest
+                && journal_action.new_tree_digest == admitted.new_tree_digest
+                && journal_action.old_registration_digest == admitted.old_registration_digest
+                && journal_action.new_registration_digest == admitted.new_registration_digest,
+            "the transaction journal's action differs from the prepared record"
         );
     }
-    refused(
-        arguments,
-        BUNDLE_SET_UPDATE_UNSTAGED,
-        "applying a staged set is not available in this build",
-    )
+    Ok(())
+}
+
+/// Apply the prepared record the receipt names, and nothing else. The record
+/// is the one `prepare` signed; one that no longer matches the receipt is
+/// refused, never overwritten.
+pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let receipt = ctx
+        .receipt
+        .context("a receipt-first effect runs after its receipt")?;
+    let text = |key: &str| {
+        receipt
+            .body
+            .result
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .with_context(|| format!("the receipt does not record `{key}`"))
+    };
+    let named_prepared = text("prepared_digest")?;
+    let named_successor = text("successor_completion_digest")?;
+    let node_key = ctx.node.signing_key().public_key();
+    let completion_path = ryeos_app::bundle_set_transaction::init_completion_path(ctx.app_root);
+    let head =
+        lillux::read_optional_regular_file_bounded_no_follow(&completion_path, 8 * 1024 * 1024)?
+            .map(|bytes| lillux::sha256_hex(&bytes));
+    let Some(prepared) =
+        bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?
+    else {
+        // Applied by an earlier run that died before it was cleaned up: the
+        // completion the receipt names is already the head.
+        ensure!(
+            head.as_deref() == Some(named_successor.as_str()),
+            "the prepared record is gone and the completion the receipt names is not the head"
+        );
+        bundle_set_update_stage::remove(ctx.app_root, ctx.request_digest)?;
+        return Ok(json!({ "outcome": "applied", "note": "an earlier run finished this update" }));
+    };
+    ensure!(
+        prepared.digest()? == named_prepared,
+        "the prepared record on disk is not the one the receipt names"
+    );
+    ensure!(
+        prepared.successor_completion_digest() == named_successor,
+        "the prepared record's successor is not the one the receipt names"
+    );
+    if head.as_deref() != Some(named_successor.as_str()) {
+        crate::bundle_set_apply::apply_stopped_bundle_set_under(
+            ctx.app_root,
+            ctx.state_lock,
+            prepared.apply.clone(),
+            |journal| journal_matches(journal, &prepared.apply),
+        )?;
+    }
+    clean(ctx.app_root, ctx.request_digest)?;
+    Ok(json!({
+        "outcome": "applied",
+        "successor_completion_digest": named_successor,
+        "expected_bundle_set": prepared.apply.new_installed_set_digest,
+    }))
 }
 
 #[cfg(test)]

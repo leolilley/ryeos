@@ -1025,7 +1025,10 @@ static OPERATIONS: &[OperationSpec] = &[
                 serde_json::from_value(request.arguments.clone())?;
             arguments.validate()
         },
-        handler: Handler::EffectThenReceipt(bundle_set_update_op::bundle_set_update),
+        handler: Handler::ReceiptThenEffect {
+            prepare: bundle_set_update_op::bundle_set_update_prepare,
+            effect: bundle_set_update_op::bundle_set_update_effect,
+        },
         recovery: Recovery {
             record: "the installed bundle set, whose digest is the request's expected set",
             rerun: Rerun::ConvergesOverEffect,
