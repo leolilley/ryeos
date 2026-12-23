@@ -162,3 +162,48 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
+
+/// A snapshot that fails is a failure, not a write in progress: the run ends
+/// on its own, no outcome names an in-progress snapshot, and the head never
+/// holds the snapshot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_that_fails_is_not_reported_as_in_progress() {
+    let script = format!(
+        "steps:\n  - tool_calls:\n      - {{ id: \"call_snap\", name: core_snapshot_create, arguments: {{ project_path: \"{{PROJECT_PATH}}/no-such-project\", message: \"{MESSAGE}\", allow_empty: true }} }}\n  - text: \"done\"\n"
+    );
+    let rig = start_rig(&script, RigOptions::default())
+        .await
+        .expect("start rig");
+    plant_snapshot_directive(&rig);
+    std::fs::write(
+        rig.project.path().join(".ryeos/manifest.yaml"),
+        "name: failing-snapshot\n",
+    )
+    .expect("manifest");
+    let id = launch_on_with(&rig, json!({"run_timeout": 45}))
+        .await
+        .expect("launch");
+    let (status, _) = wait_terminal(&rig.h, &id, Duration::from_secs(100)).await;
+    let detail = thread_detail(&rig.h, &id, 4000).await;
+    assert_ne!(status, "timed_out", "detail: {detail}");
+
+    for thread in rig.h.list_threads(2000).await.unwrap_or_default() {
+        if let Ok(Some(record)) = rig.h.get_thread(&thread.thread_id).await {
+            assert!(
+                find_in_progress(&record).is_none(),
+                "a failed snapshot was reported as in progress: {record}"
+            );
+        }
+    }
+    for (_, kind, payload) in chain_event_list(&rig.h, &id).await {
+        assert!(
+            !payload.to_string().contains("snapshot_in_progress"),
+            "{kind} names an in-progress snapshot: {payload}"
+        );
+    }
+    let log = snapshot_log(&rig.h, &rig.project_str()).await;
+    assert!(
+        !log.to_string().contains(MESSAGE),
+        "a failed snapshot reached the head: {log}"
+    );
+}
