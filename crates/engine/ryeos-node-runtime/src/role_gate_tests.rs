@@ -321,3 +321,63 @@ fn a_leaver_role_that_names_a_leaver_role_of_its_own_is_refused() {
     ];
     assert!(read_planted("member", &planted).is_ok());
 }
+
+fn member_body(data_period_days: u64, leaver: &str) -> String {
+    format!(
+        "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: {data_period_days}\nallow_short_notice_end: false\nleaver_role: {leaver}\n"
+    )
+}
+
+fn standing(grant: &GrantContent, ends_at: Option<u64>, now: u64) -> Standing {
+    standing_at(grant, ends_at, now, |name| {
+        let (days, leaver) = match name {
+            "short" => (1, "reader"),
+            "long" => (10, "exporter"),
+            "keeps-nothing" => (30, "none"),
+            other => panic!("unplanted role {other}"),
+        };
+        Ok(role(name, &member_body(days, leaver)))
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_grant_is_itself_until_its_recorded_end_and_a_lapse_is_not_an_end() {
+    let grant = grant(&["short"], &[LIST]);
+    assert_eq!(standing(&grant, None, 5_000_000), Standing::Whole);
+    assert_eq!(standing(&grant, Some(1_000), 999), Standing::Whole);
+}
+
+#[test]
+fn from_the_end_a_grant_holds_only_the_leaver_roles_of_roles_inside_their_data_period() {
+    let grant = grant(&["short", "long"], &[LIST]);
+    let day = 86_400;
+    let Standing::Leaver(both) = standing(&grant, Some(1_000), 1_000) else {
+        panic!("leaver expected at the end instant");
+    };
+    assert_eq!(both.roles, vec!["exporter".to_owned(), "reader".to_owned()]);
+    assert!(
+        both.capabilities.is_empty(),
+        "direct capabilities stop at the end"
+    );
+    let Standing::Leaver(only_long) = standing(&grant, Some(1_000), 1_000 + 2 * day) else {
+        panic!("the longer data period still runs");
+    };
+    assert_eq!(only_long.roles, vec!["exporter".to_owned()]);
+    assert_eq!(
+        standing(&grant, Some(1_000), 1_000 + 10 * day),
+        Standing::Over
+    );
+}
+
+#[test]
+fn a_role_naming_no_leaver_role_or_a_grant_naming_no_role_keeps_nothing_after_the_end() {
+    assert_eq!(
+        standing(&grant(&["keeps-nothing"], &[LIST]), Some(1_000), 1_000),
+        Standing::Over
+    );
+    assert_eq!(
+        standing(&grant(&[], &[LIST]), Some(1_000), 1_000),
+        Standing::Over
+    );
+}

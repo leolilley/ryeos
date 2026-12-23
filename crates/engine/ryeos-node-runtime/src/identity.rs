@@ -400,6 +400,10 @@ pub use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
 pub use crate::grant_file::*;
 
 #[cfg(test)]
+#[path = "identity_grant_end_tests.rs"]
+mod grant_end_tests;
+
+#[cfg(test)]
 #[path = "identity_grant_fields_tests.rs"]
 mod grant_fields_tests;
 

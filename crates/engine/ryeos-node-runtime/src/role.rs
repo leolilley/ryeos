@@ -101,6 +101,12 @@ const ROLE_KEYS: &[&str] = &[
 const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "max_hops"];
 
 impl Role {
+    /// How long after a recorded end the node keeps what the grant covered,
+    /// in seconds.
+    pub fn data_period_secs(&self) -> u64 {
+        self.data_period_days.saturating_mul(86_400)
+    }
+
     /// A role named `name` that gives nothing: how a role counts where roles
     /// are not read, such as an offline operation's issuer chain.
     pub fn holding_nothing(name: &str) -> Self {

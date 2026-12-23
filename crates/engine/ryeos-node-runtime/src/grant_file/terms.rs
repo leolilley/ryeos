@@ -166,6 +166,14 @@ pub enum AuthorizedKeyError {
         expired_at: String,
     },
     #[error(
+        "authorized-key grant {fingerprint} ended at {ended_at} and its data period is over; the \
+         key holds nothing on this node"
+    )]
+    Ended {
+        fingerprint: String,
+        ended_at: String,
+    },
+    #[error(
         "authorized-key grant {fingerprint} was revoked at {revoked_at} by {revoked_by} ({reason}); \
          a revoked grant stays refused even if its file is put back. To trust the key again, \
          authorize it afresh with `ryeos authorize-client`: a new grant is a new generation"
@@ -243,6 +251,7 @@ impl AuthorizedKeyError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Expired { .. } => "grant_expired",
+            Self::Ended { .. } => "grant_ended",
             Self::Revoked { .. } => "grant_revoked",
             Self::StaleSchema { .. } => "grant_schema_stale",
             Self::StaleClass { .. } => "grant_class_stale",

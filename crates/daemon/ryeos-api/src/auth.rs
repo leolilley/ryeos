@@ -789,6 +789,20 @@ pub(crate) fn verify_request_arriving(
         identity.as_ref(),
     )
     .map_err(RequestAuthError::Grant)?;
+    let effective = ryeos_node_runtime::role_gate::content_at(
+        &auth_key.grant,
+        lillux::time::unix_secs_now(),
+        |name| Role::read_live(&state.engine, name, state.identity.fingerprint()),
+    )
+    .map_err(|refused| match refused {
+        ryeos_node_runtime::role_gate::StandingRefusal::Role(refusal) => {
+            RequestAuthError::Role(refusal)
+        }
+        ryeos_node_runtime::role_gate::StandingRefusal::Ended(error) => {
+            RequestAuthError::Grant(error)
+        }
+    })?;
+    let content = &effective;
     let roles = content
         .roles
         .iter()

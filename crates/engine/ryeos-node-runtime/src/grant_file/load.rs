@@ -240,6 +240,16 @@ pub(crate) fn load_grant_ignoring_revocation(
     grant.authorized_by.validate()?;
     let expires_at = GrantExpiry::from_grant_text(&grant.expires_at)
         .map_err(|error| field_refusal(GrantFieldError::new("expires_at", format!("{error:#}"))))?;
+    let ends_at = grant
+        .ends_at
+        .as_deref()
+        .map(|text| match GrantExpiry::from_grant_text(text) {
+            Ok(GrantExpiry::At(secs)) => Ok(secs),
+            Ok(GrantExpiry::None) => Err(anyhow::anyhow!("must be an RFC 3339 UTC time")),
+            Err(error) => Err(error),
+        })
+        .transpose()
+        .map_err(|error| field_refusal(GrantFieldError::new("ends_at", format!("{error:#}"))))?;
     Ok(Some(VerifiedAuthorizedKeyGrant {
         public_key,
         content,
@@ -250,6 +260,7 @@ pub(crate) fn load_grant_ignoring_revocation(
         issued: grant.issued,
         created_at: grant.created_at,
         expires_at,
+        ends_at,
         authorized_by: grant.authorized_by,
     }))
 }

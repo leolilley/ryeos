@@ -178,6 +178,32 @@ pub(crate) fn render_authorized_key_toml_for_subject(
     wildcard: WildcardPolicy,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<String> {
+    render_ending_authorized_key_toml_for_subject(
+        fingerprint,
+        public_key_b64,
+        content,
+        created_at,
+        terms,
+        None,
+        node_signing_key,
+        wildcard,
+        subject,
+    )
+}
+
+/// The grant file as signed text, carrying its recorded end when it has one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_ending_authorized_key_toml_for_subject(
+    fingerprint: &str,
+    public_key_b64: &str,
+    content: &GrantContent,
+    created_at: &str,
+    terms: &GrantTerms,
+    ends_at: Option<u64>,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
+    wildcard: WildcardPolicy,
+    subject: AuthorizedKeySubject<'_>,
+) -> Result<String> {
     let names = content.capability_names();
     // Reject wildcard delegation unless the policy permits it.
     if wildcard == WildcardPolicy::Reject && names.iter().any(|s| s.contains('*')) {
@@ -250,6 +276,7 @@ pub(crate) fn render_authorized_key_toml_for_subject(
         conditions: &content.conditions,
         created_at,
         expires_at: terms.expires_at.to_grant_text(),
+        ends_at: ends_at.map(lillux::time::iso8601_from_unix_secs),
         capabilities: &content.capabilities,
         issued: &terms.issued,
         authorized_by: &terms.authorized_by,

@@ -385,6 +385,19 @@ fn live_caller_grant(
     refuse_moved_genesis_holder(fingerprint, content, &grant.issued, identity.as_ref())
         .map_err(|refusal| LaunchRefusal::refused(refusal.code(), refusal.to_string()))?;
     let node_fingerprint = reader.node.fingerprint().to_owned();
+    let effective =
+        ryeos_node_runtime::role_gate::content_at(grant, lillux::time::unix_secs_now(), |name| {
+            Role::read_live(reader.engine, name, &node_fingerprint)
+        })
+        .map_err(|refused| match refused {
+            ryeos_node_runtime::role_gate::StandingRefusal::Role(refusal) => {
+                LaunchRefusal::refused(refusal.code(), refusal.to_string())
+            }
+            ryeos_node_runtime::role_gate::StandingRefusal::Ended(error) => {
+                LaunchRefusal::refused(error.code(), error.to_string())
+            }
+        })?;
+    let content = &effective;
     let roles = content
         .roles
         .iter()

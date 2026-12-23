@@ -40,6 +40,8 @@ pub(crate) struct AuthorizedKeyGrantBody<'a> {
     pub(crate) conditions: &'a [GrantCondition],
     pub(crate) created_at: &'a str,
     pub(crate) expires_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ends_at: Option<String>,
     // Tables, so they stay last in the serialized body.
     pub(crate) capabilities: &'a [GrantCapability],
     pub(crate) issued: &'a Issuance,
@@ -74,6 +76,8 @@ pub(crate) struct RetainedAuthorizedKeyGrantBody {
     pub(crate) conditions: Vec<GrantCondition>,
     pub(crate) created_at: String,
     pub(crate) expires_at: String,
+    #[serde(default)]
+    pub(crate) ends_at: Option<String>,
     #[serde(default)]
     pub(crate) capabilities: Vec<GrantCapability>,
     pub(crate) issued: Issuance,
@@ -115,12 +119,20 @@ pub struct VerifiedAuthorizedKeyGrant {
     pub issued: Issuance,
     pub created_at: String,
     pub expires_at: GrantExpiry,
+    /// The recorded end of what the grant gives (Unix seconds), apart from
+    /// the lapse of `expires_at`. From it the grant holds only its roles'
+    /// leaver roles for each role's data period, then nothing.
+    pub ends_at: Option<u64>,
     pub authorized_by: AuthorizedBy,
 }
 
 impl VerifiedAuthorizedKeyGrant {
-    /// Refuse a grant that has lapsed at `now` (Unix seconds).
+    /// Refuse a grant that has lapsed at `now` (Unix seconds). From a recorded
+    /// end the grant's standing is the role gate's to judge, not its lapse.
     pub fn ensure_unexpired(&self, now: u64) -> Result<(), AuthorizedKeyError> {
+        if self.ends_at.is_some_and(|ends| now >= ends) {
+            return Ok(());
+        }
         match self.expires_at {
             GrantExpiry::At(secs) if self.expires_at.is_expired_at(now) => {
                 Err(AuthorizedKeyError::Expired {

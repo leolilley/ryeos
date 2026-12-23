@@ -124,6 +124,83 @@ fn judged(result: Result<(), ConditionUnmet>) -> Judged {
     }
 }
 
+/// What a grant gives at an instant, given its recorded end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Before the end, or no end recorded: the grant as itself.
+    Whole,
+    /// From the end, inside a role's data period: the grant holds only the
+    /// leaver roles of the roles it names, in place of everything it gave.
+    Leaver(GrantContent),
+    /// Past every data period: the grant gives nothing.
+    Over,
+}
+
+/// The one place a grant's recorded end is judged. `ends_at` is the grant's
+/// recorded end (Unix seconds) and `read` reads a role by name. From the end,
+/// each role the grant names keeps its leaver role for that role's own data
+/// period (the union over roles); the grant's direct capabilities and roles
+/// stop at the end. The grant's conditions still hold.
+pub fn standing_at(
+    grant: &GrantContent,
+    ends_at: Option<u64>,
+    now: u64,
+    mut read: impl FnMut(&str) -> Result<Role, RoleRefusal>,
+) -> Result<Standing, RoleRefusal> {
+    let Some(ends_at) = ends_at.filter(|ends| now >= *ends) else {
+        return Ok(Standing::Whole);
+    };
+    let mut leavers: Vec<String> = Vec::new();
+    for name in &grant.roles {
+        let role = read(name)?;
+        let kept_until = ends_at.saturating_add(role.data_period_secs());
+        if now < kept_until
+            && let crate::role::LeaverRole::Named(leaver) = &role.leaver_role
+        {
+            leavers.push(leaver.clone());
+        }
+    }
+    leavers.sort();
+    leavers.dedup();
+    if leavers.is_empty() {
+        return Ok(Standing::Over);
+    }
+    let mut content = grant.clone();
+    content.roles = leavers;
+    content.capabilities.clear();
+    Ok(Standing::Leaver(content))
+}
+
+/// Why a grant's content at an instant cannot be had.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StandingRefusal {
+    #[error("{0}")]
+    Role(RoleRefusal),
+    #[error("{0}")]
+    Ended(crate::identity::AuthorizedKeyError),
+}
+
+/// What the verified `grant` gives at `now`: its own content before a
+/// recorded end, only its roles' leaver roles inside their data periods, and
+/// a typed refusal once every data period is over. Every reader that turns a
+/// grant into a caller's entries passes through here.
+pub fn content_at(
+    grant: &crate::identity::VerifiedAuthorizedKeyGrant,
+    now: u64,
+    read: impl FnMut(&str) -> Result<Role, RoleRefusal>,
+) -> Result<GrantContent, StandingRefusal> {
+    match standing_at(&grant.content, grant.ends_at, now, read).map_err(StandingRefusal::Role)? {
+        Standing::Whole => Ok(grant.content.clone()),
+        Standing::Leaver(content) => Ok(content),
+        Standing::Over => Err(StandingRefusal::Ended(
+            crate::identity::AuthorizedKeyError::Ended {
+                fingerprint: grant.fingerprint.clone(),
+                ended_at: lillux::time::iso8601_from_unix_secs(grant.ends_at.unwrap_or(now)),
+            },
+        )),
+    }
+}
+
 /// The caller's grant as the one check reads it, with each role the grant
 /// names read live from its signed item.
 pub fn caller_grant_with_roles(

@@ -71,7 +71,7 @@ pub fn renew_authorized_key_toml(
     };
     let public_key_b64 =
         base64::engine::general_purpose::STANDARD.encode(existing.public_key.raw_bytes());
-    let signed = render_authorized_key_toml_for_subject(
+    let signed = render_ending_authorized_key_toml_for_subject(
         fingerprint,
         &public_key_b64,
         &existing.content,
@@ -81,6 +81,7 @@ pub fn renew_authorized_key_toml(
             authorized_by: terms.authorized_by.clone(),
             issued: existing.issued.clone(),
         },
+        existing.ends_at,
         node_identity.signing_key(),
         WildcardPolicy::Reject,
         subject,
