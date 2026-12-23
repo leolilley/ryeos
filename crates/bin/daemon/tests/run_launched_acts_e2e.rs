@@ -68,11 +68,15 @@ fn one_act_graph(service: &str, params: &Value) -> String {
 }
 
 /// [`one_act_graph`] whose item also declares the capabilities of the
-/// `declared` services, for an act that dispatches onward.
+/// `declared` services (a capability named in full is declared as it is), for
+/// an act that dispatches onward or passes on what the run holds.
 fn one_act_graph_declaring(service: &str, declared: &[&str], params: &Value) -> String {
     let declared: String = declared
         .iter()
-        .map(|service| format!("      - ryeos.execute.service.{service}\n"))
+        .map(|entry| match entry.starts_with("ryeos.") {
+            true => format!("      - {entry}\n"),
+            false => format!("      - ryeos.execute.service.{entry}\n"),
+        })
         .collect();
     format!(
         r#"category: test
@@ -764,7 +768,12 @@ async fn a_launched_run_cannot_register_a_schedule() {
         &project,
         &fixture,
         "register_run",
-        &one_act_graph("scheduler/register", &registration),
+        // The schedule's capabilities are judged against the run's own.
+        &one_act_graph_declaring(
+            "scheduler/register",
+            &["ryeos.execute.graph.noop_run", "ryeos.read.project.live"],
+            &registration,
+        ),
     );
     plant_graph(
         &project,
@@ -837,7 +846,9 @@ async fn a_launched_run_cannot_mint_a_launch_token() {
         &project,
         &fixture,
         "mint_run",
-        &one_act_graph("ui/launch/mint", &params),
+        // The mint intersects the run's own capabilities with the node's
+        // browser-session ceiling, so the run declares one inside it.
+        &one_act_graph_declaring("ui/launch/mint", &["node/status"], &params),
     );
     let (status, body) = post_as(&h, &owner, &project, "graph:mint_run", json!({})).await;
     assert_refused_as_not_fresh(
