@@ -1415,6 +1415,18 @@ struct PreflightCommandHelp {
     #[serde(default)]
     #[serde(rename = "examples")]
     _examples: Vec<String>,
+    #[serde(default)]
+    #[serde(rename = "options")]
+    _options: Vec<PreflightCommandHelpOption>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreflightCommandHelpOption {
+    #[serde(rename = "flag")]
+    _flag: String,
+    #[serde(rename = "summary")]
+    _summary: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1505,14 +1517,27 @@ enum PreflightFlagKeyNormalization {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PreflightCommandResolve {
+    Node,
+    Package,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum PreflightCommandDispatch {
     Group,
     LocalHandler {
         handler: String,
         #[serde(default)]
-        #[serde(rename = "bootstrap")]
-        _bootstrap: bool,
+        #[serde(rename = "resolve")]
+        _resolve: Option<PreflightCommandResolve>,
+        #[serde(default)]
+        #[serde(rename = "settings")]
+        _settings: Option<serde_json::Value>,
+        #[serde(default)]
+        #[serde(rename = "no_node_tokens")]
+        _no_node_tokens: Vec<Vec<String>>,
     },
     DirectExecuteItemRef {
         item_ref_arg: String,
@@ -2992,7 +3017,7 @@ dispatch:
         let layout = BundleLayout::new("test-bundle");
         layout.sign_and_write(
             "node/roles/full.yaml",
-            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
         );
         let failures = collect_node_config_failures(
             &layout.ai_dir,
