@@ -133,6 +133,15 @@ fn steps_by_thread(events: &[(String, String, Value)]) -> Vec<(String, String, V
     threads
 }
 
+/// The nodes each graph thread started, in chain order, one list per thread.
+fn graph_steps(events: &[(String, String, Value)]) -> Vec<Vec<String>> {
+    steps_by_thread(events)
+        .into_iter()
+        .filter(|(_, item, _)| item.starts_with("graph:"))
+        .map(|(_, _, nodes)| nodes)
+        .collect()
+}
+
 async fn run(
     first_gate: &str,
     second_gate: &str,
@@ -163,7 +172,6 @@ async fn run(
         .expect("launch graph");
     let chain = wait_chain_settled(&rig, &id).await;
     let events = chain_event_list(&rig.h, &id).await;
-    eprintln!("steps by thread: {:#?}", steps_by_thread(&events));
     (rig, events, chain.len())
 }
 
@@ -193,14 +201,22 @@ async fn four_followed_stages_with_a_gate_between_each_run_in_order_each_in_its_
     // own threads.
     assert_eq!(rig.stub.requests().await.len(), 8);
     assert!(threads >= 5, "{threads} threads in the chain");
-    // The run stayed inside the 48 steps the graph allows: the eight nodes
-    // asserted above, plus the steps the followed directives record in the
-    // same chain, are well under the bound.
-    let steps = events
-        .iter()
-        .filter(|(_, kind, _)| kind == "graph_step_started")
-        .count();
-    assert!(steps < 48, "{steps} steps");
+    // Each graph thread holds exactly the steps it ran, in order, with no
+    // de-duplication: a thread that follows a stage ends on the node that
+    // followed it, and the thread that resumes begins on that same node, so
+    // each hand-off shows once in each of its two threads. A stage that ran
+    // twice would show here as an extra entry.
+    assert_eq!(
+        graph_steps(&events),
+        [
+            vec!["investigate"],
+            vec!["investigate", "gate_investigate", "plan"],
+            vec!["plan", "gate_plan", "build"],
+            vec!["build", "gate_build", "verify"],
+            vec!["verify", "done"],
+        ],
+        "{events:#?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -242,6 +258,15 @@ async fn a_planted_gate_that_does_not_hold_ends_the_graph_failed_with_its_code_a
             kind == "graph_step_started"
                 && (payload["node"] == "build" || payload["node"] == "verify")
         }),
+        "{events:#?}"
+    );
+    assert_eq!(
+        graph_steps(&events),
+        [
+            vec!["investigate"],
+            vec!["investigate", "gate_investigate", "plan"],
+            vec!["plan", "gate_plan", "stage_gate_failed"],
+        ],
         "{events:#?}"
     );
     assert_eq!(rig.stub.requests().await.len(), 4);
