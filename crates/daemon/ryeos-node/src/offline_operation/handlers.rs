@@ -1825,6 +1825,7 @@ pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
         .context("reset bundle events through the offline native host")?;
     Ok(json!({
         "heads": reset.heads,
+        "unrecognised": reset.unrecognised,
         "native_connections": reset.facts.tickets_issued,
     }))
 }

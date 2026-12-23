@@ -745,7 +745,7 @@ static OPERATIONS: &[OperationSpec] = &[
         recovery: Recovery {
             record: "none: the retired heads are the record, and a rerun finds none left",
             rerun: Rerun::ConvergesOverEffect,
-            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left",
+            why: "each head is locked, re-read and unlinked once, so a second run retires only what is left; not local-socket-only, like the execution-history and replay-index resets, which also discard every identity's data: the signer must hold the exact scope, and a local-only entry must also bear authority",
         },
     },
     OperationSpec {

@@ -1912,7 +1912,7 @@ fn run_node_bundle_event_reset_command(
         anyhow::bail!("retiring the older bundle-event chains requires --confirm");
     }
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let (heads, native_connections) = if args.dry_run {
+    let (heads, unrecognised, native_connections) = if args.dry_run {
         // A preview changes nothing, so it is not an operation: it only needs
         // the existing lock held read-only to prove the daemon is stopped.
         let config =
@@ -1929,6 +1929,7 @@ fn run_node_bundle_event_reset_command(
             .context("reset bundle events through the offline native host")?;
         (
             serde_json::json!(reset.heads),
+            serde_json::json!(reset.unrecognised),
             serde_json::json!(reset.facts.tickets_issued),
         )
     } else {
@@ -1942,22 +1943,28 @@ fn run_node_bundle_event_reset_command(
         )?;
         (
             applied.result["heads"].clone(),
+            applied.result["unrecognised"].clone(),
             applied.result["native_connections"].clone(),
         )
+    };
+    let unrecognised_note = match unrecognised.as_u64() {
+        Some(0) | None => String::new(),
+        Some(count) => format!(" {count} head(s) of an unrecognised shape were left in place."),
     };
     if args.json {
         crate::tty::write_json(&serde_json::json!({
             "status": if args.dry_run { "inspected" } else { "retired" },
             "heads": heads,
+            "unrecognised": unrecognised,
             "native_connections": native_connections,
         }))?;
     } else if args.dry_run {
         console.text(&format!(
-            "Bundle-event reset preview: {heads} older head(s) would be retired.\n"
+            "Bundle-event reset preview: {heads} older head(s) would be retired.{unrecognised_note}\n"
         ))?;
     } else {
         console.text(&format!(
-            "Bundle-event reset complete: retired {heads} older head(s). The next garbage collection frees what only they reached.\n"
+            "Bundle-event reset complete: retired {heads} older head(s). The next garbage collection frees what only they reached.{unrecognised_note}\n"
         ))?;
     }
     Ok(())

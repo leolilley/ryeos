@@ -166,7 +166,7 @@ pub use state_db::{
     AuthoritativeThreadEventReadPage, AuthoritativeThreadEventReadProgress,
     AuthoritativeThreadHistoryDiscardProgress, AuthoritativeThreadHistoryDiscardReport,
     AuthoritativeThreadPairReadback, AuthoritativeThreadSnapshotReadback,
-    AuthoritativeThreadSnapshotWithLastEventReadback, CommittedWrite,
+    AuthoritativeThreadSnapshotWithLastEventReadback, BundleEventHeadReset, CommittedWrite,
     ConditionalThreadEventAppendResult, ConditionalThreadEventPairAppendResult,
     CreateChainWithEventSuccessorRequest, EvidenceObligationDependency, MixedCutDependencies,
     OrderedPairThreadAppend, PendingRemoveHeadState, PendingReplayReport, PinnedStateAuthority,

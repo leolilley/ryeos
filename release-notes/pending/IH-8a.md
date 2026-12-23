@@ -6,4 +6,4 @@ After the upgrade the chains written before it are no longer visible to any call
 
 Detector: none: a chain that was written before reads as an empty chain
 Operator steps:
-- With the node stopped, after the upgrade, run `ryeos node reset bundle-events --dry-run` for the count and `ryeos node reset bundle-events --confirm` to retire the older chains. Until then they only occupy space.
+- With the node stopped, after the upgrade, run `ryeos node reset bundle-events --dry-run` for the count and `ryeos node reset bundle-events --confirm` to retire the older chains; heads of any other shape are left in place and counted as unrecognised. Until then they only occupy space.

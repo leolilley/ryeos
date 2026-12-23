@@ -463,6 +463,8 @@ pub fn reset_external_content_bindings(
 /// facts.
 pub struct BundleEventReset {
     pub heads: usize,
+    /// Heads of a shape the reset does not know, left in place.
+    pub unrecognised: usize,
     pub facts: OfflineNativeFacts,
 }
 
@@ -475,14 +477,23 @@ pub fn reset_bundle_events(
     state_lock: &StateLock,
     dry_run: bool,
 ) -> Result<BundleEventReset> {
+    let unrecognised = std::cell::Cell::new(0usize);
     reset_generic_heads(
         config,
         state_lock,
         dry_run,
         "bundle-event",
-        |state, guard, dry_run| state.discard_ownerless_bundle_event_heads(guard, dry_run),
+        |state, guard, dry_run| {
+            let reset = state.discard_ownerless_bundle_event_heads(guard, dry_run)?;
+            unrecognised.set(reset.unrecognised);
+            Ok(reset.retired)
+        },
     )
-    .map(|(heads, facts)| BundleEventReset { heads, facts })
+    .map(|(heads, facts)| BundleEventReset {
+        heads,
+        unrecognised: unrecognised.get(),
+        facts,
+    })
 }
 
 fn reset_generic_heads(

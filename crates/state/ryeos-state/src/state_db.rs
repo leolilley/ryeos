@@ -94,6 +94,15 @@ pub enum ProjectionStatus {
     RepairRequired(ProjectionRepairRequest),
 }
 
+/// What `StateDb::discard_ownerless_bundle_event_heads` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleEventHeadReset {
+    /// Pre-owner heads retired (or, in a dry run, that would be).
+    pub retired: usize,
+    /// Heads of a shape the reset does not know, left in place.
+    pub unrecognised: usize,
+}
+
 /// A request to repair a projection that fell behind an authoritative head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectionRepairRequest {
@@ -8683,24 +8692,35 @@ impl StateDb {
         &self,
         guard: &crate::recovery::CasMutationGuard,
         dry_run: bool,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<BundleEventHeadReset> {
         guard.ensure_protects_pinned_runtime(&self._runtime_state_directory)?;
         if !guard.is_exclusive() {
             anyhow::bail!("bundle-event reset requires exclusive state authority");
         }
         let namespace = crate::bundle_events::BUNDLE_EVENTS_NAMESPACE;
-        let ownerless: Vec<_> = self
-            .list_generic_head_refs(namespace)?
-            .into_iter()
-            .filter(|head| {
-                let parts: Vec<_> = head.name.split('/').collect();
-                !(parts.len() == 5
-                    && crate::bundle_event_owner::BundleEventOwner::from_ref_segment(parts[0])
-                        .is_ok())
-            })
-            .collect();
+        // Match the two pre-owner shapes by name: `<bundle>/<kind>/chains/<chain>`
+        // and `<bundle>/<kind>/idempotency/<key>`. An owner-keyed head is kept
+        // and any other shape is left alone and counted, never deleted.
+        let mut unrecognised = 0usize;
+        let mut ownerless = Vec::new();
+        for head in self.list_generic_head_refs(namespace)? {
+            let parts: Vec<_> = head.name.split('/').collect();
+            let owner_keyed = parts.len() == 5
+                && crate::bundle_event_owner::BundleEventOwner::from_ref_segment(parts[0]).is_ok();
+            let old_shape = parts.len() == 4
+                && parts.iter().all(|part| !part.is_empty())
+                && matches!(parts[2], "chains" | "idempotency");
+            if old_shape {
+                ownerless.push(head);
+            } else if !owner_keyed {
+                unrecognised += 1;
+            }
+        }
         if dry_run {
-            return Ok(ownerless.len());
+            return Ok(BundleEventHeadReset {
+                retired: ownerless.len(),
+                unrecognised,
+            });
         }
         let mut removed = 0usize;
         for expected in ownerless {
@@ -8733,7 +8753,10 @@ impl StateDb {
                 removed = removed.saturating_add(1);
             }
         }
-        Ok(removed)
+        Ok(BundleEventHeadReset {
+            retired: removed,
+            unrecognised,
+        })
     }
 
     /// Read the clean-cut epoch for external-content binding heads. Absence is
@@ -10115,26 +10138,45 @@ mod tests {
         };
         assert!(reachable(&orphaned.event_hash), "the old head keeps it");
 
+        // A head shape this reset does not know is left alone and counted.
+        db.write_generic_head_ref(
+            namespace,
+            "shared-bundle/note/future/chains/old_chain",
+            &kept.event_hash,
+            &signer,
+            &guard,
+        )
+        .unwrap();
+        let old = |reset: BundleEventHeadReset| (reset.retired, reset.unrecognised);
         assert_eq!(
-            db.discard_ownerless_bundle_event_heads(&guard, true)
-                .unwrap(),
-            2
+            old(db
+                .discard_ownerless_bundle_event_heads(&guard, true)
+                .unwrap()),
+            (2, 1)
         );
         assert!(reachable(&orphaned.event_hash), "a dry run removes nothing");
         assert_eq!(
-            db.discard_ownerless_bundle_event_heads(&guard, false)
-                .unwrap(),
-            2
+            old(db
+                .discard_ownerless_bundle_event_heads(&guard, false)
+                .unwrap()),
+            (2, 1)
         );
         assert!(
             !reachable(&orphaned.event_hash),
             "collection now frees what the old heads held"
         );
         assert!(reachable(&kept.event_hash), "a current chain is untouched");
+        assert!(
+            db.read_generic_head_ref(namespace, "shared-bundle/note/future/chains/old_chain")
+                .unwrap()
+                .is_some(),
+            "an unrecognised shape is kept"
+        );
         assert_eq!(
-            db.discard_ownerless_bundle_event_heads(&guard, false)
-                .unwrap(),
-            0
+            old(db
+                .discard_ownerless_bundle_event_heads(&guard, false)
+                .unwrap()),
+            (0, 1)
         );
     }
 
