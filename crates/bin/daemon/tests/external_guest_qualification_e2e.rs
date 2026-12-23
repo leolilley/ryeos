@@ -244,12 +244,19 @@ async fn a_published_guest_qualification_is_selected_by_the_signed_binding() -> 
         &fixture.publisher_fp(),
     )
     .await?;
-    let launched = public_qualification::launch_verifier(
+    let launched = match public_qualification::launch_verifier(
         &harness,
         &captured["witness_hash"],
         GUEST_RUNTIME_RELATIONSHIP,
     )
-    .await?;
+    .await
+    {
+        Ok(launched) => launched,
+        Err(error) => {
+            print_failure(&harness).await;
+            return Err(error);
+        }
+    };
     let (qualification_hash, evidence) = public_qualification::publish_qualification(
         &harness,
         &captured["witness_hash"],
