@@ -1635,10 +1635,15 @@ pub(crate) fn enforce_binding_caps(
                 error.to_string(),
             )
         })?;
-    let executable = kinds
-        .get(&canonical.kind)
-        .is_some_and(|schema| schema.inventory_policy.admission.is_some());
-    if !executable {
+    // A kind the registry does not know cannot be classified, so it is refused
+    // rather than admitted; only a known kind with no projection is skipped.
+    let schema = kinds.get(&canonical.kind).ok_or_else(|| {
+        crate::dispatch_error::DispatchError::SchemaMisconfigured {
+            kind: canonical.kind.clone(),
+            detail: "kind is not in the kind registry".to_owned(),
+        }
+    })?;
+    if schema.inventory_policy.admission.is_none() {
         return Ok(());
     }
     enforce_callback_caps(binding_ref, effective_caps, authorizer, kinds)
@@ -3270,6 +3275,18 @@ pub(crate) mod tests {
         let none: Vec<String> = Vec::new();
         enforce_test_binding_caps("config:example/environment", &none, &auth)
             .expect("a config binding is admitted by the runtime's ceiling, not by execute");
+    }
+
+    #[test]
+    fn a_binding_of_a_kind_the_registry_does_not_know_is_refused_typed() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.*".to_owned()];
+        match enforce_test_binding_caps("nosuchkind:example/x", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::SchemaMisconfigured { kind, .. }) => {
+                assert_eq!(kind, "nosuchkind");
+            }
+            other => panic!("expected a typed schema_misconfigured refusal, got {other:?}"),
+        }
     }
 
     #[test]
