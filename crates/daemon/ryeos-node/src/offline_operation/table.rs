@@ -93,8 +93,7 @@ impl HandlerContext<'_> {
         let operator =
             ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)?;
         ensure!(
-            self.request.signer_fingerprint == operator.fingerprint()
-                && self.request.signer_grant_digest.is_none(),
+            self.request.signer_fingerprint == operator.fingerprint(),
             "consent_signer_not_operator: operation `{}` writes a document that records the \
              operator's consent, and that document names this node's operator key {}, so the \
              request must be signed by that key, not {}; another holder of the node's grants \
@@ -110,8 +109,8 @@ impl HandlerContext<'_> {
     /// node key under the request when the node's operator signed it, and
     /// the node key alone when a delegated signer did.
     pub fn sealing_signer(&self) -> crate::apply_authority::DocumentSigner<'_> {
-        let local_operator = self.request.signer_grant_digest.is_none()
-            && ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
+        let local_operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(self.app_root)
                 .is_ok_and(|operator| operator.fingerprint() == self.request.signer_fingerprint);
         if local_operator {
             crate::apply_authority::DocumentSigner::Request {
