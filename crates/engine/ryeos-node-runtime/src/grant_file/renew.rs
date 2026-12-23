@@ -35,6 +35,11 @@ pub fn renew_authorized_key_toml(
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
 ) -> Result<RenewedAuthorizedKey> {
+    // Renewal re-signs through the ending renderer, which does not judge the
+    // expiry, so the renewal judges it here.
+    if terms.expires_at == GrantExpiry::None {
+        return Err(AuthorizedKeyRenewError::ExpiryRequired.into());
+    }
     let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
     let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;

@@ -271,3 +271,34 @@ fn a_grant_that_never_expires_can_be_ended_and_holds_its_end() {
         "the end leaves expiry as it was"
     );
 }
+
+#[test]
+fn renewal_without_an_expiry_is_refused_and_writes_nothing() {
+    let fx = fixture();
+    fx.write_ending(2_000, None);
+    let mut never = terms(FAR);
+    never.expires_at = GrantExpiry::None;
+    let error = renew_authorized_key_toml(
+        &fx.auth_dir,
+        &fx.fingerprint,
+        &granter(),
+        false,
+        &never,
+        &fx.node,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<AuthorizedKeyRenewError>()
+            .unwrap()
+            .code(),
+        "grant_renewal_expiry_required"
+    );
+    assert_eq!(
+        load_verified_authorized_key_unjudged(&fx.fingerprint, &fx.auth_dir, &fx.node)
+            .unwrap()
+            .unwrap()
+            .expires_at,
+        GrantExpiry::At(2_000)
+    );
+}

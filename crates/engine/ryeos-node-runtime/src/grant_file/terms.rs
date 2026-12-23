@@ -309,7 +309,12 @@ pub enum AuthorizedKeyRenewError {
         "grant {fingerprint} ended at {ended_at} and is not renewed past its end; issue a new \
          grant instead"
     )]
-    PastEnd { fingerprint: String, ended_at: String },
+    PastEnd {
+        fingerprint: String,
+        ended_at: String,
+    },
+    #[error("a renewal must give the grant an expiry; `none` is not a lifetime")]
+    ExpiryRequired,
 }
 
 impl AuthorizedKeyRenewError {
@@ -321,6 +326,7 @@ impl AuthorizedKeyRenewError {
             Self::NeverExpires => "grant_never_expires",
             Self::ScopesNoLongerCovered { .. } => "grant_renewal_scopes_not_covered",
             Self::PastEnd { .. } => "grant_renewal_past_end",
+            Self::ExpiryRequired => "grant_renewal_expiry_required",
         }
     }
 }
