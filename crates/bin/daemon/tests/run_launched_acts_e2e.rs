@@ -31,6 +31,9 @@ const OWNER_SCOPES: &[&str] = &[
     "ryeos.execute.service.remote/delegate",
     "ryeos.execute.service.identity/revoke-delegation",
     "ryeos.execute.service.endorsements/record",
+    "ryeos.execute.service.scheduler/explain",
+    "ryeos.execute.service.ui/launch/mint",
+    "ryeos.execute.service.commands/dispatch",
     "ryeos.read.project.live",
 ];
 
@@ -55,6 +58,16 @@ fn grant_file(h: &DaemonHarness, key: &Ed25519SigningKey) -> PathBuf {
 /// act. Failures are kept in the run's result (`on_error: continue`), so the
 /// result carries the code of a refusal.
 fn one_act_graph(service: &str, params: &Value) -> String {
+    one_act_graph_declaring(service, &[], params)
+}
+
+/// [`one_act_graph`] whose item also declares the capabilities of the
+/// `declared` services, for an act that dispatches onward.
+fn one_act_graph_declaring(service: &str, declared: &[&str], params: &Value) -> String {
+    let declared: String = declared
+        .iter()
+        .map(|service| format!("      - ryeos.execute.service.{service}\n"))
+        .collect();
     format!(
         r#"category: test
 version: "1.0.0"
@@ -63,7 +76,7 @@ requires:
     declared:
       - ryeos.execute.service.identity/public_key
       - ryeos.execute.service.{service}
-config:
+{declared}config:
   start: control
   on_error: continue
   state: {{control: errored, act: errored}}
@@ -532,4 +545,139 @@ async fn a_launched_run_cannot_record_an_endorsement() {
         "the same endorsement as a direct request: {status} {direct:#}"
     );
     assert_eq!(direct["result"]["newly_recorded"], true, "{direct:#}");
+}
+
+/// Sign and post `body` as `key` to the route at `path`.
+async fn post_route_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    path: &str,
+    body: Value,
+) -> (reqwest::StatusCode, Value) {
+    let bytes = serde_json::to_vec(&body).expect("encode request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{}", h.bind, path))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (header, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", path, &bytes)
+    {
+        request = request.header(header, value);
+    }
+    let response = request.send().await.expect("send the request");
+    let status = response.status();
+    (status, response.json().await.unwrap_or_else(|_| json!({})))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_register_a_schedule() {
+    let registration = json!({
+        "schedule_id": "run-registered",
+        "item_ref": "directive:test/hello",
+        "ref_bindings": {"model": "directive:test/hello"},
+        "schedule_type": "interval",
+        "expression": "3600",
+        "params": {},
+        "timezone": "UTC",
+        "misfire_policy": "skip",
+        "overlap_policy": "allow",
+        "lateness_grace_secs": 60,
+        "enabled": false,
+        "capabilities": ["ryeos.execute.directive.test/*"],
+        "execution_policy": {
+            "schema_version": 2,
+            "ownership": "daemon_owned",
+            "recovery": "restart_recoverable",
+            "response": "accepted",
+            "target": {"kind": "here"},
+            "environment": {"kind": "none"},
+            "project": {"kind": "projectless"}
+        },
+    });
+    let graph = one_act_graph("scheduler/register", &registration);
+    let (h, owner, project) = rig(&[("register_run", graph)]).await;
+    let explain = || {
+        post_as(
+            &h,
+            &owner,
+            &project,
+            "service:scheduler/explain",
+            json!({"schedule_id": "run-registered"}),
+        )
+    };
+    let (status, body) = post_as(&h, &owner, &project, "graph:register_run", json!({})).await;
+    let (explained, _) = explain().await;
+    assert_refused_as_not_fresh("a launched run registers a schedule", status, &body);
+    assert!(
+        !explained.is_success(),
+        "the run's schedule exists after its refusal"
+    );
+    let (status, direct) = post_as(
+        &h,
+        &owner,
+        &project,
+        "service:scheduler/register",
+        registration,
+    )
+    .await;
+    assert!(
+        status.is_success(),
+        "the same registration as a direct request: {status} {direct:#}"
+    );
+    let (explained, body) = explain().await;
+    assert!(explained.is_success(), "the direct schedule: {body:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_mint_a_launch_token() {
+    let params = json!({
+        "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
+        "root_ref": "config:ryeos/ui/presentation",
+    });
+    let graph = one_act_graph("ui/launch/mint", &params);
+    let (h, owner, project) = rig(&[("mint_run", graph)]).await;
+    let (status, body) = post_as(&h, &owner, &project, "graph:mint_run", json!({})).await;
+    assert_refused_as_not_fresh("a launched run mints a launch token", status, &body);
+    assert!(
+        find(&body, "token").is_none(),
+        "the run's result carries a launch token: {body:#}"
+    );
+    let (status, minted) = post_route_as(&h, &owner, "/ui/api/launch/mint", params).await;
+    assert!(
+        status.is_success() && minted["token"].is_string(),
+        "the same mint as the person's own request: {status} {minted:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launched_run_cannot_relay_a_protected_act_through_command_dispatch() {
+    let victim = Ed25519SigningKey::from_seed(&[0x64; 32]);
+    let params = json!({
+        "tokens": ["renew-key"],
+        "ref_bindings": {},
+        "arguments": {"fingerprint": fingerprint(&victim)},
+    });
+    let graph = one_act_graph_declaring("commands/dispatch", &["identity/renew-key"], &params);
+    let (h, owner, project) = rig(&[("relay_run", graph)]).await;
+    let victim = owner_issues(&h, &owner, &project, 0x64).await;
+    let before = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
+    let (status, body) = post_as(&h, &owner, &project, "graph:relay_run", json!({})).await;
+    let after = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
+    assert_refused_as_not_fresh(
+        "a launched run relays a renew through dispatch",
+        status,
+        &body,
+    );
+    assert_eq!(before, after, "the run renewed the grant through dispatch");
+    let (status, direct) = post_as(&h, &owner, &project, "service:commands/dispatch", params).await;
+    assert!(
+        status.is_success(),
+        "the same dispatch as a direct request: {status} {direct:#}"
+    );
+    let renewed = std::fs::read_to_string(grant_file(&h, &victim)).expect("read the grant");
+    assert_ne!(
+        before, renewed,
+        "the direct dispatch did not renew the grant"
+    );
 }
