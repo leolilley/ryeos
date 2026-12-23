@@ -302,6 +302,8 @@ async fn session_local_invocation_publishes_to_session_bus() {
         .await;
     let state = Arc::new(state);
     let folder = tempfile::TempDir::new().expect("folder to register");
+    // The folder is registered with the node first; the affordance only adds it.
+    test_state::register_operator_checkout(&state, folder.path(), "session-bus-folder");
 
     // Subscribe to the session bus before invoking.
     let mut rx = get_ui_state(&state)
