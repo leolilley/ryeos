@@ -133,6 +133,7 @@ async fn rig_without_graphs<'a>(
      -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
         common::fast_fixture::register_scheduling_bundle(state_path, fixture)?;
+        common::fast_fixture::register_ryeos_ui_bundle(state_path, fixture)?;
         Ok(())
     };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
