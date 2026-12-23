@@ -43,7 +43,7 @@ fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     let digest = format!("sha256:{}", "a".repeat(64));
-    let mut args = vec![
+    let args = vec![
         "init",
         "--app-root",
         text(app_root),

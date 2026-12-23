@@ -8987,3 +8987,6 @@ mod genesis_init_tests;
 #[cfg(test)]
 #[path = "init/profile_missing_tests.rs"]
 mod profile_missing_tests;
+#[cfg(test)]
+#[path = "init/start_kind_tests.rs"]
+mod start_kind_tests;

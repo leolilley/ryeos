@@ -1,0 +1,171 @@
+//! A node whose first `ryeos init` supplied its own operator key keeps that key
+//! off its volume, so a later run is told apart from a first run by what the
+//! root holds: a second `ryeos init` over it, with one genesis holder or two,
+//! is a run over an existing node, and `ryeos node upgrade` applies its plan
+//! over it.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+use std::process::Output;
+
+use serde_json::Value;
+
+fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
+    std::process::Command::new(common::ryeos_binary())
+        .args(args)
+        .env("RYEOS_APP_ROOT", app_root)
+        .env("HOME", home)
+        .env("NO_COLOR", "1")
+        .env_remove("RYEOS_CLIENT_KEY")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos")
+}
+
+fn printed(output: &Output) -> String {
+    format!(
+        "exit={:?}\nstdout={}\nstderr={}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().expect("UTF-8 path")
+}
+
+/// `ryeos init` with the operator key named, as on every run of a node whose
+/// first run supplied one, and a second genesis holder when given.
+fn init(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Output {
+    let bundles = common::workspace_root().join("bundles");
+    let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut args = vec![
+        "init",
+        "--app-root",
+        text(app_root),
+        "--source",
+        text(&bundles),
+        "--node-profile",
+        "core",
+        "--host-class",
+        "local",
+        "--trust-file",
+        text(&trust),
+        "--substrate-image-digest",
+        &digest,
+        "--substrate-protocol",
+        "1",
+        "--operator-key",
+        text(key),
+        "--operator-custody",
+        "file",
+        "--json",
+    ];
+    if let Some(holder) = holder {
+        args.extend(["--holder", holder]);
+    }
+    ryeos(app_root, home, &args)
+}
+
+fn init_report(app_root: &Path, home: &Path, key: &Path, holder: Option<&str>) -> Value {
+    let output = init(app_root, home, key, holder);
+    assert!(output.status.success(), "init failed: {}", printed(&output));
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(&output)))
+}
+
+fn second_holder(dir: &Path) -> String {
+    let second = lillux::crypto::create_signing_key(&dir.join("second-operator.pem"))
+        .expect("second holder key");
+    let public = dir.join("second-operator.pub.pem");
+    std::fs::write(
+        &public,
+        second.public_key().to_public_key_pem().expect("Ed25519"),
+    )
+    .unwrap();
+    format!("{}=file", text(&public))
+}
+
+fn supplied_key(dir: &Path) -> std::path::PathBuf {
+    let key_path = dir.join("operator.pem");
+    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    key_path
+}
+
+#[test]
+fn a_second_init_over_a_node_set_up_with_an_operator_key_succeeds() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = supplied_key(held.path());
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    init_report(app_root.path(), home.path(), &key_path, None);
+    init_report(app_root.path(), home.path(), &key_path, None);
+}
+
+#[test]
+fn a_second_init_over_a_node_with_two_genesis_holders_succeeds() {
+    let held = tempfile::tempdir().expect("the operators' own key directory");
+    let key_path = supplied_key(held.path());
+    let holder = second_holder(held.path());
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    init_report(app_root.path(), home.path(), &key_path, Some(&holder));
+    init_report(app_root.path(), home.path(), &key_path, Some(&holder));
+}
+
+#[test]
+fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = supplied_key(held.path());
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    let (app, home) = (app_root.path(), home.path());
+    init_report(app, home, &key_path, None);
+    // Commands no record admits are what the upgrade's init is planned for.
+    let record = app
+        .join(ryeos_engine::AI_DIR)
+        .join("node/bundle-admissions/core.json");
+    std::fs::remove_file(&record).expect("init admitted core");
+    let bundles = common::workspace_root().join("bundles");
+    let plan = ryeos(
+        app,
+        home,
+        &[
+            "node",
+            "upgrade",
+            "--app-root",
+            text(app),
+            "--source",
+            text(&bundles),
+            "--dry-run",
+        ],
+    );
+    let printed_plan = printed(&plan);
+    let digest = printed_plan
+        .split(|c: char| !(c.is_ascii_hexdigit() || c == ':' || c == 's' || c == 'h' || c == 'a'))
+        .find(|word| {
+            word.strip_prefix("sha256:")
+                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        .unwrap_or_else(|| panic!("the plan prints a digest: {printed_plan}"))
+        .to_owned();
+    let applied = ryeos(
+        app,
+        home,
+        &[
+            "node",
+            "upgrade",
+            "--app-root",
+            text(app),
+            "--source",
+            text(&bundles),
+            "--confirm",
+            &digest,
+        ],
+    );
+    assert!(applied.status.success(), "{}", printed(&applied));
+    assert!(record.exists(), "the upgrade's init admitted core again");
+}
