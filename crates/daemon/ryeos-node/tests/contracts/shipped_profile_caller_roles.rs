@@ -1,6 +1,7 @@
 //! Every shipped init profile names the roles of a caller with no key and of
 //! an unknown key on each path, in a section the node accepts, and each role it
-//! names is a role item the core bundle ships that reads. The values follow
+//! names is a role item that a bundle the profile installs ships and that
+//! reads. The values follow
 //! what each profile serves today: the no-key role reaches what its keyless
 //! routes reach (the UI's routes only where the profile installs the UI), an
 //! admission token is capped at `full` only where the profile admits by token,
@@ -21,9 +22,19 @@ fn yaml(path: &std::path::Path) -> serde_yaml::Value {
     serde_yaml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// The bundle that ships each caller role: the UI's no-key role ships with
+/// the UI, whose routes it opens.
+fn bundle_of(name: &str) -> &'static str {
+    if name == "no-key-ui" {
+        "ryeos-ui"
+    } else {
+        "core"
+    }
+}
+
 fn core_role(name: &str) -> Role {
-    let path = bundles_dir().join(format!("core/.ryeos/node/roles/{name}.yaml"));
-    assert!(path.is_file(), "no core role item {name}");
+    let path = bundles_dir().join(format!("{}/.ryeos/node/roles/{name}.yaml", bundle_of(name)));
+    assert!(path.is_file(), "no role item {name} in {}", bundle_of(name));
     Role::parse(name, &yaml(&path)).unwrap_or_else(|error| panic!("role {name}: {error}"))
 }
 
@@ -86,14 +97,23 @@ fn every_shipped_profile_names_installed_caller_roles_as_it_serves_today() {
         let section: serde_json::Value = serde_json::to_value(section).unwrap();
         let policy = caller_roles::read(&section)
             .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
-        for (_, role) in policy.named_roles() {
-            core_role(role);
-        }
-        let installs_ui = profile["exact_bundles"]
+        let installed: Vec<&str> = profile["exact_bundles"]
             .as_sequence()
             .unwrap()
             .iter()
-            .any(|bundle| bundle.as_str() == Some("ryeos-ui"));
+            .filter_map(|bundle| bundle.as_str())
+            .collect();
+        for (_, role) in policy.named_roles() {
+            if role != "full" {
+                assert!(
+                    installed.contains(&bundle_of(role)),
+                    "{}: names {role}, which a bundle it does not install ships",
+                    path.display()
+                );
+                core_role(role);
+            }
+        }
+        let installs_ui = installed.contains(&"ryeos-ui");
         let admits_by_token = profile["policies"]["hosted"]["admission_enabled"]
             .as_bool()
             .unwrap();

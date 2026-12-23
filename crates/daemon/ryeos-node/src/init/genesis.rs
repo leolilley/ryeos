@@ -660,6 +660,35 @@ pub fn parse_key_custody(word: &str) -> Result<KeyCustody> {
 }
 
 /// Whether an installed bundle provides the role item `role`.
+/// Every role the profile's `caller_roles` section names is a role item an
+/// installed bundle provides: a generation naming one the node lacks never
+/// goes live, here at init as at the daemon's start. Runs on every
+/// initialization that writes the profile's generation, after the bundles are
+/// installed.
+pub(super) fn require_caller_roles_installed(
+    app_root: &Path,
+    policies: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<()> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    let body = policies.get(caller_roles::SECTION_NAME).with_context(|| {
+        format!(
+            "{}: the selected node profile has no caller_roles section",
+            caller_roles::FIELD_MISSING
+        )
+    })?;
+    let policy = caller_roles::read(body)?;
+    for (field, role) in policy.named_roles() {
+        if installed_role_path(app_root, role)?.is_none() {
+            bail!(
+                "{}: node caller_roles policy `{field}` names role `{role}`, which no installed \
+                 bundle provides",
+                ryeos_node_runtime::role_gate::CALLER_ROLE_UNKNOWN
+            );
+        }
+    }
+    Ok(())
+}
+
 fn installed_role_path(app_root: &Path, role: &str) -> Result<Option<std::path::PathBuf>> {
     let bundles = app_root.join(ryeos_engine::AI_DIR).join("bundles");
     for bundle in super::installed_bundle_names(app_root)? {
