@@ -121,12 +121,12 @@ fn the_caller_roles_check_reads_each_named_role_and_refuses_one_the_node_lacks()
         }))
         .unwrap()
     };
-    require_caller_roles_installed(&state.engine, &policy("no-key", Some("full")), node)
-        .unwrap_or_else(|error| panic!("{error:#}"));
-    // The test node installs no UI, so the UI's no-key role is not one of its
-    // roles.
+    // The test state reads every bundle of the tree, the UI's among them.
+    for shipped in ["no-key", "no-key-ui"] {
+        require_caller_roles_installed(&state.engine, &policy(shipped, Some("full")), node)
+            .unwrap_or_else(|error| panic!("{shipped}: {error:#}"));
+    }
     for (policy, field, role) in [
-        (policy("no-key-ui", None), "`no_key`", "no-key-ui"),
         (policy("no-such-role", None), "`no_key`", "no-such-role"),
         (
             policy("no-key", Some("no-such-role")),
