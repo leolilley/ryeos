@@ -23,6 +23,7 @@ use ryeos_bundle::preflight::{
 use ryeos_engine::trust::TrustStore;
 
 use crate::registry::ServiceDescriptor;
+use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
@@ -183,7 +184,7 @@ pub struct InstallAuthority<'a> {
     pub generation_changed: &'a dyn Fn(&str),
 }
 
-pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let prospective_validator = state
         .extensions
         .get::<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator>()
@@ -197,7 +198,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             "bumped engine cache generation"
         );
     };
-    install(
+    let installed = install(
         &req,
         &InstallAuthority {
             app_root: &state.config.app_root,
@@ -209,7 +210,9 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             state_lock: &state.controller_lifetime,
             generation_changed: &bump,
         },
-    )
+    )?;
+    crate::bundle_admission::admit_installed(&state, &ctx, &req.name)?;
+    Ok(installed)
 }
 
 /// The bundle is installed and the request did not say to replace it. Typed
@@ -1911,11 +1914,11 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/install",
     endpoint: "bundle.install",
     availability: ServiceAvailability::StoppedNodeOnly,
-    handler: |params, _ctx, _proof, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = serde_json::from_value(params)
                 .context("bundle.install requires { name, source_path, replace? }")?;
-            handle(req, state).await
+            handle(req, ctx, state).await
         })
     },
 };

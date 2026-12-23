@@ -15,8 +15,10 @@ use anyhow::{Context as _, Result};
 use lillux::crypto::PublicKey;
 use serde::{Deserialize, Serialize};
 
-use crate::act_applier::{Act, FileWrite};
+use crate::act_applier::{Act, ActRefusal, Admission, Applier, FileWrite};
+use crate::authority_log::Envelope;
 use crate::grant_body::PrincipalId;
+use crate::node_policy::sections::command_registration::CommandRegistrationAuthority;
 
 /// The act kind an install's admission record is written under.
 pub const BUNDLE_INSTALL_KIND: &str = "bundle_install";
@@ -178,6 +180,40 @@ pub fn admission_act(
         }),
         writes: vec![FileWrite::put(relative, signed.into_bytes(), replaces)],
     })
+}
+
+/// The typed refusal of a bundle that carries commands where the node's
+/// command-registration policy has no entry for it.
+pub const NOT_AUTHORIZED: &str = "bundle_command_registration_not_authorized";
+
+/// Admit the command items of `bundle`, just installed at `bundle_root`, by
+/// writing its admission record as the act of `actor`. A bundle that carries
+/// a command the policy has no entry for is refused and nothing is written.
+pub fn admit_installed_bundle(
+    applier: &Applier<'_>,
+    admission: Admission<'_>,
+    actor: PrincipalId,
+    authority: &CommandRegistrationAuthority,
+    bundle: &str,
+    bundle_root: &Path,
+) -> Result<Envelope, ActRefusal> {
+    if !command_items(bundle_root)?.is_empty() {
+        authority
+            .require_bundle_sources([bundle])
+            .map_err(|error| ActRefusal::Refused {
+                code: NOT_AUTHORIZED,
+                detail: format!("{error:#}"),
+            })?;
+    }
+    let act = admission_act(
+        applier.app_root,
+        applier.node_key,
+        bundle,
+        bundle_root,
+        actor,
+        &[],
+    )?;
+    applier.apply(admission, act)
 }
 
 #[cfg(test)]
