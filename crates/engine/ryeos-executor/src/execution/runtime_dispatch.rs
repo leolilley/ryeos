@@ -3225,6 +3225,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_item_of_a_kind_with_no_execute_projection_is_refused_typed() {
+        // A follow's ref binding that names such an item (a config, say) is
+        // judged here too: it is refused with a typed code, never admitted
+        // for lack of a rule.
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.*".to_owned()];
+        match enforce_test_callback_caps("config:example/recipe", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::SchemaMisconfigured { kind, .. }) => {
+                assert_eq!(kind, "config");
+            }
+            other => panic!("expected a typed schema_misconfigured refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn detached_callback_body_is_completed_with_strict_live_dispatch_evidence() {
         let action_digest = "a".repeat(64);
         let response = serde_json::json!({

@@ -217,9 +217,9 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         // Parent execute authority over the child and over each ref binding,
         // checked FIRST so an unauthorized follow is refused before any runtime
         // resolution. It is the check an inline callback runs, so both refuse
-        // with the same typed code. The follow-child launch policy re-checks
-        // the child's cap too, but fail fast here so a parent that could never
-        // dispatch the child never suspends behind it.
+        // with the same typed code. The child's launch runs this same check
+        // again, but fail fast here so a parent that could never dispatch the
+        // child never suspends behind it.
         let kinds = &cap.provenance.request_engine().kinds;
         super::runtime_dispatch::enforce_callback_caps(
             &child.item_ref,
