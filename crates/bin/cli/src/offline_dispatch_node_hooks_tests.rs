@@ -13,7 +13,7 @@ result: observation\n      action: {item_id: 'tool:test/audit'}\n";
 
 /// The cure's sign command takes the item ref it names. Run in the app root,
 /// the command's project discovery finds the app root's own `.ryeos`, so
-/// the item it signs is the node's own file, signed with the operator key,
+/// the item it signs is the node's own file, signed with the CLI signing key,
 /// and its hooks are unchanged.
 #[test]
 fn the_cures_sign_command_signs_the_node_hook_source_and_keeps_its_hooks() {
@@ -50,7 +50,7 @@ fn the_cures_sign_command_signs_the_node_hook_source_and_keeps_its_hooks() {
     let operator = lillux::signature::compute_fingerprint(&fixture.key.public_key());
     assert!(
         first_line.contains(&operator),
-        "the node hook source is signed by the operator key: {first_line}"
+        "the node hook source is signed by the selected signing key: {first_line}"
     );
     assert_eq!(
         lillux::signature::strip_signature_lines(&signed),

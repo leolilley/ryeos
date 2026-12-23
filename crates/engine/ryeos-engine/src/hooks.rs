@@ -615,7 +615,8 @@ pub fn renamed_node_hooks_file(app_root: &std::path::Path) -> std::path::PathBuf
 }
 
 /// The command that signs the node hook source under node trust: run from
-/// the node's app root, it signs the node-space item with the operator key.
+/// the node's app root, it signs the node-space item with the CLI's signing
+/// key.
 pub const NODE_HOOKS_SIGN_COMMAND: &str = "ryeos sign config:ryeos-runtime/hooks/node";
 
 /// What the node's owner does about [`renamed_node_hooks_file`]: the one
@@ -652,7 +653,9 @@ pub fn hook_layer_renamed_cure(
     };
     format!(
         "{edit}; then, in the node's app root, run `{NODE_HOOKS_SIGN_COMMAND}`, which signs \
-         it with the operator key; until then every launch on this node is refused \
+         it with the key `RYEOS_CLIENT_KEY` names, or with \
+         `.ryeos/node/operator/signing/private_key.pem` in the app root when it names none \
+         (an active signer of this node); until then every launch on this node is refused \
          `{HOOK_LAYER_RENAMED}`"
     )
 }

@@ -7,4 +7,4 @@ Operator steps:
 - With the daemon stopped, run `ryeos node reset execution-history` once for this release's epoch cuts.
 - If the node holds its own hooks at `.ryeos/config/ryeos-runtime/hooks/operator.yaml` and there is no `node.yaml` beside it: rename it to `node.yaml` and rename its top key `operator:` to `node:`.
 - If `node.yaml` is already there, don't rename over it, which would drop the hooks it holds: move every hook under `operator.yaml`'s `operator:` key into the `hooks` of `node.yaml`'s `node:` key (with the capabilities its `requires` declares), then delete `operator.yaml`.
-- Then, in the node's app root, run `ryeos sign config:ryeos-runtime/hooks/node`, which signs the file with the operator key. Launches are refused until this is done.
+- Then, in the node's app root, run `ryeos sign config:ryeos-runtime/hooks/node`, which signs the file with the key `RYEOS_CLIENT_KEY` names, or with `.ryeos/node/operator/signing/private_key.pem` in the app root when it names none; the key must be an active signer of this node. Launches are refused until this is done.
