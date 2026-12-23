@@ -27,6 +27,8 @@ use crate::bundle_set_update_prepared::{self, BundleSetUpdatePrepared, PREPARED_
 use crate::bundle_set_update_stage::{self, BundleSetUpdateStage, StageReadError};
 use crate::init::update_proof::GrantPosition;
 
+use ryeos_app::bundle_set_transaction::OwnRecovery;
+
 use super::applied_update;
 use super::contract::is_digest;
 use super::host::BundleSetUpdatePrepare;
@@ -419,6 +421,18 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
     let named_prepared = text("prepared_digest")?;
     let named_successor = text("successor_completion_digest")?;
     let node_key = ctx.node.signing_key().public_key();
+    let on_disk_first =
+        bundle_set_update_prepared::read(ctx.app_root, ctx.request_digest, &node_key)?;
+    if let Some(record) = &on_disk_first {
+        let settled = ryeos_app::bundle_set_transaction::recover_own_transaction(
+            ctx.app_root,
+            &record.apply.new_completion_hash,
+        )?;
+        ensure!(
+            settled != OwnRecovery::RestoredOld,
+            "the interrupted update was put back to the old set and its prepared sources went with it; submit the update again"
+        );
+    }
     let completion_path = ryeos_app::bundle_set_transaction::init_completion_path(ctx.app_root);
     let head =
         lillux::read_optional_regular_file_bounded_no_follow(&completion_path, 8 * 1024 * 1024)?

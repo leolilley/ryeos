@@ -1657,6 +1657,50 @@ pub fn recover_for_bootstrap(
     Ok(Some(decision))
 }
 
+/// What recovering one named transaction did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnRecovery {
+    /// No journal, or one that belongs to another transaction: left alone.
+    NothingOfThisTransaction,
+    /// The journal was past the completion write; the new set was completed.
+    /// The start consumes the journal itself once the new completion verifies.
+    CompletedNew,
+    /// The journal was before the completion write; the old set is back and
+    /// the prepared sources went with the journal.
+    RestoredOld,
+}
+
+/// Settle the open journal when, and only when, it is the transaction whose
+/// new completion has digest `new_completion_hash`. A signed offline update
+/// is applied before the start's own recovery runs, so it settles its own
+/// interrupted journal first; another transaction's journal, and one that
+/// needs operator repair, are left for the start to judge.
+pub fn recover_own_transaction(
+    app_root: &Path,
+    new_completion_hash: &str,
+) -> anyhow::Result<OwnRecovery> {
+    let Some(journal) = load_journal(app_root)? else {
+        return Ok(OwnRecovery::NothingOfThisTransaction);
+    };
+    if journal.new_completion_hash != new_completion_hash {
+        return Ok(OwnRecovery::NothingOfThisTransaction);
+    }
+    let lock = BundleRegistryMutationLock::acquire(app_root)?;
+    Ok(
+        match recover_for_bootstrap(
+            app_root,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app_root),
+        )? {
+            Some(RecoveryDecision::CompleteExactNew) => OwnRecovery::CompletedNew,
+            Some(RecoveryDecision::RestoreExactOld) => OwnRecovery::RestoredOld,
+            Some(RecoveryDecision::RefuseOperatorRepair) | None => {
+                OwnRecovery::NothingOfThisTransaction
+            }
+        },
+    )
+}
+
 fn require_hash(label: &str, value: &str) -> anyhow::Result<()> {
     if value.len() != 64
         || !value
@@ -2503,6 +2547,61 @@ mod tests {
                 RecoveryDecision::RefuseOperatorRepair => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn an_update_settles_its_own_interrupted_journal_on_either_side_of_the_completion_write() {
+        // Killed after the completion was written: the new set is completed
+        // and the journal is left for the start to consume once the new
+        // completion verifies.
+        let set = stopped_set();
+        let app = set.root.path();
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("verify"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            OwnRecovery::CompletedNew
+        );
+        assert_new_generation(&set);
+        assert!(load_journal(app).unwrap().is_some());
+        consume_journal(app).unwrap();
+        assert_transaction_consumed(&set);
+
+        // Killed before it: the old set is back, the journal is closed, and
+        // the prepared sources are gone with it.
+        let set = stopped_set();
+        let app = set.root.path();
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("stage"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            OwnRecovery::RestoredOld
+        );
+        assert_old_generation(&set);
+        assert!(load_journal(app).unwrap().is_none());
+        assert!(set.sources.iter().all(|source| !source.exists()));
+
+        // Another transaction's journal is never touched, and with none
+        // open there is nothing to do.
+        let set = stopped_set();
+        let app = set.root.path();
+        assert_eq!(
+            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            OwnRecovery::NothingOfThisTransaction
+        );
+        {
+            let lock = BundleRegistryMutationLock::acquire(app).unwrap();
+            apply(&set, &lock, Some("stage"));
+        }
+        assert_eq!(
+            recover_own_transaction(app, &"0".repeat(64)).unwrap(),
+            OwnRecovery::NothingOfThisTransaction
+        );
+        assert!(load_journal(app).unwrap().is_some());
     }
 
     #[test]
