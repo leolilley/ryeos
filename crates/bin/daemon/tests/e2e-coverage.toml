@@ -402,6 +402,10 @@ paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
 covers = ["ryeos-chat-stub", "ryeos-executor", "ryeos-graph-runtime"]
 paths = ["crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs"]
 
+[tests.follow_child_caps_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
+
 [tests.thread_title_e2e]
 covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["bundles/core/.ryeos/services/threads/get.yaml", "crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs", "crates/daemon/ryeos-app/src/thread_lifecycle.rs", "crates/state/ryeos-state/src/queries.rs"]
