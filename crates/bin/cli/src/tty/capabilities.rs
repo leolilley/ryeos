@@ -1,6 +1,4 @@
 use std::io::{self, IsTerminal};
-#[cfg(unix)]
-use std::os::fd::AsRawFd;
 
 const DEFAULT_TERMINAL_WIDTH: usize = 80;
 
@@ -101,14 +99,7 @@ pub(super) fn live_terminal_width(fallback: usize) -> usize {
 
 #[cfg(unix)]
 fn tty_width() -> Option<usize> {
-    let mut size = libc::winsize {
-        ws_row: 0,
-        ws_col: 0,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    let status = unsafe { libc::ioctl(io::stderr().as_raw_fd(), libc::TIOCGWINSZ, &mut size) };
-    (status == 0 && size.ws_col >= 2).then_some(size.ws_col as usize)
+    lillux::tty::stderr_columns()
 }
 
 #[cfg(not(unix))]

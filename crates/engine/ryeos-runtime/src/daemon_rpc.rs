@@ -387,7 +387,7 @@ pub fn resolve_daemon_socket_path(explicit: Option<&Path>) -> PathBuf {
     }
     #[cfg(unix)]
     {
-        let uid = unsafe { libc::getuid() };
+        let uid = lillux::process_probe::real_user_id();
         PathBuf::from(format!("/tmp/ryeosd-{uid}/ryeosd.sock"))
     }
     #[cfg(not(unix))]
