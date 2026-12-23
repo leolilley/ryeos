@@ -3296,7 +3296,7 @@ fn require_profile_storage(
 /// lane cannot do without: an unprivileged user namespace. A host that
 /// refuses it fails here, naming the cause and the cure, instead of at the
 /// late admission after keys exist.
-fn require_profile_host_check(
+pub fn require_profile_host_check(
     name: &str,
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
 ) -> Result<()> {

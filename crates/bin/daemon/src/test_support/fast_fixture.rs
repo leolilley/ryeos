@@ -1326,6 +1326,11 @@ fn materialize_seed_node_policy_generation(
             selected_profile.name()
         )
     })?;
+    // The product's own host check, as `ryeos init` runs it before it mints a
+    // key: a host that cannot give the enforced class a user namespace fails
+    // the harness start with `init_host_check_refused`, naming the cause and
+    // the cure, not a readiness timeout. Classes that do not enforce pass.
+    ryeos_node::init::require_profile_host_check(selected_profile.name(), &profile)?;
     let isolation = profile
         .policies
         .get_mut("isolation")
