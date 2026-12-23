@@ -73,3 +73,34 @@ fn every_shipped_provider_record_is_listable_by_setup() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn every_shipped_provider_record_states_whether_its_prices_were_reviewed() {
+    for path in shipped_records() {
+        let text = std::fs::read_to_string(&path).expect("read record");
+        let value: Value = serde_yaml::from_str(&text).expect("record is yaml");
+        assert!(
+            value.get("reviewed").is_some(),
+            "{} has no `reviewed` field",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_record_without_the_reviewed_field_refuses_to_load_and_names_the_line() {
+    let path = shipped_records()
+        .into_iter()
+        .next()
+        .expect("a shipped record");
+    let text = std::fs::read_to_string(&path).expect("read record");
+    let mut value: Value = serde_yaml::from_str(&text).expect("record is yaml");
+    value.as_object_mut().expect("mapping").remove("reviewed");
+    let message = ryeos_directive_definition::require_reviewed_field(
+        "ryeos-runtime/model-providers/x",
+        &value,
+    )
+    .expect_err("a record without the field is refused");
+    assert!(message.contains("`reviewed: unreviewed`"), "{message}");
+    assert!(serde_json::from_value::<ProviderConfig>(value).is_err());
+}

@@ -1,7 +1,9 @@
+# ryeos:signed:2026-12-23T07:43:33Z:946f100a079834dab20f8b6960863e2785844dad790d16cd557135bd9be8d9fa:ed25519.jhSfkREe/9kve5fvrVuV3OMKb7amadcyW1mIwtiUamMzRTPAJHwrxsgW7RvgkwLpmDYpQTz8qGO1cNwJ/u2yBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # UNSIGNED DRAFT; funded pricing/admission must be supplied by integration owner.
 category: ryeos-runtime/model-providers
 family: chat_completions
 capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
 transport:
   kind: admitted_local_worker
   execute: worker:local-inference/qwen3-0.6b-gnu-cuda-graph-free-2048-draft

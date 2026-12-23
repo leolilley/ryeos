@@ -27,6 +27,7 @@ mod empty_replies;
 mod image_input;
 mod launch_ceilings;
 mod malformed_replies;
+mod provider_review;
 mod request_rejections;
 
 pub use cache_marks::{CACHE_MARKS_MAX, CacheMarkPosition, CacheMarksConfig};
@@ -53,6 +54,9 @@ pub use launch_ceilings::{
     effective_continuation, effective_execution,
 };
 pub use malformed_replies::MalformedRepliesPolicy;
+pub use provider_review::{
+    ProviderReview, ReviewNotice, ReviewedPrices, UNREVIEWED_WORD, require_reviewed_field, utc_date,
+};
 pub use request_rejections::{
     REQUEST_REJECTION_CODE_PREFIX, RequestRejectionRow, classify_request_rejection,
     validate_request_rejections,
@@ -122,6 +126,10 @@ pub struct ProviderConfig {
     /// default stands in for it, and a record may not claim more than its
     /// codec can encode.
     pub capabilities: RecordCapabilities,
+    /// Whether the prices this record ships were checked against the
+    /// provider's own page, and when. Required: a record nobody reviewed
+    /// says `unreviewed`.
+    pub reviewed: ProviderReview,
     pub transport: ProviderTransportConfig,
     #[serde(default)]
     pub auth: AuthConfig,
@@ -1137,6 +1145,8 @@ pub struct ProviderSetupProjection {
     pub credential: Option<ProviderSetupCredential>,
     pub help_url: Option<String>,
     pub validation: Option<ProviderSetupValidation>,
+    /// Whether the record's prices were reviewed, for setup's notice.
+    pub review: ProviderReview,
     pub models: Vec<ProviderSetupModelProjection>,
     /// The provider's `setup_tiers`, each resolved against the setup model
     /// list.
@@ -1730,6 +1740,7 @@ impl ProviderConfig {
             credential: setup.credential,
             help_url: setup.help_url,
             validation: setup.validation,
+            review: self.reviewed.clone(),
             models,
             tiers,
         })
@@ -2728,6 +2739,9 @@ pub fn prepare_directive_launch(
         validate_digest("provider config content", &source.content_digest)?;
     }
 
+    require_reviewed_field(&config_id, &provider_entry.value).map_err(|message| {
+        DirectivePreparationError::configuration("provider_config_invalid", message)
+    })?;
     let provider: ProviderConfig =
         serde_json::from_value(provider_entry.value.clone()).map_err(|error| {
             DirectivePreparationError::configuration(
@@ -3546,6 +3560,7 @@ mod reasoning_tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "https://example.invalid".to_string(),
             },
@@ -3594,7 +3609,7 @@ mod reasoning_tests {
 
     fn launch_provider() -> ProviderConfig {
         serde_json::from_value(serde_json::json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": {
                 "streaming": {"mode": "delta_merge"},
@@ -4506,7 +4521,7 @@ mod reasoning_capture_config_tests {
 
     fn provider_with(streaming_mode: &str, reasoning: Value) -> ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": {
                 "streaming": {"mode": streaming_mode},
@@ -4766,6 +4781,7 @@ mod image_input_profile_tests {
     const BASE: &str = r#"
 family: chat_completions
 capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
 transport: {kind: remote_http, base_url: "https://example.invalid"}
 body_template: {model: "{model}"}
 image_input:
@@ -4837,6 +4853,7 @@ cache_marks:
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5149,6 +5166,7 @@ request_rejections:
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5202,7 +5220,7 @@ profiles:
         let yaml = ROWS.replace("statuses:", "status:");
         let parsed: Result<ProviderConfig, _> = serde_json::from_value(
             serde_yaml::from_str::<Value>(&format!(
-                "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport: {{kind: remote_http, base_url: \"https://example.invalid\"}}\n{yaml}"
+                "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\nreviewed: unreviewed\ntransport: {{kind: remote_http, base_url: \"https://example.invalid\"}}\n{yaml}"
             ))
             .unwrap(),
         );
@@ -5219,6 +5237,7 @@ mod malformed_replies_config_tests {
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5283,6 +5302,7 @@ mod empty_replies_config_tests {
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5346,6 +5366,7 @@ mod setup_tiers_config_tests {
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}

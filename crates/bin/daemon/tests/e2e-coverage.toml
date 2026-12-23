@@ -647,6 +647,9 @@ paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeo
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeos-app/src/accounting_db/**"]
 
+[tests.provider_review_e2e]
+covers = ["ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-runtime"]
+
 [tests.public_page_e2e]
 covers = ["ryeos-ui"]
 paths = ["bundles/ryeos-public/**", "crates/daemon/ryeos-api/src/routes/**"]

@@ -34,6 +34,7 @@ pub(crate) struct ProviderCatalog {
 type ReadProvider = (ProviderConfig, Result<ProviderSetupProjection, String>);
 
 fn read_provider(id: &str, value: serde_json::Value) -> Result<ReadProvider, String> {
+    ryeos_directive_definition::require_reviewed_field(id, &value)?;
     let provider: ProviderConfig = serde_json::from_value(value)
         .map_err(|error| format!("verified provider '{id}' has invalid schema: {error}"))?;
     provider
@@ -514,6 +515,7 @@ mod tests {
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}
