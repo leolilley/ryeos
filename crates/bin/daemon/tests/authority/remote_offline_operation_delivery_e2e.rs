@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
 use lillux::crypto::Ed25519SigningKey;
-use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{Delivery, SignDraft, SignerGrant, sign_request_now};
 use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
 use serde_json::{Value, json};
 
@@ -321,16 +321,18 @@ impl Pair {
                 limits: ryeos_node::offline_operation::limits::from_report(facts)
                     .expect("the node records offline limits"),
                 lifetime_minutes: None,
-                remote: Some(RemoteSigner {
+                grant: SignerGrant {
                     grant_digest: signer["grant_digest"]
                         .as_str()
                         .context("grant digest")?
                         .to_owned(),
-                    origin_site_id: signer["origin_site_id"]
-                        .as_str()
-                        .context("origin site")?
-                        .to_owned(),
-                }),
+                    origin_site_id: Some(
+                        signer["origin_site_id"]
+                            .as_str()
+                            .context("origin site")?
+                            .to_owned(),
+                    ),
+                },
             },
             &u1,
         )

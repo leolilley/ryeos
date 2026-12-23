@@ -596,6 +596,10 @@ paths = ["crates/engine/ryeos-engine/src/dispatch.rs", "crates/engine/ryeos-exec
 covers = ["ryeos-api", "ryeos-knowledge-runtime", "ryeos-project-capture"]
 paths = ["crates/state/ryeos-state/src/object_closure/**", "crates/state/ryeos-state/src/objects/**"]
 
+[tests.tree_read_e2e]
+covers = ["ryeos-api"]
+paths = ["crates/daemon/ryeos-api/src/project_tree_read.rs", "crates/daemon/ryeos-api/src/handlers/tree_list.rs", "crates/daemon/ryeos-api/src/handlers/blob_read.rs"]
+
 [tests.offline_operation_delivery_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
