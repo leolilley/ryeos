@@ -37,6 +37,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::apply_authority::{self, Acceptance, Authority};
+use crate::offline_operation::applied_update::{self, AppliedUpdate};
 use crate::offline_operation::bundle_apply::{
     ApplyMode, BundleApplyStagedArguments, bundle_set_after,
 };
@@ -176,6 +177,11 @@ pub(super) struct Verifier<'a> {
     /// The operations whose request may authorize a root completion: the
     /// chain's root is judged exactly as a completion with no chain is.
     pub(super) root_operations: &'a [&'a str],
+    /// The shared applied-update check, given a request digest, the signer's
+    /// fingerprint and the successor's digest (hex). The only way a successor
+    /// of a receipted operation gets its proof.
+    pub(super) applied:
+        &'a dyn Fn(&str, &str, &str) -> std::result::Result<AppliedUpdate, applied_update::Refusal>,
 }
 
 /// What the offline-operation ledger holds about one request.
@@ -274,6 +280,142 @@ fn judge_link(
             "the successor carries no apply request",
         ));
     };
+    let Some(entry) = SUCCESSORS
+        .iter()
+        .find(|entry| entry.operation == request.body.operation)
+    else {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_invalid",
+            format!(
+                "the authorizing request names operation `{}`, which is not one that authorizes a successor",
+                request.body.operation
+            ),
+        ));
+    };
+    match entry.check {
+        SuccessorCheck::OperatorSigned(check) => check(pred, link, request, verifier),
+        SuccessorCheck::Receipted(check) => {
+            let request_digest = request.digest().map_err(|error| {
+                ChainRefusal::new("completion_successor_request_invalid", error.to_string())
+            })?;
+            let proof = (verifier.applied)(
+                &request_digest,
+                &request.body.signer_fingerprint,
+                &link.digest,
+            )
+            .map_err(|refusal| receipt_refusal(&refusal))?;
+            check(pred, link, request, &proof, verifier)
+        }
+    }
+}
+
+/// How one successor operation is judged. A receipted check cannot be called
+/// without the proof the shared check returns.
+enum SuccessorCheck {
+    /// The operator's own first key signed the request. Kept as it was until
+    /// the removal piece.
+    OperatorSigned(
+        fn(&Link, &Link, &SignedRequest, &Verifier<'_>) -> std::result::Result<(), ChainRefusal>,
+    ),
+    /// An applied request stands behind the successor: its receipt names this
+    /// successor, and the signer's own key verified the request.
+    Receipted(
+        fn(
+            &Link,
+            &Link,
+            &SignedRequest,
+            &AppliedUpdate,
+            &Verifier<'_>,
+        ) -> std::result::Result<(), ChainRefusal>,
+    ),
+}
+
+struct Successor {
+    operation: &'static str,
+    check: SuccessorCheck,
+}
+
+/// The one list of operations whose request may authorize a successor
+/// completion, each with its own argument check.
+const SUCCESSORS: &[Successor] = &[
+    Successor {
+        operation: SUCCESSOR_OPERATION,
+        check: SuccessorCheck::OperatorSigned(judge_apply_staged),
+    },
+    Successor {
+        operation: applied_update::UPDATE_OPERATION,
+        check: SuccessorCheck::Receipted(judge_bundle_set_update),
+    },
+];
+
+fn receipt_refusal(refusal: &applied_update::Refusal) -> ChainRefusal {
+    use applied_update::Refusal;
+    let code = match refusal {
+        Refusal::NoReceipt | Refusal::OtherOperation | Refusal::NotPrepared => {
+            "completion_successor_receipt_missing"
+        }
+        Refusal::SignerDiffers | Refusal::SignerKeyDiffers | Refusal::RequestSignatureInvalid => {
+            "completion_successor_request_invalid"
+        }
+        Refusal::SuccessorDiffers => "completion_successor_receipt_names_other",
+        Refusal::GrantNotInLog => "completion_successor_grant_unrecorded",
+        Refusal::Unreadable(_) => "completion_successor_ledger_unreadable",
+    };
+    ChainRefusal::new(code, refusal.to_string())
+}
+
+/// A successor an applied `node.bundle-set.update` stands behind. The node's
+/// signature on the successor under the request, the request being the one
+/// the proof names, and the set the receipt recorded being the set the signed
+/// request expects. The signer's own key was verified by the shared check.
+fn judge_bundle_set_update(
+    _pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    proof: &AppliedUpdate,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    apply_authority::verify_node_signature_under_request(
+        &link.canonical,
+        &link.signature,
+        &link.authority,
+        request,
+        verifier.node_key,
+    )
+    .map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", format!("{error:#}"))
+    })?;
+    let digest = request.digest().map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", error.to_string())
+    })?;
+    if proof.request_digest() != digest {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_invalid",
+            "the applied update is for another request than the one the successor embeds",
+        ));
+    }
+    let signed_expectation = request
+        .body
+        .arguments
+        .get("expected_bundle_set")
+        .and_then(Value::as_str);
+    if signed_expectation != Some(proof.expected_bundle_set()) {
+        return Err(ChainRefusal::new(
+            "completion_successor_set_mismatch",
+            "the bundle set the receipt recorded is not the one the signed request expects",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor an operator-signed `node.bundle.apply-staged` request stands
+/// behind.
+fn judge_apply_staged(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
     let claimed = request.body.signer_fingerprint.as_str();
     apply_authority::verify(
         &link.canonical,
@@ -660,10 +802,19 @@ pub(super) fn verify_head_chain(
     let onboarding = head_path
         .parent()
         .context("the completion record has no directory")?;
+    let applied = |request_digest: &str, signer: &str, successor: &str| {
+        let node = crate::offline_operation::apply::node_identity(app_root)
+            .map_err(applied_update::Refusal::Unreadable)?
+            .ok_or_else(|| {
+                applied_update::Refusal::Unreadable("the node has no identity".to_owned())
+            })?;
+        applied_update::check(app_root, &node, request_digest, signer, Some(successor))
+    };
     let verifier = Verifier {
         node_key,
         operator_key,
         root_operations,
+        applied: &applied,
     };
     let ledger = |request_digest: &str| -> Result<Receipt> {
         let node = crate::offline_operation::apply::node_identity(app_root)

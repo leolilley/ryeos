@@ -204,6 +204,37 @@ pub fn verify(
     }
 }
 
+/// Verify a document the node signed under a request that another check has
+/// judged (the shared applied-update check): the node's signature over the
+/// document, the request it embeds being the one it names, and the request
+/// being for this node. It decides nothing about who signed the request, so
+/// it is never the whole judgement of a document.
+pub fn verify_node_signature_under_request(
+    canonical: &[u8],
+    signature: &str,
+    authority: &Authority,
+    request: &SignedRequest,
+    node_key: &PublicKey,
+) -> Result<()> {
+    let Authority::NodeUnderRequest { request_digest } = authority else {
+        bail!("apply_authority_request_missing: the document does not name an authorizing request");
+    };
+    let signature = decode_signature(signature)
+        .context("apply_authority_signature_invalid: the document signature is not readable")?;
+    node_key
+        .verify(canonical, &signature)
+        .context("apply_authority_signature_invalid: the node signature does not verify")?;
+    ensure!(
+        request.digest()? == *request_digest,
+        "apply_authority_request_digest: the embedded request is not the one the document names"
+    );
+    ensure!(
+        request.body.node_fingerprint == ryeos_engine::trust::compute_fingerprint(node_key),
+        "apply_authority_request_node: the authorizing request is for another node"
+    );
+    Ok(())
+}
+
 /// A request for `node`, signed by `signer`, as unit controls need one.
 #[cfg(test)]
 pub(crate) fn test_request(

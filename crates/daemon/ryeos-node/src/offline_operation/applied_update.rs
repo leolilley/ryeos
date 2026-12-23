@@ -116,6 +116,25 @@ impl AppliedUpdate {
     }
 }
 
+#[cfg(test)]
+impl AppliedUpdate {
+    /// A proof for a unit test of a consumer; nothing outside tests can make
+    /// one without [`check`].
+    pub(crate) fn for_test(
+        request_digest: &str,
+        signer_fingerprint: &str,
+        successor_completion_digest: &str,
+        expected_bundle_set: &str,
+    ) -> Self {
+        Self {
+            request_digest: request_digest.to_owned(),
+            signer_fingerprint: signer_fingerprint.to_owned(),
+            successor_completion_digest: successor_completion_digest.to_owned(),
+            expected_bundle_set: expected_bundle_set.to_owned(),
+        }
+    }
+}
+
 /// What is judged about one receipt, with the ledger and the log already read.
 fn judge(
     receipt: Option<SignedReceipt>,
