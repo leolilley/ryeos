@@ -115,7 +115,9 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
     let (rig, events) = run(&[]).await;
     probe_declares_tool_capability(&rig);
     // The parent reached the follow node and no further: the refusal comes
-    // after it suspended, so neither branch after `fetch` ran.
+    // after it suspended, so neither branch after `fetch` ran. This pins
+    // today's behaviour, until a refused follow resumes its parent with the
+    // typed failure so that its `on_error` branch can recover.
     assert_eq!(nodes_started(&events), ["fetch"], "{events:#?}");
     let all = rig.h.principal_events().await;
     // The parent's own thread failed with the typed coverage refusal, naming
