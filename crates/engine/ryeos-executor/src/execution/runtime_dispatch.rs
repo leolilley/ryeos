@@ -285,6 +285,20 @@ fn selected_effect_authorization(
     Ok(Some(authorization))
 }
 
+/// The caller an inline callback's child is admitted as: the calling thread's
+/// acting principal, lending exactly the capabilities the callback may dispatch
+/// with. Root admission judges the child's declared capabilities against these
+/// scopes, so a child never holds authority its calling thread lacks.
+fn callback_caller(
+    acting_principal: &str,
+    dispatch_caps: &[String],
+) -> ryeos_engine::contracts::EffectivePrincipal {
+    ryeos_engine::contracts::EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
+        fingerprint: acting_principal.to_owned(),
+        scopes: dispatch_caps.to_vec(),
+    })
+}
+
 fn callback_execution_context(
     params: &DispatchActionParams,
     state: &AppState,
@@ -332,10 +346,7 @@ fn callback_execution_context(
         // checkout is temporary, so a project-scoped signer is matched on the
         // logical project, as for every direct launch.
         logical_project: child_provenance.signer_project(),
-        requested_by: EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
-            fingerprint: thread_auth.acting_principal.clone(),
-            scopes: dispatch_caps.to_vec(),
-        }),
+        requested_by: callback_caller(&thread_auth.acting_principal, dispatch_caps),
         project_context: callback_project_context,
         subject_resolution_authority: callback_subject_authority,
         current_site_id: current_site_id.to_string(),
@@ -3079,6 +3090,23 @@ pub(crate) mod tests {
     use super::*;
     use lillux::time::{Duration, MonotonicDeadline};
     use std::sync::Arc;
+
+    #[test]
+    fn an_inline_child_is_admitted_against_the_callbacks_own_capabilities() {
+        let dispatch_caps = vec![
+            "ryeos.execute.tool.echo".to_owned(),
+            "ryeos.read.project.live".to_owned(),
+        ];
+        let caller = callback_caller("fp:parent", &dispatch_caps);
+        assert_eq!(
+            crate::execution::launch::principal_caller_scopes(&caller),
+            dispatch_caps.as_slice(),
+            "root admission of an inline child sees the callback's capabilities and no others"
+        );
+        // A thread with no capabilities lends none: nothing is added to them.
+        let none = callback_caller("fp:parent", &[]);
+        assert!(crate::execution::launch::principal_caller_scopes(&none).is_empty());
+    }
 
     #[test]
     fn workload_grant_binds_owner_not_downgraded_child_publication() {
