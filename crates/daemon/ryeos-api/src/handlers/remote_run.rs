@@ -72,7 +72,8 @@ pub async fn handle(
     let admitted_project = match req.project.as_deref() {
         Some(requested) => Some(
             ryeos_app::live_project_path::admit_handler_live_path(&state, &ctx, requested)?
-                .canonical,
+                .into_parts()
+                .0,
         ),
         None => None,
     };

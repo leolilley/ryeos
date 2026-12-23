@@ -5897,7 +5897,8 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
-    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
+    let live_root_identity =
+        ResumeContext::live_root_identity_for(&project_authority, &params.provenance)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -5930,6 +5931,10 @@ fn admitted_root_launch_metadata(
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
         live_root_identity,
+        confined_workspace: params
+            .provenance
+            .confined_workspace()
+            .map(Path::to_path_buf),
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -10444,18 +10449,65 @@ pub fn readmit_resumed_live_project(
 ) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
-            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
-                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
-            })?;
-            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
-                ResumeProjectNotAdmitted(format!(
-                    "the re-admitted project directory cannot be identified: {error:#}"
-                ))
-            })?;
-            check_resumed_live_root_identity(stored, &current)
+            readmit_resumed_live_admission(state, resume, project_root)
+                .map(|(_, identity)| identity)
         }
         _ => Ok(ResumeRootIdentity::NotApplicable),
+    }
+}
+
+/// The re-admission of a resumed live root, with the admission itself: the
+/// resumed run is built on the directory this admission opened, not on a
+/// second open of the path.
+fn readmit_resumed_live_admission(
+    state: &AppState,
+    resume: &ResumeContext,
+    project_root: &Path,
+) -> Result<
+    (
+        ryeos_app::live_project_path::AdmittedLiveProject,
+        ResumeRootIdentity,
+    ),
+    ResumeProjectNotAdmitted,
+> {
+    let admitted = readmit_live_admission(
+        state,
+        &resume.requested_by,
+        resume.confined_workspace.as_deref(),
+        project_root,
+    )?;
+    let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+        ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+    })?;
+    let current = lillux::DirectoryIdentity::of(admitted.directory()).map_err(|error| {
+        ResumeProjectNotAdmitted(format!(
+            "the re-admitted project directory cannot be identified: {error:#}"
+        ))
+    })?;
+    let identity = check_resumed_live_root_identity(stored, &current)?;
+    Ok((admitted, identity))
+}
+
+/// Admit a resumed live root the way its launch was admitted. A launch a
+/// fixed route confined to a workspace is admitted again by the same confined
+/// walk against that workspace, and never by a registration: no registration
+/// of the caller ever admitted it. The walk goes below the workspace recorded
+/// at launch, not below whatever the route declares now, so re-signing a
+/// route with a narrower workspace does not narrow runs already launched.
+/// Any other launch goes through the registration admission for the key that
+/// requested it.
+pub fn readmit_live_admission(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    confined_workspace: Option<&Path>,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
+    match confined_workspace {
+        Some(workspace) => {
+            ryeos_app::live_project_path::admit_confined_live_workspace(workspace, project_root)
+                .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
+        }
+        None => admit_resumed_live_directory(state, requested_by, project_root),
     }
 }
 
@@ -10501,14 +10553,8 @@ fn execution_provenance_from_resume_context(
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_resumed_live_project(state, resume)?;
-            let canonical = std::fs::canonicalize(project_root).map_err(|error| {
-                anyhow::anyhow!(
-                    "resume: live project authority {} is unavailable for {}: {error}",
-                    project_root.display(),
-                    resume.item_ref
-                )
-            })?;
+            let (admitted, _) = readmit_resumed_live_admission(state, resume, project_root)?;
+            let canonical = admitted.canonical().to_path_buf();
             if canonical != project_root || !canonical.is_dir() {
                 anyhow::bail!(
                     "resume: live project authority changed identity: expected {}, resolved {}",
@@ -10517,7 +10563,7 @@ fn execution_provenance_from_resume_context(
                 );
             }
             let provenance = ExecutionProvenance::root_live_fs(
-                canonical.clone(),
+                admitted,
                 Arc::clone(&state.engine),
                 resume.project_authority.clone(),
             )?
@@ -12468,9 +12514,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let mut resume = resume_record(ProjectContext::LocalPath { path }, None);
         // A context that sealed no input rebuilds exactly the root it was given.
         let unchanged = reattach_resumed_workspace_input(provenance.clone(), &resume).unwrap();
@@ -12497,9 +12546,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-mint-control",
             path,
@@ -12577,9 +12629,12 @@ mod tests {
             ryeos_engine::execution_contract::LiveIntent::Default,
         )
         .unwrap();
-        let provenance =
-            ExecutionProvenance::root_live_fs(path.clone(), state.engine.clone(), authority)
-                .unwrap();
+        let provenance = ExecutionProvenance::root_live_fs(
+            ryeos_app::live_project_path::AdmittedLiveProject::for_test(&path.clone()).unwrap(),
+            state.engine.clone(),
+            authority,
+        )
+        .unwrap();
         let callback = state.callback_tokens.generate(
             "T-first-mint",
             path,
@@ -13180,6 +13235,7 @@ mod tests {
             executor_ref: None,
             runtime_ref: None,
             live_root_identity,
+            confined_workspace: None,
         }
     }
 
