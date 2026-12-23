@@ -316,5 +316,21 @@ async fn print_failure(harness: &DaemonHarness) {
         )
         .await;
         eprintln!("thread {} diagnostics: {diagnostics:?}", thread.thread_id);
+        if thread.item_ref.contains("verify-guest-runtime") {
+            let detail = public_qualification::production_service(
+                harness,
+                "service:threads/get",
+                json!({"thread_id": thread.thread_id}),
+            )
+            .await;
+            eprintln!("verifier thread {}: {detail:?}", thread.thread_id);
+            let replay = public_qualification::production_service(
+                harness,
+                "service:events/chain_replay",
+                json!({"chain_root_id": thread.chain_root_id}),
+            )
+            .await;
+            eprintln!("verifier chain {}: {replay:?}", thread.chain_root_id);
+        }
     }
 }
