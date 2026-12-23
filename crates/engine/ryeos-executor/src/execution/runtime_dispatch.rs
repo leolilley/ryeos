@@ -4258,11 +4258,11 @@ pub(crate) mod tests {
         assert_eq!(request_a, request_b);
         assert_eq!(
             seed_a.dispatch_key,
-            "e6e8222a29ca454c492dcce28a3bad0a8ea85b983f19d0f0e21908176d2445d6"
+            "a5630e261e4792dec7917890779c7ba850ae99be7c59a46a65bc167b9092fb60"
         );
         assert_eq!(
             request_a,
-            "3da7e8d71e799e25bcb6ac7c08862af25b71afdd693da62caf5671a76ead45fc"
+            "5dca1e8fb5aa77424bf7c5074d1a3c7707d727155a813788afd773e10cffb0a8"
         );
 
         let mut changed_action = action;
