@@ -4,8 +4,9 @@
 //! The route is a contract fixture (`test_support::local_worker_route`): a
 //! signed worker that answers every request with a fixed text. It checks the
 //! route's records, not a model. A persistent session runs under a captured
-//! filesystem ceiling, which only an enforced node admits, so this suite runs
-//! in the process-scope lane (`isolation = "process_scope"` in
+//! filesystem ceiling, which only an enforced node admits, and its enclosure
+//! mounts no system directories, so the worker is a static executable. This
+//! suite runs in the process-scope lane (`isolation = "process_scope"` in
 //! `e2e-coverage.toml`).
 
 use std::path::Path;
@@ -19,7 +20,7 @@ use common::local_worker_route;
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-        local_worker_route::plant(state_path, fixture)
+        local_worker_route::plant(state_path, fixture, &local_worker_route::worker_binary()?)
     };
     let (mut h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
         cmd.env(
