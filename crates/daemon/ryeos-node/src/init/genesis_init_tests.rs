@@ -799,3 +799,59 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
         );
     }
 }
+
+#[test]
+fn an_init_admits_the_commands_of_every_installed_bundle_and_an_upgrade_restores_lost_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let key = node.public_key();
+    let core = state.join(".ryeos/bundles/core");
+    let commands = ryeos_node_runtime::bundle_admission::command_items(&core).unwrap();
+    assert!(!commands.is_empty(), "core ships command items");
+    let record = ryeos_node_runtime::bundle_admission::read_record(&state, "core", &key)
+        .expect("a first init writes core's record");
+    assert_eq!(record.commands, commands);
+    let entries = |state: &Path| {
+        ryeos_node_runtime::act_applier::Applier {
+            app_root: state,
+            held: &ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(state),
+            )
+            .unwrap(),
+            node_key: &node,
+            retention: None,
+            now: 1,
+        }
+        .entries()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry.envelope.kind == ryeos_node_runtime::bundle_admission::BUNDLE_INSTALL_KIND
+        })
+        .count()
+    };
+    let logged = entries(&state);
+    assert!(logged >= 1);
+
+    // A rerun that finds every record current writes nothing.
+    run_init(&make_opts(&state)).expect("init again");
+    assert_eq!(entries(&state), logged);
+
+    // An upgraded node whose records are missing gets them from the init the
+    // upgrade runs, for the bundles it already holds.
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    assert!(
+        ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
+    );
+    run_init(&make_opts(&state)).expect("the upgrade's init");
+    let restored = ryeos_node_runtime::bundle_admission::read_record(&state, "core", &key)
+        .expect("the upgrade's init writes the record again");
+    assert_eq!(restored.commands, commands);
+}

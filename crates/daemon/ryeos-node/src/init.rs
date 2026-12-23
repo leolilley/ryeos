@@ -2050,7 +2050,6 @@ fn run_init_under_lock_on_storage(
         &node_key,
         &post_trust,
         &user_fp,
-        &plan.bundles.keys().cloned().collect::<Vec<_>>(),
     )?;
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
