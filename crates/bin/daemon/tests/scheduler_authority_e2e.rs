@@ -967,6 +967,18 @@ async fn a_resume_is_judged_against_the_grant_as_it_stands() {
         )
         .await;
     result(status, &body, "owner resumes once authority holds");
+    // The schedule now stands under the grant reauthorize sealed: a boundary
+    // refuses a schedule whose pinned generation is not the grant on disk, so a
+    // fire that goes out is judged against it. (Neither the fire record nor the
+    // explain view carries the grant hash, so this is the closest the API
+    // shows.) `sealed` must name a new hash, and the authority must read valid.
+    assert_ne!(
+        sealed["principal_grant_hash"], sealed["previous_principal_grant_hash"],
+        "{sealed:#}"
+    );
+    let explained = explain_as(&h, &owner, "narrowed-resume", |_| true).await;
+    assert_eq!(explained["authority"]["valid"], true, "{explained:#}");
+
     // Poll until a fire with a new id has gone out (dispatched or completed,
     // and not an authority refusal), so a slow runner is not a false failure.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
