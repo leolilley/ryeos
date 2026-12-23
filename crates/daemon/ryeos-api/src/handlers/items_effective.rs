@@ -440,11 +440,7 @@ fn contract_violation_error(
 fn map_engine_error(e: EngineError) -> HandlerError {
     // An item a signer's standing refuses answers its own code and status
     // and its own wording, as it does on a launch.
-    let mut inner = &e;
-    while let EngineError::Shared(next) = inner {
-        inner = next.as_ref();
-    }
-    if let EngineError::Trust(trust) = inner
+    if let Some(trust) = e.trust_refusal()
         && trust.is_signer_standing()
     {
         return HandlerError::Structured {
