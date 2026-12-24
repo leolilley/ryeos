@@ -199,6 +199,16 @@ pub(super) struct Verifier<'a> {
         &'a dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 }
 
+/// What a missing apply receipt means to the one judging a chain. Boot
+/// refuses it. A reseal, which ends the chain and signs a new root, reads it
+/// as the ledger having dropped the receipt: every signature and link is still
+/// checked, and the embedded signed request still verifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingReceipt {
+    Refuse,
+    ReadAsDropped,
+}
+
 /// What the offline-operation ledger holds about one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Receipt {
@@ -881,6 +891,7 @@ pub(super) fn verify_head_chain(
     node_key: &PublicKey,
     operator_key: &dyn Fn(&str) -> Result<PublicKey>,
     root_operations: &[&str],
+    missing_receipt: MissingReceipt,
 ) -> Result<()> {
     let onboarding = head_path
         .parent()
@@ -915,7 +926,9 @@ pub(super) fn verify_head_chain(
                     .unwrap_or_default()
                     .to_owned(),
             ),
-            None if read.dropped > 0 => Receipt::Dropped,
+            None if read.dropped > 0 || missing_receipt == MissingReceipt::ReadAsDropped => {
+                Receipt::Dropped
+            }
             None => Receipt::Absent,
         })
     };

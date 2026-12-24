@@ -235,3 +235,47 @@ fn a_grant_entry_the_log_has_since_trimmed_still_boots_behind_its_checkpoint() {
         .expect("a trimmed log does not refuse the start")
         .expect("completion exists");
 }
+
+fn head_path(node: &Node) -> std::path::PathBuf {
+    node.app_root
+        .join(".ryeos/config/onboarding/init-completion.json")
+}
+
+fn head_pin(node: &Node) -> serde_json::Value {
+    let head: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(head_path(node)).unwrap()).unwrap();
+    head["body"]["active_selection_digest"].clone()
+}
+
+#[test]
+fn a_reseal_over_a_genuine_update_chain_carries_the_head_pin_exactly() {
+    let node = sealed_node();
+    let position = record_grant(&node);
+    let set = "b".repeat(64);
+    apply_update(&node, &set, &set, GRANT, position);
+    let pin = head_pin(&node);
+    assert_eq!(pin, json!("f".repeat(64)));
+    common::fast_fixture::seal_initialized_state(&node.app_root).expect("reseal as a new root");
+    let root: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(head_path(&node)).unwrap()).unwrap();
+    assert_eq!(root["body"]["previous_completion_digest"], json!(null));
+    assert_eq!(root["body"]["active_selection_digest"], pin);
+}
+
+#[test]
+fn a_reseal_over_a_head_whose_pin_was_edited_is_refused_and_writes_no_root() {
+    let node = sealed_node();
+    let position = record_grant(&node);
+    let set = "b".repeat(64);
+    apply_update(&node, &set, &set, GRANT, position);
+    let mut head: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(head_path(&node)).unwrap()).unwrap();
+    head["body"]["active_selection_digest"] = json!("1".repeat(64));
+    let edited = serde_json::to_vec_pretty(&head).unwrap();
+    std::fs::write(head_path(&node), &edited).unwrap();
+    let error = common::fast_fixture::seal_initialized_state(&node.app_root)
+        .expect_err("a head with an edited pin is not resealed");
+    assert!(!format!("{error:#}").is_empty());
+    assert_eq!(std::fs::read(head_path(&node)).unwrap(), edited);
+    assert_eq!(head_pin(&node), json!("1".repeat(64)));
+}
