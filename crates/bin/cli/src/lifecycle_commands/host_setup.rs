@@ -27,6 +27,12 @@ pub(super) struct NodeHostSetupArgs {
     /// association for the current account and node.
     #[arg(long)]
     pub(super) confirm: bool,
+
+    /// Sign the record of the four numbers with this key file instead of the
+    /// operator key. The node must let the key apply policy.
+    #[arg(long)]
+    pub(super) key: Option<PathBuf>,
+
     /// Override: the enclosing memory ceiling for the node and its worker
     /// scopes, in bytes or with a unit (`8GiB`, `512 MiB`, `2GB`). Derived
     /// from the node profile's rule when not given.
@@ -128,7 +134,13 @@ pub(super) fn verify_bundle_publisher_before_setup(
     let project_roots: Vec<PathBuf> =
         ryeos_node::project_registry::load_registrations(app_root, &node_key)?
             .into_iter()
-            .flat_map(|loaded| loaded.registration.paths)
+            .flat_map(|loaded| {
+                loaded
+                    .registration
+                    .checkouts
+                    .into_iter()
+                    .map(|checkout| checkout.path)
+            })
             .collect();
     require_publisher_paths_outside_projects(declaration, &project_roots)?;
     ryeos_app::bundle_publication::standalone_publisher::open_private_secret_file(
@@ -259,33 +271,51 @@ pub(super) fn run_node_host_setup_command(
         &ryeos_node_runtime::node_policy::host_setup_rules::ThisMachine,
     )?;
     console.text(&super::host_setup_derive::render(&derived))?;
-    let node_resources = lillux::NodeHostResources {
-        maximum_memory_bytes: derived.node_memory_bytes.0,
-        maximum_processes: derived.node_processes.0,
-        controller_reserve_bytes: derived.controller_reserve_bytes.0,
-        controller_oom_score_adj: derived.controller_oom_score_adj.0,
-    };
+    let recorded =
+        ryeos_node_runtime::node_policy::sections::host_resources::RecordedHostResources::from_derived(
+            &derived,
+        );
+    let node_resources = recorded.node_host_resources();
     node_resources
         .validate()
         .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
     if let Some(declaration) = &bundle_publisher {
         verify_bundle_publisher_before_setup(&existing.app_root, declaration)?;
     }
-    let config = ryeos_node::supervision::configure_host_endpoints(
-        &existing.app_root,
-        args.bind,
-        args.uds_path,
-    )?;
-    let account = lillux::ControllerAccount::current().map_err(anyhow::Error::msg)?;
+    let key = match &args.key {
+        Some(path) => lillux::crypto::load_signing_key(path)?,
+        None => crate::client_key::load_operator_signing_key(&existing.app_root)?,
+    };
     let daemon = installed_daemon()?;
-    let arguments = host_provision_arguments(
-        &config.app_root,
-        &account,
-        &node_resources,
-        bundle_publisher.as_ref(),
-    )?;
-    lillux::run_as_administrator(&daemon, &arguments)
-        .with_context(|| format!("run administrator host setup through {}", daemon.display()))?;
+    // The numbers are recorded first: a request the node refuses provisions
+    // nothing.
+    let (queued, ()) =
+        ryeos_node::offline_operation::node_space_edit::host_resources::record_host_resources_then(
+            &existing.app_root,
+            &recorded,
+            &key,
+            |_| {
+                let config = ryeos_node::supervision::configure_host_endpoints(
+                    &existing.app_root,
+                    args.bind,
+                    args.uds_path,
+                )?;
+                let account = lillux::ControllerAccount::current().map_err(anyhow::Error::msg)?;
+                let arguments = host_provision_arguments(
+                    &config.app_root,
+                    &account,
+                    &node_resources,
+                    bundle_publisher.as_ref(),
+                )?;
+                lillux::run_as_administrator(&daemon, &arguments).with_context(|| {
+                    format!("run administrator host setup through {}", daemon.display())
+                })
+            },
+        )?;
+    console.text(&format!(
+        "recorded the four numbers as policy-apply request {} for `host_resources`, signed by {}; the node applies it at its next start",
+        queued.request_digest, queued.signer
+    ))?;
     console.text(&next)?;
     Ok(())
 }

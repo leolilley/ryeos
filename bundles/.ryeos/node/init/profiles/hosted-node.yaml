@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:7cc69fb9f69ad8e5be03a834fc27b68952fe719cdd8f3312b29de6e790ae9354:ed25519.wTkI5A8/Z9oiHoaw6hLyvsTjeCVgNzHXajA0gHK7qb6weKBNl1LML42ZCjQLZGY5COuT4g2wfN9GKE5k5GY2Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:38Z:67eba63af78c60726081638b453c2251b3bfd29925571c33d67a9302bb7d2478:ed25519.BltlSaKlGYLz+k2YdJfestKbba4MVtDfGlEqmq4lXB/3JjxmjtH0qZlMKSjqoV4+GLi2hWrym0pj7CASszScCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -208,6 +208,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: full
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -446,6 +456,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the

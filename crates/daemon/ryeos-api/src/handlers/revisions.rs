@@ -21,7 +21,7 @@ use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::item_revision::{
-    ChainItem, ChainView, HeadStatus, RevisionHeads, WalkedRecord, read_chain,
+    ChainItem, ChainView, HeadStatus, WalkedRecord, read_chain,
 };
 
 const DEFAULT_LIST_LIMIT: usize = 50;
@@ -88,7 +88,7 @@ fn read_item_chain(
     let item_directory: PathBuf = project_root
         .join(ryeos_engine::AI_DIR)
         .join(&schema.directory);
-    let heads = RevisionHeads::for_reader(
+    let heads = ryeos_app::project_registry::registry_heads_reader(
         &state.config.app_root,
         state.identity.verifying_key().clone(),
     );

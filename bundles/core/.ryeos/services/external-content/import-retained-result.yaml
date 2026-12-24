@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:19:35Z:068efa6aab3bf2948f3586ba3a0100e7a8053a2c69385d8e789152cbe55ea283:ed25519.5u6rTR4KktNORN+yUD8Yk/C2FkPRP4yBKcXbI9lOCs+Adbanc619USBZx78/trDyKmNKchIJ3Uj691vI2gq0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:a9522cade00bc0d2c096d40244f6411e56f80eb745019b06158abf3f40ba5025:ed25519.u3eBTFRKy3CxRDR6jNnbuwjlRpHNz7vLtAIL8/JSsZVKliQzjpOAu4wDxyyDy9Vws5CGWbLb+Cz4KiCbPfPMCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import-retained-result
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/import-retained-result"]
 schema:
   chain_root_id: string

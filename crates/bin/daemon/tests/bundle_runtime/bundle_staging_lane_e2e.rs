@@ -496,7 +496,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
         &["service"],
         &[(
             ".ryeos/services/lane/demo.yaml",
-            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
+            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\nrequires_fresh_act: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
         )],
         "publication_lane_kind_refused",
     ),

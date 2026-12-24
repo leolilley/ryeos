@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T10:47:39Z:6b60cbca23a482a13ef146e2c4ed8b41f4252d499024ce3ba93465e6cc0aa157:ed25519.cQ/zgkuzkQ45eZJG8N7EgEiE76IOD6sWxYRuy9MEf9cIZVJ2hvGx1JXkjm2JIBZkO3m3lMMbmsYLuMqrquoUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:acae6bd2fd88c0d358c7f4901c284d7e4d48e699604c51ae09f768f6a6a8cbc0:ed25519.wEdJrP7nPhFX3sTgngy42izzxXlkHWGekkFRgqS0t05bd1VJRsCYM3XQtA0Bl2vFJFWP9RECsayD9NB3Q6dvBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bind-installed
 # The installed bundle's item has no owner, so the one owned record is the
@@ -8,6 +8,7 @@ owner:
   request_field: staging_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/bind-installed"]
 schema:
   staging_id: string

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T10:47:39Z:365a196ddd568636319165f5f0ca5546df0836a2256b8a86f7069fab89f9f01b:ed25519.Q38VwTtoiXreplHsm7cBow9iboQxr2lS3K6TPAvNXF8Xq6wx8RXsl2suRkgoFyhOymrGJ8PCYepu5n8GSSbKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:b60dbca598cd0709ce4e4bb4a0181c11e75f7cc5121d9857ebdbcf2350dcda47:ed25519.J0xrC2znwa+MJ3b90ACASkCUvXn9XbZrlsXAbO4NbuOo/o9in05O+lj5lMkXD22YEsRzDS4KYFN30qeE1FmhCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bind-selected
 # The stage and the identity that owns every selected product are each judged
@@ -9,6 +9,7 @@ owner:
     - {record_kind: producing_key, request_field: product_owner_principal}
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/bind-selected"]
 schema:
   staging_id: string

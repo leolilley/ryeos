@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:9d79eb71c27e54e2d75e97298f0ced89e16d2322056fa29a1070f9962d1c1e11:ed25519.3/jbY6C1//hl9mr8+6B/5enpCV6OVDhAxQzcy4UbCPBqftLSPL4+HgICpugsy6x5jWWOXYIbL9wxfYe+f8DhAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:f7ebb23719dcb447e4a7a8469c4f2e41a9ba104b0be2d31c770d41803852217e:ed25519.XGmp8QjX9QOmz6vIwcpXGqmSWvai7A3DupxKdIgBVbpyiDMxqfv5ZZiF+D9M2fYumg8V8yW/BtNjjsx0NIXBBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: submit
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.submit
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/submit"]
 schema:

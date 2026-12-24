@@ -260,6 +260,7 @@ fn set_hosted_policy(state: &mut AppState, admission_enabled: bool, token_ttl_se
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
             ryeos_node_runtime::node_policy::default_launch_trust_record(),
             ryeos_node_runtime::node_policy::shipped_client_address_record(),
+            ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
             ryeos_node_runtime::node_policy::default_authorization_record(),
             ryeos_node_runtime::node_policy::shipped_event_storage_record(),
             ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -357,6 +358,7 @@ fn build_app_state(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -659,4 +661,28 @@ pub fn call_endpoint(
         .find(|descriptor| descriptor.endpoint == endpoint)
         .unwrap_or_else(|| panic!("no shipped service serves {endpoint}"));
     ryeos_app::state::test_support::call_service(descriptor, params, ctx, state)
+}
+
+/// The context the signed invokers give a verified local key's request: the
+/// route principal carries the digest of the request it verified, and its
+/// mechanical conversion marks the call as the person's own fresh act. Tests
+/// that call an act whose item requires a fresh act take their context from
+/// here, so the fact comes from the same code a real entry runs, never from
+/// a setter. `request` stands in for the signed request's bytes.
+pub fn signed_request_context(
+    principal_id: String,
+    scopes: Vec<String>,
+    class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
+    request: &[u8],
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::routes::invocation::RoutePrincipal::anonymous(principal_id, "ryeos_signed");
+    principal.scopes = scopes;
+    principal.verified = true;
+    principal.authorized_key_class = Some(class);
+    principal.metadata.insert(
+        crate::routes::invocation::SIGNED_REQUEST_DIGEST_METADATA_KEY.to_owned(),
+        lillux::sha256_hex(request),
+    );
+    principal.handler_context()
 }

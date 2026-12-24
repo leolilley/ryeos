@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:30:01Z:5a93a1d43f20f87fcb55c891ca755459f891a52bfa13a7fdc3f78ef3049208d8:ed25519.rO/aLRCPK8QjRPGKP3LAJHG6Gi/pcTNiINKKQFO4vsL7RI9Z7FKT3kVYARiMEGNc/DOULUoC5KsjrHwiTHGKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:28Z:35d14ded8bc83fc268727107fe45050121b1a8dfe720d46f3aa7bd5f7194e0cc:ed25519.stL1iekxvVqeznoTWP80qiyGG3Wo1i3nHC5kWR8Nk2Vwh+Yk2PxLNyqbq+5wsRFKqsa3c6IwaGQlcS2kg7NYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.push-product
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: witness_hash
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/push-product"]
 schema:
   remote: string

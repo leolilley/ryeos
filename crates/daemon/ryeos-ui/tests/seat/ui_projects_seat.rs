@@ -22,7 +22,10 @@ async fn verified_operator_passes_projects_read_gate() {
     .await
     .expect("verified operator should pass the projects read gate");
 
-    assert_eq!(listed["version"], 1);
+    assert_eq!(
+        listed["version"],
+        ryeos_ui::handlers::ui_projects::PROJECTS_VERSION
+    );
     assert!(listed["projects"].as_array().unwrap().is_empty());
 }
 
@@ -144,7 +147,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
                     "coordinate": {"kind": "affordance",
                         "view_ref": "view:ryeos/projects/list", "affordance_id": "open-project"},
                     "payload": {"kind": "selection", "record": {
-                        "local_id": local_id, "surface_ref": "surface:ryeos/ui/project",
+                        "project_key": local_id, "surface_ref": "surface:ryeos/ui/project",
                     }},
                 },
                 "success_notice": null,
@@ -252,7 +255,7 @@ async fn project_open_refuses_the_predecessor_request_shape() {
     let (_tmp, _state_owner, state) = build_test_state();
     let operator_ctx = local_operator_context(&state, vec!["*".into()]);
     let error = ryeos_ui::handlers::ui_projects::handle_projects_open(
-        json!({"local_id":"prj_x","surface_ref":"surface:ryeos/ui/base"}),
+        json!({"project_key":"pid:v1:alice/example/0123456789abcdef0123456789abcdef","surface_ref":"surface:ryeos/ui/base"}),
         operator_ctx.clone(),
         Arc::new(state.clone()),
     )
@@ -261,7 +264,7 @@ async fn project_open_refuses_the_predecessor_request_shape() {
     assert!(format!("{error:#}").contains("unknown field"), "{error:#}");
     let error = ryeos_ui::handlers::ui_projects::handle_projects_open(
         json!({
-            "local_id":"prj_x",
+            "project_key":"pid:v1:alice/example/0123456789abcdef0123456789abcdef",
             "selection":{"kind":"authored","surface_ref":"surface:ryeos/ui/base"},
             "placement":{"kind":"new_surface"},
             "creation_request_id":"00000000-0000-4000-8000-000000000003",
@@ -287,6 +290,7 @@ async fn the_operators_project_registry_lands_under_the_nodes_own_app_root() {
     let app_root = state.config.app_root.clone();
     let project = tempfile::tempdir().expect("project directory");
     let operator_ctx = local_operator_context(&state, vec!["*".into()]);
+    test_state::register_operator_checkout(&state, project.path(), "app-root-pin");
     let state = Arc::new(state);
 
     let added = ryeos_ui::handlers::ui_projects::handle_projects_add(
@@ -401,11 +405,40 @@ async fn seed_hosted_project(
     let mut projects: ryeos_ui::handlers::ui_projects::ProjectsFile = store
         .load_yaml(&store.paths().projects_config())
         .expect("the member's projects");
-    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    let canonical = root.canonicalize().unwrap();
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
+    std::fs::write(
+        canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        "name: member\n",
+    )
+    .expect("declare the project name");
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(key.strip_prefix("fp:").unwrap_or(key))
+        .expect("the key's identity")
+        .principal;
+    let identity = ryeos_state::project_identity::ProjectIdentity::new(
+        owner,
+        "member".parse().expect("a name"),
+    );
+    let outcome =
+        ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
+            app_root: &state.config.app_root,
+            node: &state.identity,
+            request_digest: &"0".repeat(64),
+            path: &canonical,
+            identity: &identity,
+        })
+        .expect("register the checkout");
+    let project_key = format!(
+        "{identity}/{}",
+        outcome.checkout_id.expect("the checkout's id")
+    );
     projects
         .projects
         .push(ryeos_ui::handlers::ui_projects::ProjectEntry {
-            local_id: local_id.clone(),
+            project_key: project_key.clone(),
             name: "Member".into(),
             root: root.canonicalize().unwrap().display().to_string(),
             added_at: lillux::time::iso8601_now(),
@@ -414,7 +447,7 @@ async fn seed_hosted_project(
     store
         .write_yaml(&store.paths().projects_config(), &projects)
         .expect("write the member's projects");
-    local_id
+    project_key
 }
 
 /// A second identity's seat that forgets the first identity's project gets
@@ -439,7 +472,7 @@ async fn another_identitys_seat_forgets_none_of_its_projects() {
             &ryeos_ui::handlers::ui_projects::RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
             &state,
             seat,
-            json!({"local_id": local_id}),
+            json!({"project_key": local_id}),
         )
     };
     let alpha_root = alpha_checkout
@@ -453,9 +486,12 @@ async fn another_identitys_seat_forgets_none_of_its_projects() {
     let foreign = forget_project(beta_seat.clone(), &alpha_id)
         .await
         .expect("a foreign id is answered");
-    let missing = forget_project(beta_seat.clone(), "prj_00000000000000000000000000000000")
-        .await
-        .expect("an unregistered id is answered");
+    let missing = forget_project(
+        beta_seat.clone(),
+        "pid:v1:alice/none/00000000000000000000000000000000",
+    )
+    .await
+    .expect("an unregistered id is answered");
     assert_eq!(
         serde_json::to_vec(&foreign).unwrap(),
         serde_json::to_vec(&missing).unwrap(),

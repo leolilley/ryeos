@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:58:22Z:77ba0792fb7736984e970ff9eb341e6b58135a07c0a3180f645d05046fd1f135:ed25519.j/R6RKYiUF0IYfh5EsofsjMHjqPV4uj0QNfGJy7jRtWKS88QEQV/fiK8HFFtvlciCLMWjsSdFUKrW6U8VELEAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:3e13810f3aea34112e9b22d15f2c0b1d98edf522ae3d2cd09a7a2c6224f68474:ed25519.L+sTScYtLEgYo3/qg8h+n7wfVAUarZK2HkInREko1fxtft3dfTqbeG2g79fPP3DOCBE7Ar/MxPkiVFUj1MMIBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "chain"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.threads/chain"]
 schema:

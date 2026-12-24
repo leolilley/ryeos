@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T17:09:07Z:a1fde4fedf9827712d1d24e4a6e49a7de80b60ea1871322585ad1a174c569c74:ed25519.KuvwrLSMlBjmyNwf4KtR9TkTyo+GL51HrknHXHFX6kXYX5TxlGykUb443j1Os5EjPvu6m/FxAVKWEcZAOPVxAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:28Z:94e78e192a32e2323ecd52dbb8f7ef559147e9eb983d84cb76809f1e7d94a82e:ed25519.WdN1pLnHtH71aqag/YL3kXyDoA6rvd3GUNsnldTtYwpGwiBqV32bLyS02lCbPf1tQ/2SfsE94neBgFmuapgvCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-product-program
 owner:
@@ -7,6 +7,7 @@ owner:
       request_field: product_selections.*.witness_hash
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-execution/admit-product-program"]
 schema:
   consumer_ref: string

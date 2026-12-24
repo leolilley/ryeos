@@ -28,8 +28,9 @@ use serde_json::{Value, json};
 
 use crate::lifecycle_commands::parse_or_render_help;
 
-const OPERATION: &str = "node.bundle.apply-staged";
-const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
+use ryeos_node::offline_operation::bundle_apply_plan::{
+    APPLY_STAGED_OPERATION as OPERATION, APPLY_STAGED_PLAN_OPERATION as PLAN_OPERATION,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -553,6 +554,35 @@ pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_plan_reads_command_line_is_the_one_this_command_parses() {
+        use clap::CommandFactory;
+        use ryeos_node::offline_operation::bundle_apply_plan::{
+            APPLY_COMMAND, FLAG_DIGEST, FLAG_NAME, FLAG_REPLACE, apply_command,
+        };
+        let command = ApplyArgs::command();
+        assert_eq!(command.get_name(), APPLY_COMMAND.join(" "));
+        let flags: Vec<String> = command
+            .get_arguments()
+            .filter_map(|argument| argument.get_long().map(|long| format!("--{long}")))
+            .collect();
+        for flag in [FLAG_NAME, FLAG_DIGEST, FLAG_REPLACE] {
+            assert!(flags.iter().any(|known| known == flag), "{flag}");
+        }
+        let digest = "a".repeat(64);
+        let words = apply_command("tools", &digest, true);
+        let parsed = ApplyArgs::try_parse_from(&words[APPLY_COMMAND.len()..])
+            .expect("the plan's command line parses");
+        assert_eq!(parsed.name, "tools");
+        assert_eq!(parsed.digest, digest);
+        assert!(parsed.replace && !parsed.now);
+        assert!(
+            words
+                .iter()
+                .all(|word| word != "--now" && word != "--signing-key")
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:33:40Z:010114de5135a64cf21cb568f1fa64c385cf3cb000a65971c526fb22d2622134:ed25519.BQ59kC08TwaD9kKFkxJaFMJnXvdVwScUnYi373uuxnE2bMLxyF3ZaFWzY7gmfAbMP2N5TkfMlvh7pQGgA+s7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:09220d0b0250e09ffd99d53eaee82fd0b01d2418b148e1bcb27e30b255699b51:ed25519.84hAnpbn9qZaum7uJeN5gISXzvDYdBLbehcODo2BAAnHCutxYHbv9SJ2N8usnDn1UbK3d18DjyL5ZIFIbZ0dDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.compose-product
 owner:
@@ -7,6 +7,7 @@ owner:
       request_field: selections.*.witness_hash
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/compose-product"]
 schema:
   consumer_ref: string

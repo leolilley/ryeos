@@ -544,7 +544,7 @@ pub struct RyeosProjectsDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RyeosKnownProjectDto {
     #[serde(default)]
-    pub local_id: String,
+    pub project_key: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
