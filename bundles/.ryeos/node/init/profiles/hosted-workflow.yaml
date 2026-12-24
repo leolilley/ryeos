@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:b81e1889f1bdcc7270c45ce97537a3aa1a1e7d12795a59323efa4b96c7545e76:ed25519.OQtmhzTxbATkcMqcltoz0Tt7KkVdhB0CP7W4grGjDDYqXFRGzuB+fYnFXtb4xwDIIEheCq2HpY2qCFDn8VCQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:00:41Z:c5ba302bf87f897c03aa1d53992216dd10d50c7a580fac3decd8a7f9903752c5:ed25519.sZLiiiGqEdc2lCqZ4WpFqnExo2FYb7euCvwplj+pjC9xBjl6JzdrfvfOfz7TRKrL4/FyIQvcnquSOIF7mJ7GBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -233,6 +233,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: full
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:59b8c2741a1ae8c6b2061e9b9ab1dcef94f0ed00b770021ba573b2fe788f9994:ed25519.WZ3c5mTd5q5Z4Xz44Hqc07KwR0VVbpN0Ik0Sop5apMkD1ypvXR5d60Skk5hXGeF4mhhlFXEJBrRKSPYh65VPDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:00:41Z:faa1a60ea599d6a3e9e4a7ba5614869919e0c017fd079aff7f8f3d55b15e9464:ed25519.LAz48kgN5Wr2WA62N+9mtLTNwU8Y5E5ABxBh5KHJt1R2ewFBf3mBngxQzjqMTZFR3Rc4U4wRkI49Xy5/oaSJAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -238,6 +238,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: null
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

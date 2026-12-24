@@ -5,6 +5,7 @@ pub mod authority_log;
 pub mod authorization;
 pub mod bundle_publication;
 pub mod bundle_staging;
+pub mod caller_roles;
 pub mod candidate_integration;
 pub mod client_address;
 pub mod command_registration;
@@ -72,6 +73,11 @@ pub fn section_judge(section: &str) -> Option<SectionJudge> {
             widens: self_enrolment::widens,
             parses: self_enrolment::parses,
             grants_nothing: self_enrolment::grants_nothing,
+        }),
+        caller_roles::SECTION_NAME => Some(SectionJudge {
+            widens: caller_roles::widens,
+            parses: caller_roles::parses,
+            grants_nothing: caller_roles::grants_nothing,
         }),
         public_routes::SECTION_NAME => Some(SectionJudge {
             widens: public_routes::widens,

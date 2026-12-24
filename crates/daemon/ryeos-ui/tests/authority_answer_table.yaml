@@ -81,32 +81,33 @@ rows:
   changes_with: ''
 - kind: service
   id: admission/claim
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names the key class `answer-table`, which the claim refuses as input, so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; a keyless claim through the shipped route (a minted token admitted once, a spent, an unknown and an expired token refused alike) is tested in keyless_claim.rs (a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuses_the_rest_alike), and the keyless pass for a browser session in service_recording_authority.rs'
 - kind: service
   id: admission/status
   gap: none
@@ -3197,60 +3198,62 @@ rows:
   changes_with: AR-15
 - kind: service
   id: external-execution/channel-attach
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
 - kind: service
   id: external-execution/channel-exchange
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
 - kind: service
   id: external-execution/provider-inventory
   gap: none
@@ -3493,27 +3496,27 @@ rows:
   changes_with: ''
 - kind: service
   id: health/status
-  gap: empty-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -3674,27 +3677,27 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: identity/public_key
-  gap: empty-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7695,32 +7698,33 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/launch
-  gap: no-caps
+  gap: none
   today:
-    g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the item declares no input schema, so the table''s placeholder request names no token and every shape that passes the gate stops on the malformed request, typed alike for every caller (`method_invalid_arg`); an unknown, spent or expired token''s one refusal is tested in ui_launch.rs (unknown_spent_and_expired_tokens_get_the_same_refusal, and a_request_naming_no_token_is_a_typed_bad_request_for_every_caller)'
 - kind: service
   id: ui/launch/mint
   gap: none

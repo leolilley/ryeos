@@ -299,6 +299,12 @@ pub struct HandlerContext {
     /// execution: it belongs to the one call the seat made.
     #[serde(skip)]
     seat_reader: Option<crate::seat_authority::ThreadReader>,
+    /// Set only where the `none` verifier's principal becomes a context: the
+    /// request carried no key and no session. The keyless grant an unverified
+    /// context may carry is accepted only beside this mark. Never serialized,
+    /// never caller input, and dropped when the context is narrowed.
+    #[serde(skip)]
+    arrived_without_a_key: bool,
 }
 
 /// The grant a live browser session was minted with.
@@ -332,6 +338,7 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
@@ -368,6 +375,7 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
@@ -405,6 +413,7 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
@@ -443,6 +452,7 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            arrived_without_a_key: false,
             identity: None,
             facts: Default::default(),
             caller_grant: None,
@@ -718,6 +728,19 @@ impl HandlerContext {
     }
 
     /// Record the facts admission verified for the request.
+    /// Whether the `none` verifier made this context (see
+    /// [`Self::arriving_without_a_key`]).
+    pub fn arrived_without_a_key(&self) -> bool {
+        self.arrived_without_a_key
+    }
+
+    /// Mark this context as the `none` verifier's: a request with no key and
+    /// no session. Only the route principal of that verifier sets it.
+    pub fn arriving_without_a_key(mut self) -> Self {
+        self.arrived_without_a_key = self.minted_session_grant.is_none();
+        self
+    }
+
     pub fn with_request_facts(
         mut self,
         facts: ryeos_node_runtime::condition::RequestFacts,
@@ -1052,7 +1075,10 @@ impl HandlerContext {
             || self.authenticated_origin_site_id.is_some()
             || self.authenticated_grant_authority.is_some()
             || self.identity.is_some()
-            || self.caller_grant.is_some()
+            || self
+                .caller_grant
+                .as_ref()
+                .is_some_and(|grant| !(self.arrived_without_a_key && is_keyless_role_grant(grant)))
             || self.facts != unverified_facts
     }
 
@@ -1070,6 +1096,7 @@ impl HandlerContext {
         // caller's grant at scope own, for named owners or narrowed to
         // resources is never handed on.
         narrowed.caller_grant = None;
+        narrowed.arrived_without_a_key = false;
         narrowed.gate_grant = None;
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
@@ -1646,6 +1673,20 @@ pub mod budget_test_support {
     }
 }
 
+/// Whether `grant` is what a caller with no key holds: no identity, and every
+/// entry from a role (the node's no-key role, read live by the `none`
+/// verifier). It is the one grant an unverified context may carry; it names
+/// no owner, so it earns nothing a verified key does.
+fn is_keyless_role_grant(grant: &ryeos_runtime::grant_check::CallerGrant) -> bool {
+    grant.identity.is_none()
+        && grant.entries.iter().all(|entry| {
+            matches!(
+                entry.source,
+                ryeos_runtime::grant_check::EntrySource::Role { .. }
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1906,9 +1947,64 @@ mod tests {
         let mut with_class = bare.clone();
         with_class.authorized_key_class =
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+        // A keyless caller's grant (no identity, every entry from a role) is
+        // the one grant an unverified context may carry.
+        let entry = |source| ryeos_runtime::grant_check::GrantEntry {
+            capability: "cap".into(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source,
+        };
+        let role = || ryeos_runtime::grant_check::EntrySource::Role {
+            name: "no-key".into(),
+        };
+        let mut keyless = bare.clone().arriving_without_a_key();
+        keyless.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![entry(role())],
+        });
+        assert!(
+            keyless
+                .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_ok()
+        );
+        // The same shape of grant from another role, on a context the
+        // keyless verifier did not make, is refused: only the origin mark
+        // lets an unverified context carry a grant.
+        let mut unmarked = bare.clone();
+        unmarked.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![entry(ryeos_runtime::grant_check::EntrySource::Role {
+                name: "full".into(),
+            })],
+        });
+        assert!(
+            unmarked
+                .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_err()
+        );
+        // A session context cannot take the mark.
+        assert!(
+            !session
+                .clone()
+                .arriving_without_a_key()
+                .arrived_without_a_key
+        );
         let mut with_grant = bare.clone();
-        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant::default());
-        let mut planted = vec![with_identity, with_class, with_grant];
+        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: None,
+            entries: vec![
+                entry(role()),
+                entry(ryeos_runtime::grant_check::EntrySource::Direct),
+            ],
+        });
+        let mut with_owned_grant = bare.clone();
+        with_owned_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: Some(format!("pid:v1:{}", "cd".repeat(32)).parse().unwrap()),
+            entries: vec![entry(role())],
+        });
+        let mut planted = vec![with_identity, with_class, with_grant, with_owned_grant];
         let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
             |facts| facts.local_socket = true,
             |facts| facts.origin_site = Some("site:other".into()),

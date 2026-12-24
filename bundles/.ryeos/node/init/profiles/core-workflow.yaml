@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:574e69e50c00c63a1844232573d724f1a8edf7ebb5808a9e9de999dbf3a2e6ef:ed25519.o3LhS/tl0XFsddiol0MNUp+ytt6CX0FYDZpfaC/aAPriuSMwkeDeZUZfBAhhbS0ptLl4IUq/4h+mbJJ5G9M5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:00:41Z:992537ec935bca43ad38b0895740d9bc5948cd5ca6ac151499943b26e5896bc1:ed25519.bBovYOV1P/h3DZgjyoLIA4lnicrWuNLrasl++2VO2JGga8TcNNpm2TF4GXZ1fooFtkZJwu2H2kF7zfGkO/5XCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -215,6 +215,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: null
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
