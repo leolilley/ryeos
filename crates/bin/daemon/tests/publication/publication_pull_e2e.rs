@@ -763,8 +763,11 @@ async fn a_holder_of_the_pull_capability_pulls_and_an_internal_address_needs_its
     let (status, refused) = pull_as(&b, &pull_holder(), with_internal.clone()).await;
     assert_eq!(status, 403, "{refused:#}");
     let text = refused.to_string();
+    // The gate answers a capability its item adds for the request's value
+    // as it answers any service capability the caller lacks.
+    assert_eq!(refused["code"], "service_cap_denied", "{refused:#}");
     assert!(
-        text.contains("missing_required_capability") && text.contains(PULL_INTERNAL_CAP),
+        text.contains("capability_missing") && text.contains(PULL_INTERNAL_CAP),
         "{refused:#}"
     );
     assert!(stage_records(&b).is_empty(), "a refused pull staged");
