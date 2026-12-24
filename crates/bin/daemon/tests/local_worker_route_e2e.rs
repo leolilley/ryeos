@@ -69,27 +69,35 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
             .contains(local_worker_route::ANSWER_PREFIX),
         "the run's text is the worker's answer: {body:#}"
     );
+    // The record is read through the daemon's replay service: a raw SQLite
+    // open of the node's operational store is refused outside the daemon.
+    let root = h
+        .list_threads(20)
+        .await
+        .expect("list threads")
+        .into_iter()
+        .find(|thread| thread.thread_id == thread.chain_root_id)
+        .expect("the run's root thread");
+    let events = h
+        .existing_thread_events(&root.thread_id)
+        .await
+        .expect("the root thread's events");
+    let hashes: std::collections::BTreeSet<String> = events
+        .iter()
+        .filter(|(kind, _)| kind == "provider_call_observation_recorded")
+        .filter_map(|(_, payload)| payload.get("record_hash")?.as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        hashes.len(),
+        1,
+        "exactly one provider-call record: {hashes:?}"
+    );
+    assert_eq!(
+        hashes.iter().next().map(String::len),
+        Some(64),
+        "the record hash is a sha256: {hashes:?}"
+    );
     h.stop_gracefully().await.expect("stop the node");
-    let database = ryeos_engine::roots::RuntimeRoot::new(h.state_path.clone())
-        .state()
-        .join(ryeos_state::operational::OPERATIONAL_DB_FILENAME);
-    let connection = rusqlite::Connection::open_with_flags(
-        &database,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .expect("open the stopped node's operational store");
-    let keys: Vec<String> = connection
-        .prepare("SELECT cache_key FROM replay_records WHERE namespace = ?1")
-        .expect("prepare")
-        .query_map(
-            rusqlite::params![ryeos_provider_contract::PROVIDER_CALL_REPLAY_NAMESPACE],
-            |row| row.get(0),
-        )
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("collect");
-    assert_eq!(keys.len(), 1, "exactly one provider-call record: {keys:?}");
-    assert_eq!(keys[0].len(), 64, "the cache key is a sha256: {keys:?}");
 }
 
 /// The failed run's answer only points at its thread's diagnostics, and the
