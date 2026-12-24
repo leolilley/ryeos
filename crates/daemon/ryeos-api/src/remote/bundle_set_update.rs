@@ -280,7 +280,9 @@ pub(super) fn live_identities(
             name.clone(),
             InstalledBundleIdentity {
                 bundle_name: name,
-                tree_digest: ryeos_app::bundle_transaction::tree_digest(&tree)?,
+                tree_digest: ryeos_app::bundle_transaction::tree_digest(&tree).with_context(|| {
+                    format!("hash the installed tree {}", tree.display())
+                })?,
                 registration_digest: lillux::sha256_hex(&registration),
             },
         );

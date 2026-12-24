@@ -295,7 +295,7 @@ fn assert_applied(b: &DaemonHarness, version: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_and_boots_twice_more()
 {
-    let (mut b, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {})
+    let (mut b, fixture) = DaemonHarness::start_fast_core_only_with(|_, _, _| Ok(()))
         .await
         .expect("start the node");
     let scratch = tempfile::tempdir().expect("scratch");
