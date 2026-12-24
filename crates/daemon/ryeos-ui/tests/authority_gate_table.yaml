@@ -253,34 +253,6 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: AuthorizationPolicy::Public
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'policy: public, over the caller''s scopes'
-  today:
-    g01_full: admit
-    g02_exact: admit
-    g03_none: admit
-    g04_other: admit
-    g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: admit
-    g02_exact: admit
-    g03_none: admit
-    g04_other: admit
-    g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  differs: false
-  why: ''
-  changes_with: ''
 - callee: seat_auth::require_local_operator_seat
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'seat caller: the signed caller (a browser seat''s case is the operator seat the compiled UI binding names, which a signed request cannot present)'
@@ -1231,10 +1203,4 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-runtime/src/authorizer.rs
-  function: Authorizer::authorize
-  term: AuthorizationPolicy::Public
-  calls: 1
-  callee: AuthorizationPolicy::Public
   changes_with: ''

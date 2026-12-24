@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-22T19:58:22Z:6cf59615e4630ec1cb06af2f6bc5defb7b3ec5540666e0066f54c4556b8b8c04:ed25519.E3khhdm7YHXAbTrvOKa82FUaP0b8CS7IlJXpd4pfY93odXfJRPBkoq8WPZNEam7Jpu66YJlhOOd+NJVJu+uECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:2dc633323cdd4bcbcdc0e1fc0759cb1bc5c5032822c485bca0f61219e68eecd0:ed25519.NYmbASY/6cv7BUGMKZrG/GUZiaMS3ruY6vrs68Pl6+wednsPN1lWXRZwNqOBF4xW3HWcUyD9z9wBXEA5IzVZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.thread-status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?

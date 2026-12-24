@@ -35,7 +35,6 @@ pub const TERMS: &[&str] = &[
     ".permits_runtime_method(",
     ".admit_ingress(",
     ".permit_mutation(",
-    "AuthorizationPolicy::Public",
     "delegated_capabilities(",
     "service_gate::judge(",
     "require_surface_admitted(",

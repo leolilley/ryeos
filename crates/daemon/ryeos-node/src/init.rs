@@ -2101,6 +2101,11 @@ fn run_init_under_lock_on_storage(
         );
     }
 
+    // ── 9. The caller roles the profile names are installed ──
+    if let Some(profile) = selected_node_profile.as_ref() {
+        genesis::require_caller_roles_installed(&opts.app_root, &profile.policies)?;
+    }
+
     // ── 9a. Genesis ──
     // Only a first initialization of a profile writes the node's genesis and
     // the grants it names; the bundles holding the named role items are

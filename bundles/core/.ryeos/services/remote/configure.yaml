@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:43bbfb50127b9d8e27015bbbc9253521da8447b6c6bc7b0001a7a26005f5985d:ed25519.Fd4C09C/D3sfBXkItgBTVQJCHMhV6lrH4rbrkVe1F4H1euqa6ug1WFLQ5NlfeyjqLPw4ZQrX3CS4aIvbIF5KCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:2e9c6ad1f1ecace1ca9d2348da96401c68deca7644b77755812d6c6189a70363:ed25519.ST/fp3eEkXWoOuJkyUSiwr3qRn7saqQ9F2DfuHrHTDzECifV6mItWRJtE557B0pHmPtk81LVYu4EyhpiWaYNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.configure
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.remote/configure"]
 schema:
   remote: string?

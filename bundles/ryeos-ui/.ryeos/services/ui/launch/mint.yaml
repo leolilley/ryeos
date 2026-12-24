@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:163d0c9cb18bb890143a5198c40d8ccf3ba621e5828ea0b4a4b454f293c0f3b0:ed25519.p0/IOfTfI9x/LiAfXl3ZR0i/UR408sGmlqHwnPwgw/OCYM/vmSVQ7rp6QoA3iaTiqaoif7VpSKYx0yAf5RXoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:725cf4b9f55ae15ffe93bdeb565aa5206a44fd584b795c4fbc5b74f01b6bba02:ed25519.Sef/adRdrp/1CUTDvChmTKVEjFozWxOLCbmgkJq9u+yQ21l3aYtJX0Dwl649Qnb1q1Qm59ESf9vtIYw6A4MtAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: launch-mint
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.launch.mint
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: true
 availability: daemon_only
 required_caps:
   - ryeos.execute.service.ui/launch/mint

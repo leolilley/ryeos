@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:9bcc415775b4a6268fccb1b9f3fd3fd2925c2e370f214a4acd1c5d825c2852bd:ed25519.pq3Ndxv7cHjQCxo9E1B9hPrGtbkxlYFKOvS9MCmcojxXSfFwOahAwnbtC3zsHsau3qFkdUYIKhW4hfiOeVm/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:8648c921c8048d4c5582879c4ba842c5a9b574d553183957b6ca32cde8450714:ed25519.aPpUCh0ZCpMOFOR/X8obvHaGNqDzNSg/np+evjr9TMMfkSMtkAD6cd6M27aEJd2ebQEJNZhhyH2zKr0DzJacBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/status"]
 schema: {chain_root_id: string}
 description: Read one owner-bound session worker execution projection.
