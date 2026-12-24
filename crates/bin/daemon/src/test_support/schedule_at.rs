@@ -9,18 +9,22 @@
 use anyhow::Result;
 use serde_json::Value;
 
-use super::DaemonHarness;
-
 const ATTEMPTS: usize = 4;
 const PAST: &str = "schedule_timestamp_past";
 
-/// Post `service:scheduler/register` with `params["expression"]` set to
-/// `margin_ms` after the clock read made for this attempt.
-pub async fn register_at(
-    h: &DaemonHarness,
+/// Register through `post` (the caller's way of posting
+/// `service:scheduler/register`, which may fill in defaults of its own) with
+/// `params["expression"]` set to `margin_ms` after the clock read made for
+/// this attempt.
+pub async fn register_at<F, Fut>(
     margin_ms: i64,
     mut params: Value,
-) -> Result<(reqwest::StatusCode, Value)> {
+    mut post: F,
+) -> Result<(reqwest::StatusCode, Value)>
+where
+    F: FnMut(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<(reqwest::StatusCode, Value)>>,
+{
     let mut attempt = 0;
     loop {
         attempt += 1;
@@ -30,9 +34,7 @@ pub async fn register_at(
             )
             .map_err(|e| anyhow::anyhow!("format fire time: {e}"))?,
         );
-        let (status, body) = h
-            .post_execute("service:scheduler/register", ".", params.clone())
-            .await?;
+        let (status, body) = post(params.clone()).await?;
         // The refusal's own `code` field, never text that merely quotes it.
         if attempt < ATTEMPTS
             && status == reqwest::StatusCode::BAD_REQUEST

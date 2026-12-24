@@ -97,9 +97,11 @@ async fn register_at(
     margin_ms: i64,
     params: Value,
 ) -> (reqwest::StatusCode, Value) {
-    common::schedule_at::register_at(h, margin_ms, params)
-        .await
-        .expect("post service:scheduler/register")
+    common::schedule_at::register_at(margin_ms, params, |params| async move {
+        Ok(exec(h, "service:scheduler/register", params).await)
+    })
+    .await
+    .expect("post service:scheduler/register")
 }
 
 // ── Register + List ────────────────────────────────────────────────────

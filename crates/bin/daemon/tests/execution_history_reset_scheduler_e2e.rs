@@ -940,7 +940,6 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
         "a scheduling-selected boot must construct scheduler.sqlite3"
     );
     let (status, body) = common::schedule_at::register_at(
-        &h,
         5_000,
         serde_json::json!({
             "schedule_id": REMEDY_SCHEDULE_ID,
@@ -965,6 +964,7 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
                 "project": {"kind": "projectless"}
             },
         }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
     .await?;
     anyhow::ensure!(

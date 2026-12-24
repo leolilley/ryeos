@@ -158,7 +158,6 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
     )
     .exclude_operator_vault();
     let (status, body) = common::schedule_at::register_at(
-        &h,
         8_000,
         json!({
             "schedule_id": "identity-snapshot-fire",
@@ -176,6 +175,7 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
             "capabilities": ["ryeos.execute.tool.identity/noop"],
             "execution_policy": policy,
         }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
     .await
     .expect("register schedule");

@@ -102,7 +102,6 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
     let project = project.canonicalize().expect("canonical project");
 
     let (status, body) = common::schedule_at::register_at(
-        &h,
         8_000,
         json!({
             "schedule_id": "live-guard-fire",
@@ -135,6 +134,7 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
                 }
             },
         }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
     .await
     .expect("register schedule");

@@ -64,7 +64,6 @@ async fn schedule_tool(
     project_root: &str,
 ) {
     let (status, body) = common::schedule_at::register_at(
-        h,
         6_000,
         json!({
             "schedule_id": schedule_id,
@@ -97,6 +96,7 @@ async fn schedule_tool(
                 }
             },
         }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
     .await
     .expect("post service:scheduler/register");
