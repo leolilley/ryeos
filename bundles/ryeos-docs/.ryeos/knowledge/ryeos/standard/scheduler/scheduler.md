@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T08:17:08Z:7edfeb334c804f31f5f6a62f3f25e3b650e05ec3b8d1a663a94b1722c0f69c3b:ed25519.Jp33BwOmlEOlkesNS9sOve/vqMq3PR19iKmcOOCM9yrb6xah2+eekYqVvBzGJKRPfKtuFII33KMEOUcTx0lwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T03:09:39Z:d21b93af0d05df3ed2bf8183e74953380b52da5d9bd4d59b6bc8516bccc76888:ed25519.XLnbdDqwya+dyJ3/qSTZvhxPQQIjIF1eBBwiAriMr4INrUUfoRzwYxzGXCWoJx1rdrIT8BpUHlo4uMf4zQuIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -262,6 +262,34 @@ starting from the next scheduled time. The scheduler also pauses a schedule
 by itself when its lifetime bounds are reached (see Bounds); it records the
 reason as `paused_reason`, which an operator pause leaves absent and resume
 clears.
+
+### A paused schedule is dormant, not queued
+
+A paused schedule keeps its record and its fire history and holds no running
+authority: nothing fires for it while it is paused, on any boundary.
+
+Resume is judged against the grant as it stands when `scheduler.resume` is
+called, never against the grant the schedule was registered under. If the
+owner's grant was replaced by one that no longer covers a capability the
+schedule declares, the schedule stays paused and `scheduler.resume` answers
+409 `schedule_authority_invalid`; `scheduler.reauthorize` answers 409
+`schedule_reauthorize_not_covered`. The owner's answer carries the typed code
+and a fixed sentence, not the name of the missing capability. Only a grant that
+covers what the schedule declares lets `scheduler.reauthorize` seal a new
+generation, after which `scheduler.resume` succeeds and the next boundary
+fires. The grant may cover less than the owner's earlier grant, as long as it
+covers what this schedule declares.
+
+A schedule that ended because its own lifetime ran out is not renewed by
+anything else. After `max_fires_reached` or `expired`, `ryeos renew-key` leaves
+it paused, and `scheduler.resume` answers 409 `schedule_lifetime_exhausted`; to
+run it again, register a schedule with a new bound. Renewing a key re-seals to the
+new grant every schedule pinned to the old one whose declared capabilities it
+still covers, without resuming any that are paused, and pauses with
+`authority_narrowed` the ones it no longer covers.
+
+This page states the rule for schedules only. It names no mechanism for other
+retained goals, such as a persistent worker session or a paused approval.
 
 ## Use Cases
 

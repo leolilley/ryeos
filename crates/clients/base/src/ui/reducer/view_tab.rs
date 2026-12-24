@@ -173,11 +173,11 @@ impl RyeosCore {
                     surface_ref: descriptor.root_ref.clone(),
                     project: match &descriptor.subject {
                         crate::ui::binding::UiBindingSubject::Projectless => None,
-                        crate::ui::binding::UiBindingSubject::RegisteredProject { local_id } => {
-                            Some(crate::surface::view_sets::ParticularProjectRef {
-                                local_id: local_id.clone(),
-                            })
-                        }
+                        crate::ui::binding::UiBindingSubject::RegisteredProject {
+                            local_id: project_key,
+                        } => Some(crate::surface::view_sets::ParticularProjectRef {
+                            project_key: project_key.clone(),
+                        }),
                         _ => {
                             return Err(
                                 "register project before opening a reusable composition".into()

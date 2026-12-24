@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:54Z:18c71c377879779c585d28b8db2c773382a1f2d0a60dca7b5906585ec92343ae:ed25519.cjl7kNq8rxYw63AtmxYZoeWrjLyWDf6kqQlUdBfFfEUBD9HRCKK3h2k+yN1McCVJ+zRDrXwV2BgwoO7tcfEfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:45c7e16000929ca52a4656a301203246aa05fea23b2affbf7e026e3142d90b99:ed25519.yMIYEsJIfbx7ny4jznsBkoF88iSZ4Wq3treq0wQPR9GL/aKEaplJKBwBD5PucoQgZN6AZaUxtv0yDrgs3a+TDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.options
 owner:
@@ -7,6 +7,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.models/options"]
 schema:
   thread_id: string?

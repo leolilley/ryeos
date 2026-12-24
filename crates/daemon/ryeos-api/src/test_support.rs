@@ -55,8 +55,36 @@ pub fn reopen_test_state(tmpdir: &tempfile::TempDir) -> (TestStateStore, AppStat
 /// Build an AppState backed by the live workspace bundles.
 /// Suitable for resolution paths that must distinguish a missing item from an
 /// unknown kind using the real kind, parser, and composer registries.
+///
+/// The node's own space (the state's app root) is the engine's node-config
+/// root, so an item planted under it (a role, for one) is found.
 pub fn build_test_state_with_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
-    build_test_state_with_engine(Arc::new(build_live_bundle_engine()))
+    let tmpdir = tempfile::TempDir::new().unwrap();
+    // The node's key is made first so the engine trusts the roles it signs
+    // in the node's own space.
+    let key_path = tmpdir.path().join("identity").join("node-key.pem");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::create(&key_path).unwrap();
+    let mut engine = build_live_bundle_engine().with_node_config_root(tmpdir.path().to_path_buf());
+    engine.trust_store = engine
+        .trust_store
+        .with_added_signer(
+            identity.verifying_key(),
+            "test-support: node",
+            ryeos_engine::trust::SignerScope {
+                spaces: vec![ryeos_engine::trust::SignerSpace::Node],
+                kinds: vec!["*".to_string()],
+                projects: Vec::new(),
+            },
+        )
+        .unwrap();
+    identity
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(
+            tmpdir.path(),
+        ))
+        .unwrap();
+    ryeos_node_runtime::operator_identity::test_support::install_operator(tmpdir.path(), &identity);
+    let (store_owner, state) = build_test_state_at(tmpdir.path(), Arc::new(engine), false);
+    (tmpdir, store_owner, state)
 }
 
 pub fn build_test_state_with_engine(
@@ -224,6 +252,7 @@ fn set_hosted_policy(state: &mut AppState, admission_enabled: bool, token_ttl_se
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
             ryeos_node_runtime::node_policy::default_launch_trust_record(),
             ryeos_node_runtime::node_policy::shipped_client_address_record(),
+            ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
             ryeos_node_runtime::node_policy::default_authorization_record(),
             ryeos_node_runtime::node_policy::shipped_event_storage_record(),
             ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -299,6 +328,7 @@ fn build_app_state(
         extensions: {
             let extensions = ryeos_app::extension_state::ExtensionState::new();
             extensions.insert(Arc::new(crate::owner_resolvers::registry()));
+            extensions.insert(Arc::new(crate::value_resolvers::registry()));
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
@@ -320,6 +350,7 @@ fn build_app_state(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -363,7 +394,7 @@ fn build_app_state(
 fn test_object_closure_policy()
 -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
     ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-        schema: 1,
+        schema: 2,
         max_roots: 256,
         max_objects: 32_768,
         max_blobs: 32_768,
@@ -373,6 +404,7 @@ fn test_object_closure_policy()
         max_total_blob_bytes: 128 * 1024 * 1024,
         max_response_bytes: 256 * 1024 * 1024,
         max_links_per_object: 100_000,
+        restore_history_walk_limit: 10_000,
         local_verification: None,
     }
 }
@@ -621,4 +653,28 @@ pub fn call_endpoint(
         .find(|descriptor| descriptor.endpoint == endpoint)
         .unwrap_or_else(|| panic!("no shipped service serves {endpoint}"));
     ryeos_app::state::test_support::call_service(descriptor, params, ctx, state)
+}
+
+/// The context the signed invokers give a verified local key's request: the
+/// route principal carries the digest of the request it verified, and its
+/// mechanical conversion marks the call as the person's own fresh act. Tests
+/// that call an act whose item requires a fresh act take their context from
+/// here, so the fact comes from the same code a real entry runs, never from
+/// a setter. `request` stands in for the signed request's bytes.
+pub fn signed_request_context(
+    principal_id: String,
+    scopes: Vec<String>,
+    class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
+    request: &[u8],
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::routes::invocation::RoutePrincipal::anonymous(principal_id, "ryeos_signed");
+    principal.scopes = scopes;
+    principal.verified = true;
+    principal.authorized_key_class = Some(class);
+    principal.metadata.insert(
+        crate::routes::invocation::SIGNED_REQUEST_DIGEST_METADATA_KEY.to_owned(),
+        lillux::sha256_hex(request),
+    );
+    principal.handler_context()
 }

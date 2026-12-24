@@ -294,7 +294,89 @@ pub struct NodeInitProfile {
     /// completion; nothing reads them from the profile afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
+    /// The host class a first initialization takes when the deployment
+    /// names none: one class the isolation policy declares, or one for each
+    /// answer to whether the machine has a host service (see
+    /// [`HostClassRule`]). Read through [`NodeInitProfile::host_class_rule`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_class: Option<Value>,
+    /// The rules `node host setup` derives its four numbers from (see
+    /// [`super::host_setup_rules`]). Read only by host setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_setup: Option<Value>,
     pub policies: BTreeMap<String, Value>,
+}
+
+/// The host class a profile gives a first initialization: one class, or one
+/// for a machine with a host service (runit or systemd, which the sandboxed
+/// classes are supervised under) and one for a machine without.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostClassRule {
+    Always(String),
+    ByHostService {
+        with_host_service: String,
+        without_host_service: String,
+    },
+}
+
+impl HostClassRule {
+    /// Read a profile's `host_class` value.
+    pub fn read(value: &Value) -> Result<Self> {
+        if let Some(class) = value.as_str() {
+            return Ok(Self::Always(class.to_owned()));
+        }
+        let Some(map) = value.as_object() else {
+            bail!(
+                "profile_host_class_rule_unknown: host_class is neither a class name nor a \
+                 mapping by host service"
+            );
+        };
+        if let Some(key) = map
+            .keys()
+            .find(|key| !matches!(key.as_str(), "with_host_service" | "without_host_service"))
+        {
+            bail!("profile_host_class_rule_unknown: host_class names `{key}`, which is no key");
+        }
+        let class = |key: &str| -> Result<String> {
+            match map.get(key) {
+                Some(Value::String(class)) => Ok(class.clone()),
+                Some(_) => {
+                    bail!("profile_host_class_rule_unknown: host_class `{key}` is not a class name")
+                }
+                None => bail!("profile_host_class_rule_missing: host_class has no `{key}` class"),
+            }
+        };
+        Ok(Self::ByHostService {
+            with_host_service: class("with_host_service")?,
+            without_host_service: class("without_host_service")?,
+        })
+    }
+
+    /// Every class the rule can give.
+    pub fn classes(&self) -> Vec<&str> {
+        match self {
+            Self::Always(class) => vec![class],
+            Self::ByHostService {
+                with_host_service,
+                without_host_service,
+            } => vec![with_host_service, without_host_service],
+        }
+    }
+
+    /// The class for a machine that has a host service or not, and the
+    /// profile field it came from.
+    pub fn select(&self, has_host_service: bool) -> (&str, &'static str) {
+        match self {
+            Self::Always(class) => (class, "host_class"),
+            Self::ByHostService {
+                with_host_service, ..
+            } if has_host_service => (with_host_service, "host_class.with_host_service"),
+            Self::ByHostService {
+                without_host_service,
+                ..
+            } => (without_host_service, "host_class.without_host_service"),
+        }
+    }
 }
 
 /// Which installed role item each first grant names: the role the identity
@@ -319,12 +401,35 @@ impl NodeInitProfile {
             limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        for host_class in self.host_classes()? {
+        if let Some(rules) = &self.host_setup {
+            super::host_setup_rules::read_rules(rules)?;
+        }
+        let declared = self.host_classes()?;
+        if let Some(rule) = self.host_class_rule()? {
+            for named in rule.classes() {
+                if !declared.iter().any(|class| class == named) {
+                    bail!(
+                        "node profile names host class `{named}`, which its isolation policy \
+                         does not declare; it declares {}",
+                        declared.join(", ")
+                    );
+                }
+            }
+        }
+        for host_class in declared {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
                 .with_context(|| format!("validate node profile host class `{host_class}`"))?;
         }
         Ok(())
+    }
+
+    /// The profile's host-class rule, read; `None` when it names none.
+    pub fn host_class_rule(&self) -> Result<Option<HostClassRule>> {
+        self.host_class
+            .as_ref()
+            .map(HostClassRule::read)
+            .transpose()
     }
 
     /// Host classes this profile declares in its isolation policy.
@@ -354,6 +459,8 @@ impl NodeInitProfile {
             .get_mut(super::sections::isolation::SECTION_NAME)
             .context("node profile has no isolation policy")?;
         *body = super::sections::isolation::select_host_class(body, host_class)?;
+        // The narrowed profile names the one class it now declares.
+        selected.host_class = Some(Value::String(host_class.to_owned()));
         Ok(selected)
     }
 
@@ -2482,4 +2589,6 @@ mod tests {
         assert_eq!(cut.policies()[section], fixture.profile.policies()[section]);
         assert_eq!(cut.policies()["ingest_ignore"], operator_ingest_ignore());
     }
+
+    mod host_resources_carry;
 }

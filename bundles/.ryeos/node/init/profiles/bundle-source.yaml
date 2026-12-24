@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T14:58:21Z:4480e1f460d5a9796237a86e1fdd3e1eed879d5837225e84bba6183d1f379b97:ed25519.5+V4nxrlaKlQit+//ldJNPHdEzCxkpZBeA3d+EQyT8KkrrPj2IqolYjGcSXFMZflnp6mpvYffUJoDVp2L0XlCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:38Z:c9cee213f96ddb06cce03a089697d029ba25b5cd82e9a68b7ce6701434de0083:ed25519.tcmguZ+7KarIgPlJj/xGJBQuIupTBiujk1Vj+OdfuHOVOz7IDpweV3SkxOX38II05hSDS9P+lKF4SW1lXFnTAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -14,6 +14,22 @@ offline_limits:
   max_inbox_requests: 16
   max_request_lifetime_secs: 86400
   default_request_lifetime_secs: 3600
+# The host class a first initialization takes when none is named, by
+# whether the machine has a host service (runit or systemd) to supervise the
+# sandboxed class under; an explicit --host-class overrides it.
+host_class:
+  with_host_service: local
+  without_host_service: hosted
+# The four numbers `ryeos node host setup` hands the host service, each
+# derived on the machine it runs on: a share of the measured memory (the
+# lower of MemTotal and the cgroup's memory.max) or process limit (the
+# lower of threads-max and pids.max), a share of the node memory ceiling
+# (for the daemon's reserve), or a stated value. A flag overrides its rule.
+host_setup:
+  node_memory: {share_of_memory: {numerator: 1, denominator: 2}}
+  node_processes: {share_of_process_limit: {numerator: 1, denominator: 2}}
+  controller_reserve: {share_of_node_memory: {numerator: 1, denominator: 8}}
+  controller_oom_score_adj: {value: -500}
 policies:
   # What happens when authority changes. Each value is the profile's starting
   # statement; a node's owner changes them as data.
@@ -166,7 +182,7 @@ policies:
     producer_resource_ceiling: null
     resource_authority: null
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -176,6 +192,7 @@ policies:
     max_total_blob_bytes: 134217728
     max_response_bytes: 268435456
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
@@ -202,6 +219,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: null
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -210,12 +237,12 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 2
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
@@ -225,6 +252,14 @@ policies:
     # generated, in seconds. Code holds the bounds, at least one hour and at
     # most max_lifetime_days.
     index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations
@@ -482,6 +517,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the
@@ -591,12 +633,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch

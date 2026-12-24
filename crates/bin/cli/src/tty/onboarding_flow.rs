@@ -954,6 +954,11 @@ impl FlowUi {
         configured_keys: &[String],
         warnings: &[String],
     ) -> Result<Option<usize>> {
+        let today = ryeos_directive_definition::utc_date(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+        );
         let mut items = providers
             .iter()
             .enumerate()
@@ -980,7 +985,7 @@ impl FlowUi {
                             } else {
                                 "credential needed"
                             }
-                        ),
+                        ) + &review_suffix(provider, &today),
                     ),
                 )
             })
@@ -1746,6 +1751,16 @@ fn wrap_indented(value: &str, width: usize) -> Vec<String> {
 
 fn terminal_terminated() -> anyhow::Error {
     anyhow!("interactive onboarding terminated by signal")
+}
+
+/// ` · <notice>` when the provider's prices were never reviewed or the review
+/// is older than its record says it stands; nothing for a review that stands.
+#[cfg(feature = "model-provider-setup")]
+fn review_suffix(provider: &ProviderSetupProjection, today: &str) -> String {
+    match provider.review.notice(today) {
+        Ok(Some(notice)) => format!(" · {}", notice.line()),
+        Ok(None) | Err(_) => String::new(),
+    }
 }
 
 #[cfg(test)]

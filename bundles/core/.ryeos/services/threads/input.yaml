@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:50Z:26dfbb8a1a8aed3c4af454cc54248a19f1e58deb9b0ff95b0df3153d5f698e59:ed25519.0ixVVIXsENvU/X6VMAvBIEESQf5+n+OTFYB+dVpczzEepBxrhTjtmPTxgP98s/XrIeTzfiDWkkCQ9ZvVvHWJAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:bfacd290afaced996afa66b7cb9812c5f5c98adfdab7fc3614a1ffa1d2e90911:ed25519.s8cRwCDyAmQGqlF55ZNR3YLCfgJi2RyRqsz1ntFRTbuo2wBT9kkir6h/Hp1M7Lo8+QlJTGtOaWxpwK9lvP7QBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "input"
 kind: service
@@ -9,7 +9,18 @@ owner:
   when_absent: creates
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.threads/input"]
+# Input to an existing thread is a follow-up, or an interrupt by its intent;
+# a fresh launch names no thread and needs the service's own capability only.
+capability_by_value:
+  request_field: intent
+  applies: record_named
+  cases:
+    - {value: steer, adds: ryeos.act.thread.followup}
+    - {value: interrupt, adds: ryeos.act.thread.interrupt}
+  other_value: refused
+  absent: ryeos.act.thread.followup
 schema:
   input: string
   target: object

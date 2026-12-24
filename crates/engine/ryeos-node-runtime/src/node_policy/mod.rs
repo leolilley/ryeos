@@ -13,6 +13,7 @@ use anyhow::{Context as _, bail};
 use serde_json::Value;
 
 pub mod generation;
+pub mod host_setup_rules;
 pub mod sections;
 
 /// Exact source identity supplied to a registered policy compiler.
@@ -95,6 +96,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::caller_roles::CallerRolesPolicySection),
             Box::new(sections::candidate_integration::CandidateIntegrationPolicySection),
             Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
@@ -102,6 +104,7 @@ impl NodePolicyTable {
             Box::new(sections::execution::NodeExecutionPolicySection),
             Box::new(sections::external_content::ExternalContentImportPolicySection),
             Box::new(sections::host_access::NodeHostAccessPolicySection),
+            Box::new(sections::host_resources::HostResourcesPolicySection),
             Box::new(sections::hosted::HostedNodePolicySection),
             Box::new(sections::ingest_ignore::IngestIgnorePolicySection),
             Box::new(sections::isolation::IsolationPolicySection),
@@ -368,6 +371,21 @@ pub fn shipped_thread_attachments_record() -> Arc<dyn ErasedNodePolicy> {
 /// lifetimes. Exact test snapshots include it wherever a grant is issued.
 pub fn default_authorization_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::authorization::NodeAuthorizationPolicy::standard())
+}
+
+/// The `caller_roles` record a node without the UI ships: a caller with no key
+/// holds the core `no-key` role, and no unknown key is given one. Exact test
+/// snapshots include it wherever a keyless request is dispatched.
+pub fn shipped_caller_roles_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: None,
+            listed: None,
+            open: None,
+        },
+    })
 }
 
 /// A `client_address` policy record that trusts no proxy: the socket peer is

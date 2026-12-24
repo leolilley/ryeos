@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:89069554ad05afae0b9e679fcc9a9526b984d90135566972d6613c43abae58f4:ed25519.2jqmQNB3uL2AIj89v7j45crRN/A+Izn9RAlSmmvDS6oT9diq5bi8JicpnrXYCJQp1W+fWslI59uWHtlwf9FeAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:26a9353f5557a7dc35c0cbbbf78d4af5f1a40e441ecaee0cc3909fd9a0eb60c7:ed25519.t09F4rP2F3h9WD++ioEisQvpoi1xIMYftLviddS5TGeDDiMTy+HdPi0eBG8JMsUmIE+mekHyMR/1N3eyqdTiAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-replay
 version: "1.0.0"
@@ -8,6 +8,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.

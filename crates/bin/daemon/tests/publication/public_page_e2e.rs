@@ -45,6 +45,18 @@ fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Resul
             FAST_FIXTURE_TIME,
         ),
     )?;
+    let roles = bundle.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles)?;
+    std::fs::write(
+        roles.join(format!("{PUBLIC_PAGE_ROLE}.yaml")),
+        lillux::signature::sign_content_at(
+            &public_page_role_body(FRONT),
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
     register_presigned_fixture_bundle(state_path, "public-page-fixture", &bundle, fixture)
 }
 
@@ -56,6 +68,59 @@ fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Resu
     std::fs::write(
         state_path.join(".ryeos/node/policies/public_routes.yaml"),
         lillux::signature::sign_content(&body, node, "#", None),
+    )?;
+    Ok(())
+}
+
+/// The role a keyless caller holds on a node that serves a public page: the
+/// UI node's no-key role and the capability to read `route_id`'s route. The
+/// shipped no-key roles name no public page, so a node that serves one is
+/// given a role that does, carried in the same bundle as the page's route.
+pub(crate) const PUBLIC_PAGE_ROLE: &str = "no-key-public-page";
+
+/// The body of [`PUBLIC_PAGE_ROLE`] (unsigned), read from the shipped UI
+/// no-key role with the page's capability added.
+pub(crate) fn public_page_role_body(route_id: &str) -> String {
+    let shipped = std::fs::read_to_string(
+        common::workspace_root().join("bundles/ryeos-ui/.ryeos/node/roles/no-key-ui.yaml"),
+    )
+    .expect("the shipped UI no-key role");
+    let body: String = shipped
+        .lines()
+        .filter(|line| !line.starts_with("# ryeos:signed:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    body.replace(
+        "expiry_required:",
+        &format!("  - name: ryeos.serve.route.{route_id}\n    scope: any\nexpiry_required:"),
+    )
+}
+
+/// Name [`PUBLIC_PAGE_ROLE`] as the role of a caller with no key, keeping the
+/// rest of the node's `caller_roles` section as it is.
+pub(crate) fn name_public_page_role(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+) -> anyhow::Result<()> {
+    let path = state_path.join(".ryeos/node/policies/caller_roles.yaml");
+    let mut section: serde_json::Value = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_yaml::from_str(
+            &text
+                .lines()
+                .filter(|line| !line.starts_with("# ryeos:signed:"))
+                .map(|line| format!("{line}\n"))
+                .collect::<String>(),
+        )?,
+        Err(_) => json!({
+            "schema": 1,
+            "no_key": "none",
+            "unknown_key": {"token": null, "listed": null, "open": null},
+        }),
+    };
+    section["no_key"] = json!(PUBLIC_PAGE_ROLE);
+    std::fs::write(
+        path,
+        lillux::signature::sign_content(&serde_yaml::to_string(&section)?, node, "#", None),
     )?;
     Ok(())
 }
@@ -96,7 +161,8 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
     let (h, _fixture): (DaemonHarness, FastFixture) = DaemonHarness::start_fast_with(
         |state_path, _, fixture| {
             plant_shipped_page(state_path, fixture)?;
-            name_front_route(state_path, &fixture.node)
+            name_front_route(state_path, &fixture.node)?;
+            name_public_page_role(state_path, &fixture.node)
         },
         |_| {},
     )

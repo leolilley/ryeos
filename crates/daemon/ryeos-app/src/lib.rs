@@ -122,6 +122,7 @@ pub mod restart_skipped_report;
 mod retained_bundle_evidence;
 pub mod retained_operator_owners;
 pub mod retention_exclusion;
+pub mod root_fresh_act;
 pub mod route_diagnostics;
 pub mod route_handler_principal;
 pub mod run_deadline;
@@ -147,6 +148,8 @@ pub mod stranded_job_scopes_report;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };
+pub mod service_capability_clause;
+pub mod service_gate;
 pub mod service_owner;
 pub mod service_registry;
 pub mod source_closure_admission;
@@ -164,6 +167,7 @@ pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;
 pub mod turn_metrics;
+pub mod value_resolvers;
 pub mod vault;
 pub mod worker_handoff;
 pub mod write_barrier;

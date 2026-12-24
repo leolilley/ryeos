@@ -12,6 +12,9 @@
 //! another head, or a signer the one check refuses stops the start, naming
 //! the file. There is no path that accepts a change and only marks it.
 
+pub mod host_resources;
+#[cfg(test)]
+mod host_resources_tests;
 pub mod line;
 pub mod policy;
 #[cfg(test)]

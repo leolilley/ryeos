@@ -74,11 +74,14 @@ fn only_the_cli_loads_the_operator_signing_key() {
 
     let expected: Vec<(String, usize)> = [
         ("crates/bin/cli/src/client_handlers.rs", 383),
-        ("crates/bin/cli/src/client_handlers.rs", 736),
-        ("crates/bin/cli/src/client_handlers.rs", 810),
-        ("crates/bin/cli/src/client_handlers.rs", 841),
-        ("crates/bin/cli/src/client_handlers.rs", 886),
+        ("crates/bin/cli/src/client_handlers.rs", 740),
+        ("crates/bin/cli/src/client_handlers.rs", 814),
+        ("crates/bin/cli/src/client_handlers.rs", 845),
+        ("crates/bin/cli/src/client_handlers.rs", 890),
         ("crates/bin/cli/src/client_key.rs", 63),
+        // `ryeos node host-setup`: the operator signs the recorded
+        // `host_resources` node-space edit in its own CLI process.
+        ("crates/bin/cli/src/lifecycle_commands/host_setup.rs", 287),
         // `ryeos node sign-edit`: the operator signs a node-space edit with
         // the key it selects, in its own CLI process.
         ("crates/bin/cli/src/node_sign_edit.rs", 43),

@@ -68,10 +68,14 @@ mod completion_chain;
 mod derived_views;
 pub mod genesis;
 mod policy_profile_identity;
+mod profile_defaults;
 mod rollback;
 
 #[cfg(feature = "test-support")]
 pub use completion_chain::write_test_fixture_successor;
+pub use profile_defaults::{
+    ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
+};
 
 #[cfg(test)]
 pub(crate) use bundle_install::copy_dir_recursive;
@@ -1464,7 +1468,9 @@ fn run_init_under_lock_on_storage(
         selected_generation,
     ) {
         (None, None) => {
-            bail!("node initialization requires an explicit publisher-signed --node-profile")
+            bail!(
+                "init_node_profile_missing: node initialization requires an explicit publisher-signed --node-profile"
+            )
         }
         (None, Some(selected)) if opts.replace_node_policy_generation => Some(
             ryeos_node_runtime::node_policy::generation::prepare_schema_cut_carrying_operator_policy(
@@ -2021,6 +2027,11 @@ fn run_init_under_lock_on_storage(
             node_fp,
             registry_dir.display()
         );
+    }
+
+    // ── 9. The caller roles the profile names are installed ──
+    if let Some(profile) = selected_node_profile.as_ref() {
+        genesis::require_caller_roles_installed(&opts.app_root, &profile.policies)?;
     }
 
     // ── 9a. Genesis ──
@@ -8948,3 +8959,6 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
+#[cfg(test)]
+#[path = "init/profile_missing_tests.rs"]
+mod profile_missing_tests;

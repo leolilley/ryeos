@@ -53,14 +53,17 @@ pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
+pub mod installed_cli;
 pub mod launcher;
 pub mod live_session;
+pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
 mod respawn_retry;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod schedule_at;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -349,7 +352,28 @@ async fn wait_for_daemon_discovery(
 /// `RYEOS_TEST_CLI_BINARY` names a differently featured CLI built into its own
 /// target directory, so a qualification build never replaces the CLI beside
 /// the daemon.
+///
+/// The path returned is that CLI in an install layout whose package is the
+/// workspace's bundle tree (see [`installed_cli`]), so the commands the
+/// package carries resolve as they do on an installed node.
 pub fn ryeos_binary() -> PathBuf {
+    static INSTALLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            let cli = prepared_ryeos_binary();
+            installed_cli::installed(&cli, &ryeosd_binary(), &workspace_root().join("bundles"))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "lay out the prepared ryeos CLI {} as an install: {error}",
+                        cli.display()
+                    )
+                })
+        })
+        .clone()
+}
+
+/// The prepared CLI binary itself, where the validation queue built it.
+fn prepared_ryeos_binary() -> PathBuf {
     let candidate = match std::env::var_os("RYEOS_TEST_CLI_BINARY").filter(|v| !v.is_empty()) {
         Some(explicit) => PathBuf::from(explicit),
         None => ryeosd_binary()

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:01Z:1bc253154c70987e6a90d0a187a1dc5f1342f823cbacef633ed3036fcdc8385b:ed25519.yeWe+bopsiVwkX2kt+LNnj81A8OPpycDiD70gXS4hMUJVLkiQsVr2je5SKzBlqOFasMB0MsHLjClK0c+TFBxDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T08:15:58Z:8075c2f14667879d95aeaaa665ca71467d7365cb112d04cac6f08837b49c29a2:ed25519.42CKcgMgVhe8zn2CFqpJYIWTjt3T2Mzhils7gWykK1TIUmI2ZkMexCO4GCo1SpMNAV3sfiU9r1RJeCxHV1n7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, zai, glm, models]
@@ -45,6 +45,8 @@ zero rates, which bound no spend, so a finite limit is refused there too. Exact
 zero pricing for `glm-4.7-flash` must not be confused with the provider-wide
 `pricing.explicitly_free` authority used by wholly free providers.
 `setup_tiers` routes `general` and `high` to `glm-5.2`.
+
+The record's required `reviewed` field says whether these prices were checked against Z.AI's own pricing page: `unreviewed` until someone does, then a block with the page, the day it was fetched, the day it was reviewed and how many days the review stands. `ryeos setup` shows "prices not reviewed" beside a provider whose record says `unreviewed`.
 
 ## Coding Plan is a separate product
 

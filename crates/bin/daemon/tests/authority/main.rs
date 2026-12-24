@@ -8,6 +8,7 @@ mod acting_principal_e2e;
 mod controller_grant_inventory_e2e;
 mod credential_backup_cli_e2e;
 mod endorsement_e2e;
+mod fresh_act_execute_e2e;
 mod grant_lifecycle_e2e;
 mod grants_list_e2e;
 mod handler_route_authority_e2e;
@@ -20,6 +21,12 @@ mod qualification_testimony_transport_e2e;
 mod remote_cli_e2e;
 mod remote_delegation_e2e;
 mod remote_offline_operation_delivery_e2e;
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary uses every helper"
+)]
+#[path = "../common/remote_pair.rs"]
+mod remote_pair;
 mod remote_principal_operator_key_e2e;
 mod remote_worker_run_refusals_e2e;
 mod retired_publisher_e2e;
