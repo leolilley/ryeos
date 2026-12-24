@@ -9002,7 +9002,7 @@ mod tests {
             assert_eq!(row.detail["code"], "node_policy_section_schema_stale");
             assert_eq!(row.detail["section"], "ui_browser_sessions");
             assert_eq!(row.detail["stored_schema"], 5);
-            assert_eq!(row.detail["required_schema"], 7);
+            assert_eq!(row.detail["required_schema"], 8);
             let command = row.detail["command"].as_str().unwrap();
             assert!(
                 command.starts_with(
