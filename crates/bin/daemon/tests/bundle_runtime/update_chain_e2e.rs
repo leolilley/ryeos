@@ -270,6 +270,7 @@ fn signed_set(b: &DaemonHarness, tree: &Path) -> String {
         ryeos_node::offline_operation::bundle_apply::installed_bundle_names(&b.state_path)
             .expect("installed names");
     let tree_digest = ryeos_app::bundle_transaction::tree_digest(tree).expect("tree digest");
+    eprintln!("signed set from {installed:?} and extra {tree_digest}");
     ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
         &installed,
         &[("extra", tree_digest.as_str())],

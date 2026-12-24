@@ -585,7 +585,9 @@ pub(super) fn prepare_from_cas(
         let bundle_set = ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
             &installed, &applied,
         )?;
-        request.signing.check_set(&bundle_set)?;
+        request
+            .signing
+            .check_set(&bundle_set, &format!("{installed:?} {applied:?}"))?;
         let next_completion =
             request
                 .signing

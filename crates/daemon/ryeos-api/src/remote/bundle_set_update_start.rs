@@ -72,14 +72,14 @@ impl Signing<'_> {
 
     /// The built set is the one the person signed. This is the only place the
     /// comparison is made; a mismatch is a typed refusal before any receipt.
-    pub(super) fn check_set(&self, built: &str) -> Result<()> {
+    pub(super) fn check_set(&self, built: &str, made_of: &str) -> Result<()> {
         match self {
             Self::OwnProcess { .. } => Ok(()),
             Self::UnderRequest(under) if under.expected_bundle_set == built => Ok(()),
             Self::UnderRequest(under) => Err(HandlerRefusal::error(
                 BUNDLE_SET_UPDATE_SET_MISMATCH,
                 format!(
-                    "the staged set builds installed set {built}, not the {} the request signed",
+                    "the staged set builds installed set {built} from {made_of}, not the {} the request signed",
                     under.expected_bundle_set
                 ),
             )),

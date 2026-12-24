@@ -55,15 +55,15 @@ fn the_built_set_is_compared_in_this_one_place_and_a_mismatch_is_a_typed_refusal
     let expected = "b".repeat(64);
     let digest = "d".repeat(64);
     let signing = under(&node, &signed, &digest, &expected);
-    signing.check_set(&expected).unwrap();
-    let error = signing.check_set(&"c".repeat(64)).unwrap_err();
+    signing.check_set(&expected, "").unwrap();
+    let error = signing.check_set(&"c".repeat(64), "").unwrap_err();
     let refusal = error.downcast_ref::<HandlerRefusal>().expect("typed");
     assert_eq!(refusal.code, BUNDLE_SET_UPDATE_SET_MISMATCH);
     // The stopped-node command's request signs no set, so nothing is compared.
     Signing::OwnProcess {
         key_path: dir.path(),
     }
-    .check_set(&"c".repeat(64))
+    .check_set(&"c".repeat(64), "")
     .unwrap();
 }
 
