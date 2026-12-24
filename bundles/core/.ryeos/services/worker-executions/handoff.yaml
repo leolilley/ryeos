@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:9c69dc811df80070d365f5e895c1b3d3ed978da4320c299df8efbebd25126904:ed25519.0EM0RE5us+Ad74XX4VlbJb2BQw/osS5B/659qPRCsAIpzH54kVpQcrgpLS69WLzvBgDWVsRz2vgsB/OkraTeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:bed5124aa600167be0f38b6bcaa682051275c974aeb524a89961cf97dc989764:ed25519.YQSt5Kt7MNi1xTBcFQ+hG1nAwGmv+7p8hnoTxgSBtq2jtkXtuqptwLODpvwhtspU45YhWgSmTsGgSpTGBGRLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.handoff
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/handoff"]
 schema:
   chain_root_id: string

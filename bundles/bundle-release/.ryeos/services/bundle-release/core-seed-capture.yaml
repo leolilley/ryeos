@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:cd8e2df9b4dbb5efd3f12e7a809aeb19310b40b347762b731f09d4fadc4894ab:ed25519.fAkYCOpT7fJTclVU3HxrYFOUyrRn1kAYKdLKvE0c0J/gqUJ6kJcvV6ls+V1+ER44wYW57olYVgVSbGBVm6qHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:ef36a517c1b6a02af193d260be4d3991177824b9ba07551d2b10bbacf1292843:ed25519.xd/I7KtrsODf7VAksnCRsWiz23NsYd6tggr3MMccGefBEUdJwCg4a0HMuVbp+4ztb2/AO7jdTZYhsQHZHOChAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-capture
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.core-seed-capture
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

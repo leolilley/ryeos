@@ -106,7 +106,7 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         request
             .state_lock
             .ensure_protects_app_root(request.app_root)?;
-        let composed = self.compose(request.app_root)?;
+        let composed = self.compose(request.app_root, request.node)?;
         let lease = request.state_lock.retain();
         ryeos_api::handlers::bundle_install::replace_from_archive(
             request.name,
@@ -120,7 +120,7 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         request
             .state_lock
             .ensure_protects_app_root(request.app_root)?;
-        let composed = self.compose(request.app_root)?;
+        let composed = self.compose(request.app_root, request.node)?;
         let lease = request.state_lock.retain();
         ryeos_api::handlers::bundle_install::install_staged(
             request.staged,
@@ -166,7 +166,11 @@ impl DaemonOfflineHost<'_> {
     /// The node's configuration composed exactly as `run-service` composes it
     /// for a stopped-node `bundle/install`, so a bundle is verified here as a
     /// local `bundle install` verifies it.
-    fn compose(&self, app_root: &Path) -> Result<ComposedForInstall> {
+    fn compose(
+        &self,
+        app_root: &Path,
+        node: &ryeos_node_runtime::identity::NodeIdentity,
+    ) -> Result<ComposedForInstall> {
         let provider_environment = self
             .provider_environment
             .context("this start has no provider environment, which composing the node's configuration for a bundle install needs")?;
@@ -188,6 +192,12 @@ impl DaemonOfflineHost<'_> {
             Arc::new(ryeos_ui::UiState::new()),
             Arc::clone(&engine),
             public_routes,
+            Arc::new(
+                policy
+                    .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?
+                    .clone(),
+            ),
+            node.fingerprint().to_string(),
         );
         Ok(ComposedForInstall {
             engine,

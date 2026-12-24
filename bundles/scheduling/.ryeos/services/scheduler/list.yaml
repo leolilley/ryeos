@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:36:42Z:9420ef8435cc9f972a6f41893d434702fa2f8fb88240777e556e9d1f94a6c8a5:ed25519.mEIc43nLOTUn39sYabiI42zs3ebAQPcozVFIhUR1N33AlW5hkg+LwmcgnMRhi6vESPi71g97RPIeZqy7L+kUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:04Z:07c6a26e599a344ab406b526172e17b619a9786831dad195d39715320c01a4b9:ed25519.LeM9uHSxcQ262QwZki2dgiJGVFYVlPIKDWH+e0zbNVFGiV28znWqiRtfYtI8SoWH7gL+mH8jMCnjxxZJDIoqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
@@ -7,6 +7,7 @@ owner:
   record_kind: schedule
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

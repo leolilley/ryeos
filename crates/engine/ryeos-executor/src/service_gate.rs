@@ -8,11 +8,13 @@
 //! `AuthorityUnavailable` (503).
 
 use ryeos_app::owner_resolvers::{OwnerResolvers, RecordOwner};
+use ryeos_app::service_gate::{GateRefusal, GateTerms, decide};
 use ryeos_app::service_owner::{
     NonOwnerRefusal, ServiceOwner, WhenAbsent, WhenRecordAbsent, extract_service_owner,
 };
+use ryeos_app::service_registry::FRESH_REQUEST_REQUIRED;
 use ryeos_app::state::AppState;
-use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::authorizer::Authorizer;
 use ryeos_runtime::grant_check::{CallerGrant, GrantRefusalReason, Owner, Proof, Refusal, Target};
 use serde_json::Value;
 
@@ -346,13 +348,13 @@ pub(crate) fn declared_for(
     Ok(Some((more, resolved.at)))
 }
 
-/// Judge the context's caller for a service requiring `needed`.
+/// Judge the context's caller for a service whose item states `terms`.
 pub(crate) fn judge(
     authorizer: &Authorizer,
     ctx: &ExecutionContext,
     service_ref: &str,
-    needed: &[String],
-    exact: bool,
+    terms: &GateTerms,
+    fresh_act: bool,
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
     let mut proofs = Vec::new();
@@ -362,8 +364,8 @@ pub(crate) fn judge(
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
             service_ref,
-            needed,
-            exact,
+            terms,
+            fresh_act,
             target,
             acts.non_owner,
         )?);
@@ -378,21 +380,27 @@ fn judge_grant(
     caller_grant: Option<&CallerGrant>,
     caller_scopes: &[String],
     service_ref: &str,
-    needed: &[String],
-    exact: bool,
+    terms: &GateTerms,
+    fresh_act: bool,
     target: &Target,
     non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
-    let needed_refs = needed.iter().map(String::as_str).collect::<Vec<_>>();
-    let policy = if exact {
-        AuthorizationPolicy::require_all_exact(&needed_refs)
-    } else {
-        AuthorizationPolicy::require_all(&needed_refs)
-    };
     let grant = CallerGrant::at_gate(caller_grant, caller_scopes);
-    authorizer
-        .check(&grant, &policy, target)
-        .map_err(|refusal| match refusal {
+    decide(authorizer, &grant, fresh_act, terms, target).map_err(|refusal| {
+        let refusal = match refusal {
+            GateRefusal::NotFresh => {
+                return DispatchError::LaunchPolicyForbidden {
+                    code: FRESH_REQUEST_REQUIRED.to_owned(),
+                    message: format!(
+                        "refusing to run `{service_ref}`: it is only the person's own signed \
+                         request, not a call made from inside a run"
+                    ),
+                    binding: None,
+                };
+            }
+            GateRefusal::Check(refusal) => refusal,
+        };
+        match refusal {
             // A caller turned away because the record is another's, where the
             // item hides that the record exists, is told no such record.
             Refusal::Grant(ref grant)
@@ -403,7 +411,7 @@ fn judge_grant(
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),
-                required: needed.join(", "),
+                required: terms.required_caps.join(", "),
                 caller_scopes: caller_scopes.to_vec(),
                 reason_code: refusal.code(),
                 reason: refusal.to_string(),
@@ -412,7 +420,8 @@ fn judge_grant(
                 service_ref: service_ref.to_owned(),
                 cause: machine.cause,
             },
-        })
+        }
+    })
 }
 
 #[cfg(test)]

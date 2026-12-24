@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:9ba41ac7fd0a6a1f1f07d2d198dddb2f6117567f7f1dbf663af61b41f1e5e7ff:ed25519.Epopbzo2NaQHAI40mC6ql62NhH7waYas4AH9B06AdkGucQCZ0Te4xbS/jNQUApnlEntqd7u2K8CIz8FvMdkICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:5b462821e42668d3cf1c2c0451ad804b10e4932e9cfffd3eb8dec9409bdf7d8e:ed25519.F+nbM8cg5/SSC2U8WhK3WS6D6AdOTiPALiEmH75+CdMdUvCs4cNITJl/5SzX9bJ+cplmC3ycg89iv9JILvxoBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: invocations/dispatch
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.invocations.dispatch
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: true
 availability: daemon_only
 required_caps: []
 record_thread: false

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:33:38Z:24698940e0741bca42e26e2187787fb675dc9f4fab0b29cc3c8487de39f9962b:ed25519.S8e5lnLcA5ASWJr94Q8M54IwbaxiMJoUAw/Opg+tQaZMWjbT0OsrLFP5fMkrTubG72aj7RwRCKVg+v+c1g8bAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:bfacd290afaced996afa66b7cb9812c5f5c98adfdab7fc3614a1ffa1d2e90911:ed25519.s8cRwCDyAmQGqlF55ZNR3YLCfgJi2RyRqsz1ntFRTbuo2wBT9kkir6h/Hp1M7Lo8+QlJTGtOaWxpwK9lvP7QBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "input"
 kind: service
@@ -9,6 +9,7 @@ owner:
   when_absent: creates
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.threads/input"]
 # Input to an existing thread is a follow-up, or an interrupt by its intent;
 # a fresh launch names no thread and needs the service's own capability only.

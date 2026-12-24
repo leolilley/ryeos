@@ -480,4 +480,45 @@ mod tests {
         }
         assert!(checked > 300, "walked {checked} items");
     }
+
+    /// Every service item a bundle in this repository ships states
+    /// `requires_fresh_act` itself, so a new service cannot forget it and no
+    /// list in code decides which services need the person's own act.
+    #[test]
+    fn every_shipped_service_item_states_whether_it_requires_a_fresh_act() {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut checked = 0;
+        let mut fresh = 0;
+        let mut stack = vec![bundles];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if !(path.extension().is_some_and(|ext| ext == "yaml")
+                    && path.components().any(|part| part.as_os_str() == ".ryeos")
+                    && path.components().any(|part| part.as_os_str() == "services"))
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                if !text.lines().any(|line| line == "kind: service") {
+                    continue;
+                }
+                let fields: std::collections::HashMap<String, serde_json::Value> =
+                    serde_yaml::from_str(&text)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                match ryeos_app::service_registry::extract_requires_fresh_act(&fields) {
+                    Ok(true) => fresh += 1,
+                    Ok(false) => {}
+                    Err(refusal) => panic!("{}: {}: {refusal}", path.display(), refusal.code()),
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 300, "walked {checked} items");
+        assert!(fresh > 0, "no shipped service requires a fresh act");
+    }
 }

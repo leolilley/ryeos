@@ -3711,6 +3711,13 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(refusal) =
+        ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
+    {
+        let message = format!("{}: {refusal}", refusal.code());
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if !services.has(&endpoint) {
         let message =
             format!("service resolves to endpoint '{endpoint}' but no handler registered");
@@ -3750,18 +3757,40 @@ fn installed_service_refs(
     .context("enumerate installed Services-registry items")
 }
 
+/// What the node's no-key role holds, read from the live role now, for
+/// composing a route table.
+fn no_key_holds(
+    engine: &ryeos_engine::engine::Engine,
+    caller_roles: &ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy,
+    node_fingerprint: &str,
+) -> anyhow::Result<Vec<String>> {
+    ryeos_node_runtime::role_gate::no_key_holds(engine, caller_roles, node_fingerprint).map_err(
+        |refusal| {
+            anyhow::anyhow!(
+                "read the node's no-key role `{}`: {}: {refusal}",
+                caller_roles.no_key,
+                refusal.code()
+            )
+        },
+    )
+}
+
 fn prospective_node_config_validator(
     ui: Arc<ryeos_ui::UiState>,
     engine: Arc<ryeos_engine::engine::Engine>,
     public_routes: Arc<
         ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
     >,
+    caller_roles: Arc<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>,
+    node_fingerprint: String,
 ) -> Arc<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator> {
     Arc::new(
         ryeos_app::prospective_admission::ProspectiveNodeConfigValidator::new(move |snapshot| {
+            let holds = no_key_holds(&engine, &caller_roles, &node_fingerprint)?;
             ryeosd::route_composition::compose_route_table(
                 snapshot,
                 &public_routes,
+                &holds,
                 ui.clone(),
                 &engine.kinds,
             )
@@ -4909,6 +4938,17 @@ async fn run(
                 );
             }
 
+            let caller_roles = Arc::new(
+                node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?
+                    .clone(),
+            );
+            ryeos_node_runtime::role_gate::require_caller_roles_installed(
+                &engine,
+                &caller_roles,
+                identity.fingerprint(),
+            )?;
+
             // Build UI state (browser sessions + session bus).
             let ui_state = std::sync::Arc::new(ryeos_ui::UiState::new());
             let ui_state_for_hints = ui_state.clone();
@@ -4921,6 +4961,8 @@ async fn run(
                 ui_state.clone(),
                 engine.clone(),
                 public_routes.clone(),
+                caller_roles.clone(),
+                identity.fingerprint().to_string(),
             );
 
             // Build the route table from the node-config snapshot. A public
@@ -4930,6 +4972,7 @@ async fn run(
                 let composed = ryeosd::route_composition::compose_route_table(
                     &node_config_snapshot,
                     &public_routes,
+                    &no_key_holds(&engine, &caller_roles, identity.fingerprint())?,
                     ui_state.clone(),
                     &engine.kinds,
                 )
@@ -4939,7 +4982,8 @@ async fn run(
                         route = %skipped.id,
                         path = %skipped.path,
                         code = skipped.reason,
-                        "public route not served: the node's public_routes policy does not name it"
+                        "route not served (see its code): a public route the node's public_routes \
+                         policy does not name, or a keyless route lending beyond the no-key role"
                     );
                 }
                 (Arc::new(composed.table), composed.skipped)
@@ -9363,6 +9407,9 @@ fn standalone_operator_handler_context(
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+    // The stopped-node host is the operator's own act at the console, from the
+    // key it loaded.
+    .with_fresh_act(true)
 }
 
 /// Finish a standalone native host. A refusal keeps its owners inside the
@@ -9835,6 +9882,12 @@ async fn run_service_standalone(
                 .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
                 .clone(),
         ),
+        Arc::new(
+            node_policy_snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()?
+                .clone(),
+        ),
+        identity.fingerprint().to_string(),
     );
     let app_state = state::AppState {
         config: Arc::new(config.clone()),

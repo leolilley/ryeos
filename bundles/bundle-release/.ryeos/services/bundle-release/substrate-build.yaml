@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:df648365f5da4633a088156d65e5862bad385f122b45b2f37e39199c9e169f13:ed25519.cCsECZKEv2KxKVmq1GLOFtxdN9zv4Ody7qHYCsJWA1z+1RrTm4h2R/beX4cMa4QaRfPpaaBL6WhI8bw3DdXuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:aa2f5afc92cbbdf046c8bf816e38aacf71791c9b83929b205f37e5381363c800:ed25519.R7FErq00RmODZbZ+03SpGnHVQwoHHhgEzWqkpS620Va462F6PFGXgndrPZrRcxmFUh4ka+OKaw3Z3KwIbvByBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-build
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.substrate-build
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

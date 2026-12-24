@@ -12,7 +12,7 @@ use ryeos_node_runtime::condition::KeyCustody;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
 const TEST_POLICY: &str = "local-node-v2";
-const PUSH_SCOPES: &[&str] = &[
+pub(super) const PUSH_SCOPES: &[&str] = &[
     "ryeos.execute.service.objects/has",
     "ryeos.execute.service.objects/put",
     "ryeos.execute.service.objects/get",
@@ -607,7 +607,7 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
     assert_eq!(refusals[0], refusals[2]);
 }
 
-fn write_admission_token_file(
+pub(super) fn write_admission_token_file(
     state: &ryeos_app::state::AppState,
     token: &str,
     scopes: &[&str],
@@ -625,7 +625,7 @@ fn write_admission_token_file(
     );
 }
 
-fn write_admission_token_file_with_issued_at(
+pub(super) fn write_admission_token_file_with_issued_at(
     state: &ryeos_app::state::AppState,
     token: &str,
     scopes: &[&str],
@@ -829,7 +829,7 @@ fn a_remote_class_token_is_not_claimed_as_a_local_client() {
     }
 }
 
-fn signed_claim_request(
+pub(super) fn signed_claim_request(
     state: &ryeos_app::state::AppState,
     token: &str,
     claimant: &lillux::crypto::Ed25519SigningKey,
@@ -928,7 +928,7 @@ fn admission_token_path(app_root: &Path, token_hash: &str) -> std::path::PathBuf
         .join(format!("{token_hash}.toml"))
 }
 
-fn now_unix() -> u64 {
+pub(super) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

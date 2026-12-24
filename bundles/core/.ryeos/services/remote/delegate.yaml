@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:48Z:658d4f4d6fbeee95a7893f9aa40460334ba88dc02cdea154abaa252c08791155:ed25519.UHF32SRm5I9AhdRME30MBjvfO42YjNx7H+heb6gQm3folgIMajydoVaKdXXV4H2ajuokj3HTewQ2lfjcsBauDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:cbafe8719428bde80164a89e4abd924727082752dafdd4d895f7a2db8deceff4:ed25519.t/4zSYNpAZ6E7vLWROrPmg3bQVvpA442c0cmophMx2TsUUabAq3WT3V22NQgXOwU4H9GvUuAdPwqWYh6RFbFDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegate
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.remote/delegate"]
 schema:
   remote: string?

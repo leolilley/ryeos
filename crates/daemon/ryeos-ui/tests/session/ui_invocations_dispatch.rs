@@ -275,16 +275,14 @@ async fn session_cookie_required() {
     )
     .await;
 
+    // A caller with no session and no signed request of its own is refused
+    // at the gate, before the handler's session check: dispatch is a fresh
+    // act.
     assert!(result.is_err(), "anonymous should be rejected");
-    let error = result.unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<ryeos_app::handler_error::HandlerError>(),
-        Some(ryeos_app::handler_error::HandlerError::Forbidden(_))
-    ));
-    let msg = format!("{error:#}");
+    let msg = format!("{:#}", result.unwrap_err());
     assert!(
-        msg.contains("session"),
-        "expected session mention, got: {msg}"
+        msg.contains(ryeos_app::service_registry::FRESH_REQUEST_REQUIRED),
+        "expected the gate's fresh-act refusal, got: {msg}"
     );
 }
 
