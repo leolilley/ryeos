@@ -338,7 +338,7 @@ fn witness_owner_judging(
     // node does not hold.
     if let Err(error) = attestation.verify_with_key(state.identity.verifying_key()) {
         return if refuse_unsigned {
-            Err(error.into())
+            Err(error)
         } else {
             Ok(None)
         };
