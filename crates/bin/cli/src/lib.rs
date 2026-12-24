@@ -8,6 +8,7 @@ mod bundle_set_update;
 mod client_handlers;
 pub mod client_key;
 mod codex_device_login;
+mod command_settings;
 pub mod daemon_preflight;
 pub mod dispatcher;
 mod doctor_external_bindings;
@@ -57,6 +58,7 @@ pub mod package_dispatch;
 pub mod presenter;
 mod product_publish;
 pub mod project_resolve;
+mod reissue_registrations_command;
 pub mod release_manifest;
 mod runtime_snapshot_run;
 #[cfg(feature = "model-provider-setup")]

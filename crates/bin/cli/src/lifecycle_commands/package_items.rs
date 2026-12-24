@@ -10,8 +10,9 @@ use super::first_run_plan::{
     FirstRunPlan, Origin, PlanInputs, PlanStep, SignedSource, answered_yes, plan_step,
 };
 use super::*;
+use crate::command_settings::item_settings;
 use crate::package_dispatch::{BootstrapHandler, on_current_runtime};
-use ryeos_runtime::{CommandDef, CommandDispatch};
+use ryeos_runtime::CommandDef;
 
 /// The lifecycle handlers, by the names their items give.
 pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
@@ -42,34 +43,6 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct StopSettings {
     pub(super) timeout_secs: u64,
-}
-
-/// The handler settings `command` carries, read as `T`. A missing settings
-/// map reads as an empty one, so a missing required setting is refused by
-/// name.
-pub(super) fn item_settings<T: serde::de::DeserializeOwned>(
-    command: &CommandDef,
-    required: &[&str],
-) -> Result<T, CliError> {
-    let CommandDispatch::LocalHandler { settings, .. } = &command.dispatch else {
-        unreachable!("lifecycle handlers run only for local-handler items");
-    };
-    let settings = settings
-        .clone()
-        .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
-    if let Some(missing) = required
-        .iter()
-        .find(|setting| settings.get(**setting).is_none())
-    {
-        return Err(CliError::CommandItemSettingMissing {
-            item: command.name.clone(),
-            setting: (*missing).to_owned(),
-        });
-    }
-    serde_json::from_value(settings).map_err(|error| CliError::CommandItemSettingInvalid {
-        item: command.name.clone(),
-        reason: error.to_string(),
-    })
 }
 
 /// `init`'s settings: where the bundles a new node installs come from when

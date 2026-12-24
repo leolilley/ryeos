@@ -4482,3 +4482,5 @@ mod admission;
 mod act_log;
 
 mod node_space_edit;
+
+mod apply_authority_judge;

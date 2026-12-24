@@ -519,8 +519,107 @@ fn signed_reissuance(body: &ReissuanceBody, key: &Ed25519SigningKey) -> Vec<u8> 
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ),
+        node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
     })
     .unwrap()
+}
+
+/// A re-issuance a registry key signed correctly, with the anchor naming its
+/// digest, is refused at the open unless this node sealed it: a key the
+/// registry records only to sign items, holding no grant here, cannot place
+/// one on the volume.
+#[test]
+fn an_unsealed_reissuance_by_a_registry_key_is_refused_at_the_open() {
+    let item_signer = Ed25519SigningKey::from_seed(&[9; 32]);
+    let item_fingerprint = ryeos_engine::trust::compute_fingerprint(&item_signer.public_key());
+    let node_fingerprint = "e".repeat(64);
+    let mut f = Fixture::new();
+    f.publish(f.debit).unwrap();
+    f.apply(&f.debit).unwrap();
+    let settled = CapacityRecord {
+        outstanding: None,
+        ..*f.debit.target()
+    };
+    let release = f
+        .debit
+        .successor(Operation::ReleaseSettlement, settled, &f.policy)
+        .unwrap();
+    f.publish(release).unwrap();
+    f.apply(&release).unwrap();
+    let body = ReissuanceBody {
+        schema: REISSUANCE_SCHEMA.to_owned(),
+        operator_fingerprint: item_fingerprint.clone(),
+        node_fingerprint: node_fingerprint.clone(),
+        issuance_digest: hex_digest(&f.issuance()),
+        from_epoch: 1,
+        to_epoch: 2,
+        anchor_digest: hex_digest(
+            &sha2::Sha256::digest(f.anchor.current().unwrap().encode(&f.policy).unwrap()).into(),
+        ),
+        previous_reissuance_digest: None,
+        reason: "placed".to_owned(),
+        issued_at: "2026-10-14T00:00:00Z".to_owned(),
+        authority: Authority::Key {
+            key_fingerprint: item_fingerprint.clone(),
+            grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+        },
+    };
+    // Signed correctly by the registry key, and never sealed by the node.
+    let mut unsealed: ReissuanceDocument =
+        serde_json::from_slice(&signed_reissuance(&body, &item_signer)).unwrap();
+    unsealed.node_seal = None;
+    let document = serde_json::to_vec(&unsealed).unwrap();
+    let reissue = release
+        .renew(
+            Operation::OperatorReissue,
+            redo::controls::next_epoch(&settled),
+            sha2::Sha256::digest(&document).into(),
+            &f.policy,
+        )
+        .unwrap();
+    f.publish(reissue).unwrap();
+    f.apply(&reissue).unwrap();
+
+    let onboarding_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        onboarding_root.path().join(REISSUANCE_DOCUMENT_NAME),
+        &document,
+    )
+    .unwrap();
+    let current = *f.anchor.current().unwrap();
+    let Err(refused) = verify_reissue_anchor_document(
+        PinnedDirectory::open(onboarding_root.path())
+            .unwrap()
+            .unwrap(),
+        &OperatorLineage::single(&item_fingerprint, &item_signer.public_key()),
+        &node_fingerprint,
+        &f.issuance(),
+        &current,
+    ) else {
+        panic!("an unsealed re-issuance opened")
+    };
+    assert!(
+        format!("{refused:#}").contains(super::CAPACITY_DOCUMENT_UNSEALED),
+        "{refused:#}"
+    );
+
+    // A seal another key made is refused the same way.
+    let mut forged = unsealed.clone();
+    let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
+    forged.node_seal = Some(crate::offline_operation::contract::encode_signature(
+        &item_signer.sign(canonical.as_bytes()),
+    ));
+    let error = verify_reissuance_document(
+        &serde_json::to_vec(&forged).unwrap(),
+        &OperatorLineage::single(&item_fingerprint, &item_signer.public_key()),
+        &node_fingerprint,
+        &f.issuance(),
+    )
+    .expect_err("a seal by another key");
+    assert!(
+        format!("{error:#}").contains(super::CAPACITY_DOCUMENT_UNSEALED),
+        "{error:#}"
+    );
 }
 
 #[test]
@@ -558,7 +657,10 @@ fn operator_reissue_anchor_opens_only_with_its_present_verified_document() {
         previous_reissuance_digest: None,
         reason: "exhausted".to_owned(),
         issued_at: "2026-10-14T00:00:00Z".to_owned(),
-        authority: Authority::Operator,
+        authority: Authority::Key {
+            key_fingerprint: operator_fingerprint.clone(),
+            grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+        },
     };
     let document = signed_reissuance(&body, &operator);
     let reissue = release

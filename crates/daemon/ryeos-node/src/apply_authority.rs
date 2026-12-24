@@ -1,44 +1,106 @@
-//! How a document the node writes proves that the operator authorized it.
+//! How a document the node writes proves who authorized it.
 //!
-//! The operator's private key lives where the operator works. A document the
-//! daemon writes while applying a queued offline operation is therefore
-//! signed by the node key, and carries the digest of the operator-signed
-//! request that authorized it together with that request. A verifier accepts
-//! the document as the operator's authority only through that request: the
-//! node signature proves who wrote the bytes, the request's operator
-//! signature (checked against the operator public identity or the signer
-//! registry's operator lineage) proves the operator asked for the change.
+//! A key's private half lives where its holder works. A document the daemon
+//! writes while applying a queued offline operation is therefore signed by
+//! the node key, and carries the digest of the signed request that authorized
+//! it together with that request. A verifier accepts the document only
+//! through that request: the node signature proves who wrote the bytes, the
+//! request's signature proves its signer asked for the change.
 //!
 //! Three forms exist, named by [`Authority`]:
 //!
-//! - `operator`: signed by the operator key itself, in the operator's own
-//!   process (the initialization ceremony, the command-line tool).
-//! - `node_under_request`: signed by the node key, authorized by an
-//!   operator-signed request embedded beside the body.
+//! - `key`: signed by a holder's own key, in the holder's own process (the
+//!   initialization ceremony, the command-line tool). It names the key's
+//!   fingerprint.
+//! - `node_under_request`: signed by the node key, authorized by a signed
+//!   request embedded beside the body.
 //! - `node`: signed by the node key alone, for a node's own reseal after a
 //!   change an authenticated live caller made; it names no request. Only
 //!   documents that say so accept it.
+//!
+//! A document stored before the `key` form existed says `signed_by:
+//! operator`. It is refused while it decodes, typed
+//! [`OLD_SIGNER_FORM`], and nothing reads it further: such a node is set up
+//! again on a fresh app root.
 
-use anyhow::{Context, Result, bail, ensure};
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{SignedRequest, decode_signature, encode_signature};
 
-/// Which key signed a document and what vouches for the operator's consent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The code of the refusal of a document stored in the old signer form.
+pub const OLD_SIGNER_FORM: &str = "apply_document_old_signer_form";
+
+/// Which key signed a document and what vouches for the consent it records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "signed_by", rename_all = "snake_case")]
 pub enum Authority {
-    Operator,
-    NodeUnderRequest { request_digest: String },
+    /// Signed by the key `key_fingerprint`, whose grant was judged when the
+    /// document was applied; `grant_digest` is that grant's digest.
+    Key {
+        key_fingerprint: String,
+        grant_digest: String,
+    },
+    NodeUnderRequest {
+        request_digest: String,
+    },
     Node,
+}
+
+impl<'de> Deserialize<'de> for Authority {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The wire form, with the old tag named only so that it is refused
+        // with its own code rather than as an unknown variant.
+        #[derive(Deserialize)]
+        #[serde(tag = "signed_by", rename_all = "snake_case", deny_unknown_fields)]
+        enum Wire {
+            Key {
+                key_fingerprint: String,
+                grant_digest: String,
+            },
+            NodeUnderRequest {
+                request_digest: String,
+            },
+            Node,
+            Operator,
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Key {
+                key_fingerprint,
+                grant_digest,
+            } => Ok(Self::Key {
+                key_fingerprint,
+                grant_digest,
+            }),
+            Wire::NodeUnderRequest { request_digest } => {
+                Ok(Self::NodeUnderRequest { request_digest })
+            }
+            Wire::Node => Ok(Self::Node),
+            Wire::Operator => Err(serde::de::Error::custom(old_signer_form())),
+        }
+    }
+}
+
+/// The text of the old-form refusal: what it is and the one step that cures
+/// it.
+pub fn old_signer_form() -> String {
+    format!(
+        "{OLD_SIGNER_FORM}: this document says `signed_by: operator`, the form used before a \
+         key carried its own authority, and this release does not read it. Set the node up \
+         again on a fresh app root with `ryeos init`; the release note lists what a fresh app \
+         root does not keep"
+    )
 }
 
 /// The key a producer signs a document with.
 #[derive(Clone, Copy)]
 pub enum DocumentSigner<'a> {
-    /// The operator's own key, in the operator's own process.
-    Operator(&'a Ed25519SigningKey),
+    /// A holder's own key, in the holder's own process, judged by
+    /// [`judge_key`] for the operation the document records.
+    Key(&'a JudgedKey<'a>),
     /// The node key, under the operator-signed request that authorized the
     /// change.
     Request {
@@ -53,7 +115,10 @@ impl DocumentSigner<'_> {
     /// The authority a body signed this way must carry.
     pub fn authority(&self) -> Result<Authority> {
         Ok(match self {
-            Self::Operator(_) => Authority::Operator,
+            Self::Key(judged) => Authority::Key {
+                key_fingerprint: ryeos_engine::trust::compute_fingerprint(&judged.key.public_key()),
+                grant_digest: judged.grant_digest.clone(),
+            },
             Self::Request { request, .. } => Authority::NodeUnderRequest {
                 request_digest: request.digest()?,
             },
@@ -72,10 +137,21 @@ impl DocumentSigner<'_> {
     /// `ed25519:<base64>` over `canonical`.
     pub fn sign(&self, canonical: &[u8]) -> String {
         let key = match self {
-            Self::Operator(key) | Self::Node(key) => key,
+            Self::Key(JudgedKey { key, .. }) | Self::Node(key) => key,
             Self::Request { node, .. } => node,
         };
         encode_signature(&key.sign(canonical))
+    }
+
+    /// The node's seal over `canonical`, for a document a key signed: the
+    /// node's own signature, made as it installs the document, so start can
+    /// tell a document this node installed from one a key signed and someone
+    /// placed on the volume. A node-signed document needs none.
+    pub fn node_seal(&self, canonical: &[u8]) -> Option<String> {
+        match self {
+            Self::Key(judged) => Some(encode_signature(&judged.node_key.sign(canonical))),
+            _ => None,
+        }
     }
 
     /// The fingerprint of the operator whose consent this document records:
@@ -83,12 +159,184 @@ impl DocumentSigner<'_> {
     /// signature records none.
     pub fn operator_fingerprint(&self) -> Option<String> {
         match self {
-            Self::Operator(key) => {
-                Some(ryeos_engine::trust::compute_fingerprint(&key.public_key()))
-            }
+            Self::Key(judged) => Some(ryeos_engine::trust::compute_fingerprint(
+                &judged.key.public_key(),
+            )),
             Self::Request { request, .. } => Some(request.body.signer_fingerprint.clone()),
             Self::Node(_) => None,
         }
+    }
+}
+
+/// Refuse a key-signed document the node did not seal: one a key signed and
+/// someone placed on the volume without this node installing it. `code`
+/// names the refusal and `what` the document. A node-signed document needs
+/// no seal.
+pub fn require_node_seal(
+    authority: &Authority,
+    node_seal: Option<&str>,
+    node_key: &lillux::crypto::PublicKey,
+    canonical: &[u8],
+    code: &str,
+    what: &str,
+) -> Result<()> {
+    if !matches!(authority, Authority::Key { .. }) {
+        return Ok(());
+    }
+    let seal = node_seal.with_context(|| {
+        format!("{code}: {what} is signed by a key and carries no node seal, so this node never installed it")
+    })?;
+    let seal = crate::offline_operation::contract::decode_signature(seal)
+        .with_context(|| format!("{code}: the node seal on {what} is not readable"))?;
+    node_key.verify(canonical, &seal).with_context(|| {
+        format!(
+            "{code}: the node seal on {what} does not verify under this node's key, so this \
+             node never installed it"
+        )
+    })
+}
+
+/// The code of the refusal of a key whose grant does not hold the scope of
+/// the operation a document records.
+pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
+
+/// A key whose grant held an operation's scope when it was judged, with that
+/// grant's digest. Only [`judge_key`] makes one, so a key-signed document
+/// cannot be made without the judgement.
+pub struct JudgedKey<'a> {
+    key: &'a Ed25519SigningKey,
+    grant_digest: String,
+    /// The node's own key, read when the grant was judged on this node: it
+    /// seals each document the key signs, as the node installing it.
+    node_key: Ed25519SigningKey,
+}
+
+impl<'a> JudgedKey<'a> {
+    /// The signing key.
+    pub fn key(&self) -> &'a Ed25519SigningKey {
+        self.key
+    }
+
+    /// The digest of the grant the key was judged under.
+    pub fn grant_digest(&self) -> &str {
+        &self.grant_digest
+    }
+
+    /// A key unit controls sign with on no node: nothing is judged, and it
+    /// records [`TEST_GRANT_DIGEST`].
+    #[cfg(test)]
+    pub(crate) fn unjudged_for_tests(key: &'a Ed25519SigningKey) -> Self {
+        Self {
+            key,
+            grant_digest: TEST_GRANT_DIGEST.to_owned(),
+            node_key: Ed25519SigningKey::from_seed(&TEST_NODE_SEED),
+        }
+    }
+}
+
+/// The seed of the node key [`JudgedKey::unjudged_for_tests`] seals with.
+#[cfg(test)]
+pub(crate) const TEST_NODE_SEED: [u8; 32] = [8; 32];
+
+/// Judge, now, whether `key`'s stored grant on the node at `app_root` holds
+/// the exact offline scope of `operation`, through the one check offline
+/// operations use. The judged key carries the grant's digest, which the
+/// document records.
+pub fn judge_key<'a>(
+    app_root: &Path,
+    key: &'a Ed25519SigningKey,
+    operation: &str,
+) -> Result<JudgedKey<'a>> {
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
+    let spec = crate::offline_operation::table::lookup(operation).with_context(|| {
+        format!("apply_authority_unknown_operation: no offline operation `{operation}`")
+    })?;
+    let scope = spec.scope();
+    let missing = |why: String| {
+        anyhow!(
+            "{CAPABILITY_MISSING}: key {fingerprint} does not hold `{scope}` (operation \
+             `{operation}`) on this node: {why}"
+        )
+    };
+    let node = crate::offline_operation::apply::node_identity(app_root)
+        .map_err(|error| anyhow!("read the node identity to judge key {fingerprint}: {error}"))?
+        .context("the node has no identity yet, so no grant can be judged")?;
+    let directory = crate::offline_operation::authorized_keys_dir(app_root);
+    let grant =
+        ryeos_node_runtime::identity::load_verified_authorized_key(&fingerprint, &directory, &node)
+            .map_err(|error| missing(format!("its grant does not verify ({error:#})")))?
+            .ok_or_else(|| missing("it holds no grant".to_owned()))?;
+    ryeos_node_runtime::offline_admission::judge_offline_signer(
+        app_root,
+        &directory,
+        &node,
+        lillux::time::unix_secs_now(),
+        &grant,
+        &scope,
+        // A key-signed document is made in its holder's own process on this
+        // node's machine.
+        true,
+    )
+    .map_err(|refusal| {
+        use ryeos_node_runtime::offline_admission::OfflineRefusal;
+        missing(match refusal {
+            OfflineRefusal::Condition(unmet) => format!("{}: {unmet}", unmet.code()),
+            OfflineRefusal::Refused { code, detail } => format!("{code}: {detail}"),
+            OfflineRefusal::Unavailable(cause) => format!("the grant cannot be judged: {cause}"),
+        })
+    })?;
+    Ok(JudgedKey {
+        key,
+        grant_digest: grant.source_file_hash,
+        node_key: node.signing_key().clone(),
+    })
+}
+
+/// Every key the node's signer registry records, whatever its status now:
+/// active, retired or revoked. A document is judged once, when it is made,
+/// so a later verification only asks which key signed it; a key retired by a
+/// rotation or revoked since still verifies what it signed while it held its
+/// grant.
+pub struct RegistryKeys {
+    keys: Vec<(String, PublicKey)>,
+}
+
+impl RegistryKeys {
+    /// The registry of the node at `app_root`, its records verified under
+    /// the node key.
+    pub fn load(app_root: &Path) -> Result<Self> {
+        let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+            .context("load the node key to read the signer registry")?;
+        let records = ryeos_engine::trust::load_signer_records(
+            &ryeos_engine::trust::signers_dir(app_root),
+            &node_key,
+        )
+        .context("read the node signer registry")?;
+        let mut keys = Vec::with_capacity(records.len());
+        for record in records {
+            let key = record.verifying_key().map_err(|error| {
+                anyhow!(
+                    "signer record {} has no usable key: {error}",
+                    record.fingerprint
+                )
+            })?;
+            keys.push((record.fingerprint, key));
+        }
+        Ok(Self { keys })
+    }
+
+    /// The key recorded under `fingerprint`.
+    pub fn resolve(&self, fingerprint: &str) -> Result<PublicKey> {
+        self.keys
+            .iter()
+            .find(|(recorded, _)| recorded == fingerprint)
+            .map(|(_, key)| key.clone())
+            .with_context(|| {
+                format!(
+                    "apply_authority_signer_unknown: no key {fingerprint} is recorded in this \
+                     node's signer registry"
+                )
+            })
     }
 }
 
@@ -127,15 +375,22 @@ pub fn verify(
     let signature = decode_signature(signature)
         .context("apply_authority_signature_invalid: the document signature is not readable")?;
     match authority {
-        Authority::Operator => {
+        Authority::Key {
+            key_fingerprint, ..
+        } => {
             ensure!(
                 request.is_none(),
-                "apply_authority_unexpected_request: an operator-signed document carries no request"
+                "apply_authority_unexpected_request: a key-signed document carries no request"
             );
-            let key = (accept.operator_key)(accept.claimed_operator)?;
-            key.verify(canonical, &signature).context(
-                "apply_authority_signature_invalid: the operator signature does not verify",
-            )?;
+            ensure!(
+                key_fingerprint == accept.claimed_operator,
+                "apply_authority_signer_mismatch: the document is signed by key \
+                 {key_fingerprint} and its body names {}",
+                accept.claimed_operator
+            );
+            let key = (accept.operator_key)(key_fingerprint)?;
+            key.verify(canonical, &signature)
+                .context("apply_authority_signature_invalid: the key signature does not verify")?;
             Ok(Established {
                 operator_fingerprint: Some(accept.claimed_operator.to_owned()),
             })
@@ -203,6 +458,12 @@ pub fn verify(
         }
     }
 }
+
+/// The grant digest unit controls record for a key they sign with: they
+/// make no node, so nothing is judged.
+#[cfg(test)]
+pub(crate) const TEST_GRANT_DIGEST: &str =
+    "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
 /// A request for `node`, signed by `signer`, as unit controls need one.
 #[cfg(test)]
@@ -278,6 +539,78 @@ mod tests {
             signer.authority().unwrap(),
             signer.request(),
         )
+    }
+
+    #[test]
+    fn a_document_in_the_old_signer_form_is_refused_while_it_decodes() {
+        let refused =
+            serde_json::from_value::<Authority>(serde_json::json!({ "signed_by": "operator" }))
+                .unwrap_err()
+                .to_string();
+        assert!(refused.starts_with(OLD_SIGNER_FORM), "{refused}");
+        assert!(refused.contains("ryeos init"), "{refused}");
+        // The key form names its key and round-trips.
+        let signer = key(2);
+        let authority = DocumentSigner::Key(
+            &crate::apply_authority::JudgedKey::unjudged_for_tests(&signer),
+        )
+        .authority()
+        .unwrap();
+        let wire = serde_json::to_value(&authority).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "signed_by": "key",
+                "key_fingerprint": fp(&signer),
+                "grant_digest": TEST_GRANT_DIGEST,
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Authority>(wire).unwrap(),
+            authority
+        );
+    }
+
+    #[test]
+    fn a_key_signed_document_verifies_only_under_the_key_its_body_names() {
+        let (node, signer, other) = (key(1), key(2), key(3));
+        let lookup = |f: &str| -> Result<PublicKey> {
+            if f == fp(&signer) {
+                Ok(signer.public_key())
+            } else {
+                bail!("unknown key")
+            }
+        };
+        let document = DocumentSigner::Key(&crate::apply_authority::JudgedKey::unjudged_for_tests(
+            &signer,
+        ));
+        let canonical = b"body".to_vec();
+        let signature = document.sign(&canonical);
+        let authority = document.authority().unwrap();
+        let node_public = node.public_key();
+        let claimed = fp(&signer);
+        verify(
+            &canonical,
+            &signature,
+            &authority,
+            None,
+            &acceptance(&node_public, &lookup, &claimed),
+        )
+        .unwrap();
+        let elsewhere = fp(&other);
+        let refused = verify(
+            &canonical,
+            &signature,
+            &authority,
+            None,
+            &acceptance(&node_public, &lookup, &elsewhere),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.starts_with("apply_authority_signer_mismatch"),
+            "{refused}"
+        );
     }
 
     #[test]
