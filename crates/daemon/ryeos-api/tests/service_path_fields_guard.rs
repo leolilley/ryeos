@@ -657,6 +657,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "owner_principal(",
     ),
     (
+        "project/restore",
+        "project",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/project_restore.rs",
+        "owner_principal(",
+    ),
+    (
         "tool/env-check",
         "project_path",
         Class::Admitted,
@@ -740,7 +747,7 @@ const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
     (
         "worker-executions/command",
         "idempotency_key",
-        "an idempotency key is stored and looked up under the placement thread of a session the caller owns (unique per placement and key), so it names nothing outside the caller's own session",
+        "an idempotency key is stored and looked up under the placement thread of the chain the gate judged the caller may act on (the item's owner block names the chain; unique per placement and key), so it names nothing outside that session",
     ),
     (
         "tree/list",
@@ -820,16 +827,8 @@ const ORDER_PINS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "idempotency_key",
         "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
         "command",
-        "owned_session(",
+        "chain_session(",
         "idempotency_key",
-    ),
-    (
-        "worker-executions/command",
-        "idempotency_key",
-        "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
-        "owned_session",
-        "require_owner(",
-        "Ok(session)",
     ),
     (
         "tree/list",

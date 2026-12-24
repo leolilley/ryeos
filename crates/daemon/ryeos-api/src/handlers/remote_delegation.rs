@@ -466,7 +466,31 @@ mod tests {
 
     #[tokio::test]
     async fn delegating_for_an_outbound_pin_returns_the_signing_facts() {
-        let (_tmp, _store, state) = crate::test_support::build_test_state();
+        let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
+        // The caller's grant is on this node and names the full role, whose
+        // item states the longest delegation.
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[92u8; 32]);
+        let vk = key.public_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        let mut content = ryeos_node_runtime::identity::GrantContent::for_tests("delegator", &[]);
+        content.roles = vec!["full".to_owned()];
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
+            &content,
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        let caller = HandlerContext::new_with_authority(
+            format!("fp:{}", fp.trim_start_matches("fp:")),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
         let node = state.identity.signing_key().clone();
         config::write_remote_pin(
             &state.config.app_root,
@@ -481,7 +505,7 @@ mod tests {
                 remote: "nat".to_owned(),
                 delegation: None,
             },
-            caller(),
+            caller,
             Arc::new(state),
         )
         .await
