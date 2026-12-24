@@ -45,7 +45,7 @@ impl std::fmt::Display for HostResourcesRefusal {
         match self {
             Self::MemberMissing { file } => write!(
                 f,
-                "{}: the node's policy has no `{SECTION_NAME}` member ({file}); it was initialised before host setup recorded its numbers. Nothing was recorded or provisioned: stop the node, run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm` (add `--keep-section <section>` for each section you changed yourself), then run host setup",
+                "{}: the node's policy has no `{SECTION_NAME}` member ({file}); it was initialised before host setup recorded its numbers. Nothing was recorded or provisioned: stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`, then run host setup. Sections you applied with `ryeos node policy-apply` carry forward; on an older node the command names any section that differs from the profile and asks for `--keep-section` or `--reset-section` for each",
                 self.code()
             ),
             Self::ProvisionFailed {
