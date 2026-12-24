@@ -259,9 +259,26 @@ fn stage_offer(
     // A continuation is judged at the stage's owner at the gate and runs
     // under the key that holds it; a new stage is the acting key's.
     let holder = match req.staging_id.as_deref() {
-        Some(staging_id) => recovery
-            .durable_cas_upload_owner(staging_id)?
-            .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?,
+        Some(staging_id) => {
+            let holder = recovery
+                .durable_cas_upload_owner(staging_id)?
+                .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?;
+            // The call was judged at the product witness's owner, or at the
+            // acting key when the witness is not stored yet; a stage held by
+            // anyone else is not this call's to continue.
+            let judged_at = ryeos_app::operator_external_content::product_witness_key(
+                state,
+                &req.witness_hash,
+            )?
+            .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
+            .unwrap_or_else(|| authority.stage_owner.clone());
+            if holder != judged_at {
+                return Err(
+                    typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
+                );
+            }
+            holder
+        }
         None => authority.stage_owner.clone(),
     };
     let digest = stage_request_digest(&req.witness_hash, &req.origin_admission_hash, &holder)?;
