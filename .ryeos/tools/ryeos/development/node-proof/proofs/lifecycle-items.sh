@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T16:36:26Z:1bf93c12e67713b2856951f289e67d5bbf0bb678e89fa5e0c72d0fb24d90f73b:ed25519.yS34D+SZdpEaSUYFIsUunijsFyu+15jEov0Nrpv4JD+Z6Nb9Mxgo+HAVveXBPOloFGbFLtoPtA/d0TfXhFn2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T17:34:14Z:4057681f4effaa06f1c053741c6e709d93a8def1a2cd4f749f9575afed86f54d:ed25519.4J3rZZVgE1Wvpwz3Gb9xESWjw7VpXUKj+5IhQAaKczoaROPVMkyekCi16kLoYfEMesM/xORhA8eaLReN+iV5Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -14,7 +14,10 @@
 #   2. `ryeos help` for each verb answers with that item's own usage line;
 #   3. node-up's first run of `ryeos init` left its log on the clean app root,
 #      and the node came up from it;
-#   4. the node stops through the stop item and starts again through the
+#   4. a bare `ryeos`, run on a second clean app root with no terminal, shows
+#      the first-run plan read from the package's init item, refuses
+#      init_plan_unconfirmed, and writes nothing there;
+#   5. the node stops through the stop item and starts again through the
 #      start item (node-stop.sh and node-start.sh run `ryeos stop` and
 #      `ryeos start`), and `ryeos node doctor` passes after.
 # Dispatched with host class local, the node runs as a runit host service;
@@ -91,7 +94,38 @@ else
     fail "node-up left no init log in $node_work"
 fi
 
-# 4. Stop and start through the items, then doctor.
+# 4. A bare `ryeos` on a second clean app root. The binary itself runs here,
+# not the hosted class's shim, so the package beside it is the one read.
+bare_root="$node_work/bare-app-root"
+bare_home="$node_work/bare-home"
+rm -rf "$bare_root" "$bare_home"
+mkdir -p "$bare_root" "$bare_home"
+bare_out="$logs/lifecycle-items-bare.txt"
+bare_status=0
+HOME="$bare_home" RYEOS_APP_ROOT="$bare_root" timeout 120 "$ryeos_bin" </dev/null >"$bare_out" 2>&1 || bare_status=$?
+sed 's/^/  | /' "$bare_out" | tee -a "$transcript" >/dev/null
+if grep -qF 'FIRST RUN PLAN' "$bare_out"; then
+    note "PASS a bare \`ryeos\` shows the first-run plan"
+else
+    fail "a bare \`ryeos\` showed no first-run plan (see lifecycle-items-bare.txt)"
+fi
+if grep -qE 'init item.*/\.ryeos/node/commands/init\.yaml' "$bare_out"; then
+    note "PASS the plan is read from the package's init item"
+else
+    fail "the plan does not name the package's init item"
+fi
+if ((bare_status != 0)) && grep -qF 'init_plan_unconfirmed' "$bare_out"; then
+    note "PASS with no terminal it refuses init_plan_unconfirmed (exit $bare_status)"
+else
+    fail "a bare \`ryeos\` with no terminal did not refuse init_plan_unconfirmed (exit $bare_status)"
+fi
+if [[ -z "$(find "$bare_root" -mindepth 1 -print -quit)" ]]; then
+    note "PASS it wrote nothing to the second app root"
+else
+    fail "a bare \`ryeos\` wrote to the second app root: $(find "$bare_root" -mindepth 1 | head -n 5 | tr '\n' ' ')"
+fi
+
+# 5. Stop and start through the items, then doctor.
 stopped=0
 started=0
 if "$here/../lib/node-stop.sh" --work "$node_work" >&2; then
