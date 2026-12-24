@@ -1496,6 +1496,10 @@ struct LiveSyncJobRecord {
     max_attempts: u64,
     #[serde(rename = "last_error")]
     _last_error: Option<String>,
+    #[serde(rename = "error_code")]
+    _error_code: Option<String>,
+    #[serde(rename = "project")]
+    _project: Option<String>,
     result: Option<serde_json::Value>,
     #[serde(rename = "created_at")]
     _created_at: String,
