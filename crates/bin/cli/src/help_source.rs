@@ -89,7 +89,7 @@ pub struct PackageCommands {
 }
 
 impl PackageCommands {
-    fn builtin_only() -> Self {
+    pub(crate) fn builtin_only() -> Self {
         Self {
             verified: Vec::new(),
             refused: Vec::new(),
@@ -185,13 +185,16 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
 
 /// The installed package's command items for the running binary.
 pub fn load_installed_package_commands() -> PackageCommands {
-    match std::env::current_exe() {
-        Ok(executable) => match share_dir_for_executable(&executable) {
-            Some(share) => load_package_commands(&share),
-            None => PackageCommands::builtin_only(),
-        },
-        Err(_) => PackageCommands::builtin_only(),
+    match installed_share_dir() {
+        Some(share) => load_package_commands(&share),
+        None => PackageCommands::builtin_only(),
     }
+}
+
+/// Where the running binary's install keeps its package, when the binary's
+/// own path can be read.
+pub fn installed_share_dir() -> Option<PathBuf> {
+    share_dir_for_executable(&std::env::current_exe().ok()?)
 }
 
 /// Every command item of the install at `share`, each verified against the
