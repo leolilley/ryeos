@@ -12,19 +12,33 @@ pub fn check_service_owner(
     service_ref: &str,
     metadata_extra: &HashMap<String, Value>,
 ) -> Result<(), String> {
-    match ryeos_app::service_owner::extract_service_owner(metadata_extra) {
-        Err(refusal) => Err(format!("{}: {service_ref}: {refusal}", refusal.code())),
+    let owner = match ryeos_app::service_owner::extract_service_owner(metadata_extra) {
+        Err(refusal) => return Err(format!("{}: {service_ref}: {refusal}", refusal.code())),
         Ok(ryeos_app::service_owner::ServiceOwner::Record { record_kind, .. })
             if !ryeos_api::owner_resolvers::registry()
                 .kinds()
                 .any(|kind| kind == record_kind) =>
         {
-            Err(format!(
+            return Err(format!(
                 "service_owner_kind_unresolvable: {service_ref}: the item names record kind `{record_kind}` but no owner resolver is registered for it"
-            ))
+            ));
         }
-        Ok(_) => Ok(()),
+        Ok(owner) => owner,
+    };
+    let refused = |refusal: ryeos_app::service_capability_clause::ClauseRefusal| {
+        format!("{}: {service_ref}: {refusal}", refusal.code())
+    };
+    if let Some(clause) =
+        ryeos_app::service_capability_clause::admitted_capability_by_value(metadata_extra, &owner)
+            .map_err(refused)?
+    {
+        ryeos_app::service_capability_clause::check_declared_by(
+            &clause,
+            &ryeos_api::value_resolvers::registry(),
+        )
+        .map_err(refused)?;
     }
+    Ok(())
 }
 
 /// Refuses a service item that carries a top-level field its kind's contract
@@ -256,6 +270,50 @@ mod tests {
             json!({"record_kind": "no-such-kind", "of": "caller"}),
         );
         check_service_owner("service:x/list", &collection).unwrap();
+    }
+
+    #[test]
+    fn a_malformed_capability_clause_refuses_the_start_naming_the_item() {
+        let mut item = extra(json!({"record_kind": "thread", "request_field": "thread_id"}));
+        item.insert(
+            "capability_by_value".to_owned(),
+            json!({
+                "request_field": "intent",
+                "applies": "record_named",
+                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt"}],
+                "other_value": "refused",
+                "absent": "nothing",
+            }),
+        );
+        let message = check_service_owner("service:x/act", &item).unwrap_err();
+        assert!(
+            message.starts_with("service_capability_clause_applies_invalid: service:x/act"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_clause_naming_an_unregistered_resolver_refuses_the_start_naming_the_item() {
+        let mut item = extra(json!({"record_kind": "chain", "request_field": "chain_root_id"}));
+        item.insert(
+            "capability_by_value".to_owned(),
+            json!({
+                "request_field": "route_id",
+                "declared_by": {"resolver": "no_such_resolver", "record_field": "chain_root_id"},
+                "applies": "always",
+                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+                "other_value": "refused",
+                "absent": "refused",
+            }),
+        );
+        let message = check_service_owner("service:x/route", &item).unwrap_err();
+        assert!(
+            message.starts_with("service_capability_clause_source_unknown: service:x/route"),
+            "{message}"
+        );
+        item.get_mut("capability_by_value").unwrap()["declared_by"]["resolver"] =
+            json!("session_route");
+        check_service_owner("service:x/route", &item).unwrap();
     }
 
     #[test]
