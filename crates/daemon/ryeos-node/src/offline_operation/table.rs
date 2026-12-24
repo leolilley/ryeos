@@ -16,7 +16,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::bundle_apply;
-use super::contract::{RequestBody, SignedRequest};
+use super::bundle_set_update_op;
+use super::contract::{RequestBody, SignedReceipt, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
     FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
@@ -74,6 +75,10 @@ pub struct HandlerContext<'a> {
     pub node: &'a NodeIdentity,
     /// Whether the request arrived on the node's operator socket.
     pub arrived_local: bool,
+    /// The receipt already written for this request, set only for the effect
+    /// of a receipt-first operation, which can then check that what it is
+    /// about to make is what the receipt names.
+    pub receipt: Option<&'a SignedReceipt>,
 }
 
 impl HandlerContext<'_> {
@@ -159,7 +164,52 @@ impl VerifiedInputs {
 /// and is appended before the effect runs.
 pub struct Prepared {
     pub discarded_grant_digests: Vec<String>,
+    /// What the receipt records as its result, when the operation has more to
+    /// say than that the effect follows (the digest of what the effect will
+    /// write, for one). `None` records that the effect follows.
+    pub receipt_result: Option<Value>,
+    /// The signer's public key, for an operation whose receipt must let a
+    /// reader verify the request without the signer's grant.
+    pub signer_public_key: Option<String>,
 }
+
+impl Prepared {
+    /// A receipt that lists what the effect will discard and nothing else.
+    pub fn discarding(discarded_grant_digests: Vec<String>) -> Self {
+        Self {
+            discarded_grant_digests,
+            receipt_result: None,
+            signer_public_key: None,
+        }
+    }
+}
+
+/// A refusal a receipt-first handler's `prepare` returns before any receipt
+/// exists. The applier turns it into a refusal of the request: nothing is
+/// recorded in the ledger, and the request is not retried. Anything else a
+/// `prepare` returns is a failure the next start tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerRefusal {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl HandlerRefusal {
+    pub fn error(code: &'static str, detail: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            code,
+            detail: detail.into(),
+        })
+    }
+}
+
+impl std::fmt::Display for HandlerRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for HandlerRefusal {}
 
 pub type EffectFn = fn(&HandlerContext<'_>) -> Result<Value>;
 pub type PrepareFn = fn(&HandlerContext<'_>) -> Result<Prepared>;
@@ -730,6 +780,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.registrations.reissue",
+        // It re-signs the records that say which code roots the node loads, so
+        // it bears authority; and it applies only from a request that arrived
+        // on this node's own machine, to a stopped node under the exclusive
+        // state lock.
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reissue_registrations),
+        recovery: Recovery {
+            record: "the re-signed registration files themselves",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a registration already under the new root is left alone, so a second run re-signs nothing",
+        },
+    },
+    OperationSpec {
         id: "node.reset.bundle-events",
         authority_bearing: false,
         local_socket_only: false,
@@ -948,6 +1021,37 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the installed bundles whose tree digests equal the plan's staged digests, and the stages still present for the rest",
             rerun: Rerun::ConvergesOverEffect,
             why: "a rerun checks every stage that is still present against the plan before installing any, counts a stage that is gone as applied only when the installed bundle of that name has the plan's tree digest, and installs the rest in order, each finishing or undoing an interrupted install through the bundle journal and resealing only a tree equal to its stage",
+        },
+    },
+    OperationSpec {
+        id: "node.bundle-set.update",
+        authority_bearing: true,
+        // It changes what the node runs, and a delegated grant would not name
+        // the exact set, so only a request that arrived on this machine counts.
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging, never from the request.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_set_update_op::BundleSetUpdateArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::ReceiptThenEffect {
+            prepare: bundle_set_update_op::bundle_set_update_prepare,
+            effect: bundle_set_update_op::bundle_set_update_effect,
+        },
+        recovery: Recovery {
+            record: "the installed bundle set, whose digest is the request's expected set",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds the installed set equal to the expected set applies nothing; one that finds no staged material is refused `bundle_set_update_unstaged` without fetching; an interrupted install is finished or undone through the bundle journal",
         },
     },
     OperationSpec {
@@ -1480,6 +1584,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.registrations.reissue",
             "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
@@ -1489,6 +1594,7 @@ mod tests {
             "node.bundle.replace",
             "node.bundle.apply-staged",
             "node.bundle.apply-staged-plan",
+            "node.bundle-set.update",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1511,7 +1617,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 47);
+        assert_eq!(operations().len(), 49);
     }
 
     #[test]
@@ -1555,6 +1661,7 @@ mod tests {
                 "node.capacity.reanchor",
                 "node.limits.set",
                 "node.reset.accounting-ledger",
+                "node.registrations.reissue",
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.registry.pin",
@@ -1562,6 +1669,7 @@ mod tests {
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
                 "node.bundle.apply-staged-plan",
+                "node.bundle-set.update",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
@@ -1665,7 +1773,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 28);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 30);
     }
 
     #[test]

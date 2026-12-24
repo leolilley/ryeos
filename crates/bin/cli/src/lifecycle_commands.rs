@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
@@ -271,6 +272,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "reissue-registrations"],
+        summary: "Re-point bundle registrations at the .ryeos control directory",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -648,6 +654,11 @@ pub async fn try_dispatch(
             if argv.get(2).map(String::as_str) == Some("external-content-bindings") =>
         {
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("reissue-registrations")) => {
+            crate::reissue_registrations_command::run(&argv[2..], console)
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("bundle-events") => {
@@ -3067,6 +3078,39 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                 WARN,
                 serde_json::json!({ "error": format!("{error:#}") }),
             )),
+        }
+    }
+
+    // 1b2. How the head completion was authorized: the operator's own key, or
+    //      the node under a person's signed request (a bundle-set update). It
+    //      is information only; whether the chain verifies is the init check.
+    if initialized
+        && let Ok(Some(authority)) =
+            ryeos_node::init::update_completion::head_completion_authority(&config.app_root)
+    {
+        checks.push(check(
+            "active_selection_authority",
+            OK,
+            serde_json::json!({ "authorized_by": authority }),
+        ));
+    }
+
+    // 1b3. Updates that ended `abandoned` (the old set stayed live), shown
+    //      while the completion they restored is still the head, and outcome
+    //      records that do not verify. Information only: nothing here blocks
+    //      a start.
+    if initialized
+        && let Ok(Some(identity)) =
+            ryeos_node::bundle_set_update_outcome::node_public_key(&config.app_root)
+        && let Ok(findings) = ryeos_node::bundle_set_update_outcome::doctor_findings(
+            &config.app_root,
+            ryeos_node::bundle_set_update_outcome::head_completion_digest(&config.app_root)
+                .as_deref(),
+            &identity,
+        )
+    {
+        for finding in findings {
+            checks.push(check("bundle_set_update", WARN, finding));
         }
     }
 

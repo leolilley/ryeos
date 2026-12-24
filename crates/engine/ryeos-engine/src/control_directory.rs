@@ -3,8 +3,10 @@
 //! The control directory of every space (a node's app root, a project, a
 //! bundle) is [`crate::AI_DIR`]. Its earlier name is kept here, and only here,
 //! so the daemon and the CLI can refuse a root that has only the old one.
-//! Nothing ever renames it: a node is re-initialised and a project's directory
-//! is renamed by its owner.
+//! Nothing here renames it: the owner renames the directory by hand. A node's
+//! bundle registrations name paths under it, so a node then runs
+//! `ryeos node reissue-registrations`; ryeos itself never renames or reads the
+//! old directory.
 
 use std::path::Path;
 
@@ -26,7 +28,7 @@ impl std::fmt::Display for ControlDirectorySuperseded {
         write!(
             f,
             "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; ryeos reads only {}/ and never renames it. \
-             Re-initialise a node; rename a project's {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself",
+             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself; on a node, then run `ryeos node reissue-registrations --confirm`",
             Self::CODE,
             self.root.display(),
             crate::AI_DIR,

@@ -92,6 +92,34 @@ pub fn accept(
     now_secs: u64,
     arrived_local: bool,
 ) -> Result<Accepted, DeliveryError> {
+    accept_with(
+        app_root,
+        node,
+        submitted_by,
+        request,
+        inputs,
+        now_secs,
+        arrived_local,
+        &|_, _| Ok(()),
+    )
+}
+
+/// [`accept`] with one step before anything is queued: `before_queue` is given
+/// the judged request and its digest, and a refusal from it answers the
+/// delivery with nothing queued. It runs only for a request the envelope, the
+/// ledger and the pins have already admitted, so work that touches the network
+/// is never done for a caller that was not allowed to ask.
+#[allow(clippy::too_many_arguments)]
+pub fn accept_with(
+    app_root: &Path,
+    node: &NodeIdentity,
+    submitted_by: &str,
+    request: &SignedRequest,
+    inputs: &BTreeMap<String, Vec<u8>>,
+    now_secs: u64,
+    arrived_local: bool,
+    before_queue: &dyn Fn(&SignedRequest, &str) -> Result<(), Refusal>,
+) -> Result<Accepted, DeliveryError> {
     let bytes = request.to_bytes().map_err(|error| {
         DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
     })?;
@@ -151,6 +179,7 @@ pub fn accept(
         .into());
     }
     check_pins(app_root, spec, body, &state.head)?;
+    before_queue(&request, &request_digest)?;
 
     let wanted: BTreeSet<&String> = body.inputs.values().collect();
     for given in inputs.keys() {
@@ -965,6 +994,109 @@ mod tests {
         let again = fx.submit(&request).unwrap();
         assert!(again.already_queued);
         assert_eq!(fx.inbox().len(), 1);
+    }
+
+    #[test]
+    fn a_refusal_before_queueing_queues_nothing_and_runs_only_for_a_judged_request() {
+        let fx = fixture();
+        let request = fx.signed(fx.body());
+        let called = std::cell::Cell::new(0);
+        let refuse = |_: &SignedRequest, digest: &str| {
+            called.set(called.get() + 1);
+            assert_eq!(digest.len(), 64);
+            Err(Refusal::new(
+                RefusalReason::PreconditionFailed,
+                "the set could not be staged",
+            ))
+        };
+        let outcome = accept_with(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+            &refuse,
+        );
+        assert_eq!(refused(outcome), RefusalReason::PreconditionFailed);
+        assert_eq!(called.get(), 1);
+        assert!(fx.inbox().is_empty(), "nothing was queued");
+
+        // A forged request is refused by the envelope before the step runs.
+        let mut forged = fx.signed(fx.body());
+        forged.body.arguments = json!({ "tampered": true });
+        let outcome = accept_with(
+            fx.path(),
+            &fx.node,
+            &forged.body.signer_fingerprint,
+            &forged,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+            &refuse,
+        );
+        assert_eq!(refused(outcome), RefusalReason::BadSignature);
+        assert_eq!(
+            called.get(),
+            1,
+            "the step never ran for an unjudged request"
+        );
+    }
+
+    /// The submit-time step of `node.bundle-set.update` reaches the network, so
+    /// it must never run for a signer without the exact scope, nor for one
+    /// that holds it without the local-socket condition arriving remotely.
+    #[test]
+    fn the_update_step_never_runs_for_a_signer_without_the_scope_or_off_the_local_socket() {
+        let fx = fixture();
+        let called = std::cell::Cell::new(0);
+        let spy = |_: &SignedRequest, _: &str| {
+            called.set(called.get() + 1);
+            Ok(())
+        };
+        let deliver = |key: &Ed25519SigningKey, grant: String, site: Option<&str>, local: bool| {
+            let mut body = fx.body();
+            body.operation = "node.bundle-set.update".to_owned();
+            body.signer_fingerprint = fingerprint(key);
+            body.signer_grant_digest = Some(grant);
+            body.signer_origin_site_id = site.map(str::to_owned);
+            let request = SignedRequest::sign(body, key).unwrap();
+            accept_with(
+                fx.path(),
+                &fx.node,
+                &request.body.signer_fingerprint,
+                &request,
+                &BTreeMap::new(),
+                lillux::time::unix_secs_now(),
+                local,
+                &spy,
+            )
+        };
+        // A validly signed request from a key whose grant lacks the scope.
+        let other = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &other,
+            &["ryeos.offline.node.allow-restart"],
+            WildcardPolicy::Reject,
+        );
+        assert_eq!(
+            refused(deliver(&other, grant, Some(SITE), false)),
+            RefusalReason::ScopeNotGranted
+        );
+        // The same scope granted without the local-socket condition and
+        // delivered from another machine is not enough either.
+        let holder = lillux::crypto::generate_signing_key();
+        let grant = fx.grant(
+            &holder,
+            &["ryeos.offline.node.bundle-set.update"],
+            WildcardPolicy::Reject,
+        );
+        let outcome = deliver(&holder, grant, Some(SITE), false);
+        let reason = refused(outcome);
+        assert_eq!(reason, RefusalReason::NotDelegable, "off the local socket");
+        assert_eq!(called.get(), 0, "the step never ran");
+        assert!(fx.inbox().is_empty());
     }
 
     #[test]

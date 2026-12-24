@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -1109,6 +1109,24 @@ impl<'a> Applier<'a> {
             }
             Err(error) => self.note(format!("counters could not be listed: {error:#}")),
         }
+        // A set staged for a request that never reached the inbox (a crash
+        // between the two) roots its fetched objects forever. Under the state
+        // lock nothing is submitting, so a record whose request is neither
+        // queued nor being applied is removed.
+        match crate::bundle_set_update_stage::record_digests(self.app_root) {
+            Ok(records) => {
+                for digest in records.iter().filter(|d| !in_use.requests.contains(*d)) {
+                    if let Err(error) =
+                        crate::bundle_set_update_stage::remove(self.app_root, digest)
+                    {
+                        self.note(format!(
+                            "orphan update stage {digest} not removed: {error:#}"
+                        ));
+                    }
+                }
+            }
+            Err(error) => self.note(format!("update stages could not be listed: {error:#}")),
+        }
     }
 
     // ── Applying one request ─────────────────────────────────────────────
@@ -1208,11 +1226,28 @@ impl<'a> Applier<'a> {
             host: self.host,
             node: self.node,
             arrived_local: candidate.arrived_local,
+            receipt: None,
         };
         let outcome = self.run_handler(spec, &context, state, &mut pending, persists);
         let (receipt, _) = match outcome {
             Ok(done) => done,
             Err(error) => {
+                // A receipt-first handler's refusal, made before any receipt:
+                // the request is refused, nothing is recorded as applied.
+                if pending.phase == Phase::Running
+                    && let Some(refusal) = error.downcast_ref::<super::table::HandlerRefusal>()
+                {
+                    if persists && let Err(remove) = self.store.remove_pending(&candidate.digest) {
+                        self.note(format!(
+                            "intent record {} not removed: {remove:#}",
+                            candidate.digest
+                        ));
+                    }
+                    return Ok(Attempt::Refused(Refusal::new(
+                        RefusalReason::HandlerRefused,
+                        refusal.to_string(),
+                    )));
+                }
                 if persists {
                     // Before the effect is made, a failed attempt leaves no
                     // record: the request is evaluated afresh next time, its
@@ -1368,6 +1403,7 @@ impl<'a> Applier<'a> {
                         measured_preconditions: pending.measured_preconditions.clone(),
                         result: result.clone(),
                         discarded_grant_digests: Vec::new(),
+                        signer_public_key: None,
                     },
                 )?;
                 Ok((receipt, result))
@@ -1380,23 +1416,37 @@ impl<'a> Applier<'a> {
                     self.receipt_of(&pending.request_digest)?
                 } else {
                     let prepared = prepare(context)?;
+                    check_prepared_signer_key(request, prepared.signer_public_key.as_deref())?;
                     pending.discarded_grant_digests = prepared.discarded_grant_digests.clone();
                     let (receipt, _) = self.ledger().append(
                         state,
                         ReceiptDraft {
                             request: request.clone(),
                             measured_preconditions: pending.measured_preconditions.clone(),
-                            result: json!({ "effect": "follows this receipt" }),
+                            result: prepared
+                                .receipt_result
+                                .unwrap_or_else(|| json!({ "effect": "follows this receipt" })),
                             discarded_grant_digests: prepared.discarded_grant_digests,
+                            signer_public_key: prepared.signer_public_key,
                         },
                     )?;
                     pending.phase = Phase::Receipted;
                     if persists {
                         self.store.save_pending(pending)?;
                     }
+                    #[cfg(feature = "test-support")]
+                    if super::test_stop::take() {
+                        return Err(anyhow!(
+                            "stopped after the receipt and before the effect, as a kill would"
+                        ));
+                    }
                     receipt
                 };
-                let result = bound_result(effect(context)?);
+                let with_receipt = HandlerContext {
+                    receipt: Some(&receipt),
+                    ..*context
+                };
+                let result = bound_result(effect(&with_receipt)?);
                 Ok((receipt, result))
             }
         }
@@ -1413,6 +1463,26 @@ impl<'a> Applier<'a> {
 
 /// Measure every fact the request pins and compare. The facts are measured
 /// from the volume, so a running node and a stopped one answer alike.
+/// A key a `prepare` hands back for the receipt is the signer's: its
+/// fingerprint is the request's signer and the request verifies under it. A
+/// receipt that recorded any other key would let a later check trust the
+/// wrong one, so the applier, not the handler, vouches for it before any
+/// receipt is written.
+pub(super) fn check_prepared_signer_key(request: &SignedRequest, key: Option<&str>) -> Result<()> {
+    let Some(text) = key else {
+        return Ok(());
+    };
+    let key = lillux::crypto::PublicKey::parse(text)
+        .map_err(|_| anyhow!("the handler returned a signer key that does not parse"))?;
+    ensure!(
+        lillux::crypto::fingerprint(&key) == request.body.signer_fingerprint,
+        "the handler returned a signer key that is not the request signer's"
+    );
+    request
+        .verify_signature(&key)
+        .context("the request does not verify under the key the handler returned")
+}
+
 pub(super) fn check_pins(
     app_root: &Path,
     spec: &OperationSpec,

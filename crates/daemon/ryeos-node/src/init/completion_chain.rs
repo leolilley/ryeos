@@ -37,11 +37,16 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::apply_authority::{self, Acceptance, Authority};
+use crate::init::update_proof::{
+    GrantPosition, ProofRefusal, UpdateProof, VerifiedUpdateProof, verify_update_proof,
+};
+use crate::offline_operation::applied_update;
 use crate::offline_operation::bundle_apply::{
     ApplyMode, BundleApplyStagedArguments, bundle_set_after,
 };
 use crate::offline_operation::contract::SignedRequest;
 use crate::offline_operation::facts::FACT_INIT_COMPLETION;
+use ryeos_node_runtime::authority_log::position::PositionRefusal;
 
 /// The only operation whose request may authorize a successor.
 pub(super) const SUCCESSOR_OPERATION: &str = "node.bundle.apply-staged";
@@ -105,6 +110,8 @@ struct LooseDocument {
     body: Value,
     #[serde(default)]
     request: Option<SignedRequest>,
+    #[serde(default)]
+    update_proof: Option<UpdateProof>,
     signature: String,
     #[serde(default)]
     node_seal: Option<String>,
@@ -122,8 +129,12 @@ pub(super) struct Link {
     registrations: BTreeMap<String, String>,
     /// The body without the fields a successor may change.
     fixed: Value,
+    /// The active-selection digest the body pins, apart from `fixed` because
+    /// a bundle-set update changes it and nothing else may.
+    selection: Option<String>,
     authority: Authority,
     request: Option<SignedRequest>,
+    update_proof: Option<UpdateProof>,
     signature: String,
     /// The node's seal over the body, which a key-signed root carries.
     node_seal: Option<String>,
@@ -144,6 +155,10 @@ impl Link {
                 .remove("registration_digests")
                 .context("completion link has no registration digests")?,
         )?;
+        let selection: Option<String> = object
+            .remove("active_selection_digest")
+            .map(serde_json::from_value)
+            .transpose()?;
         let authority: Authority = serde_json::from_value(
             object
                 .remove("authority")
@@ -160,8 +175,10 @@ impl Link {
             previous,
             registrations,
             fixed: body,
+            selection,
             authority,
             request: document.request,
+            update_proof: document.update_proof,
             signature: document.signature,
             node_seal: document.node_seal,
             canonical,
@@ -181,6 +198,10 @@ pub(super) struct Verifier<'a> {
     /// The operations whose request may authorize a root completion: the
     /// chain's root is judged exactly as a completion with no chain is.
     pub(super) root_operations: &'a [&'a str],
+    /// Whether a recorded authority-log position holds the signer's grant
+    /// digest, judged by what the log still holds. No ledger is read.
+    pub(super) position:
+        &'a dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 }
 
 /// What the offline-operation ledger holds about one request.
@@ -279,6 +300,194 @@ fn judge_link(
             "the successor carries no apply request",
         ));
     };
+    let Some(entry) = SUCCESSORS
+        .iter()
+        .find(|entry| entry.operation == request.body.operation)
+    else {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_invalid",
+            format!(
+                "the authorizing request names operation `{}`, which is not one that authorizes a successor",
+                request.body.operation
+            ),
+        ));
+    };
+    match (&entry.check, link.selection.is_some()) {
+        (SuccessorCheck::KeySigned(_), _) if link.selection != pred.selection => {
+            return Err(ChainRefusal::new(
+                "completion_successor_changed_field",
+                "only a bundle-set update changes the active-selection digest the completion pins",
+            ));
+        }
+        (SuccessorCheck::Receipted(_), false) => {
+            return Err(ChainRefusal::new(
+                "completion_successor_selection_unpinned",
+                "a bundle-set update's successor pins the active selection it activates",
+            ));
+        }
+        _ => {}
+    }
+    match entry.check {
+        SuccessorCheck::KeySigned(check) => {
+            refuse_proof_fields(link)?;
+            check(pred, link, request, verifier)
+        }
+        SuccessorCheck::Receipted(check) => {
+            let proof = verified_proof(link, request, verifier)?;
+            check(pred, link, request, &proof, verifier)
+        }
+    }
+}
+
+/// A document that is not an update successor carries neither proof field: it
+/// is refused, never ignored.
+fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
+    let digest = match &link.authority {
+        Authority::NodeUnderRequest { proof_digest, .. } => proof_digest.is_some(),
+        _ => false,
+    };
+    if link.update_proof.is_some() || digest {
+        return Err(ChainRefusal::new(
+            "completion_successor_proof_unexpected",
+            "the completion document carries `update_proof` or `authority.proof_digest`, which only a bundle-set update successor may",
+        ));
+    }
+    Ok(())
+}
+
+/// The proof an update successor carries, checked with no ledger.
+fn verified_proof(
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<VerifiedUpdateProof, ChainRefusal> {
+    let digest = match &link.authority {
+        Authority::NodeUnderRequest { proof_digest, .. } => proof_digest.as_deref(),
+        _ => None,
+    };
+    let (Some(proof), Some(digest)) = (link.update_proof.as_ref(), digest) else {
+        return Err(ChainRefusal::new(
+            "completion_successor_proof_missing",
+            "a bundle-set update successor carries `update_proof` and `authority.proof_digest`, and this one lacks one or both",
+        ));
+    };
+    let canonical = proof.digest().map_err(|error| {
+        ChainRefusal::new("completion_successor_proof_digest", error.to_string())
+    })?;
+    if canonical != digest {
+        return Err(ChainRefusal::new(
+            "completion_successor_proof_digest",
+            "`authority.proof_digest` is not the digest of the canonical `update_proof`",
+        ));
+    }
+    verify_update_proof(
+        request,
+        proof,
+        verifier.node_key,
+        &link.registrations,
+        verifier.position,
+    )
+    .map_err(|refusal| proof_refusal(&refusal))
+}
+
+fn proof_refusal(refusal: &ProofRefusal) -> ChainRefusal {
+    let code = match refusal {
+        ProofRefusal::SignerKey
+        | ProofRefusal::RequestSignature
+        | ProofRefusal::RequestNotAnUpdateForThisNode => "completion_successor_request_invalid",
+        ProofRefusal::PreparedSignature | ProofRefusal::PreparedRequest => {
+            "completion_successor_prepared_invalid"
+        }
+        ProofRefusal::PreparedSet | ProofRefusal::Registrations => {
+            "completion_successor_set_mismatch"
+        }
+        ProofRefusal::GrantDigestMissing | ProofRefusal::Position(_) => {
+            "completion_successor_grant_unrecorded"
+        }
+    };
+    ChainRefusal::new(code, refusal.to_string())
+}
+
+/// How one successor operation is judged. A receipted check cannot be called
+/// without the proof the shared check returns.
+enum SuccessorCheck {
+    /// The operator's own first key signed the request. Kept as it was until
+    /// the removal piece.
+    KeySigned(
+        fn(&Link, &Link, &SignedRequest, &Verifier<'_>) -> std::result::Result<(), ChainRefusal>,
+    ),
+    /// An applied request stands behind the successor: its receipt names this
+    /// successor, and the signer's own key verified the request.
+    Receipted(
+        fn(
+            &Link,
+            &Link,
+            &SignedRequest,
+            &VerifiedUpdateProof,
+            &Verifier<'_>,
+        ) -> std::result::Result<(), ChainRefusal>,
+    ),
+}
+
+struct Successor {
+    operation: &'static str,
+    check: SuccessorCheck,
+}
+
+/// The one list of operations whose request may authorize a successor
+/// completion, each with its own argument check.
+const SUCCESSORS: &[Successor] = &[
+    Successor {
+        operation: SUCCESSOR_OPERATION,
+        check: SuccessorCheck::KeySigned(judge_apply_staged),
+    },
+    Successor {
+        operation: applied_update::UPDATE_OPERATION,
+        check: SuccessorCheck::Receipted(judge_bundle_set_update),
+    },
+];
+
+/// A successor a `node.bundle-set.update` request stands behind. The proof
+/// already tied the signer's key, the request, the prepared record and the
+/// registrations together; what is left is the node's signature on the
+/// successor under that request, and that the proof is for this request.
+fn judge_bundle_set_update(
+    _pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    proof: &VerifiedUpdateProof,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    apply_authority::verify_node_signature_under_request(
+        &link.canonical,
+        &link.signature,
+        &link.authority,
+        request,
+        verifier.node_key,
+    )
+    .map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", format!("{error:#}"))
+    })?;
+    let digest = request.digest().map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", error.to_string())
+    })?;
+    if proof.request_digest() != digest {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_invalid",
+            "the proof is for another request than the one the successor embeds",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor an operator-signed `node.bundle.apply-staged` request stands
+/// behind.
+fn judge_apply_staged(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
     let claimed = request.body.signer_fingerprint.as_str();
     apply_authority::verify(
         &link.canonical,
@@ -513,6 +722,7 @@ pub(super) fn read_chain(
             "the chain does not begin at a root completion",
         ));
     }
+    refuse_proof_fields(root)?;
     let claimed = root
         .fixed
         .get("operator_fingerprint")
@@ -551,6 +761,11 @@ pub(super) fn read_chain(
             .request
             .as_ref()
             .expect("judged links carry a request");
+        // An update successor stands on its own proof; boot never reads the
+        // ledger for it, so a rotated receipt cannot stop the node.
+        if request.body.operation == applied_update::UPDATE_OPERATION {
+            continue;
+        }
         let request_digest = request
             .digest()
             .map_err(|error| ChainRefusal::new("completion_chain_broken", error.to_string()))?;
@@ -611,14 +826,24 @@ pub(super) fn write_successor(
             highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
         }
     }
-    let sequence = match highest {
-        Some(held) => held + 1,
-        None => {
-            write_link_file(&directory, 0, pinned)?;
-            1
-        }
-    };
-    write_link_file(&directory, sequence, successor)?;
+    // A link a crashed publication already wrote stays; only the head is
+    // missing.
+    let present = std::fs::read_dir(&directory)?.any(|entry| {
+        entry.is_ok_and(|entry| {
+            parse_link_file_name(&entry.file_name().to_string_lossy())
+                .is_some_and(|(_, digest)| digest == successor.digest)
+        })
+    });
+    if !present {
+        let sequence = match highest {
+            Some(held) => held + 1,
+            None => {
+                write_link_file(&directory, 0, pinned)?;
+                1
+            }
+        };
+        write_link_file(&directory, sequence, successor)?;
+    }
     lillux::atomic_write(head_path, &successor.bytes)
         .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
 }
@@ -676,10 +901,16 @@ pub(super) fn verify_head_chain(
     let onboarding = head_path
         .parent()
         .context("the completion record has no directory")?;
+    let position = |at: &GrantPosition, grant: &str| -> std::result::Result<(), PositionRefusal> {
+        let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, node_key)
+            .map_err(|_| PositionRefusal::NotCovered)?;
+        log.position_holds(at.seq, &at.envelope_hash, grant)
+    };
     let verifier = Verifier {
         node_key,
         operator_key,
         root_operations,
+        position: &position,
     };
     let ledger = |request_digest: &str| -> Result<Receipt> {
         let node = crate::offline_operation::apply::node_identity(app_root)
@@ -764,6 +995,7 @@ pub fn write_test_fixture_successor(
         "authority".to_owned(),
         serde_json::to_value(Authority::NodeUnderRequest {
             request_digest: request.digest()?,
+            proof_digest: None,
         })?,
     );
     body.insert(
@@ -777,6 +1009,103 @@ pub fn write_test_fixture_successor(
     document["signature"] = Value::String(signature);
     let successor = Link::parse(serde_json::to_vec_pretty(&document)?)?;
     write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
+/// Write a successor of a `node.bundle-set.update` as the head, for a fixture
+/// node: the node signs it under `request` with the proof built from the
+/// given key, grant position and expected set, adding the registrations
+/// `added` (name and registration digest). Call it before the registration
+/// files are written, as the real update does; the fixture's own chain checks
+/// decide whether boot accepts it.
+#[cfg(feature = "test-support")]
+pub fn write_test_fixture_update_successor(
+    app_root: &Path,
+    node_key: &lillux::crypto::Ed25519SigningKey,
+    request: &SignedRequest,
+    signer_public_key: String,
+    grant_position: super::update_proof::GrantPosition,
+    expected_bundle_set: String,
+    added: &[(&str, &str)],
+) -> Result<()> {
+    use ryeos_app::bundle_set_transaction::{BundleSetActionKind, PreparedBundleSetAction};
+    let head_path = super::init_completion_path(app_root);
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let bytes =
+        lillux::read_regular_file_bounded_no_follow(&head_path, super::INIT_COMPLETION_MAX_BYTES)?;
+    let pinned = Link::parse(bytes)?;
+    let actions: Vec<PreparedBundleSetAction> = added
+        .iter()
+        .map(|(name, digest)| PreparedBundleSetAction {
+            bundle_name: (*name).to_owned(),
+            kind: BundleSetActionKind::Add,
+            old_tree_digest: None,
+            new_tree_digest: Some("0".repeat(64)),
+            old_registration_digest: None,
+            new_registration_digest: Some((*digest).to_owned()),
+            new_tree_source: None,
+            new_registration_source: None,
+        })
+        .collect();
+    let prospective = super::update_completion::prepare_bundle_set_update_completion(
+        app_root,
+        super::update_completion::UpdateSuccessorInput {
+            node: node_key,
+            request,
+            signer_public_key,
+            grant_position,
+            expected_bundle_set,
+            actions: &actions,
+            // A fixture node has no selection file to match.
+            active_selection_digest: "f".repeat(64),
+        },
+    )?;
+    let successor = Link::parse(prospective.bytes)?;
+    write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
+/// Publish the new completion a bundle-set update was prepared with, as the
+/// node's head. A successor goes through the chain: its link file is written
+/// first, then the head, and a head that already is these bytes, or a link a
+/// crash left, makes the retry finish what is missing. A root completion ends
+/// the chain before it and is written as the head. The bytes come from the
+/// apply's own prepared and sealed record; the chain is judged at every start.
+pub(crate) fn publish_completion(app_root: &Path, bytes: &[u8]) -> Result<()> {
+    publish_at(&super::init_completion_path(app_root), bytes)
+}
+
+fn publish_at(head_path: &Path, bytes: &[u8]) -> Result<()> {
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let candidate = Link::parse(bytes.to_vec())?;
+    lillux::with_exclusive_file_lock(head_path, || {
+        let current = lillux::read_optional_regular_file_bounded_no_follow(
+            head_path,
+            super::INIT_COMPLETION_MAX_BYTES,
+        )?;
+        if current.as_deref() == Some(bytes) {
+            return Ok(());
+        }
+        if candidate.is_root() {
+            end_chain(onboarding)?;
+            return lillux::atomic_write(head_path, bytes).map_err(|error| {
+                anyhow::anyhow!("write init completion {}: {error}", head_path.display())
+            });
+        }
+        let current = current.context("a successor completion needs a head to succeed")?;
+        write_successor(onboarding, head_path, &Link::parse(current)?, &candidate)
+    })
+}
+
+/// The one publisher of a bundle-set update's completion on a node.
+pub struct ChainCompletionPublisher;
+
+impl ryeos_app::bundle_set_transaction::CompletionPublisher for ChainCompletionPublisher {
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> Result<()> {
+        publish_completion(app_root, bytes)
+    }
 }
 
 #[cfg(test)]

@@ -70,9 +70,12 @@ pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
 mod rollback;
+pub mod update_completion;
+pub mod update_proof;
 
+pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
-pub use completion_chain::write_test_fixture_successor;
+pub use completion_chain::{write_test_fixture_successor, write_test_fixture_update_successor};
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
 };
@@ -371,6 +374,12 @@ struct InitCompletionBody {
     /// every offline request, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record this node's files
+    /// must hold (`ActiveBundleSelection::digest`), or absent while no
+    /// selection is active. A bundle-set update sets it; every other reseal
+    /// carries it. The record is read only if it matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_selection_digest: Option<String>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
@@ -645,6 +654,11 @@ struct InitCompletionDocument {
     /// The operator-signed request the node applied, when the node signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<crate::offline_operation::contract::SignedRequest>,
+    /// The proof a bundle-set update's successor carries (the signer's key,
+    /// the grant's log position, the node's prepared record). Absent, not
+    /// null, on every other completion, so their bytes do not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_proof: Option<update_proof::UpdateProof>,
     signature: String,
     /// On a completion a holder's key signed: the node key's signature over
     /// the same body, which the node writes only when it installs the
@@ -699,6 +713,9 @@ pub struct ProspectiveInitCompletionInput {
     /// The digest of the signer's grant, judged for the operation the
     /// completion records (see [`crate::apply_authority::judge_key`]).
     pub grant_digest: String,
+    /// The active-selection digest the completion pins, or the previous
+    /// completion's when `None`.
+    pub active_selection_digest: Option<String>,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -738,6 +755,8 @@ pub struct InitCompletionReport {
     pub bundles_verified: usize,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record the completion pins.
+    pub active_selection_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2455,6 +2474,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         offline_limits,
+        active_selection_digest: carried_active_selection_digest(app_root)?,
         authority: signer.authority()?,
         previous_completion_digest: None,
     };
@@ -2462,6 +2482,7 @@ fn write_init_completion(
     // A key-signed completion is sealed by the node installing it.
     let node_seal = signer.node_seal(canonical.as_bytes());
     let document = InitCompletionDocument {
+        update_proof: None,
         request: signer.request(),
         signature: signer.sign(canonical.as_bytes()),
         node_seal,
@@ -2528,12 +2549,14 @@ pub fn prepare_prospective_init_completion(
             key_fingerprint: signer.fingerprint(),
             grant_digest: input.grant_digest,
         },
+        active_selection_digest: input.active_selection_digest,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
     let node_seal = node_seal_for(&body.authority, node_key, canonical.as_bytes());
     let document = InitCompletionDocument {
+        update_proof: None,
         body,
         request: None,
         signature: format!(
@@ -2570,6 +2593,7 @@ pub fn prepare_bundle_set_init_completion(
     vault_fingerprint: String,
     policy_generation_digest: String,
     actions: &[ryeos_app::bundle_set_transaction::PreparedBundleSetAction],
+    active_selection_digest: String,
 ) -> Result<ProspectiveInitCompletion> {
     if actions.is_empty() || actions.len() > 256 {
         bail!("prospective init completion requires a bounded nonempty action set");
@@ -2618,6 +2642,7 @@ pub fn prepare_bundle_set_init_completion(
             capacity_account: verified.capacity_account,
             offline_limits: verified.offline_limits,
             grant_digest,
+            active_selection_digest: Some(active_selection_digest),
         },
     )
 }
@@ -2860,6 +2885,19 @@ pub fn seal_test_fixture_init_completion(
     .map_err(|error| issuance.retain_error(error))
 }
 
+/// The active-selection digest the completion on disk records, read without
+/// judging the completion, as a reseal carries it forward.
+fn carried_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(read_sealed_completion(app_root)?
+        .and_then(|sealed| sealed.document.body.active_selection_digest))
+}
+
+/// The active-selection digest the node's verified completion pins; `None`
+/// when the node has no completion or pins none.
+pub fn pinned_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(verify_init_completion(app_root)?.and_then(|report| report.active_selection_digest))
+}
+
 pub fn verify_init_completion(app_root: &Path) -> Result<Option<InitCompletionReport>> {
     verify_init_completion_checking_capacity(app_root, true)
 }
@@ -2925,6 +2963,10 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             &node_key,
             canonical.as_bytes(),
         )?;
+        ensure!(
+            document.update_proof.is_none(),
+            "a root completion cannot carry an update proof"
+        );
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,
@@ -3065,6 +3107,7 @@ fn verify_init_completion_checking_capacity(
         bundles_verified: registrations.len(),
         capacity_account: document.body.capacity_account,
         offline_limits: document.body.offline_limits,
+        active_selection_digest: document.body.active_selection_digest,
     }))
 }
 

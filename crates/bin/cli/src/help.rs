@@ -1200,6 +1200,11 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "Retire predecessor replay indexes",
             "ryeos node reset replay-indexes --confirm [--json] [--app-root <DIR>]",
         ),
+        "node reissue-registrations" => (
+            "ryeos node reissue-registrations",
+            "Re-point bundle registrations at the .ryeos control directory",
+            "ryeos node reissue-registrations [--dry-run | --confirm] [--json] [--app-root <DIR>]",
+        ),
         "node reset external-content-bindings" => (
             "ryeos node reset external-content-bindings",
             "Retire predecessor external-content bindings",
