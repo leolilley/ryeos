@@ -73,7 +73,8 @@ fn main() -> Result<()> {
                 // id is 1 every time: the clock makes each contact's text its own.
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |elapsed| elapsed.as_nanos());
+                    .context("the clock is before the Unix epoch, so a live answer cannot be told from a replay")?
+                    .as_nanos();
                 let text = format!(
                     "local route fixture answer from process {} at {nanos} request {served}",
                     std::process::id()
