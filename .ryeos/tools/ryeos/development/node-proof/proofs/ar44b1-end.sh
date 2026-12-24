@@ -9,7 +9,7 @@
 #   1. before the end, a holder whose grant names role `proof-member` (and
 #      names `threads/list` and `authority-log/read` directly) is admitted
 #      for both;
-#   2. the operator records an end a few seconds ahead with
+#   2. the node's own key records an end a few seconds ahead with
 #      `identity/end-grant`; the end is read back, and until it passes the
 #      holder is still admitted for both;
 #   3. after the end the holder is admitted for `authority-log/read`, which
@@ -194,9 +194,12 @@ expect "before the end" ended "$kept" admit
 
 pid_before="$(daemon_pid)"
 ends_at="$(date -u -d '+6 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-got="$(as_key operator identity/end-grant "{\"fingerprint\":\"$(fingerprint_of ended)\",\"ends_at\":\"$ends_at\"}")"
+# The harness names the node's own key by its first argument; the proof calls it by what it is.
+as_node_key() { as_key operator "$@"; }
+
+got="$(as_node_key identity/end-grant "{\"fingerprint\":\"$(fingerprint_of ended)\",\"ends_at\":\"$ends_at\"}")"
 if [[ "${got%% *}" == 200 && "$got" == *"$ends_at"* ]]; then
-    note "PASS the operator records the end: ${got:0:240}"
+    note "PASS the node's own key records the end: ${got:0:240}"
 else
     note "FAIL recording the end: ${got:0:400}"
     exit 1
@@ -207,9 +210,9 @@ sleep 8
 expect "after the end the leaver role gives" ended "$kept" admit
 expect "after the end the direct capability is gone" ended "$cleared" refuse missing_required_capability
 
-got="$(as_key operator identity/revoke-key "{\"fingerprint\":\"$(fingerprint_of revoked)\",\"reason\":\"ar44b1 end proof\"}")"
+got="$(as_node_key identity/revoke-key "{\"fingerprint\":\"$(fingerprint_of revoked)\",\"reason\":\"ar44b1 end proof\"}")"
 if [[ "${got%% *}" == 200 ]]; then
-    note "PASS the operator revokes the second key: ${got:0:200}"
+    note "PASS the node's own key revokes the second key: ${got:0:200}"
 else
     note "FAIL revoking: ${got:0:400}"
     exit 1
@@ -217,7 +220,7 @@ fi
 expect "revoked, at once" revoked "$kept" refuse grant_revoked
 expect "revoked, at once" revoked "$cleared" refuse grant_revoked
 
-got="$(as_key operator identity/grants/list '{}')"
+got="$(as_node_key identity/grants/list '{}')"
 if [[ "${got%% *}" == 200 && "$got" == *"\"ends_at\":\"$ends_at\""* && "$got" == *'"data_kept_until"'* ]]; then
     note "PASS grants/list states the recorded end and the date the data is kept until"
 else

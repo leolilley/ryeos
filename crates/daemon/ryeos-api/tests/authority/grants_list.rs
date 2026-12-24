@@ -106,12 +106,12 @@ fn add_to_record_of(
     );
 }
 
-fn operator_context(state: &AppState) -> HandlerContext {
-    let operator =
+fn node_key_context(state: &AppState) -> HandlerContext {
+    let node_key =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     HandlerContext::new_with_authority(
-        operator.principal_id(),
+        node_key.principal_id(),
         vec![LIST_CAP.to_owned()],
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
@@ -178,7 +178,7 @@ fn row<'a>(answer: &'a Value, subject: &Ed25519SigningKey) -> &'a Value {
 }
 
 #[tokio::test]
-async fn the_operator_lists_every_grant_including_a_revoked_one() {
+async fn the_node_holder_lists_every_grant_including_a_revoked_one() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (first, second, revoked) = (key(11), key(12), key(13));
     grant(&state, &first, "first");
@@ -194,7 +194,7 @@ async fn the_operator_lists_every_grant_including_a_revoked_one() {
     .unwrap();
     let state = Arc::new(state);
 
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     assert_eq!(answer["schema"], "ryeos.read.identity.grants.list/v1");
@@ -271,10 +271,10 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
     // The revision of what the first member may see did not move either.
     assert_eq!(after["revision"], before["revision"]);
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert!(fingerprints(&operator).contains(&typed(&second)));
+    assert!(fingerprints(&node_key).contains(&typed(&second)));
 }
 
 #[tokio::test]
@@ -336,25 +336,25 @@ async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() 
         "the revoked grant of another owner reached the member: {after}"
     );
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&operator, &second)["state"], "revoked");
+    assert_eq!(row(&node_key, &second)["state"], "revoked");
 }
 
 #[tokio::test]
-async fn a_remote_node_grant_is_listed_to_the_operator_only() {
+async fn a_remote_node_grant_is_listed_to_the_node_holder_only() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (member, peer) = (key(41), key(42));
     grant(&state, &member, "member");
     remote_node_grant(&state, &peer, "peer");
     let state = Arc::new(state);
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&operator, &peer)["principal_class"], "remote_node");
-    assert_eq!(row(&operator, &peer)["label"], "peer");
+    assert_eq!(row(&node_key, &peer)["principal_class"], "remote_node");
+    assert_eq!(row(&node_key, &peer)["label"], "peer");
 
     let member_answer = list(&state, member_context(&state, &member), json!({}))
         .await
@@ -385,7 +385,7 @@ async fn a_row_names_the_roles_its_grant_holds() {
     grant(&state, &plain, "plain");
     let state = Arc::new(state);
 
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&answer, &with_role)["roles"], json!(["reader"]));
@@ -399,9 +399,9 @@ async fn a_row_names_the_roles_its_grant_holds() {
 }
 
 #[tokio::test]
-async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_principal_tier() {
+async fn a_key_the_node_holders_record_adds_and_its_forwarded_remote_get_the_principal_tier() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let operator =
+    let node_key =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap()
             .signing_key()
@@ -409,7 +409,7 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
     let (added, member) = (key(66), key(67));
     grant(&state, &added, "added");
     grant(&state, &member, "member");
-    add_to_record_of(&mut state, &operator, &added);
+    add_to_record_of(&mut state, &node_key, &added);
     let state = Arc::new(state);
 
     let item: Value = serde_yaml::from_str(SERVICE_ITEM).unwrap();
@@ -433,8 +433,8 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
         }
     };
 
-    // The configured operator key still lists every grant, with who granted it.
-    let (class, everything) = answer_for(operator_context(&state)).await;
+    // The node's own key still lists every grant, with who granted it.
+    let (class, everything) = answer_for(node_key_context(&state)).await;
     assert!(class.is_operator());
     assert_eq!(row(&everything, &member)["issued"]["kind"], "passed_on");
     assert_eq!(row(&everything, &added)["issued"]["kind"], "passed_on");
@@ -509,14 +509,14 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     }
     assert_eq!(shaped["page"]["total"], 1);
 
-    let operator = ryeos_node_runtime::disclosure::shape_result(
+    let full_tier = ryeos_node_runtime::disclosure::shape_result(
         DisclosureClass::Operator,
         Some(&declared),
         whole,
         declared.bounds(),
     )
     .unwrap();
-    assert_eq!(operator["rows"][0]["issued"]["kind"], "passed_on");
+    assert_eq!(full_tier["rows"][0]["issued"]["kind"], "passed_on");
 }
 
 #[tokio::test]
@@ -539,15 +539,15 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
     }
     let state = Arc::new(state);
 
-    let operator = || operator_context(&state);
-    let everything = list(&state, operator(), json!({})).await.unwrap();
+    let node_key = || node_key_context(&state);
+    let everything = list(&state, node_key(), json!({})).await.unwrap();
     let all = fingerprints(&everything);
     assert!(all.len() >= 3);
 
     let mut seen = Vec::new();
     let mut cursor = Value::Null;
     loop {
-        let page = list(&state, operator(), json!({"limit": 2, "cursor": cursor}))
+        let page = list(&state, node_key(), json!({"limit": 2, "cursor": cursor}))
             .await
             .unwrap();
         assert_eq!(page["page"]["total"], json!(all.len()));
@@ -560,7 +560,7 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
     assert_eq!(seen, all, "the pages together are the unpaged answer");
 
     for limit in [0, 201] {
-        let error = list(&state, operator(), json!({"limit": limit}))
+        let error = list(&state, node_key(), json!({"limit": limit}))
             .await
             .unwrap_err();
         assert!(
@@ -569,8 +569,8 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
         );
     }
 
-    // A cursor issued to the operator is not one a member can present.
-    let first = list(&state, operator(), json!({"limit": 1})).await.unwrap();
+    // A cursor issued to the node's own key is not one a member can present.
+    let first = list(&state, node_key(), json!({"limit": 1})).await.unwrap();
     let member = key(81);
     let error = list(
         &state,
@@ -616,7 +616,7 @@ async fn a_row_states_the_notice_the_data_period_and_the_recorded_end() {
     )
     .unwrap();
     let state = Arc::new(state);
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
 
@@ -652,7 +652,7 @@ async fn a_grant_past_its_end_still_lists_as_current_with_its_end_and_the_data_d
     )
     .unwrap();
     let state = Arc::new(state);
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     // The row is present and its state stays `current` (a grant past its end
@@ -701,7 +701,7 @@ async fn a_row_reads_the_notice_and_the_data_period_from_the_roles_now() {
     )
     .unwrap();
     let state = Arc::new(state);
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     let holder_row = row(&answer, &holder);
