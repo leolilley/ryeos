@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:66d22463431079b8c177db78fb6d4e495df4fce4e2e50635dde9b0afe2a0911c:ed25519.r8+0v0llfoVr047tl8HyLo4UI14Dfq2JRFYlp3vJ3Cfqon1W9xgEFjYQ9tkkY4Rkkp36GYUCQ2U0QPfK/YHoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:38Z:ab2d91d9b774c11d178be340b715ce7517e8163d9f8eb325cccb26a4fc5070c1:ed25519.zyYIO8s/RNiVGjjY3hOeMDyOc8hRJBmeUTUgQxkpimhhS6neaElt+5kfCMoOALO9VuAKfcUE+2rmemgL9r6vCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -256,6 +256,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key-ui
+    unknown_key:
+      token: full
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -528,6 +538,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the

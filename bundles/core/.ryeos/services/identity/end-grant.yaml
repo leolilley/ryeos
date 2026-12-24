@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T05:33:00Z:aaed773d1676fe5b96667c997d425d4727d171f0f30abf29b93ad51ee5ffc3b2:ed25519.6a6yBSYxPnesILd9yppqpYx3eU5nTBVWbun08t71zZgpnZhZBCJwZqisXQRGy27ITR9NvPukTnPyEVmp7NpSDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:00:59Z:01626bc80b85d0e62d520f2680c7720657e7ff119a7dc7725929f9eeacb90f61:ed25519.7gmYBBQX/LFdowpMbbYCc4L0Ak6I+j8zvHNvK4lA9QIFs3DYTOBvCtPF8aU57f6rxma9Q/VrRQHFigWmxogkBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.end-grant
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: fingerprint
 non_owner_refusal: not_found
 issues_authority: true
+requires_fresh_act: true
 required_caps: ["ryeos.execute.service.identity/end-grant"]
 schema:
   fingerprint: string

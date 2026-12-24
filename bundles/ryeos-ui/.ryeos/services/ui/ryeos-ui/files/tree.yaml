@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:1ddeaa7be13139db497cbf6cdce9fce7dd489c1e49aa0c388e0a5190b3cf9f75:ed25519.wT8McNe7JJwPVk9KedqYPTDU30TFxuBZCfbXA75jJ/mntOXhIuxTp+ZSihPDi77Evv9wPOBDD68ioPapsyn/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:89b15d7e50d8a6a39c218837e32e721dc9e8e64de2aa40e0b96e4f4299346b94:ed25519.Aeq/MLgJql5PdaEsERGSdU4SNE88glTymR6K1+Y5Ed9/Gnpxkbf+vlNzvoFAyi8X28XuwW08Vw5AQyx6O5FtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/tree"]
 name: ryeos-ui/files/tree
@@ -11,6 +11,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
