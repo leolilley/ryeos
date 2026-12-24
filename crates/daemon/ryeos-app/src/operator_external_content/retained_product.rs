@@ -308,9 +308,16 @@ pub(super) fn witness_owner(
         return Ok(None);
     };
     let attestation = ryeos_state::Attestation::from_value(&value)?;
-    attestation
+    // A witness this node did not sign (an origin's, staged here by an offer
+    // that is not yet accepted) is not a published product of this node: it
+    // names no owner, and a call that names it is judged as for a witness the
+    // node does not hold.
+    if attestation
         .verify_with_key(state.identity.verifying_key())
-        .context("verify product witness node signature")?;
+        .is_err()
+    {
+        return Ok(None);
+    }
     let Ok(evidence) = ProductCaptureEvidence::from_attestation(&attestation) else {
         return Ok(None);
     };

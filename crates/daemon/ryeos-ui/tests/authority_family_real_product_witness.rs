@@ -291,7 +291,7 @@ async fn check_the_accept() {
     );
     assert_eq!(
         ryeos_app::operator_external_content::upload_stage_key(&state, &staging_id).unwrap(),
-        Some(holder.clone()),
+        Some(format!("fp:{holder}")),
     );
     let pinned = state.state_store.pinned_state_authority().unwrap();
     assert_eq!(
