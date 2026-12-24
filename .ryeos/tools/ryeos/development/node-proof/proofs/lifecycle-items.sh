@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T15:24:47Z:d1047c1ba730974d7ac60479e815897dc467ff89578c79df8a9b50d24270f1c8:ed25519.qqfkry/trqZDNKc/czb7iX2Wkn3axhfNjCXglEQwZsptgLLQuXw1nrg9VWTyueEwGB99XhOynEoJBRqxr3AaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T16:36:26Z:1bf93c12e67713b2856951f289e67d5bbf0bb678e89fa5e0c72d0fb24d90f73b:ed25519.yS34D+SZdpEaSUYFIsUunijsFyu+15jEov0Nrpv4JD+Z6Nb9Mxgo+HAVveXBPOloFGbFLtoPtA/d0TfXhFn2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -63,7 +63,8 @@ declare -A item_file=(
     [node host setup]=node-host-setup.yaml
 )
 for verb in init start stop "node host setup"; do
-    found="$(find "$share" -path '*/.ryeos/node/commands/*' -name "${item_file[$verb]}" -type f 2>/dev/null | head -n 1)"
+    # The package may link its bundle trees in, so links are followed.
+    found="$(find -L "$share" -path '*/.ryeos/node/commands/*' -name "${item_file[$verb]}" -type f 2>/dev/null | head -n 1)"
     if [[ -z "$found" ]]; then
         fail "the package has no ${item_file[$verb]} item for \`ryeos $verb\`"
         continue
@@ -91,17 +92,21 @@ else
 fi
 
 # 4. Stop and start through the items, then doctor.
+stopped=0
+started=0
 if "$here/../lib/node-stop.sh" --work "$node_work" >&2; then
     note "PASS the node stopped through \`ryeos stop\`"
+    stopped=1
 else
     fail "the node did not stop through \`ryeos stop\`"
 fi
-if ((failed == 0)) && "$here/../lib/node-start.sh" --work "$node_work" >&2; then
+if ((stopped)) && "$here/../lib/node-start.sh" --work "$node_work" >&2; then
     note "PASS the node started again through \`ryeos start\`"
+    started=1
 else
     fail "the node did not start again through \`ryeos start\`"
 fi
-if ((failed == 0)) && op node doctor --app-root "$app_root" >&2; then
+if ((started)) && op node doctor --app-root "$app_root" >&2; then
     note "PASS ryeos node doctor passes after the restart"
 else
     fail "ryeos node doctor after the restart"
