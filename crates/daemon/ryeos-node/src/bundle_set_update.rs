@@ -870,7 +870,7 @@ mod catalog_rollback_tests {
 
     /// The completion file is written by the init flow (a root), the chain
     /// publisher (every successor) and the transaction's rollback (the old
-    /// bytes). No other source file that names its path writes a file.
+    /// bytes), and by test fixtures listed below. No other source file that names its path writes a file.
     #[test]
     fn nothing_else_writes_the_completion_file() {
         fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
@@ -901,6 +901,10 @@ mod catalog_rollback_tests {
             "ryeos-node/src/bundle_set_update_outcome.rs",
             "ryeos-api/src/remote/bundle_set_update.rs",
             "ryeos-node-runtime/src/act_applier/tests.rs",
+            // Test fixtures that plant a completion, a seal or a document
+            // signed by a key, to read what the node does with it.
+            "ryeos-node/src/init/completion_seal_tests.rs",
+            "ryeos-node/src/init/genesis_init_tests.rs",
         ];
         let stray: Vec<_> = found
             .iter()

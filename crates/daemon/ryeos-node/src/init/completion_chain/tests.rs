@@ -1079,9 +1079,13 @@ fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fi
     );
 }
 
-const GOLDEN_ROOT: &str = "eda8bfa9067c4d194adf8409541723a4701fb346b0b11a2c04e9e74cca606ea6";
+// Retaken when a key-signed document began to name its authority as
+// `signed_by: key` (the old `operator` form is refused), which is a change in
+// how both documents are written; with the update fields absent they have been
+// the same since.
+const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a38e7996c67e5";
 const GOLDEN_APPLY_STAGED: &str =
-    "e655276f0d755daaa144feaa77b2516c2b058ad8b69187bbee9aae00123e3b70";
+    "07ba765c176adae2067b6d4293e7aae0c0d3d5c519c2382339edf650c0ecf74f";
 
 mod pin;
 mod publish;
