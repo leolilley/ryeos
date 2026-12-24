@@ -307,6 +307,14 @@ pub async fn route_dispatcher_from_ingress(
         }
     };
     principal.source_address = source_address;
+    // A keyless route lends only what the live no-key role holds; the
+    // principal's scopes are that role, read for this request.
+    if let Err(error) = crate::routes::route_authority::require_lending_within_no_key_role(
+        &route.raw_response,
+        &principal,
+    ) {
+        return error.into_response();
+    }
     // A route with no human caller lends its principal the authority its
     // signed declaration states, once its bundle's signed manifest backs it.
     if let Err(error) =
@@ -315,6 +323,12 @@ pub async fn route_dispatcher_from_ingress(
         if let Some(timings) = launch_timings.as_ref() {
             timings.emit("route_authority_refused");
         }
+        return error.into_response();
+    }
+    // A route that reaches no service names what its caller must hold.
+    if let Err(error) =
+        crate::routes::route_caps::require_route_caps(&app_state.authorizer, &route, &principal)
+    {
         return error.into_response();
     }
     if let Some(timings) = launch_timings.as_ref() {

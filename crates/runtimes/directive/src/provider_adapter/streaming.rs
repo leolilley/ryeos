@@ -4719,6 +4719,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4767,6 +4768,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4809,6 +4811,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4923,6 +4926,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -4958,6 +4962,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -5006,6 +5011,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },
@@ -5051,6 +5057,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://example.com".to_string(),
             },

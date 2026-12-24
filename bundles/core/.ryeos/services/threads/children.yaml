@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:58:22Z:ad9bbf78dcb7f285be99c097683c1f0bddb3a2af4d4cde0a94b0eca3a66da5f8:ed25519.+aa5jUd3tXEb6o938DaRQXeMZJ6RR5gJkwgnFZnz89jTU/P8zYYBb46b//UChLhyEmnHTZP8cWT8grChD48FDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:26aa1a56ee3e994ea829f44164d5ab9f22dfc8100f0bdc10c28f5a9389996d2b:ed25519.d1EwiZipc9+IVW5xy1l21O+tjxeV7G+Wx1xQUYJGHTpoPszEjQkUPDj1d74Q/amLBqsii5jMkQX6QtcJc7OtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "children"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.threads/children"]
 schema:

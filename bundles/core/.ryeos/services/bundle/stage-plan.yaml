@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T09:24:57Z:5476ab5c57ddeb42d976c49dc5d9802d258165f7b453abdbadbd9ce43058a74f:ed25519.FPiooW4FAMP3UyFkJml3aBBtX0Ruxh44XNpRmQZ024htGrW75gd4Y0uQk0ycIG/8vtQqBWy6nLs8syvm3NIFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T03:38:19Z:aaa9379d6b8a47bfc332c4ed70f103bb27990a6dd164948518bd55eb13cda61a:ed25519.ukiLRpDnafFn0IRS02vwx02a4StnVw7zJXjxsi+JVVTurH4O7EZzCIjjvmNwuW1UYqMEpEkrwkn6z1LTcaMKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.stage-plan
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: staged_digest
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

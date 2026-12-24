@@ -210,6 +210,9 @@ jobs:
       # `false` skips it.
       process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}
       crash: ${{ steps.classify.outputs.crash || 'ERROR' }}
+      # The same word for the real-init job (`[full_ci.init]`): a merge gate runs `init-profiles` (and
+      # the `bundles` job it needs) when this is not `false`, and `Merge gate` accepts its skip only on `false`.
+      init: ${{ steps.classify.outputs.init || 'ERROR' }}
       # JSON list of {suite, test} real-isolation smoke tests the Process-scope e2e job runs in a
       # merge gate: non-empty only when the branch touches operator authority or the trust store
       # (the [authority] table of the coverage map). ERROR fails that job.
@@ -256,7 +259,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -978,7 +981,7 @@ jobs:
       actions: read
       contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false')) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1068,11 +1071,13 @@ jobs:
     # the real binary for every shipped profile and host class on a separate
     # mount against the dev-signed bundle state the bundles job refreshed, so
     # that gate cannot stop being exercised until release day.
-    needs: [reuse, bundles]
+    needs: [reuse, classify, bundles]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    # A merge gate runs it when the classifier does not say `false` for `init` (no `ui-only` clause: a
+    # skip that hid a selected job is what X-162 closes, and `bundles` below admits it the same way).
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -4386,7 +4391,7 @@ jobs:
           # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
           # these is a success, or it is skipped AND the classifier said `false`; a skip with any
           # other classifier word, and any other result, fails the gate.
-          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init
           CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
         run: |
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

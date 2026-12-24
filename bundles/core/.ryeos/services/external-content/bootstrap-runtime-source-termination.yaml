@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:19:25Z:35e9b89c00de37aed8f36a0a92c659f38d0df9f4b2ffe9e9c75751fdb5d66d6d:ed25519.Qt1GJhaOtzTTLGZsaqTYC7UsVxLTM+jh+w+svD3UqnCF3SP2lFyrUjZJQGQ4ej8lhbcSKaMlV+JU9I0VLHRCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:644e2b7229c921eb516b3a0de02ad7f871f02f77170d95c3293ae06d2d13621b:ed25519.HzdJC+iUMXX3VzYS8nGkTA7XIdyreEwfaWuFiHIKb/DWxNgtKloMX3MPsBWN2QQGUqbh5/YJzJbnuWhgO2lmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bootstrap-runtime-source-termination
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: operation_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-termination"]
 schema:
   operation_id: string

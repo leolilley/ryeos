@@ -294,12 +294,12 @@ async fn the_authorize_client_service_refuses_offline_bind_and_writes_no_grant()
             .unwrap();
     let client_dir = tempfile::tempdir().unwrap();
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
-    let context = HandlerContext::new_with_authority(
+    // The operator's own signed request: authorize-client is a fresh act.
+    let context = ryeos_api::test_support::signed_request_context(
         operator.principal_id(),
         vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        b"authorize-client with offline_bind",
     );
     let params = json!({
         "public_key": base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes()),

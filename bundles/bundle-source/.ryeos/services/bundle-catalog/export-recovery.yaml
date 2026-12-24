@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:27Z:9a888e6525b514dce9a61451577e6463978385a27eeb05f32d11d9992865cac2:ed25519.wzyG21huGNq6yYdpoNlZMQYSfFC/hCqfsnihM11uURhWUbA5iMXzhYQAaUr5czN/qhdGgmZMBL1j11ZLFM3sBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:3ed9343edc02caced84eb573793bce2ce34a44b01c5a80c072af4e5ffcc90f58:ed25519.twqY/0OtAYsPR+lZhFTOWrY4zHIyffsqK0J8Q+sG6F7E/wNs8RnJH3gT3Cc7/nT95iqatXa9ozmjnYTMjoG3Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: export-recovery
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-catalog.export-recovery
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/export-recovery"]
 schema:

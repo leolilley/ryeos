@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:42Z:c5ee08355f934f4b2e05eec7588bc317b00f7926b5ae505fcedb7e699f95ce32:ed25519.2JAvMSw9Bke5ZuuszdEHtEIo0cwtvH4Ci5d23mB1Xu/8oYcLsoCoFq7vfIaGYfxKEJaCIORYn9nLLqNw7XSYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:8ec4bf2912892ec7d710d54069a530985a4cf321fdac6c2858d05d515deb689b:ed25519.LOCLqI40wmCCgWyWFqhlyGUCOOYMUzadhzDs+CFiO6jGQV5CgAJ8KVZg5eV5c8JOHxQ52AkhunUVXezL/wv2Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.export
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle/export"]
 schema:
   bundle_name: string

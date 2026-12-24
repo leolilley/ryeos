@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:10fee10eacf08443110d32d09795f5f4b083b440bcf639ab7680586f268b9eef:ed25519.NR7CqFod309L2hoj/2s2reYBkXjIMYrc1B3jBMLlsu+0y9TMYrwU3fXcBO3dE3QqHomPREIcFLgHRSdoA5yzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:b03587e7ab891bff15a761cabaf36e7692d62b17d53fe812e928d389778c0a88:ed25519.Ef79gIZwU+DbNjC1ti9za09jtKGZ/8XIfetedujzSvNmqFhXg+pmc9mfYkYAQAqBDe4/acGF9kot87lCnboUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/candidate"]
 name: ryeos-ui/work/candidate
@@ -10,6 +10,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

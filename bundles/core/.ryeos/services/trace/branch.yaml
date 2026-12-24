@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:58:22Z:3592147ec60caaf88ad3dada5f983dd1b987d72e18861ff85b6e88fd82c11a18:ed25519.cwihGKVs6j/Ia6A7qf9C4icRNRCLh6fbz3XCpHmCMnDTX2dGJFikjP+PjjHtNEiHSVwm00b1wFCXqO8dekn3Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:d3b0a7eb52015471a7ab4c98f36e3dd4c3b42bf2e6ae134f17537321a94d6dfe:ed25519.y2t+aquWKY3qmU+I3SdgpEAYcIOH5P9lpFN+2ohi39G/RkvekEmoly0nmQVsX4pARjNitB1FNBqvgkfOsyrlCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "trace"
 name: "branch"
 kind: service
@@ -9,6 +9,7 @@ owner:
   request_field: parent_event_ref.thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.trace/branch"]
 schema:
