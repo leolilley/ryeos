@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:f79a38f0831d9b0cd25175c2c48500635e8ff99fe6020e3502d19b25904b7b95:ed25519.ZzREVSvdY5xPc9feuGDC6vs/HrGzWH6Y5Tp+V6o/YI2I/kp7je1d+zwAg4yBv1LrWBQVOkQGKr30n0gQqXc6Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:39e22e01b21316e366b3eb7ee53ae78516d0896aba56b809ae65a7e04bca5f58:ed25519.zoRE+6LhwbS5NxhJIE/LFXC46jV130d7ooVwJ7t0FGjQvOTVfsTSbqr/w1Qbj0Zo7xMUJ6r6k+pzqj8tMMWADg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-attachment-revise
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.session.attachments.revise
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 # Lifecycle routes preserve the authenticated browser context directly.
 ui_dispatch: verified
 record_thread: false

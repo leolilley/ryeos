@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:40:24Z:c9312282710c38c6803a26ce3445ee909c96cdcbc46c79ae9f55016a1cb41d85:ed25519.NA2gZumOtuMVr/VTjgEIFxBU6ila1ebkHzMKGkXTbToV+yFEbeUgupe5qBbYpdYOI33c2I/nIK61NZcnF5LWDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:49:21Z:73e41e8d83577d47dd9c13764df45122cab4b1c2fea93657516c8456cf12e362:ed25519.yBZ2+RK6sfAKHv4yi+COToVjv9K2Annc9RjjO0D7lAHP3szbiFkgLsYWmTYdQ+iYNyujDv+6++jk1wHJwNQIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -198,7 +198,7 @@ policies:
       maximum_processes: 64
     resource_authority: null
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 65536
@@ -211,13 +211,14 @@ policies:
     max_total_blob_bytes: 671088640
     max_response_bytes: 1073741824
     max_links_per_object: 100000
-  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
+    restore_history_walk_limit: 10000
+  # Bounds on staged bundles, in bytes and in stages, for the whole node and for one owning identity.
   bundle_staging:
-    schema: 1
+    schema: 2
     max_node_bytes: 2147483648
     max_node_stages: 64
-    max_key_bytes: 536870912
-    max_key_stages: 16
+    max_owner_bytes: 536870912
+    max_owner_stages: 16
   thread_history:
     schema: 1
     default_retention: durable
@@ -237,6 +238,16 @@ policies:
     # not admitted, so with none listed no wrapper holding a capability is
     # admitted.
     wrapper_ceiling: []
+  caller_roles:
+    schema: 1
+    # The role of a caller with no key: what this profile's keyless routes
+    # reach. An unknown key's role per path: an admission token's ceiling,
+    # a listed self-enrolment and an open first contact (null: none).
+    no_key: no-key
+    unknown_key:
+      token: full
+      listed: null
+      open: null
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
@@ -510,6 +521,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the
@@ -636,12 +654,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch

@@ -318,3 +318,61 @@ pub fn dispatch_before_node(
         NodePresence::Absent => run_without_node(rest, &load_package(), handlers, console),
     }
 }
+
+/// The refusal of a package verb when no installed package is beside the
+/// binary.
+pub const PACKAGE_NOT_FOUND: &str = "package_not_found";
+
+/// The verbs that only the installed package gives: its `resolve: package`
+/// items. With no package the binary has no item for them, so it names them
+/// itself, to refuse them with the cause rather than pass them on to a node
+/// config load that would fail for another reason.
+pub const PACKAGE_ONLY_VERBS: &[&[&str]] =
+    &[&["init"], &["start"], &["stop"], &["node", "host", "setup"]];
+
+/// With no installed package (`package` came from no install), refuse a
+/// package verb, naming `share`, the place looked at, and the install step.
+/// It reads nothing: no app root, no node, no config.
+pub fn refuse_package_verb_without_install(
+    rest: &[String],
+    package: &PackageCommands,
+    share: Option<&Path>,
+) -> Result<(), CliError> {
+    if !matches!(package.source, crate::help_source::HelpSource::BuiltinOnly) {
+        return Ok(());
+    }
+    let words: Vec<String> = crate::help_source::without_app_root_flag(rest)
+        .into_iter()
+        .filter(|word| !word.starts_with('-'))
+        .collect();
+    let Some(verb) = PACKAGE_ONLY_VERBS
+        .iter()
+        .find(|verb| words.len() >= verb.len() && verb.iter().zip(&words).all(|(a, b)| a == b))
+    else {
+        return Ok(());
+    };
+    let looked = share.map_or_else(
+        || "the share directory beside this binary (its path could not be read)".to_owned(),
+        |share| share.display().to_string(),
+    );
+    let message = format!(
+        "`ryeos {}` comes from the installed ryeos package, and there is none at {looked}: this \
+         binary was run without the package installed beside it",
+        verb.join(" ")
+    );
+    let fix = "install the release so its package sits beside the binary (`<prefix>/share/ryeos` \
+               for `<prefix>/bin/ryeos`): the distribution package, or unpack the release's node \
+               archive and run `./ryeos install`; then run the installed `ryeos`";
+    Err(CliError::Refused(
+        crate::error::CodedRefusal::new(PACKAGE_NOT_FOUND, message, fix, None).map_err(|bad| {
+            CliError::Local {
+                detail: bad,
+                fix: crate::error::fix::BUG.into(),
+            }
+        })?,
+    ))
+}
+
+#[cfg(test)]
+#[path = "package_dispatch_tests.rs"]
+mod tests;

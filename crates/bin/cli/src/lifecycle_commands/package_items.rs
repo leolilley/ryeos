@@ -10,8 +10,9 @@ use super::first_run_plan::{
     FirstRunPlan, Origin, PlanInputs, PlanStep, SignedSource, answered_yes, plan_step,
 };
 use super::*;
+use crate::command_settings::item_settings;
 use crate::package_dispatch::{BootstrapHandler, on_current_runtime};
-use ryeos_runtime::{CommandDef, CommandDispatch};
+use ryeos_runtime::CommandDef;
 
 /// The lifecycle handlers, by the names their items give.
 pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
@@ -42,34 +43,6 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
 #[serde(deny_unknown_fields)]
 pub(super) struct StopSettings {
     pub(super) timeout_secs: u64,
-}
-
-/// The handler settings `command` carries, read as `T`. A missing settings
-/// map reads as an empty one, so a missing required setting is refused by
-/// name.
-pub(super) fn item_settings<T: serde::de::DeserializeOwned>(
-    command: &CommandDef,
-    required: &[&str],
-) -> Result<T, CliError> {
-    let CommandDispatch::LocalHandler { settings, .. } = &command.dispatch else {
-        unreachable!("lifecycle handlers run only for local-handler items");
-    };
-    let settings = settings
-        .clone()
-        .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
-    if let Some(missing) = required
-        .iter()
-        .find(|setting| settings.get(**setting).is_none())
-    {
-        return Err(CliError::CommandItemSettingMissing {
-            item: command.name.clone(),
-            setting: (*missing).to_owned(),
-        });
-    }
-    serde_json::from_value(settings).map_err(|error| CliError::CommandItemSettingInvalid {
-        item: command.name.clone(),
-        reason: error.to_string(),
-    })
 }
 
 /// `init`'s settings: where the bundles a new node installs come from when
@@ -181,7 +154,7 @@ fn run_init_item(
                 || build_plan(command, tail, &args, &source, init_system),
             )
             .map_err(map_local_err_with(fix))?;
-            match settle_plan(step, args.json, console)? {
+            match settle_plan(step, args.json, console, &mut std::io::stdin().lock())? {
                 Settled::Go(plan) => plan,
                 Settled::Declined => return Ok(serde_json::Value::Null),
             }
@@ -263,10 +236,13 @@ enum Settled {
     Declined,
 }
 
+/// `answer` is where the prompt's reply is read from: the terminal's input in
+/// `ryeos init`, a planted reply in tests.
 fn settle_plan(
     step: PlanStep,
     json: bool,
     console: &crate::tty::Console,
+    answer: &mut dyn std::io::BufRead,
 ) -> Result<Settled, CliError> {
     match step {
         PlanStep::None => Ok(Settled::Go(None)),
@@ -279,9 +255,9 @@ fn settle_plan(
         PlanStep::Ask(plan) => {
             console.document(&plan.document())?;
             console.text("Initialize this node as planned? [y/N]")?;
-            let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer)?;
-            if answered_yes(&answer) {
+            let mut reply = String::new();
+            answer.read_line(&mut reply)?;
+            if answered_yes(&reply) {
                 Ok(Settled::Go(Some(plan.json())))
             } else {
                 console.text("Nothing was written. Run `ryeos init` again to see the plan.")?;

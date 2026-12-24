@@ -291,7 +291,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     // refusal path.
     let temp = {
         let area = staging::StagingArea::open(&state.config.app_root).map_err(stage_refusal)?;
-        area.check_admission(&caps, &requested_by, declared_bytes, &verifying)
+        area.check_admission(&caps, &requested_by_identity, declared_bytes, &verifying)
             .map_err(stage_refusal)?;
         area.begin().map_err(stage_refusal)?
     };
@@ -1089,11 +1089,11 @@ mod tests {
         use ryeos_node_runtime::node_policy::sections::bundle_staging::BundleStagingPolicy;
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![Arc::new(
             BundleStagingPolicy {
-                schema: 1,
+                schema: 2,
                 max_node_bytes: 1 << 20,
                 max_node_stages,
-                max_key_bytes: 1 << 20,
-                max_key_stages: max_node_stages,
+                max_owner_bytes: 1 << 20,
+                max_owner_stages: max_node_stages,
             },
         )])
     }
@@ -1162,13 +1162,13 @@ mod tests {
         use crate::handler_error::HandlerError;
         use ryeos_node::bundle_staging::StagingRefusal;
         let HandlerError::Structured { code, status, body } =
-            stage_refusal_error(&StagingRefusal::KeyCount { limit: 16 })
+            stage_refusal_error(&StagingRefusal::OwnerCount { limit: 16 })
         else {
             panic!("a structured refusal");
         };
-        assert_eq!(code, "bundle_stage_key_count_cap");
+        assert_eq!(code, "bundle_stage_owner_count_cap");
         assert_eq!(status, 429);
-        assert_eq!(body["code"], "bundle_stage_key_count_cap");
+        assert_eq!(body["code"], "bundle_stage_owner_count_cap");
         assert!(
             body["error"]
                 .as_str()

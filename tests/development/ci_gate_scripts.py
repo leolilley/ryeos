@@ -266,15 +266,20 @@ class E2ESelection(unittest.TestCase):
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
         '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/a/src/lib.rs"]\n\n'
-        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n'
+        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n\n'
+        '[full_ci.init]\nreason = "init"\nclosure_of = "pkg-c"\npaths = ["bundles/*/.ryeos/node/commands/**", "tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
-        "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
+        "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/c", "crates/k", "crates/bin/daemon"]\n',
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
         "crates/a/src/lib.rs": "pub fn f() {}\n",
         "crates/b/Cargo.toml": '[package]\nname = "pkg-b"\nversion = "0"\n',
         "crates/b/src/lib.rs": "pub fn f() {}\n",
+        "crates/c/Cargo.toml": '[package]\nname = "pkg-c"\nversion = "0"\n\n[dependencies]\npkg-b = { path = "../b" }\n',
+        "crates/c/src/lib.rs": "pub fn f() {}\n",
+        "tests/e2e/init-profiles/check.sh": "# init\n",
+        "bundles/core/.ryeos/node/commands/init.yaml": "tokens: [init]\n",
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
@@ -321,6 +326,21 @@ class E2ESelection(unittest.TestCase):
     def test_uncovered_package_is_reported(self):
         self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), ([], ["pkg-b"]))
 
+    def test_a_directive_definition_change_selects_the_local_worker_route_test_in_this_tree(self):
+        # next went red when a change to the crate that parses provider records
+        # (R-77c) merged without the test that plants one: the map did not name
+        # the crate for that test. A diff touching only that crate must select
+        # it, and it must land in the process-scope job.
+        top = str(TOP)
+        selected, _, _ = classify_mod.select_e2e_tests(
+            top, ["crates/kinds/directive-definition/src/provider_review.rs"]
+        )
+        self.assertIn("local_worker_route_e2e", selected)
+        groups = classify_mod.routed_groups(
+            classify_mod.load_e2e_coverage(TOP), ["local_worker_route_e2e"]
+        )
+        self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
+
     def test_changed_test_binary_selects_itself(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"}), (["two_e2e"], []))
 
@@ -357,9 +377,9 @@ class E2ESelection(unittest.TestCase):
         return {n: on for n, (on, _) in classify_mod.select_full_ci_suites(root, paths).items()}
 
     def test_full_ci_suites_are_selected_only_by_their_declared_paths(self):
-        self.assertEqual(self.suites({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), {"process_scope": True, "crash": False})
-        self.assertEqual(self.suites({"crates/a/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": True})
-        self.assertEqual(self.suites({"crates/b/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False})
+        self.assertEqual(self.suites({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), {"process_scope": True, "crash": False, "init": False})
+        self.assertEqual(self.suites({"crates/a/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": True, "init": False})
+        self.assertEqual(self.suites({"crates/k/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False, "init": False})
         self.assertEqual(self.suites({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"})["process_scope"], True)
 
     def test_the_shipped_map_selects_process_scope_for_a_node_policy_change_alone(self):
@@ -396,6 +416,70 @@ class E2ESelection(unittest.TestCase):
         root, _ = self.repo({})
         result = classify_mod.select_full_ci_suites(root, [])
         self.assertTrue(all(on for on, _ in result.values()))
+
+    def test_the_init_suite_is_selected_by_its_paths_its_glob_and_its_closure(self):
+        # A path the suite lists, a command item the glob finds (a planted one needs no entry), a file
+        # of the package the job builds and a file of a package that package depends on.
+        for changed in (
+            {"tests/e2e/init-profiles/check.sh": "# changed\n"},
+            {"bundles/core/.ryeos/node/commands/init.yaml": "tokens: [init, changed]\n"},
+            {"bundles/core/.ryeos/node/commands/planted-lifecycle.yaml": "tokens: [planted]\n"},
+            {"crates/c/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/b/src/lib.rs": "pub fn f() { }\n"},
+        ):
+            self.assertTrue(self.suites(changed)["init"], list(changed))
+        # Neither a package outside the closure nor a command item outside the glob selects it.
+        for changed in (
+            {"crates/k/src/lib.rs": "pub fn f() { }\n"},
+            {"crates/a/src/lib.rs": "pub fn f() { }\n"},
+            {"bundles/core/.ryeos/node/other/x.yaml": "x: 1\n"},
+        ):
+            self.assertFalse(self.suites(changed)["init"], list(changed))
+        root, paths = self.repo({"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        reason = classify_mod.select_full_ci_suites(root, paths)["init"][1]
+        self.assertIn("crates/b/src/lib.rs is in pkg-b", reason)
+        self.assertIn("pkg-c", reason)
+
+    def test_a_closure_of_that_is_not_a_package_is_an_error(self):
+        bad = self.MAP.replace('closure_of = "pkg-c"', 'closure_of = "no-such-package"')
+        root, paths = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad, "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        with self.assertRaises(ValueError):
+            classify_mod.select_full_ci_suites(root, paths)
+        out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("init=ERROR", out)
+
+    def test_the_shipped_map_selects_the_real_init_job_for_the_files_that_can_break_it(self):
+        # The row's three examples, then a crate deeper in the CLI's closure (the engine), then a
+        # file the job's own script and wiring read. A file of a crate the CLI is not built from
+        # (the browser client) and a doc do not select it.
+        for path in (
+            "bundles/core/.ryeos/node/commands/init.yaml",
+            "bundles/core/.ryeos/node/commands/node-host-setup.yaml",
+            "crates/bin/cli/src/dispatcher.rs",
+            "crates/engine/ryeos-engine/src/lib.rs",
+            "tests/e2e/init-profiles/check.sh",
+            "scripts/pkg/bundle-sets.sh",
+            "bundles/.ryeos/node/init/profiles/standard.yaml",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["init"][0], path)
+        for path in ("README.md", "crates/clients/ryeos-client-runtime/src/lib.rs"):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertFalse(selected["init"][0], (path, selected["init"]))
+
+    def test_the_init_suite_names_the_package_the_job_builds(self):
+        # The package is data beside the job: the suite's `closure_of` must be exactly the package(s)
+        # the `init-profiles` job compiles, so a job that starts building another binary fails here.
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        built = set()
+        for step in jobs["init-profiles"]["steps"]:
+            for line in str(step.get("run", "")).splitlines():
+                if re.match(r"\s*cargo (build|test|run)\b", line):
+                    built |= set(re.findall(r"(?:^|\s)-p\s+([\w-]+)", line))
+        closure_of = classify_mod.load_full_ci(TOP)["init"]["closure_of"]
+        self.assertEqual(built, {closure_of}, "the job builds a different package than [full_ci.init].closure_of names")
 
     def test_broken_full_ci_table_is_an_error_not_none(self):
         bad = self.MAP.split("[full_ci.process_scope]")[0] + '[full_ci.process_scope]\nreason = "x"\n'
@@ -455,7 +539,7 @@ class E2ESelection(unittest.TestCase):
 
     def test_lint(self):
         root, _ = self.repo({})
-        self.assertEqual(classify_mod.check_e2e_coverage(root), ([], ["pkg-b"]))
+        self.assertEqual(classify_mod.check_e2e_coverage(root), ([], ["pkg-b", "pkg-c"]))
         bad = (
             '[tests.one_e2e]\ncovers = ["pkg-a", "nope", "ryeosd"]\n\n'
             '[tests.gone_e2e]\ncovers = []\npaths = ["crates/zz/**"]\n'
@@ -739,6 +823,47 @@ class WorkflowWiring(unittest.TestCase):
             self.assertIn("inputs.merge_gates", condition, job)
         self.assertIn("needs.classify.outputs.crash != 'false'", self.job_if("bundles"))
 
+    def test_the_real_init_job_is_selected_and_counted_by_the_gate(self):
+        init = self.job_if("init-profiles")
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.init != 'false'", init)
+        self.assertIn("(inputs.run_tests && !inputs.merge_gates)", init)
+        # `bundles` is a need of the init job, so it runs on the same word; neither term carries the
+        # ui-only clause that would let a selected suite be skipped.
+        bundles = self.job_if("bundles")
+        self.assertIn("inputs.merge_gates && needs.classify.outputs.init != 'false'", bundles)
+        self.assertNotIn("ui-only", init)
+        clause = next(c for c in bundles.split("||") if "outputs.init" in c)
+        self.assertNotIn("ui-only", clause)
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        block = text[text.index("\n  init-profiles:\n"):]
+        self.assertRegex(block, r"(?m)^    needs: \[reuse, classify, bundles\]")
+        self.assertIn("init: ${{ steps.classify.outputs.init || 'ERROR' }}", text)
+        self.assertIn("init-profiles=init", text)
+
+    def run_merge_gate_script(self, results: dict[str, str], word: str) -> subprocess.CompletedProcess:
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        step = jobs["merge-gate"]["steps"][0]
+        needs = {job: {"result": "success"} for job in jobs["merge-gate"]["needs"]}
+        for job, result in results.items():
+            needs[job] = {"result": result}
+        outputs = {"browser_policy": "true", "ui_assets": "true", "dockerfile_apt": "true", "init": word}
+        env = {**os.environ, "NEEDS": json.dumps(needs), "CLASSIFY_OUTPUTS": json.dumps(outputs), **{k: v for k, v in step["env"].items() if k in ("ALWAYS", "CLASSIFIED")}}
+        return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+
+    def test_the_merge_gate_fails_a_selected_init_job_that_did_not_succeed(self):
+        for result in ("failure", "cancelled"):
+            done = self.run_merge_gate_script({"init-profiles": result}, "true")
+            self.assertNotEqual(done.returncode, 0, result)
+        # A skip is a pass only when the classifier said false; `ERROR` and `true` are not that word.
+        for word in ("true", "ERROR"):
+            done = self.run_merge_gate_script({"init-profiles": "skipped"}, word)
+            self.assertNotEqual(done.returncode, 0, word)
+            self.assertIn("init-profiles", done.stdout + done.stderr)
+        self.assertEqual(self.run_merge_gate_script({"init-profiles": "skipped"}, "false").returncode, 0)
+        self.assertEqual(self.run_merge_gate_script({"init-profiles": "success"}, "true").returncode, 0)
+
     def test_a_gate_runs_the_full_process_scope_matrix_only_when_classify_selects_it(self):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         start = text.index("\n  process-scope-e2e:\n")
@@ -856,7 +981,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 
@@ -874,9 +999,11 @@ class AuthoritySelection(unittest.TestCase):
         '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "r"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "r"\npaths = ["crates/k/src/lib.rs"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
+        "tests/e2e/init-profiles/check.sh": "# init\n",
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "crates/a/Cargo.toml": '[package]\nname = "pkg-a"\nversion = "0"\n',
         "crates/a/src/lib.rs": "pub fn f() {}\n// a context line\npub fn g() {}\n",
@@ -1018,9 +1145,11 @@ class DeltaSince(unittest.TestCase):
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
+        "tests/e2e/init-profiles/check.sh": "# init\n",
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
         "Cargo.lock": "# lock\n",
         ".github/workflows/ci.yml": (
@@ -1197,6 +1326,7 @@ class DeltaSince(unittest.TestCase):
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**", "tools/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
         '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
 
@@ -2614,9 +2744,12 @@ class FullCiSubjects(unittest.TestCase):
         import tomllib
 
         data = tomllib.loads((root / self.SUBJECTS_FILE).read_text())
-        coverage = classify_mod.load_full_ci(root)
+        loaded = classify_mod.load_full_ci(root)
         features = {name: entry["feature"] for name, entry in data["suite"].items()}
-        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite")
+        # A suite of test subjects has a feature; a job suite (it names the package its
+        # job builds, `closure_of`) has no subject files to pin.
+        coverage = {name: entry for name, entry in loaded.items() if entry["closure_of"] is None}
+        self.assertEqual(set(features), set(coverage), "a feature for each full-CI suite of test subjects")
         tests = {
             "crash": self.crash_phase_tests((root / "scripts/gate.sh").read_text()),
             "process_scope": self.process_scope_tests((root / ".github/workflows/ci.yml").read_text()),

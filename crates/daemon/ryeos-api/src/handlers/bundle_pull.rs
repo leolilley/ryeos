@@ -47,8 +47,8 @@ use ryeos_bundle::update::{
 };
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
-    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, SignerRole,
-    SignerStatus, TrustStore, compute_fingerprint, is_publication_id,
+    PublicationManifest, PublicationRefusal, ServedPublication, TrustStore, compute_fingerprint,
+    is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
@@ -1757,38 +1757,13 @@ async fn resolve_through_registry(
         )));
     }
     let app_root = &state.config.app_root;
-    let pin =
-        crate::registry_pin::load_registry_pin(app_root, registry).map_err(registry_refusal)?;
-    let origin = parse_origin(&pin.url, allow_internal)
-        .map_err(refuse)?
-        .origin()
-        .ascii_serialization();
-
-    // The pinned fingerprint decides which key the index must verify under.
-    let (key_doc, node_key) = fetch_node_key(http, &origin, &pin.node_fingerprint)
-        .await
-        .map_err(refuse)?;
-    let index_url = format!("{origin}/published/index");
-    let bytes = http
-        .get_bounded(&index_url, MAX_INDEX_BYTES)
-        .await
-        .map_err(refuse)?
-        .ok_or_else(|| {
-            refuse(PullRefusal::FetchFailed(format!(
-                "GET {index_url} answered more than {MAX_INDEX_BYTES} bytes"
-            )))
-        })?;
-    let index: ServedIndex = serde_json::from_slice(&bytes).map_err(|error| {
-        index_refusal(ryeos_engine::trust::IndexRefusal::Malformed(format!(
-            "the index does not parse: {error}"
-        )))
-    })?;
-    // Staleness comes only from the index's own signed times, never from an
-    // HTTP header.
-    index
-        .verify(&node_key, lillux::time::unix_secs_now())
-        .map_err(index_refusal)?;
-    let digest = index.body.entries_digest().map_err(index_refusal)?;
+    let index_fetch::VerifiedIndex {
+        pin,
+        origin,
+        key_doc,
+        index,
+        digest,
+    } = index_fetch::fetch_verified_index(http, state, registry, allow_internal).await?;
     crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
         .map_err(registry_refusal)?;
 
@@ -1899,11 +1874,11 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    // The gate judged the capability before anything is fetched.
-    // `operator_caller` is a caller-kind check (it refuses a forwarded
-    // request and requires the active operator signer) that stays only until
-    // AR-14 removes it and pull rests on the gate alone.
-    operator_caller(&ctx, &state)?;
+    // The gate judged the capability, and `pull.internal` for
+    // `allow_internal: true`, before anything is fetched. A pull admits only
+    // a publisher the node already trusts, never adds trust, and installs
+    // nothing, so any holder may pull.
+    refuse_forwarded(&ctx)?;
     let refuse = PullRefusal::into_handler_error;
 
     match req.form().map_err(refuse)? {
@@ -2290,42 +2265,31 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+mod index_fetch;
+pub(crate) mod registry_index;
+#[cfg(test)]
+mod registry_index_tests;
+
 #[cfg(test)]
 mod tests;
 
-/// Refuse a request another node forwarded and any caller that is not an
-/// active operator signer in the signer registry.
-fn operator_caller(ctx: &HandlerContext, state: &AppState) -> HandlerResult<()> {
+/// A forwarded or delegated request is refused before anything is fetched.
+/// It is a caller-kind branch: it stays here until the request's forwarded
+/// or delegated fact becomes a condition on the pull capability.
+fn refuse_forwarded(ctx: &HandlerContext) -> HandlerResult<()> {
     ctx.require_verified()?;
     if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
-        return Err(HandlerError::Forbidden(
-            "a publication is managed only by the node's own operator, not by a forwarded request"
-                .into(),
-        ));
-    }
-    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
-    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
-        HandlerError::BadRequest(format!(
-            "the caller is not a fingerprinted principal: {error}"
-        ))
-    })?;
-    let is_operator = state
-        .engine
-        .trust_store
-        .signer(fingerprint)
-        .is_some_and(|record| {
-            record.role == SignerRole::Operator && record.status == SignerStatus::Active
-        });
-    if is_operator {
-        Ok(())
-    } else {
-        Err(HandlerError::Structured {
-            code: "publication_signer_not_operator".to_owned(),
+        return Err(HandlerError::Structured {
+            code: PULL_FORWARDED_REFUSED.to_owned(),
             status: 403,
             body: json!({
-                "code": "publication_signer_not_operator",
-                "error": "the caller is not an active operator signer",
+                "code": PULL_FORWARDED_REFUSED,
+                "error": "a bundle is pulled only by a request made on this node, not by a forwarded or delegated one",
             }),
-        })
+        });
     }
+    Ok(())
 }
+
+/// The code of a forwarded or delegated pull's refusal.
+pub const PULL_FORWARDED_REFUSED: &str = "pull_forwarded_refused";

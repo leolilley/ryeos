@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:46:20Z:23d909d49f1a8da204c4d6f38fae163231e2e576f15d3f904ef720eba8b71db4:ed25519.pkTuKqVtGUsTI+4U8G4SdkcvtaowSkTteovgkIJ+cwgKZJCwAwqpwnkwN1oZbf44oYzOFb33MwbnPuikEGj0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:a54e31a622dc6cc74665e9e2d16ec8dbf6d0e99fe5fe1b3b9324bfcffbb44685:ed25519.tTDaso/7pdiWak4xnnyddfQ9L+E0oNoTrxvIV3eI2DDODjAg25JRTPcejvSCBfpxrqZbgg6/YMayr7rG1ZC4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "chain_replay"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: chain_root_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

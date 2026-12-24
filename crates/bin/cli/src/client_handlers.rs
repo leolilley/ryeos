@@ -192,34 +192,74 @@ pub(crate) async fn export_artifact(
     }))
 }
 
-/// Default lifetime of a delegation signed without `--lifetime-secs`.
-const DEFAULT_DELEGATION_LIFETIME_SECS: u64 = 8 * 60 * 60;
+/// `remote delegate`'s settings: the lifetime a delegation takes when the
+/// command names no `--lifetime-secs`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelegateSettings {
+    default_lifetime_secs: u64,
+}
+
+/// The lifetime a delegation is signed for, and where it came from: the
+/// flag when the command names one, the item's own default otherwise.
+fn delegation_lifetime(
+    settings: &DelegateSettings,
+    parameters: &Value,
+) -> Result<(u64, &'static str), CliError> {
+    let (secs, from) = match parameters.get("lifetime_secs") {
+        None => (settings.default_lifetime_secs, "command_item"),
+        Some(Value::Number(number)) => (
+            number
+                .as_u64()
+                .ok_or_else(|| usage("--lifetime-secs must be a positive whole number"))?,
+            "flag",
+        ),
+        Some(Value::String(text)) => (
+            text.parse::<u64>()
+                .map_err(|_| usage("--lifetime-secs must be a positive whole number"))?,
+            "flag",
+        ),
+        Some(_) => return Err(usage("--lifetime-secs must be a positive whole number")),
+    };
+    if secs == 0 {
+        return Err(usage("the delegation lifetime must be greater than zero"));
+    }
+    Ok((secs, from))
+}
+
+/// The body a delegation signs: the facts the node named, the scopes, and a
+/// last second of `now` plus the chosen lifetime.
+fn delegation_body(
+    delegator: &str,
+    parties: ryeos_node_runtime::remote_delegation::DelegationParties<'_>,
+    scopes: &[String],
+    lifetime_secs: u64,
+    now: u64,
+) -> ryeos_node_runtime::remote_delegation::DelegationBody {
+    ryeos_node_runtime::remote_delegation::DelegationBody::new(
+        delegator,
+        parties,
+        scopes,
+        now.saturating_add(lifetime_secs),
+    )
+}
 
 /// Sign a bounded delegation with the caller's own key and hand it to the
 /// node. The node supplies the identities of both parties; the key never
 /// leaves this process.
 pub(crate) async fn remote_delegate(
     app_root: &Path,
+    command: &ryeos_runtime::CommandDef,
     parameters: &Value,
 ) -> Result<Value, CliError> {
+    let settings: DelegateSettings =
+        crate::command_settings::item_settings(command, &["default_lifetime_secs"])?;
     let remote = parameters
         .get("remote")
         .and_then(Value::as_str)
         .unwrap_or("default");
     let scopes = delegation_scopes(parameters.get("scopes"))?;
-    let lifetime_secs = match parameters.get("lifetime_secs") {
-        None => DEFAULT_DELEGATION_LIFETIME_SECS,
-        Some(Value::Number(number)) => number
-            .as_u64()
-            .ok_or_else(|| usage("--lifetime-secs must be a positive whole number"))?,
-        Some(Value::String(text)) => text
-            .parse::<u64>()
-            .map_err(|_| usage("--lifetime-secs must be a positive whole number"))?,
-        Some(_) => return Err(usage("--lifetime-secs must be a positive whole number")),
-    };
-    if lifetime_secs == 0 {
-        return Err(usage("--lifetime-secs must be greater than zero"));
-    }
+    let (lifetime_secs, lifetime_from) = delegation_lifetime(&settings, parameters)?;
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
     let signer = crate::transport::signing::Signer::resolve(app_root)?;
@@ -254,8 +294,7 @@ pub(crate) async fn remote_delegate(
     }
     let (delegate_site, delegate_node) = (field("delegate_site")?, field("delegate_node")?);
     let (audience_site, audience_node) = (field("audience_site")?, field("audience_node")?);
-    let not_after = lillux::time::unix_secs_now().saturating_add(lifetime_secs);
-    let body = ryeos_node_runtime::remote_delegation::DelegationBody::new(
+    let body = delegation_body(
         &delegator,
         ryeos_node_runtime::remote_delegation::DelegationParties {
             delegate_site: &delegate_site,
@@ -264,12 +303,13 @@ pub(crate) async fn remote_delegate(
             audience_node: &audience_node,
         },
         &scopes,
-        not_after,
+        lifetime_secs,
+        lillux::time::unix_secs_now(),
     );
     let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(bug_error)?);
     let signed =
         ryeos_node_runtime::remote_delegation::SignedDelegation::with_signature(body, signature);
-    execute_service(
+    let mut answer = execute_service(
         app_root,
         &signer,
         json!({
@@ -279,7 +319,14 @@ pub(crate) async fn remote_delegate(
             "parameters": { "remote": remote, "delegation": signed },
         }),
     )
-    .await
+    .await?;
+    // Say which lifetime was signed and where it came from, so a script need
+    // not guess whether the item's default or the flag applied.
+    if let Value::Object(fields) = &mut answer {
+        fields.insert("lifetime_secs".to_owned(), json!(lifetime_secs));
+        fields.insert("lifetime_from".to_owned(), json!(lifetime_from));
+    }
+    Ok(answer)
 }
 
 /// A flag that may be given once or repeated, as a list of text.
@@ -1781,3 +1828,7 @@ mod tests {
         assert!(check(&hollow).contains("testimony body is invalid"));
     }
 }
+
+#[cfg(test)]
+#[path = "delegate_lifetime_tests.rs"]
+mod delegate_lifetime_tests;

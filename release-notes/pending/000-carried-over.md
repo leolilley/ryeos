@@ -4,12 +4,43 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## Signature envelope
+any cut since the last release has no entry under `## Cuts` here, in the
+version's own notes file, or (for a stable version) in its release
+candidates' notes files. The cuts and their ids are listed by:
 
-A signed item line now carries a signature over a domain-framed payload (the kind of document, the signed time, the content hash, the signer's fingerprint and the algorithm tag) instead of over the bare content hash, and the signature field names its algorithm (`ed25519.` then the base64). A signature made for one kind of document, item, document record or evidence record, is refused as another kind, and the signing time shown on a line is the signer's own claim. Stamp lines (`ryeos:stamp:`) directly after the signature line are outside the content hash so a stamp can be added without a new signature; any other added line changes the hash. Items signed in the old shape stop verifying.
+    python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py report --to HEAD --version <version>
 
-Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
-Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
+An entry under `## Cuts` is a level-three heading carrying the cut id exactly
+as the report prints it, followed by a `Detector:` line and an `Operator steps:`
+line with at least one step (`- ...` or `1. ...`). `None: <reason>` is a valid
+step for a cut that needs no operator action. The `Detector:` line names how
+`ryeos node upgrade` detects the cut on an existing node: one or more of `D2`
+(host-service binding or launch record schema), `D3` (installed bundle
+manifests no longer decode or verify), `D3b` (installed bundles differ from the
+new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
+policy generation was built from a profile whose shipped content changed), `D5`
+(native substrate identity of the installed binaries differs), `D6` (runtime
+operator schema epoch), `D7` (the publication store holds a document of an
+older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store, calibration platform evidence, an authorized-key grant or an unclaimed admission token, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
+`none: <reason>` when the cut needs nothing on an existing node. A release that
+crosses a minor or major version as a clean cut (every node reinstalls fresh)
+may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
+Other sections, such as known issues, are free text.
+
+## Signature envelope
+
+A signed item line now carries a signature over a domain-framed payload (the kind of document, the signed time, the content hash, the signer's fingerprint and the algorithm tag) instead of over the bare content hash, and the signature field names its algorithm (`ed25519.` then the base64). A signature made for one kind of document, item, document record or evidence record, is refused as another kind, and the signing time shown on a line is the signer's own claim. Stamp lines (`ryeos:stamp:`) directly after the signature line are outside the content hash so a stamp can be added without a new signature; any other added line changes the hash.
+
+Everything signed in the old shape stops verifying, and that includes the node's own files: its policies, trust records, authorized keys and bundle registrations. A node that holds them refuses to start (`signature_malformed`), and no step re-signs them in place. The policy-generation replacement, `ryeos node reset policy-generation` and step 4 of the upgrade steps below (`ryeos init --replace-node-policy-generation`), first verifies the installed policies and refuses for the same reason, so those steps do not complete on such a node. Such a node is set up again, the way an rc.1 node is (see "An rc.1 node is set up again" below): a fresh app root, a new node key, every grant issued again, and nothing carried but what you copy out first.
+
+What stays readable: thread events, receipts, testimony and the other state-store records are signed over their own bytes, not through this envelope, and read as before. Launch capsules that embed a manifest signed in the old shape are refused (`signed manifest signature refused: signature_malformed`); the execution-history reset in the upgrade steps clears them. An older ryeos refuses the new form (`invalid base64 in signature`), so a node that re-signs cannot go back without re-signing again.
+
+The refusal reads `signature_malformed` for an item (`signature field refused: signature_malformed`), an authorized key (`authorized-key signature refused: signature_malformed`) and, since this release, a node document or trust record (`signature_malformed: the signature is in the form used before this release; a node's own files cannot be re-signed in place, so set the node up again`).
+
+Detector: none: an old-shape file is refused when it is read, with `signature_malformed`, and the node refuses to start on its own files
+Operator steps:
+- A node that holds node files signed before this release: set it up again on a fresh app root (see "An rc.1 node is set up again" below); `ryeos node reset policy-generation` and the init replacement do not work on it.
+- Re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`.
 
 ## Product reads and captures are judged by the identity that produced the thread
 
@@ -34,29 +65,6 @@ An interrupt and an operator follow-up on a worker thread are now allowed only w
 ## A hosted worker's commands are told apart across placement threads
 
 The timeline now keys a hosted worker's command entries by the placement thread that hosts the session as well as the command's sequence. A sequence restarts at 1 on each placement thread, so two sessions' first commands in one chain used to share one entry and an unknown outcome could take the other's place; they are now two entries. An entry's id reads `act:<placement thread>/<sequence>`.
-
-## Cuts` here, in the
-version's own notes file, or (for a stable version) in its release
-candidates' notes files. The cuts and their ids are listed by:
-
-    python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py report --to HEAD --version <version>
-
-An entry under `## Cuts` is a level-three heading carrying the cut id exactly
-as the report prints it, followed by a `Detector:` line and an `Operator steps:`
-line with at least one step (`- ...` or `1. ...`). `None: <reason>` is a valid
-step for a cut that needs no operator action. The `Detector:` line names how
-`ryeos node upgrade` detects the cut on an existing node: one or more of `D2`
-(host-service binding or launch record schema), `D3` (installed bundle
-manifests no longer decode or verify), `D3b` (installed bundles differ from the
-new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
-policy generation was built from a profile whose shipped content changed), `D5`
-(native substrate identity of the installed binaries differs), `D6` (runtime
-operator schema epoch), `D7` (the publication store holds a document of an
-older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store, calibration platform evidence, an authorized-key grant or an unclaimed admission token, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
-`none: <reason>` when the cut needs nothing on an existing node. A release that
-crosses a minor or major version as a clean cut (every node reinstalls fresh)
-may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
-Other sections, such as known issues, are free text.
 
 ## Release verification
 
@@ -1726,7 +1734,7 @@ Operator steps:
 
 ### version crates/daemon/ryeos-api/src/handlers/grants_list.rs::SCHEMA
 
-The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. The operator sees every grant and who granted it; any other verified key sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
+The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. A key that holds the list capability at scope any sees every grant and who granted it; a key that holds it at scope own sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
 
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:

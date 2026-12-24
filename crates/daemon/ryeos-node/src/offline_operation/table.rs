@@ -730,6 +730,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.registrations.reissue",
+        // It re-signs the records that say which code roots the node loads, so
+        // it bears authority; and it applies only from a request that arrived
+        // on this node's own machine, to a stopped node under the exclusive
+        // state lock.
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::reissue_registrations),
+        recovery: Recovery {
+            record: "the re-signed registration files themselves",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a registration already under the new root is left alone, so a second run re-signs nothing",
+        },
+    },
+    OperationSpec {
         id: "node.reset.bundle-events",
         authority_bearing: false,
         local_socket_only: false,
@@ -1318,6 +1341,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.project.move",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::ProjectRegistrationArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::project_move),
+        recovery: Recovery {
+            record: "the owner's registration record under the project name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "moving a checkout to the path it already has, or one already moved, changes nothing",
+        },
+    },
+    OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
         local_socket_only: true,
@@ -1457,6 +1503,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.registrations.reissue",
             "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
@@ -1481,13 +1528,14 @@ mod tests {
             "node.authoring.rotate",
             "node.project.register",
             "node.project.unregister",
+            "node.project.move",
             "node.principal.pin",
             "node.principal.unpin",
             "node.bundle-release.abandon-record",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 46);
+        assert_eq!(operations().len(), 48);
     }
 
     #[test]
@@ -1531,6 +1579,7 @@ mod tests {
                 "node.capacity.reanchor",
                 "node.limits.set",
                 "node.reset.accounting-ledger",
+                "node.registrations.reissue",
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.registry.pin",
@@ -1553,6 +1602,7 @@ mod tests {
                 "node.authoring.rotate",
                 "node.project.register",
                 "node.project.unregister",
+                "node.project.move",
                 "node.principal.pin",
                 "node.principal.unpin",
             ]
@@ -1640,7 +1690,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 29);
     }
 
     #[test]

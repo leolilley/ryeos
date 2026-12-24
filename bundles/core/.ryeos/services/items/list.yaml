@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:46Z:9d2711e8bf7e688d18fc4cbcfc218e92155336870d30b6c91a778e1c5776748f:ed25519.XZJnFSn1Y88Swcy63v3pXXkW9SLCy/8fm8R9J79dLXRugNFnp7DGndtR1jQIfU9GbL0/XdBv4UWR3uk0rrA1Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:7255e5c9cfd4208e57cb8430485f0bc90f071c9b1888744093ae2a7a272f9ae7:ed25519.OpG5xqMo7k935ESQNTMzzXDSUsvoCuupvNZsa75jV9oZTacfzp6JEvnMvXqed5atO4WNLWGr1pH1Yyhm/A6KAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "items"
 name: "list"
 kind: service
@@ -6,6 +6,7 @@ endpoint: items.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

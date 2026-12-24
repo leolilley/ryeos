@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-18T16:24:49Z:e42fc1da97f1d6c9bc604694604c54df6599640cd7f2c2f5f710f0fa29063981:ed25519.nYX3/NxR1UeAp9kjEuxsNIDMolknRDqQepP7Z52YK5qH5O7xA3UxRUaK1Pj8fEA2CIffdqXHSUp8SkLwEByODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:aa63cedc8dca336e5f76531c992983f3219ebe2e5b357b2bd93568de8d1af27d:ed25519.sTfIEPqr2Mhe0KGW/BN7UgjL6Y6vj+w59UHmo21FpFIfCUbL+VzKcwK4yhczU3mEiqGtz0/RRteJdgF4P772BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: system.ingest-ignore
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: []
 description: "Get the remote node's ingest ignore rules"
 disclosure:

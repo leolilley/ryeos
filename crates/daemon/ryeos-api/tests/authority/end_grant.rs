@@ -58,13 +58,14 @@ fn grant_under(state: &AppState, role: &str) {
     .unwrap();
 }
 
+/// The person's own signed request: ending a grant is refused to any other
+/// call.
 fn caller() -> HandlerContext {
-    HandlerContext::new_with_authority(
+    test_state::signed_request_context(
         format!("fp:{}", "7".repeat(64)),
         vec![END_CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        b"end-grant request",
     )
 }
 
@@ -152,12 +153,11 @@ async fn a_caller_without_the_capability_is_refused_and_a_malformed_end_is_a_bad
     plant_role(&state, "strict", 0, false);
     grant_under(&state, "strict");
     let state = Arc::new(state);
-    let bare_caller = HandlerContext::new_with_authority(
+    let bare_caller = test_state::signed_request_context(
         format!("fp:{}", "7".repeat(64)),
         vec![],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        b"end-grant request",
     );
     let error = test_state::call_endpoint(
         "identity.end-grant",

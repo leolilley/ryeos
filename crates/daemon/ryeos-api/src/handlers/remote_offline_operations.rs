@@ -133,11 +133,25 @@ fn delegated_client(
     })?;
     if let Some(missing) = required
         .iter()
-        .find(|required| !delegation.body.covers(required))
+        .find(|required| !delegation_lends(&delegation.body, required))
     {
         return Err(scope_missing(&remote.name, missing));
     }
     Ok((client, delegator))
+}
+
+/// Whether the delegation lends `required`. The stop is judged by the exact
+/// rule the remote applies to the forwarding grant, so a wildcard delegation is
+/// refused here and not one hop later; every other capability keeps the
+/// delegation's ordinary cover check.
+fn delegation_lends(
+    body: &ryeos_node_runtime::remote_delegation::DelegationBody,
+    required: &str,
+) -> bool {
+    if required == REMOTE_STOP_CAP {
+        return ryeos_node_runtime::identity::holds_offline_stop_scope(&body.scopes);
+    }
+    body.covers(required)
 }
 
 fn client_error(error: anyhow::Error) -> HandlerError {
@@ -353,6 +367,37 @@ mod tests {
             HandlerError::Structured { code, status, body } => (code, status, body),
             other => panic!("expected a structured refusal, got {other:?}"),
         }
+    }
+
+    fn delegation_lending(
+        scopes: &[&str],
+    ) -> ryeos_node_runtime::remote_delegation::DelegationBody {
+        let fp = format!("fp:{}", "a".repeat(64));
+        ryeos_node_runtime::remote_delegation::DelegationBody::new(
+            &fp,
+            ryeos_node_runtime::remote_delegation::DelegationParties {
+                delegate_site: "site:origin",
+                delegate_node: &fp,
+                audience_site: "site:remote",
+                audience_node: &fp,
+            },
+            &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+            u64::MAX,
+        )
+    }
+
+    #[test]
+    fn a_wildcard_only_delegation_is_refused_for_a_stop_at_the_origin() {
+        let wildcard = delegation_lending(&["*", REMOTE_SUBMIT_CAP]);
+        assert!(delegation_lends(&wildcard, REMOTE_SUBMIT_CAP));
+        assert!(
+            !delegation_lends(&wildcard, REMOTE_STOP_CAP),
+            "a wildcard must not carry the stop at the origin either"
+        );
+        let family = delegation_lending(&["ryeos.execute.service.offline-operations/*"]);
+        assert!(!delegation_lends(&family, REMOTE_STOP_CAP));
+        let named = delegation_lending(&[REMOTE_SUBMIT_CAP, REMOTE_STOP_CAP]);
+        assert!(delegation_lends(&named, REMOTE_STOP_CAP));
     }
 
     #[test]

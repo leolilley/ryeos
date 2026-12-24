@@ -654,3 +654,137 @@ async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused
         "a refused choice fetched an index"
     );
 }
+
+/// A key on the puller that holds the pull capability and is not its
+/// operator.
+fn pull_holder() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x61; 32])
+}
+
+/// A key that holds the pull capability and the internal-address one.
+fn internal_holder() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x62; 32])
+}
+
+/// A key that holds neither.
+fn no_pull() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x63; 32])
+}
+
+const PULL_CAP: &str = "ryeos.execute.service.bundle/pull";
+const PULL_INTERNAL_CAP: &str = "ryeos.execute.service.bundle/pull.internal";
+
+/// A puller with the three keys above authorized at scope any.
+async fn start_puller_with_holders() -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+        Ed25519SigningKey::from_seed(&[0x5b; 32]),
+        Ed25519SigningKey::from_seed(&[0x5c; 32]),
+        |state_path, _, fixture| {
+            use common::fast_fixture::write_authorized_key_with_scopes;
+            write_authorized_key_with_scopes(
+                state_path,
+                &pull_holder(),
+                &fixture.node,
+                &[PULL_CAP],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &internal_holder(),
+                &fixture.node,
+                &[PULL_CAP, PULL_INTERNAL_CAP],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &no_pull(),
+                &fixture.node,
+                &["ryeos.execute.service.health/status"],
+            )
+        },
+    )
+    .await
+    .expect("start the pulling node with pull holders")
+}
+
+/// A signed `bundle/pull` of `params` as `key`.
+async fn pull_as(h: &DaemonHarness, key: &Ed25519SigningKey, params: Value) -> (u16, Value) {
+    let body = serde_json::to_vec(&json!({
+        "item_ref": "service:bundle/pull",
+        "ref_bindings": {},
+        "parameters": params,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    }))
+    .expect("encode the request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(body.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &body)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send the pull");
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_pull_capability_pulls_and_an_internal_address_needs_its_own() {
+    let (a, a_fixture) = start_publisher().await;
+    let (b, _b_fixture) = start_puller_with_holders().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let pins = json!({
+        "source": publication.url,
+        "node": format!("fp:{}", publication.node_fingerprint),
+        "expect": publication.record_hash,
+    });
+    let with_internal = {
+        let mut params = pins.clone();
+        params["allow_internal"] = json!(true);
+        params
+    };
+
+    // A key without the capability is refused at the gate, and nothing is
+    // staged.
+    let (status, refused) = pull_as(&b, &no_pull(), pins.clone()).await;
+    assert_eq!(status, 403, "{refused:#}");
+    assert!(
+        refused.to_string().contains("missing_required_capability"),
+        "{refused:#}"
+    );
+    assert!(stage_records(&b).is_empty(), "a refused pull staged");
+
+    // A holder that is not the operator asking for an internal address
+    // without that capability is refused at the gate, naming it, and nothing
+    // is staged.
+    let (status, refused) = pull_as(&b, &pull_holder(), with_internal.clone()).await;
+    assert_eq!(status, 403, "{refused:#}");
+    let text = refused.to_string();
+    // The gate answers a capability its item adds for the request's value
+    // as it answers any service capability the caller lacks.
+    assert_eq!(refused["code"], "service_cap_denied", "{refused:#}");
+    assert!(
+        text.contains("capability_missing") && text.contains(PULL_INTERNAL_CAP),
+        "{refused:#}"
+    );
+    assert!(stage_records(&b).is_empty(), "a refused pull staged");
+
+    // The same holder pulls the publication, and the bundle is staged.
+    let (status, staged) = pull_as(&b, &pull_holder(), pins).await;
+    assert_eq!(status, 200, "{staged:#}");
+    assert_eq!(staged["result"]["status"], "staged", "{staged:#}");
+    assert_eq!(staged["result"]["installed"], false, "{staged:#}");
+    assert_eq!(stage_records(&b).len(), 1);
+
+    // A holder of the internal-address capability is past the gate with
+    // allow_internal set.
+    let (status, again) = pull_as(&b, &internal_holder(), with_internal).await;
+    assert_eq!(status, 200, "{again:#}");
+    assert_eq!(
+        again["result"]["tree_digest"], staged["result"]["tree_digest"],
+        "{again:#}"
+    );
+}

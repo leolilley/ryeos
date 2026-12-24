@@ -52,7 +52,7 @@ const ACTS: &[(&str, Class)] = &[
     (
         "projects/open",
         Class::Not(
-            "opens a project-bound Surface for a registered local_id resolved through the owner's own registry (registered_project), re-checked against the registration; names no path",
+            "opens a project-bound Surface for a registered project key resolved through the owner's own registry (registered_project), re-checked against the registration; names no path",
         ),
     ),
     (

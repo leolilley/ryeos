@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
@@ -274,6 +275,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "reissue-registrations"],
+        summary: "Re-point bundle registrations at the .ryeos control directory",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "reset", "external-content-bindings"],
         summary: "Discard predecessor external-content bindings",
         category: "maintenance",
@@ -416,6 +422,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["project", "unregister"],
         summary: "Remove a checkout from its project registration on a stopped node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["project", "move"],
+        summary: "Record that a registered checkout now lives at a new path on a stopped node, keeping its identity",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -645,6 +656,11 @@ pub async fn try_dispatch(
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
+        ("node", Some("reissue-registrations")) => {
+            crate::reissue_registrations_command::run(&argv[2..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
         ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("bundle-events") => {
             run_node_bundle_event_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
@@ -718,7 +734,7 @@ pub async fn try_dispatch(
             crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
-        ("project", Some(verb @ ("register" | "unregister"))) => {
+        ("project", Some(verb @ ("register" | "unregister" | "move"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
@@ -6510,11 +6526,11 @@ fn project_registration_checks(
     };
     let shared: Vec<serde_json::Value> = registrations
         .iter()
-        .filter(|loaded| loaded.registration.paths.len() > 1)
+        .filter(|loaded| loaded.registration.checkouts.len() > 1)
         .map(|loaded| {
             serde_json::json!({
                 "identity": loaded.registration.identity,
-                "paths": loaded.registration.paths,
+                "paths": loaded.registration.paths().collect::<Vec<_>>(),
                 "fix": "unregister every checkout that is not this project with `ryeos project unregister <path>`",
             })
         })
@@ -6537,7 +6553,7 @@ fn project_registration_checks(
     let mut drifted = Vec::new();
     for loaded in &registrations {
         let identity = &loaded.registration.identity;
-        for path in &loaded.registration.paths {
+        for path in loaded.registration.paths() {
             // The source manifest is read only to compare its name with the
             // manifest's; it never decides identity.
             let source = std::fs::read(path.join(".ryeos/manifest.source.yaml"))

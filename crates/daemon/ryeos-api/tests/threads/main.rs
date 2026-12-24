@@ -19,5 +19,6 @@ mod thread_live_input_channel;
 mod thread_retained_result_projection;
 mod threads_diagnostics;
 mod threads_result;
+mod trace_branch_restore_point;
 mod ui_frame_policy;
 mod yaml_golden_types;

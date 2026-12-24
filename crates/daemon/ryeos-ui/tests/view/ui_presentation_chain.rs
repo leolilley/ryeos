@@ -719,7 +719,7 @@ async fn one_session_drives_every_presentation_step_through_the_real_handlers() 
                 "placement": {"kind": "new_surface"},
             }),
             particular_selection: Value::Null,
-            record: json!({"local_id": local_id}),
+            record: json!({"project_key": local_id}),
         },
     )
     .await;
@@ -759,7 +759,7 @@ async fn one_session_drives_every_presentation_step_through_the_real_handlers() 
     // admission. It is saved through the principal's own library first.
     let tab = "resumed-tab";
     let saved_origin =
-        json!({"surface_ref": "surface:ryeos/ui/lens", "project": {"local_id": local_id}});
+        json!({"surface_ref": "surface:ryeos/ui/lens", "project": {"project_key": local_id}});
     let library_attachment = retained.attachments[&chain.root.binding_attachment_id].clone();
     ryeos_ui::seat_auth::with_compiled_ui_attachment(
         library_attachment,
@@ -774,7 +774,7 @@ async fn one_session_drives_every_presentation_step_through_the_real_handlers() 
                     "relationships": [
                         {"mount": {"kind": "tile", "index": 0}, "source": {"mode": "follow_own_set"}},
                     ],
-                    "context": {"surface_ref": "surface:ryeos/ui/lens", "project": {"local_id": local_id}},
+                    "context": {"surface_ref": "surface:ryeos/ui/lens", "project": {"project_key": local_id}},
                 }]},
                 "particular_surface_library": {"expected_revision": 0, "particular_surfaces": [{
                     "id": "resumed", "title": "Resumed", "origin": saved_origin,

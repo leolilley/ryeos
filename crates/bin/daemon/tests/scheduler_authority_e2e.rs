@@ -195,6 +195,7 @@ impl SecondPrincipal {
                 "public_key": format!("ed25519:{public_key}"),
                 "label": "schedule owner",
                 "scopes": scopes,
+                "custody": "file",
             }),
         )
         .await;
@@ -527,6 +528,7 @@ impl SecondPrincipal {
                 "public_key": format!("ed25519:{public_key}"),
                 "label": "schedule owner",
                 "scopes": scopes,
+                "custody": "file",
                 "lifetime_secs": lifetime_secs,
             }),
         )

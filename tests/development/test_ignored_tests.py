@@ -60,8 +60,8 @@ class IgnoredTestsGuard(unittest.TestCase):
 
     def test_a_job_row_sum_that_differs_from_the_jobs_assert_fails(self):
         files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
-        row = "crates/a.rs\t1\tx\tg\tjob:ui-ignored-tests:1\n"
-        flow = "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"2\"\n"
+        row = "crates/a.rs\t1\tx\tg\tjob:test-shard:1\n"
+        flow = "jobs:\n  test-shard:\n    env:\n      EXPECTED: \"2\"\n"
         problems = run(files, row, flow)
         self.assertTrue(any("asserts 2" in p for p in problems), problems)
         self.assertEqual(run(files, row, flow.replace('"2"', '"1"')), [])
@@ -74,7 +74,7 @@ class IgnoredTestsGuard(unittest.TestCase):
     def test_the_two_ui_jobs_must_assert_one_count(self):
         def flow(touched):
             return (
-                "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"3\"\n"
+                "jobs:\n  test-shard:\n    env:\n      EXPECTED: \"3\"\n"
                 f"  touched-ui-ignored:\n    env:\n      EXPECTED: \"{touched}\"\n"
             )
 

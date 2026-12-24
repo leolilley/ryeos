@@ -693,6 +693,7 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "m4",
     ),
     ("ui/session/surfaces/open", "/ui_transition/opening", "m4"),
+    ("worker-executions/command", "/result", "m4"),
 ];
 
 /// The `interim_free_text` entries of every service item, read from the item's
@@ -961,10 +962,10 @@ fn the_gate_scan_skips_test_modules_and_flags_ungated_production_writes() {
 }
 
 /// What each service answers a principal who passes its gate. The stage clear
-/// and the pull are operator bookkeeping: an empty `disclosure: {}` is not a
-/// grant, so they give a principal nothing. The publication services are
-/// callable at scope own, so each names the leaves a principal reads, and a
-/// principal gets exactly those from the answer its handler returns, never the
+/// is operator bookkeeping: an empty `disclosure: {}` is not a grant, so it
+/// gives a principal nothing. Any holder may pull, and the publication
+/// services are callable at scope own, so each names the leaves a principal
+/// reads, and a principal gets exactly those from the answer its handler returns, never the
 /// refresh report (which can carry a path) or any other field. The public class
 /// gets nothing from any of them. Every capability requirement is separate and
 /// unchanged.
@@ -1003,7 +1004,11 @@ fn a_principal_reads_exactly_the_leaves_a_service_names() {
     };
     let any_answer = serde_json::json!({ "record_hash": hash, "report": report });
     let cases: [(&str, Value, Value); 6] = [
-        ("bundle/pull", any_answer.clone(), Value::Null),
+        (
+            "bundle/pull",
+            any_answer.clone(),
+            serde_json::json!({ "record_hash": hash }),
+        ),
         ("bundle/stage-clear", any_answer, Value::Null),
         ("publication/freeze", freeze.clone(), freeze),
         ("publication/list", list.clone(), list),

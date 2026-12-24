@@ -88,6 +88,11 @@ path = "tests/authority_family_threads.rs"
 
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]
+name = "authority_family_thread_acts"
+path = "tests/authority_family_thread_acts.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
 name = "authority_family_operations"
 path = "tests/authority_family_operations.rs"
 
@@ -114,6 +119,16 @@ path = "tests/authority_family_path_services.rs"
 [[test]]
 name = "authority_family_bundles"
 path = "tests/authority_family_bundles.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_bundle_pull"
+path = "tests/authority_family_bundle_pull.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_bundle_registry_index"
+path = "tests/authority_family_bundle_registry_index.rs"
 
 # Reads the shared probe modules in authority_tables by path beside it.
 [[test]]

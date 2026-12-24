@@ -270,9 +270,16 @@ pub(crate) fn admit_verified_service(
             binding: None,
         });
     }
-    ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra)
+    let owner = ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra)
         .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
+    ryeos_app::service_capability_clause::admitted_capability_by_value(
+        &verified.resolved.metadata.extra,
+        &owner,
+    )
+    .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
+        .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
+    ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
         .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     Ok(AdmittedService {
         endpoint: descriptor.endpoint.to_owned(),
@@ -489,6 +496,9 @@ composed_value_contract:
         metadata
             .extra
             .insert("issues_authority".to_owned(), serde_json::json!(false));
+        metadata
+            .extra
+            .insert("requires_fresh_act".to_owned(), serde_json::json!(false));
         VerifiedItem {
             resolved: ResolvedItem {
                 logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -584,11 +594,11 @@ composed_value_contract:
     }
 
     #[test]
-    fn a_service_without_a_valid_owner_or_authority_flag_is_refused() {
+    fn a_service_without_a_valid_owner_authority_flag_or_capability_clause_is_refused() {
         use ryeos_engine::contracts::TrustClass as Verdict;
         let (_root, kinds) = service_kinds();
         let caps = ["ryeos.execute.service.health/status"];
-        let mutations: [(&str, Option<serde_json::Value>, &str); 5] = [
+        let mutations: [(&str, Option<serde_json::Value>, &str); 9] = [
             ("owner", None, "service_owner_missing"),
             (
                 "owner",
@@ -605,6 +615,26 @@ composed_value_contract:
                 "issues_authority",
                 Some(serde_json::Value::Null),
                 "service_issues_authority_missing",
+            ),
+            (
+                "requires_fresh_act",
+                None,
+                "service_requires_fresh_act_missing",
+            ),
+            (
+                "requires_fresh_act",
+                Some(serde_json::json!("yes")),
+                "service_requires_fresh_act_invalid",
+            ),
+            (
+                "requires_fresh_act",
+                Some(serde_json::Value::Null),
+                "service_requires_fresh_act_missing",
+            ),
+            (
+                "capability_by_value",
+                Some(serde_json::json!("command_type")),
+                "service_capability_clause_invalid",
             ),
         ];
         for (key, value, code) in mutations {

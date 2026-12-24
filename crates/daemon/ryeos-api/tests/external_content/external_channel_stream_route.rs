@@ -42,7 +42,9 @@ async fn exchange(address: std::net::SocketAddr, request: &str, expected: &str) 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn signed_stream_route_keeps_the_upgrade_through_the_dispatcher_and_refuses_by_name() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    // A keyless route holds the no-key role, which the live bundles ship.
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _state_owner, state) = test_state::build_test_state_with_bundles();
     let raw: RawRouteSpec =
         serde_yaml::from_str(&std::fs::read_to_string(ROUTE_YAML).unwrap()).unwrap();
     assert_eq!(raw.auth, "none");

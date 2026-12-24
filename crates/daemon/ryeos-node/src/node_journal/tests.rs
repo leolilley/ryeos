@@ -637,6 +637,31 @@ fn an_initialization_is_recorded_with_its_profile() {
 }
 
 #[test]
+fn a_registered_projects_attachment_row_names_its_identity_and_no_path() {
+    let fx = Fixture::new();
+    let principal = format!("fp:{}", "d".repeat(64));
+    let identity = format!("pid:v1:{}/alpha", "a".repeat(64));
+    let record = fx
+        .journal()
+        .record_project_attachment_opened(&ProjectAttachmentFacts {
+            principal: &principal,
+            local_id: "proj-1",
+            root: "/srv/projects/alpha",
+            project: Some(&identity),
+            session_id: "session-1",
+            presentation_id: "presentation-1",
+            requesting_attachment_id: "attachment-root",
+            attachment_id: "attachment-new",
+            creation_request_id: "creation-1",
+        })
+        .unwrap();
+    assert_eq!(record.body.subject_ref.as_deref(), Some(identity.as_str()));
+    assert_eq!(record.body.detail["project"], identity.as_str());
+    let text = serde_json::to_string(&record.body).unwrap();
+    assert!(!text.contains("/srv/projects/alpha"), "{text}");
+}
+
+#[test]
 fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
     let fx = Fixture::new();
     let principal = format!("fp:{}", "d".repeat(64));
@@ -646,6 +671,7 @@ fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
             principal: &principal,
             local_id: "proj-1",
             root: "/srv/projects/alpha",
+            project: None,
             session_id: "session-1",
             presentation_id: "presentation-1",
             requesting_attachment_id: "attachment-root",
@@ -674,6 +700,7 @@ fn project_attachment_opening_is_journaled_with_who_root_attachment_and_time() {
             principal: &principal,
             local_id: "proj-1",
             root: "/srv/projects/alpha",
+            project: None,
             session_id: "session-1",
             presentation_id: "presentation-1",
             requesting_attachment_id: "attachment-root",

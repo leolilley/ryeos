@@ -580,6 +580,10 @@ config:
   environment_binding: null
   required_credential_state: active
   route_set: session
+  route_acts:
+    session.inspect: none
+    session.resume: none
+    session.start: none
   allowed_effect_classes: [pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
@@ -1492,6 +1496,10 @@ struct LiveSyncJobRecord {
     max_attempts: u64,
     #[serde(rename = "last_error")]
     _last_error: Option<String>,
+    #[serde(rename = "error_code")]
+    _error_code: Option<String>,
+    #[serde(rename = "project")]
+    _project: Option<String>,
     result: Option<serde_json::Value>,
     #[serde(rename = "created_at")]
     _created_at: String,

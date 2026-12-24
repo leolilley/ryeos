@@ -1075,6 +1075,9 @@ fn plan_policy_apply(
     if section == ryeos_node_runtime::node_policy::sections::host_access::SECTION_NAME {
         check_host_access_signers(app_root, &trust_store, &body)?;
     }
+    if section == ryeos_node_runtime::node_policy::sections::caller_roles::SECTION_NAME {
+        crate::init::genesis::require_caller_roles_body_installed(app_root, &body)?;
+    }
     // Every member but this section's must be the file the authority log's
     // head records (the files on disk, before the log records any) and keep
     // its signature; this section's own file is replaced whole.
@@ -1818,6 +1821,13 @@ pub(super) fn reset_external_content_bindings(ctx: &HandlerContext<'_>) -> Resul
     }))
 }
 
+pub(super) fn reissue_registrations(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let _: EmptyArguments = ctx.arguments()?;
+    let report =
+        crate::registrations_reissue::reissue_bundle_registrations(ctx.app_root, ctx.node, false)?;
+    Ok(serde_json::to_value(report)?)
+}
+
 pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
@@ -2002,10 +2012,20 @@ pub struct ProjectRegistrationArguments {
     /// the node key or of the authoring key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Only for `node.project.move`: the absolute path the checkout
+    /// registered at `path` now lives at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 impl ProjectRegistrationArguments {
     pub fn validate(&self) -> Result<()> {
+        if let Some(to) = &self.to {
+            ensure!(
+                Path::new(to).is_absolute() && to.len() <= 4096 && !to.contains(['\0', '\n', '\r']),
+                "the new project path must be an absolute path"
+            );
+        }
         ensure!(
             Path::new(&self.path).is_absolute()
                 && self.path.len() <= 4096
@@ -2070,6 +2090,7 @@ fn registration_owner(
 pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     let (path, declared) =
         crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path))?;
@@ -2104,6 +2125,7 @@ pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     // A checkout that was deleted can still be unregistered: the path is then
     // taken as given, and the name must be stated.
@@ -2127,6 +2149,53 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
             node: ctx.node,
             request_digest: ctx.request_digest,
             path: &path,
+            identity: &identity,
+        })?;
+    Ok(serde_json::to_value(outcome)?)
+}
+
+/// `node.project.move`: the checkout registered at `path` now lives at `to`.
+/// The registration keeps the checkout's id, so what is keyed by it stays in
+/// place. The old path is taken as given (the folder is already gone); the
+/// new one must be a checkout declaring the registered name.
+pub(super) fn project_move(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: ProjectRegistrationArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let to = arguments
+        .to
+        .as_deref()
+        .context("project_move_target_required: state the new path with `to`")?;
+    let owner = registration_owner(ctx, arguments.owner.as_deref())?;
+    let (to, declared) = crate::project_registry::inspect_checkout(ctx.app_root, Path::new(to))?;
+    let declared = declared.with_context(|| {
+        format!(
+            "project_manifest_missing: {} has no {}; a registered checkout's name is the `name:` of its manifest",
+            to.display(),
+            ryeos_state::project_identity::PROJECT_DECLARATION_PATH
+        )
+    })?;
+    let name = match &arguments.name {
+        Some(name) => ryeos_state::project_identity::ProjectName::new(name.as_str())?,
+        None => declared.clone(),
+    };
+    ensure!(
+        name == declared,
+        "project_name_mismatch: {} declares `{declared}`, not `{name}`",
+        to.display()
+    );
+    let from =
+        match crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path)) {
+            Ok((from, _)) => from,
+            Err(_) => PathBuf::from(&arguments.path),
+        };
+    let identity = ryeos_state::project_identity::ProjectIdentity::new(owner, name);
+    let outcome =
+        crate::project_registry::move_checkout(&crate::project_registry::RegistrationMove {
+            app_root: ctx.app_root,
+            node: ctx.node,
+            request_digest: ctx.request_digest,
+            from: &from,
+            to: &to,
             identity: &identity,
         })?;
     Ok(serde_json::to_value(outcome)?)
@@ -3392,6 +3461,65 @@ managed_activation:
     }
 
     #[test]
+    fn a_caller_roles_apply_naming_a_role_the_node_lacks_is_refused_with_nothing_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        crate::init::run_init(&crate::InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: workspace_root().join("bundles"),
+            trust_files: vec![workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml")],
+            node_profile: Some("core".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: Some(
+                crate::SubstrateIdentity::new(
+                    format!("sha256:{}", "1".repeat(64)),
+                    1,
+                    Some("core".to_owned()),
+                    Some("local".to_owned()),
+                )
+                .unwrap(),
+            ),
+            replace_node_policy_generation: false,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        })
+        .expect("initial generation");
+        let policies = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        let before = ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap();
+        let body = |no_key: &str| {
+            format!(
+                "schema: 1\nno_key: {no_key}\nunknown_key:\n  token: null\n  listed: null\n  open: null\n"
+            )
+            .into_bytes()
+        };
+        // The core profile installs no UI, so the UI's no-key role is one this
+        // node lacks, as is a role no bundle ships.
+        for missing in ["no-key-ui", "no-such-role"] {
+            let refusal = format!(
+                "{:#}",
+                prospective_policy_apply_digest(&state, "caller_roles", &body(missing))
+                    .unwrap_err()
+            );
+            assert!(
+                refusal.contains("caller_role_unknown") && refusal.contains(missing),
+                "{refusal}"
+            );
+        }
+        prospective_policy_apply_digest(&state, "caller_roles", &body("no-key"))
+            .expect("a role the node installs is accepted");
+        assert_eq!(
+            ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap(),
+            before,
+            "nothing is written"
+        );
+    }
+
+    #[test]
     fn a_policy_apply_rerun_after_a_crash_reproduces_the_pinned_generation() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
@@ -3405,7 +3533,9 @@ managed_activation:
             host_class: Some("local".to_owned()),
             substrate_identity: Some(
                 crate::SubstrateIdentity::new(
-                    format!("sha256:{}", "1".repeat(64)),
+                    lillux::Sha256Digest::from_bare_hex(&"1".repeat(64))
+                        .unwrap()
+                        .to_string(),
                     1,
                     Some("standard".to_owned()),
                     Some("local".to_owned()),

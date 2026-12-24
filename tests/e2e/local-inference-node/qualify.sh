@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# The qwen3-0.6b routes qualified here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
 # Qualify the exact local-inference artifact contract through a fresh
 # disposable ryeos node. Acquisition is explicit: `--online` proves the
 # publisher's configured HTTPS distribution, while `--archive-root` proves the
@@ -505,7 +506,10 @@ init_args=(
 if [[ -n "$trust_file" ]]; then
     init_args+=(--trust-file "$trust_file")
 fi
-HOME="$home_root" "$ryeos_bin" "${init_args[@]}" >/dev/null
+# Init resolves from an installed layout over the source tree as the package, as
+# a person's does; every later call keeps the binary beside its `ryeosd`.
+init_ryeos_bin="$(ryeos_installed_layout "$ryeos_bin" "$qualification_source" "$qualification_root/installed-ryeos")"
+HOME="$home_root" "$init_ryeos_bin" "${init_args[@]}" >/dev/null
 snapshot_persistent_session_policy \
     initialized-baseline \
     "$qualification_root/persistent-policy-baseline.json" \

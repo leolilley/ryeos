@@ -74,9 +74,30 @@ fn body(
 }
 
 fn root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
-    let body = body(regs, None, json!({ "signed_by": "operator" }), &hex('p'));
+    let body = body(
+        regs,
+        None,
+        json!({
+            "signed_by": "key",
+            "key_fingerprint": fingerprint(&key(2)),
+            "grant_digest": hex('g'),
+        }),
+        &hex('p'),
+    );
     let signature = encode_signature(&k.operator, &canonical(&body));
-    Link::parse(encode(&json!({ "body": body, "signature": signature }))).unwrap()
+    let node_seal = encode_signature(&k.node, &canonical(&body));
+    Link::parse(encode(
+        &json!({ "body": body, "signature": signature, "node_seal": node_seal }),
+    ))
+    .unwrap()
+}
+
+/// `root` as a key signs it, with no seal from the node that installs it.
+fn unsealed_root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
+    let sealed = root(k, regs);
+    let mut document: Value = serde_json::from_slice(&sealed.bytes).unwrap();
+    document.as_object_mut().unwrap().remove("node_seal");
+    Link::parse(encode(&document)).unwrap()
 }
 
 fn encode_signature(key: &Ed25519SigningKey, bytes: &[u8]) -> String {
@@ -485,6 +506,33 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
         "completion_successor_forked"
     );
     assert_eq!(disk.head_bytes(), next.bytes);
+}
+
+#[test]
+fn a_chain_whose_key_signed_root_carries_no_node_seal_is_refused() {
+    let k = keys();
+    let disk = Disk::new();
+    let pred = unsealed_root(&k, &registrations(&[("core", 'a')]));
+    disk.publish_root(&pred);
+    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
+    let next = successor(&k, &pred, &after, "docs", Shape::good());
+    write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
+
+    let node = k.node.public_key();
+    let operator = k.operator_key();
+    let refused = read_chain(
+        disk.onboarding(),
+        &disk.head_bytes(),
+        &verifier(&k, &node, &operator),
+        &receipt_for(&next),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, "completion_chain_broken");
+    assert!(
+        refused.detail.contains("init_completion_unsealed"),
+        "{}",
+        refused.detail
+    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:11:40Z:6cce623e4419df3b0fc02deba8197e9c41c5abb392de6e8b63f3a6e81399ad75:ed25519.M567I742FaZ6ipPVknE6IN1Q+nqkhFotcCGxSkldPmYnfJp6JLwYCEy3dAz0YaWvWfqsbDURd+fhsg52NxTlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:20823d8f1d9280aef57bf7f60434ae71ce40674ec205b8b4ac63a0d36b39edc8:ed25519.BlBTR8X1DfE1Lm815L5NUsdS477jzGITX/yxDLFMz5Mth/eXBusmtV3qNng3Mua0OlOC92b9Ut30UFPS6kAFDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: producing_key
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/product"]
 schema:
   producing_key: string
