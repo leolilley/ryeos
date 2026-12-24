@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:0d6fac73a35d49759246990cd2fdb8d556122b8b2e8847f4627b6e185fb32e8f:ed25519.gIN2RBkartP9flqyQpHxBuHHdDr/VAiPv3bqpvTNFt8KRaHtuwgliKj/KQCySXW5/+yUdYTTCXe200R2HJ6pCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:2aafdc373303c5d5e385015238a66b4e6c74a9f92de14806a23c2b381494655e:ed25519.wKPT7wVdRy+PpTTT7qrvUgRWaGdiLPWSgwqI6cJRQcWJlsCXnlecAGnPqg3AYLcrQDofkUisdx8HsjNmswOaBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/dimension/get"]
 name: ryeos-ui/dimension/get
@@ -11,6 +11,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

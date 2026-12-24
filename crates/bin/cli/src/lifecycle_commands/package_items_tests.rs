@@ -362,9 +362,14 @@ fn with_no_terminal_a_first_run_is_refused_until_the_plan_is_confirmed() {
     use super::super::first_run_plan::PlanStep;
     let plan = || first_run_plan(&[], lillux::host_floor::InitSystem::None);
     let console = crate::tty::Console::detect(true);
-    let refused = settle_plan(PlanStep::Refuse(plan()), true, &console)
-        .err()
-        .expect("refused");
+    let refused = settle_plan(
+        PlanStep::Refuse(plan()),
+        true,
+        &console,
+        &mut std::io::empty(),
+    )
+    .err()
+    .expect("refused");
     let CliError::Refused(refusal) = &refused else {
         panic!("{refused:?}");
     };
@@ -376,12 +381,54 @@ fn with_no_terminal_a_first_run_is_refused_until_the_plan_is_confirmed() {
         json["error"]["details"]["plan"]["lines"][0]["value"],
         "standard"
     );
-    match settle_plan(PlanStep::Confirmed(plan()), true, &console).unwrap() {
+    match settle_plan(
+        PlanStep::Confirmed(plan()),
+        true,
+        &console,
+        &mut std::io::empty(),
+    )
+    .unwrap()
+    {
         Settled::Go(Some(json)) => assert_eq!(json["lines"][0]["value"], "standard"),
         _ => panic!("a confirmed plan goes on, carrying the plan"),
     }
     assert!(matches!(
-        settle_plan(PlanStep::None, true, &console).unwrap(),
+        settle_plan(PlanStep::None, true, &console, &mut std::io::empty()).unwrap(),
         Settled::Go(None)
     ));
+}
+
+#[test]
+fn on_a_terminal_the_plan_asks_and_only_a_yes_goes_on() {
+    use super::super::first_run_plan::PlanStep;
+    let plan = || first_run_plan(&[], lillux::host_floor::InitSystem::None);
+    let console = crate::tty::Console::detect(true);
+    for reply in ["\n", "", "n\n", "no\n", "maybe\n"] {
+        assert!(
+            matches!(
+                settle_plan(
+                    PlanStep::Ask(plan()),
+                    false,
+                    &console,
+                    &mut reply.as_bytes()
+                )
+                .unwrap(),
+                Settled::Declined
+            ),
+            "{reply:?} writes nothing"
+        );
+    }
+    for reply in ["y\n", "Y\n", "yes\n"] {
+        match settle_plan(
+            PlanStep::Ask(plan()),
+            false,
+            &console,
+            &mut reply.as_bytes(),
+        )
+        .unwrap()
+        {
+            Settled::Go(Some(json)) => assert_eq!(json["lines"][0]["value"], "standard"),
+            _ => panic!("{reply:?} initialises the node as planned"),
+        }
+    }
 }

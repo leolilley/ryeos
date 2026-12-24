@@ -601,8 +601,12 @@ pub struct ProjectAttachmentFacts<'a> {
     pub principal: &'a str,
     /// The registry id of the opened project.
     pub local_id: &'a str,
-    /// The canonical registered root the attachment now holds.
+    /// The canonical registered root the attachment now holds. Written only
+    /// when the project has no registered identity.
     pub root: &'a str,
+    /// The project identity the node's registry holds for that root, when it
+    /// holds one: the row then names the project by it and records no path.
+    pub project: Option<&'a str>,
     pub session_id: &'a str,
     pub presentation_id: &'a str,
     /// The attachment that asked for the open.
@@ -614,7 +618,6 @@ pub struct ProjectAttachmentFacts<'a> {
 
 fn project_attachment_draft(facts: &ProjectAttachmentFacts<'_>) -> JournalDraft {
     let mut draft = JournalDraft::new(JournalType::ProjectAttachmentOpened)
-        .with("root", bounded(facts.root))
         .with("session_id", bounded(facts.session_id))
         .with("presentation_id", bounded(facts.presentation_id))
         .with(
@@ -623,7 +626,16 @@ fn project_attachment_draft(facts: &ProjectAttachmentFacts<'_>) -> JournalDraft 
         )
         .with("attachment_id", bounded(facts.attachment_id))
         .with("creation_request_id", bounded(facts.creation_request_id));
-    draft.subject_ref = Some(facts.local_id.to_owned());
+    match facts.project {
+        Some(project) => {
+            draft = draft.with("project", bounded(project));
+            draft.subject_ref = Some(project.to_owned());
+        }
+        None => {
+            draft = draft.with("root", bounded(facts.root));
+            draft.subject_ref = Some(facts.local_id.to_owned());
+        }
+    }
     draft.actor = Some(facts.principal.to_owned());
     draft
 }

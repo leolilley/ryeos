@@ -350,6 +350,21 @@ pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
 /// never grants it.
 pub const OFFLINE_STOP_SCOPE: &str = "ryeos.execute.service.offline-operations/stop";
 
+/// Whether `scopes` hold the stop, by the one authorizer's exact rule: only an
+/// entry that names [`OFFLINE_STOP_SCOPE`] meets it, never a wildcard. The
+/// submit handler judges a caller's and a forwarder's scopes with it, and the
+/// remote route judges what a delegation lends with the same call, so the
+/// origin and the remote refuse the same requests.
+pub fn holds_offline_stop_scope(scopes: &[String]) -> bool {
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    Authorizer::new()
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(scopes),
+            &AuthorizationPolicy::require_all_exact(&[OFFLINE_STOP_SCOPE]),
+        )
+        .is_ok()
+}
+
 /// Refuse any scope that is a wildcard under the offline-operation prefix.
 pub fn reject_offline_scope_wildcards(scopes: &[String]) -> Result<()> {
     if let Some(scope) = scopes.iter().find(|scope| is_offline_scope_wildcard(scope)) {
@@ -1722,5 +1737,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(receipts.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod stop_scope_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_entry_naming_the_stop_holds_it() {
+        let own =
+            |scopes: &[&str]| -> Vec<String> { scopes.iter().map(|s| (*s).to_owned()).collect() };
+        assert!(holds_offline_stop_scope(&own(&[OFFLINE_STOP_SCOPE])));
+        assert!(holds_offline_stop_scope(&own(&["a", OFFLINE_STOP_SCOPE])));
+        assert!(!holds_offline_stop_scope(&own(&["*"])));
+        assert!(!holds_offline_stop_scope(&own(&[
+            "ryeos.execute.service.offline-operations/*"
+        ])));
+        assert!(!holds_offline_stop_scope(&own(&[
+            "ryeos.execute.service.offline-operations/submit"
+        ])));
+        assert!(!holds_offline_stop_scope(&[]));
     }
 }

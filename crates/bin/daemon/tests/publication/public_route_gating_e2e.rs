@@ -17,6 +17,8 @@ use common::fast_fixture::{FastFixture, register_config_fixture_bundle};
 use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
+use crate::public_page_e2e::{PUBLIC_PAGE_ROLE, name_public_page_role, public_page_role_body};
+
 const ROUTE_ID: &str = "public/front";
 const ROUTE_PATH: &str = "/front";
 const BODY: &str = "public page";
@@ -26,12 +28,18 @@ fn plant_public_route(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result
     let dir = root.join(".ryeos/node/routes/public");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
-        "id: {ROUTE_ID}\npath: {ROUTE_PATH}\nmethods:\n  - GET\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\npublic: true\n",
+        "id: {ROUTE_ID}\npath: {ROUTE_PATH}\nmethods:\n  - GET\nauth: none\nrequired_caps:\n  - ryeos.serve.route.{ROUTE_ID}\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\npublic: true\n",
         base64::engine::general_purpose::STANDARD.encode(BODY)
     );
     std::fs::write(
         dir.join("front.yaml"),
         lillux::signature::sign_content(&body, signer, "#", None),
+    )?;
+    let roles = root.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles)?;
+    std::fs::write(
+        roles.join(format!("{PUBLIC_PAGE_ROLE}.yaml")),
+        lillux::signature::sign_content(&public_page_role_body(ROUTE_ID), signer, "#", None),
     )?;
     Ok(())
 }
@@ -131,7 +139,8 @@ async fn a_public_route_the_policy_stops_naming_is_not_served_and_the_node_says_
             register_config_fixture_bundle(state_path, "fixture-public-page", fixture, |root| {
                 plant_public_route(root, &fixture.publisher)
             })?;
-            write_public_routes(state_path, &fixture.node, &[ROUTE_ID])
+            write_public_routes(state_path, &fixture.node, &[ROUTE_ID])?;
+            name_public_page_role(state_path, &fixture.node)
         },
         |_| {},
     )
@@ -191,7 +200,8 @@ async fn a_public_route_answers_429_with_its_code_alone_once_its_day_is_spent() 
             register_config_fixture_bundle(state_path, "fixture-public-page", fixture, |root| {
                 plant_public_route(root, &fixture.publisher)
             })?;
-            write_public_routes_with_cap(state_path, &fixture.node, &[ROUTE_ID], cap)
+            write_public_routes_with_cap(state_path, &fixture.node, &[ROUTE_ID], cap)?;
+            name_public_page_role(state_path, &fixture.node)
         },
         |_| {},
     )

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:95d7f65536556792ddfd4214653e0bca5259a3e739174b064ccba434a24a04ef:ed25519.pZrZKYllOlH9ry5fjStaFYre+Lxf+iMSxt7++uAqukhvcYm0tVdXLjwFH9ZkIm5mp2PjR6nbdoV3YZsMuVQyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:02Z:daa2e3b68c56ed0bc7afa60c0900370f9074164317fc0cd89c8a40ef71cf9b65:ed25519.zRUn38wSdfljaKOaT4vbzJNDXp4N7oEevVBnALYXhEDtIb1cedM07oCdJV4vofEhBFZCnUDzr4NWAX+MsM/WBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/item/inspect"]
 name: ryeos-ui/item/inspect
@@ -11,6 +11,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

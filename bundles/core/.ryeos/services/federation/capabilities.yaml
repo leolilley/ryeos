@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:6cb9f9a531da4dba3f94bda275fcb5600f509e992bfd07533b7dd692d549aa51:ed25519.Z7d2Aqq5GNsMo7a+A1XX4gW5w2BBXXH6xALMpKvTRqfJ8XJ/27SvoSL0QDcacfXUFgsrD8QEBcpVfNAPAOnoBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:0897c23c39a8a8e5a6467009bc99f2157beb017c423e90880273aea75576b016:ed25519.P1YxmHnqF130GBtYBxkMXKvwv2YHcjuqixcCcZy7HGurOoeLO09VpkEo/d7QvKMacEjpGIDQiUT8g1FfqPJFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: federation.capabilities
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: []
 schema: {}
 description: "Advertise distributed-substrate protocol capabilities for peer handshakes"

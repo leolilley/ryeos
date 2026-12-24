@@ -1,6 +1,7 @@
 //! Auth invoker for the `none` verifier.
 //!
-//! Produces an anonymous principal with no scopes. Used for public routes.
+//! Produces the keyless principal: no identity, holding the node's no-key
+//! role. Used for routes a caller reaches without a key.
 
 use std::collections::BTreeMap;
 
@@ -27,19 +28,70 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
-        Ok(RouteInvocationResult::Principal(RoutePrincipal {
-            id: format!("route:{}", ctx.route_id),
-            scopes: vec![],
-            verifier_key: "none",
-            verified: false,
-            authorized_key_class: None,
-            authenticated_origin_site_id: None,
-            authenticated_grant_authority: None,
-            minted_session_grant: None,
-            source_address: None,
-            metadata: BTreeMap::new(),
-        }))
+        keyless_principal(&ctx.state, format!("route:{}", ctx.route_id))
+            .map(RouteInvocationResult::Principal)
     }
+}
+
+/// The principal a request that carries no node key arrives as: `id`, not
+/// verified, holding the node's no-key role (see [`no_key_holding`]).
+pub fn keyless_principal(
+    state: &ryeos_app::state::AppState,
+    id: String,
+) -> Result<RoutePrincipal, RouteDispatchError> {
+    let (scopes, grant) = no_key_holding(state)?;
+    Ok(RoutePrincipal {
+        id,
+        scopes,
+        verifier_key: "none",
+        verified: false,
+        authorized_key_class: None,
+        authenticated_origin_site_id: None,
+        authenticated_grant_authority: None,
+        minted_session_grant: None,
+        source_address: None,
+        metadata: BTreeMap::from([(
+            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+            grant,
+        )]),
+    })
+}
+
+/// What a caller that carries no node key holds: the no-key role the live
+/// `caller_roles` policy names, read now. It has no identity, so it owns no
+/// record; the role's capabilities that reach any owner are its scopes, and
+/// the grant rides in the principal's metadata. There is no caller that holds
+/// nothing: a role that does not read refuses the request.
+pub(crate) fn no_key_grant_now(
+    state: &ryeos_app::state::AppState,
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RouteDispatchError> {
+    let unavailable =
+        |cause: String| RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"));
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy>()
+        .map_err(|error| unavailable(format!("{error:#}")))?;
+    let grant = ryeos_node_runtime::role_gate::no_key_grant(
+        &state.engine,
+        policy,
+        state.identity.fingerprint(),
+    )
+    .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    Ok(grant)
+}
+
+/// [`no_key_grant_now`] as a principal carries it: the role's capabilities
+/// that reach any owner as scopes, and the grant encoded for its metadata.
+pub(crate) fn no_key_holding(
+    state: &ryeos_app::state::AppState,
+) -> Result<(Vec<String>, String), RouteDispatchError> {
+    let unavailable =
+        |cause: String| RouteDispatchError::Internal(format!("no_key_role_unavailable: {cause}"));
+    let grant = no_key_grant_now(state)?;
+    let scopes = grant.unnarrowed_names();
+    let grant = serde_json::to_string(&grant)
+        .map_err(|error| unavailable(format!("encode the no-key grant: {error}")))?;
+    Ok((scopes, grant))
 }
 
 #[cfg(test)]
@@ -173,6 +225,7 @@ mod tests {
             external_candidate_imports: Arc::new(Default::default()),
             node_policy: Arc::new(
                 ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
+                    ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                     ryeos_node_runtime::node_policy::default_launch_trust_record(),
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
@@ -215,7 +268,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn none_verifier_always_succeeds() {
+    async fn a_keyless_caller_whose_no_key_role_does_not_read_is_refused() {
         let compiled = CompiledNoneVerifier;
         let (_tmp, _store_owner, state) = build_test_state();
         let ctx = crate::routes::invocation::RouteInvocationContext {
@@ -234,14 +287,13 @@ mod tests {
             webhook_dedupe: Arc::new(crate::routes::webhook_dedupe::WebhookDedupeStore::new()),
             arrival: Default::default(),
         };
-        let result = compiled.invoke(ctx).await.unwrap();
-        match result {
-            RouteInvocationResult::Principal(p) => {
-                assert_eq!(p.verifier_key, "none");
-                assert!(!p.verified);
-                assert_eq!(p.id, "route:test-route");
-            }
-            other => panic!("expected Principal, got {:?}", other.variant_name()),
-        }
+        // This state installs no bundle, so the policy's `no-key` role is not
+        // one it can read: the request is refused, never run holding nothing.
+        let refusal = match compiled.invoke(ctx).await {
+            Err(RouteDispatchError::Internal(detail)) => detail,
+            Err(other) => panic!("unexpected refusal {other:?}"),
+            Ok(result) => panic!("admitted: {:?}", result.variant_name()),
+        };
+        assert!(refusal.starts_with("no_key_role_unavailable"), "{refusal}");
     }
 }

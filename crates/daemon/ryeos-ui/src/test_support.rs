@@ -162,6 +162,27 @@ pub async fn live_surface_presentation_as(
     Ok((id, ctx, producer, coordinate))
 }
 
+/// The context of a caller that carries no key on a node with the UI
+/// installed: unverified, no identity, holding exactly the shipped `no-key-ui`
+/// role (the role the UI profiles name for a keyless request), read from its
+/// signed file in the workspace's bundles.
+pub fn keyless_ui_context() -> ryeos_app::handler_context::HandlerContext {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/ryeos-ui/.ryeos/node/roles/no-key-ui.yaml");
+    let text = std::fs::read_to_string(&path).expect("read the shipped no-key-ui role");
+    let body: serde_yaml::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
+            .expect("the no-key-ui role is YAML");
+    let role = ryeos_node_runtime::role::Role::parse("no-key-ui", &body)
+        .expect("the shipped no-key-ui role reads");
+    let grant = ryeos_node_runtime::role_gate::keyless_grant_for_test("no-key-ui", &role);
+    let mut context =
+        ryeos_app::handler_context::HandlerContext::anonymous().arriving_without_a_key();
+    context.scopes = grant.unnarrowed_names();
+    context.caller_grant = Some(grant);
+    context
+}
+
 /// The node operator's launch authority: the context a project-bound launch
 /// mints under. A non-operator seat is refused project roots until the
 /// identity cut, so project-bound fixtures run as the configured operator.
@@ -224,8 +245,7 @@ async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPr
 /// [`live_shipped_presentation`] seat reads: the operator's own.
 pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
     let store = operator_seat_store(state).await;
-    let projects: crate::handlers::ui_projects::ProjectsFile =
-        store.load_yaml(&store.paths().projects_config()).unwrap();
+    let projects = crate::handlers::ui_projects::load_projects(&store, state).unwrap();
     projects
         .projects
         .into_iter()
@@ -240,11 +260,27 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
-    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("second-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let identity = register_operator_checkout(state, &project_root, &name);
+    let checkout_id = ryeos_app::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )
+    .expect("the registrations")
+    .into_iter()
+    .find(|loaded| loaded.registration.identity == identity)
+    .and_then(|loaded| {
+        loaded
+            .registration
+            .checkout_id(&project_root)
+            .map(str::to_owned)
+    })
+    .expect("the checkout's id");
+    let project_key = format!("{identity}/{checkout_id}");
     projects
         .projects
         .push(crate::handlers::ui_projects::ProjectEntry {
-            local_id: local_id.clone(),
+            project_key: project_key.clone(),
             name: "Second".into(),
             root: project_root.display().to_string(),
             added_at: lillux::time::iso8601_now(),
@@ -253,7 +289,7 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     store
         .write_yaml(&store.paths().projects_config(), &projects)
         .unwrap();
-    local_id
+    project_key
 }
 
 /// A presentation under the shipped shared Config bound to `project_root`,
@@ -676,6 +712,7 @@ fn test_node_policy(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
+                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 Arc::new(
@@ -1160,6 +1197,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
         source_file: "/test/route.yaml".into(),
         authority: None,
         public: false,
+        required_caps: Vec::new(),
     };
     vec![
         route(

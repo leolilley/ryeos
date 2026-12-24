@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T17:19:25Z:6a4458d13b97e66e4ebefa58447384ff9d081fb1609acd04f519647654591f9c:ed25519.eCEQcNbupK6Mgp7Jcn4mkQynybK0BVy0I63RQLB39OGsV2t5pqaGbjs3tLy1Ci6Ofn59Wmubt6KT29kQaiQfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:696ec87daea29cb88acfb1d89c17ca4a77e179c51c517ffec8db1cc958f5d834:ed25519.dQkhzPbHRW8aRLtZrBRLhVAFSn8gwgrQGdaUapiFDNgGuc8eA/bzUpxIeZcdz2Waf8toM4laZ07zekN0a2yFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.create-runtime-snapshot-qualification
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: snapshot_operation_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/create-runtime-snapshot-qualification"]
 schema:
   qualification_binding_id: string
