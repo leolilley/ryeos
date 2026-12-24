@@ -66,6 +66,7 @@ use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
+pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
