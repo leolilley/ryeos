@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T17:34:14Z:4057681f4effaa06f1c053741c6e709d93a8def1a2cd4f749f9575afed86f54d:ed25519.4J3rZZVgE1Wvpwz3Gb9xESWjw7VpXUKj+5IhQAaKczoaROPVMkyekCi16kLoYfEMesM/xORhA8eaLReN+iV5Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T18:40:38Z:907a78984de0a9e305f636107bb4b721ca8aa4ba186efbb0f7f0882d08bb3e6c:ed25519.jIgBPOBHYmXn/ibdNbDchhYN7yYDXAw8PyW7MpXNHlVAhSkOj0j6LMp4OdgrOTFOfdfZ+X6VjkhjJJIroADjAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -14,10 +14,15 @@
 #   2. `ryeos help` for each verb answers with that item's own usage line;
 #   3. node-up's first run of `ryeos init` left its log on the clean app root,
 #      and the node came up from it;
-#   4. a bare `ryeos`, run on a second clean app root with no terminal, shows
-#      the first-run plan read from the package's init item, refuses
-#      init_plan_unconfirmed, and writes nothing there;
-#   5. the node stops through the stop item and starts again through the
+#   4. on a second clean app root, with no terminal, a bare `ryeos` is the
+#      init item: it reads the profile the item names from the package beside
+#      the binary, and stops on it untrusted, because a development package's
+#      publisher is trusted only through --trust-file, which a bare `ryeos`
+#      does not take; `ryeos init --trust-file` then shows the first-run plan
+#      read from that init item and refuses init_plan_unconfirmed. Neither
+#      writes anything there. The package for this step is a copy, not
+#      node-up's link: the package tree is opened without following links;
+##   5. the node stops through the stop item and starts again through the
 #      start item (node-stop.sh and node-start.sh run `ryeos stop` and
 #      `ryeos start`), and `ryeos node doctor` passes after.
 # Dispatched with host class local, the node runs as a runit host service;
@@ -94,36 +99,67 @@ else
     fail "node-up left no init log in $node_work"
 fi
 
-# 4. A bare `ryeos` on a second clean app root. The binary itself runs here,
-# not the hosted class's shim, so the package beside it is the one read.
+# 4. A second clean app root, with the binary and its package copied to a
+# prefix of their own. The binary itself runs here, not the hosted class's
+# shim, so the package beside it is the one read.
+bare_prefix="$node_work/bare-package"
+bare_share="$bare_prefix/share/ryeos"
 bare_root="$node_work/bare-app-root"
 bare_home="$node_work/bare-home"
-rm -rf "$bare_root" "$bare_home"
-mkdir -p "$bare_root" "$bare_home"
+rm -rf "$bare_prefix" "$bare_root" "$bare_home"
+mkdir -p "$bare_prefix/bin" "$bare_share" "$bare_root" "$bare_home"
+cp "$ryeos_bin" "$bare_prefix/bin/ryeos"
+cp -RL "$share/." "$bare_share/"
+trust_file="$bare_share/.ryeos/PUBLISHER_TRUST.toml"
 bare_out="$logs/lifecycle-items-bare.txt"
-bare_status=0
-HOME="$bare_home" RYEOS_APP_ROOT="$bare_root" timeout 120 "$ryeos_bin" </dev/null >"$bare_out" 2>&1 || bare_status=$?
-sed 's/^/  | /' "$bare_out" | tee -a "$transcript" >/dev/null
-if grep -qF 'FIRST RUN PLAN' "$bare_out"; then
-    note "PASS a bare \`ryeos\` shows the first-run plan"
+: >"$bare_out"
+bare_run() {
+    local status=0
+    printf '$ ryeos %s\n' "$*" >>"$bare_out"
+    HOME="$bare_home" RYEOS_APP_ROOT="$bare_root" timeout 120 "$bare_prefix/bin/ryeos" "$@" </dev/null >"$bare_out.last" 2>&1 || status=$?
+    cat "$bare_out.last" >>"$bare_out"
+    printf '(exit %s)\n' "$status" >>"$bare_out"
+    return "$status"
+}
+wrote_nothing() {
+    if [[ -z "$(find "$bare_root" -mindepth 1 -print -quit)" ]]; then
+        note "PASS $1 wrote nothing to the second app root"
+    else
+        fail "$1 wrote to the second app root: $(find "$bare_root" -mindepth 1 | head -n 5 | tr '\n' ' ')"
+    fi
+}
+if bare_run; then
+    fail "a bare \`ryeos\` on a clean app root went on"
+elif grep -qF "$bare_share/.ryeos/node/init/profiles/" "$bare_out.last" && grep -qF 'not trusted' "$bare_out.last"; then
+    note "PASS a bare \`ryeos\` reads the init item's profile from the package, and stops on its untrusted development publisher"
 else
-    fail "a bare \`ryeos\` showed no first-run plan (see lifecycle-items-bare.txt)"
+    fail "a bare \`ryeos\` did not stop on the package's profile (see lifecycle-items-bare.txt)"
 fi
-if grep -qE 'init item.*/\.ryeos/node/commands/init\.yaml' "$bare_out"; then
+wrote_nothing "a bare \`ryeos\`"
+bare_run init --trust-file "$trust_file" || true
+if grep -qF 'FIRST RUN PLAN' "$bare_out.last"; then
+    note "PASS \`ryeos init --trust-file\` shows the first-run plan"
+else
+    fail "\`ryeos init --trust-file\` showed no first-run plan (see lifecycle-items-bare.txt)"
+fi
+if grep -qF "init item: $bare_share/core/.ryeos/node/commands/init.yaml" "$bare_out.last"; then
     note "PASS the plan is read from the package's init item"
 else
     fail "the plan does not name the package's init item"
 fi
-if ((bare_status != 0)) && grep -qF 'init_plan_unconfirmed' "$bare_out"; then
-    note "PASS with no terminal it refuses init_plan_unconfirmed (exit $bare_status)"
+if grep -qF 'waits for a confirmation, and there is no terminal to ask on' "$bare_out.last"; then
+    note "PASS with no terminal it waits for a confirmation it cannot ask for"
 else
-    fail "a bare \`ryeos\` with no terminal did not refuse init_plan_unconfirmed (exit $bare_status)"
+    fail "with no terminal it did not refuse for want of a confirmation"
 fi
-if [[ -z "$(find "$bare_root" -mindepth 1 -print -quit)" ]]; then
-    note "PASS it wrote nothing to the second app root"
+if ! bare_run init --json --trust-file "$trust_file" && grep -qF '"code": "init_plan_unconfirmed"' "$bare_out.last"; then
+    note "PASS the refusal is init_plan_unconfirmed"
 else
-    fail "a bare \`ryeos\` wrote to the second app root: $(find "$bare_root" -mindepth 1 | head -n 5 | tr '\n' ' ')"
+    fail "the --json refusal is not init_plan_unconfirmed"
 fi
+wrote_nothing "\`ryeos init\` with no confirmation"
+rm -f "$bare_out.last"
+sed 's/^/  | /' "$bare_out" >>"$transcript"
 
 # 5. Stop and start through the items, then doctor.
 stopped=0
