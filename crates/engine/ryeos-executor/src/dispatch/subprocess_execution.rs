@@ -1659,13 +1659,13 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
     // record through `settle_runner_error`, which a caller holding the
     // diagnostics capability reads.
     let step = runner_step(error);
-    let cause = runner_cause(error);
+    let code = runner_cause(error);
     DispatchError::SubprocessRunFailed {
         item_ref,
         step: step.to_owned(),
-        detail: format!("the run failed at step `{step}` (cause `{cause}`)"),
+        detail: format!("the run failed at step `{step}` (cause `{code}`)"),
         thread_id: None,
-        cause: Some(cause),
+        cause: Some(code),
     }
 }
 
@@ -1709,7 +1709,7 @@ fn point_at_stored_reason(
             DispatchError::SubprocessRunFailed {
                 item_ref,
                 step,
-                cause,
+                cause: code,
                 ..
             },
             FailureRecord::Written | FailureRecord::AlreadyHeld,
@@ -1717,11 +1717,11 @@ fn point_at_stored_reason(
             item_ref,
             detail: format!(
                 "the run failed at step `{step}`{}; the reason is in the diagnostics of thread {thread_id}",
-                cause.map_or_else(String::new, |cause| format!(" (cause `{cause}`)")),
+                code.map_or_else(String::new, |code| format!(" (cause `{code}`)")),
             ),
             step,
             thread_id: Some(thread_id.to_owned()),
-            cause,
+            cause: code,
         },
         (mapped, _) => mapped,
     }
