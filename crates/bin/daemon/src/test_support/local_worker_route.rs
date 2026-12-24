@@ -130,6 +130,7 @@ config:
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: admitted_local_worker
   execute: {WORKER_REF}
