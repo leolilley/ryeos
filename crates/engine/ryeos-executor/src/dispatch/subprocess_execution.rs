@@ -1675,11 +1675,22 @@ fn runner_cause(error: &anyhow::Error) -> &'static str {
     use ryeos_engine::error::EngineError;
     error
         .chain()
-        .find_map(|link| match link.downcast_ref::<EngineError>()? {
-            EngineError::SubprocessSpawnFailed { .. } => Some("spawn_failed"),
-            EngineError::IsolationPolicyRefused { .. }
-            | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
-            _ => None,
+        .find_map(|link| {
+            if link
+                .downcast_ref::<ryeos_app::execution_resources::JobMemoryLimitUnavailable>()
+                .is_some()
+                || link
+                    .downcast_ref::<ryeos_app::thread_lifecycle::ProcessContainmentUnavailable>()
+                    .is_some()
+            {
+                return Some("process_scope_unavailable");
+            }
+            match link.downcast_ref::<EngineError>()? {
+                EngineError::SubprocessSpawnFailed { .. } => Some("spawn_failed"),
+                EngineError::IsolationPolicyRefused { .. }
+                | EngineError::IsolationPolicyValueAboveMaximum { .. } => Some("isolation_refused"),
+                _ => None,
+            }
         })
         .unwrap_or("unclassified")
 }
@@ -1937,6 +1948,12 @@ mod runner_error_tests {
         })
         .context("spawn item");
         assert_eq!(runner_cause(&spawn), "isolation_refused");
+        let scope = anyhow::Error::new(ryeos_app::execution_resources::JobMemoryLimitUnavailable {
+            limit_bytes: 1,
+            reason: "/srv/secret".to_owned(),
+        })
+        .context("spawn item");
+        assert_eq!(runner_cause(&scope), "process_scope_unavailable");
         assert_eq!(runner_cause(&anyhow::anyhow!("anything")), "unclassified");
     }
 

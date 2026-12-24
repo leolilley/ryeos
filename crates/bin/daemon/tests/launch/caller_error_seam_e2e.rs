@@ -331,15 +331,23 @@ async fn a_run_failing_before_its_thread_row_names_its_id_and_keeps_its_reason_r
 /// that reason is readable.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_graph_node_running_a_failing_tool_reports_its_cause_and_the_stored_reason() {
+    graph_node_reports_cause("pre_thread", "unclassified").await;
+}
+
+/// The same, where the run fails as an unusable process scope does: the node's
+/// text names the process-scope code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graph_node_whose_process_scope_fails_names_the_process_scope_code() {
+    graph_node_reports_cause("scope", "process_scope_unavailable").await;
+}
+
+async fn graph_node_reports_cause(site: &str, expected_cause: &str) {
     let (h, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user_space, fixture| {
             common::fast_fixture::register_workflow_bundles(state_path, fixture)
         },
         |command| {
-            command.env(
-                ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV,
-                "pre_thread",
-            );
+            command.env(ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV, site);
         },
     )
     .await
@@ -390,7 +398,10 @@ config:
     let error = body["result"]["result"]["error"]
         .as_str()
         .unwrap_or_else(|| panic!("the graph names no node error: {body:#}"));
-    assert!(error.contains("(cause `unclassified`)"), "{error}");
+    assert!(
+        error.contains(&format!("(cause `{expected_cause}`)")),
+        "{error}"
+    );
     let thread_id = error
         .split("diagnostics of thread ")
         .nth(1)

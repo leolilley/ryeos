@@ -6679,6 +6679,16 @@ pub async fn run_and_wait(
     if let Some(text) = super::fault_injection::take(super::fault_injection::Site::PreThread) {
         return Err(anyhow::anyhow!(text).context(RunStep("admit")));
     }
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Scope) {
+        return Err(anyhow::Error::new(
+            ryeos_app::execution_resources::JobMemoryLimitUnavailable {
+                limit_bytes: 1,
+                reason: text,
+            },
+        )
+        .context(RunStep("spawn")));
+    }
     // Prepare only the project facts selected at admission. Live authority
     // remains direct; pinned authority binds its admitted CAS generation.
     let PreparedCasContext {

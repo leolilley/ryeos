@@ -3898,6 +3898,26 @@ pub enum ProcessContainmentRequirement {
     AnyQualifiedContainment,
 }
 
+/// The node reports no qualified descendant containment for a launch whose
+/// signed policy demands one. A typed error, so a failed run's answer can name
+/// it by type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessContainmentUnavailable {
+    pid_namespace_detail: String,
+}
+
+impl std::fmt::Display for ProcessContainmentUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
+            self.pid_namespace_detail
+        )
+    }
+}
+
+impl std::error::Error for ProcessContainmentUnavailable {}
+
 impl ProcessContainmentRequirement {
     /// The containment a root settlement demands: `scope_empty` a cgroup
     /// scope, `containment_empty` any qualified mechanism, and the weaker
@@ -3969,10 +3989,11 @@ impl ProcessContainmentRequirement {
             Self::CgroupScope => Ok(Some(Guarantee::CgroupScope)),
             Self::AnyQualifiedContainment => match containment.enforced_guarantee() {
                 Some(guarantee) => Ok(Some(guarantee)),
-                None => bail!(
-                    "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
-                    containment.pid_namespace.detail
-                ),
+                None => {
+                    return Err(anyhow::Error::new(ProcessContainmentUnavailable {
+                        pid_namespace_detail: containment.pid_namespace.detail.to_string(),
+                    }));
+                }
             },
         }
     }
