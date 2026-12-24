@@ -122,26 +122,35 @@ fn node_key_context(state: &AppState) -> HandlerContext {
 /// A key that holds the capability at scope own through its stored grant, as a
 /// member's key does: it reaches the grants of keys with its own owner.
 fn member_context(state: &AppState, subject: &Ed25519SigningKey) -> HandlerContext {
+    member_context_as(
+        state,
+        subject,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        None,
+    )
+}
+
+/// [`member_context`] for a key that arrives as `class`, forwarded from `origin`.
+fn member_context_as(
+    state: &AppState,
+    subject: &Ed25519SigningKey,
+    class: AuthorizedKeyPrincipalClass,
+    origin: Option<String>,
+) -> HandlerContext {
     let identity = ryeos_app::project_owner::owner_for(state, &typed(subject))
         .expect("the member's owner")
         .principal;
-    HandlerContext::new_with_authority(
-        typed(subject),
-        Vec::new(),
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
-    )
-    .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
-        identity: Some(identity),
-        entries: vec![ryeos_runtime::grant_check::GrantEntry {
-            capability: LIST_CAP.to_owned(),
-            scope: ryeos_runtime::grant_check::Scope::Own,
-            resources: None,
-            conditions: ryeos_runtime::grant_check::Judged::Met,
-            source: ryeos_runtime::grant_check::EntrySource::Direct,
-        }],
-    }))
+    HandlerContext::new_with_authority(typed(subject), Vec::new(), true, Some(class), origin)
+        .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: Some(identity),
+            entries: vec![ryeos_runtime::grant_check::GrantEntry {
+                capability: LIST_CAP.to_owned(),
+                scope: ryeos_runtime::grant_check::Scope::Own,
+                resources: None,
+                conditions: ryeos_runtime::grant_check::Judged::Met,
+                source: ryeos_runtime::grant_check::EntrySource::Direct,
+            }],
+        }))
 }
 
 /// A key that holds the capability at scope any, whoever it is.
@@ -439,11 +448,10 @@ async fn a_key_the_node_holders_record_adds_and_its_forwarded_remote_get_the_pri
     assert_eq!(row(&everything, &member)["issued"]["kind"], "passed_on");
     assert_eq!(row(&everything, &added)["issued"]["kind"], "passed_on");
 
-    let forwarded = HandlerContext::new_with_authority(
-        typed(&added),
-        vec![LIST_CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+    let forwarded = member_context_as(
+        &state,
+        &added,
+        AuthorizedKeyPrincipalClass::RemotePrincipal,
         Some(format!("site:{}", "c".repeat(64))),
     );
     for (who, ctx) in [
