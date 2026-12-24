@@ -42,7 +42,14 @@ fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_stor
     assert_eq!(stop.conditions, wildcard.conditions);
     assert!(!stop.pass_on, "a full-role holder cannot hand the stop on");
     assert!(!role.expiry_required);
-    assert!(role.limits.is_empty());
+    assert_eq!(
+        role.limits,
+        std::collections::BTreeMap::from([(
+            ryeos_node_runtime::remote_delegation::DELEGATION_LIFETIME_LIMIT.to_owned(),
+            2_592_000u64
+        )]),
+        "the longest delegation a full-role holder may sign is the role's data"
+    );
 }
 
 #[test]

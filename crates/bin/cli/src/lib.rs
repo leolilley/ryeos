@@ -8,6 +8,7 @@ mod bundle_set_update;
 mod client_handlers;
 pub mod client_key;
 mod codex_device_login;
+mod command_settings;
 pub mod daemon_preflight;
 pub mod dispatcher;
 mod doctor_external_bindings;

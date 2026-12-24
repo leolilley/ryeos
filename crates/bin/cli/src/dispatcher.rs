@@ -701,7 +701,7 @@ async fn try_dispatch_client_handler(
                 snapshot,
                 "remote-delegate.yaml",
             )?;
-            crate::client_handlers::remote_delegate(app_root, &parameters)
+            crate::client_handlers::remote_delegate(app_root, &matched.command, &parameters)
                 .await
                 .map(ClientHandlerOutcome::json)
         }

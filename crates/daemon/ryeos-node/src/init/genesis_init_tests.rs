@@ -351,6 +351,39 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
 }
 
 #[test]
+fn a_first_holder_signs_a_delegation_of_thirty_days_under_the_installed_full_role() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &report.user_key_fingerprint,
+        &state.join(".ryeos/node/auth/authorized_keys"),
+        &identity,
+    )
+    .unwrap()
+    .expect("the operator's genesis grant");
+    // The roles the grant names, read from the installed role items the way a
+    // request reads them: the limit that comes with the delegate capability is
+    // the one the shipped `full` role declares.
+    let roles: Vec<_> = grant
+        .content
+        .roles
+        .iter()
+        .map(|name| {
+            let role = genesis::read_installed_role(&state, name).unwrap();
+            role.refuse_undeclared_limits().unwrap();
+            role
+        })
+        .collect();
+    let limit = ryeos_node_runtime::remote_delegation::delegation_limit(&roles)
+        .expect("a first holder's grant can delegate");
+    assert_eq!(limit.secs, 2_592_000);
+    assert_eq!(limit.role, "full");
+}
+
+#[test]
 fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
