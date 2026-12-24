@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T20:56:06Z:30055a0c3b0bd741ed5e5073fdba9950e40921cf2612432a265bdac877aa4d79:ed25519.ioPLCbTANcd7aJz2YU3eMiZ8fGAqWXqYCORCiC2+5ugG1z1mpr8dY8a3/7uXSph/B+JxBEQnXt7Eb9i0GLejCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:45:04Z:e8422d29df2ccd3a5e7186f3a5b2982e7fbe8b796d71d1a2634d6e5636447f02:ed25519.v4DFkFC062HY07mJNvSD+MDD0nZgkzLVkBM9Rkp5O6TllA43kcbZfmEj044I6HNmbUXAWrUf/Ao0ikmHpvubBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -187,7 +187,7 @@ policies:
         allowed_access: [deployment_visible]
       resources: []
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -199,6 +199,7 @@ policies:
     max_total_blob_bytes: 738197504
     max_response_bytes: 1073741824
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
     # The verifier's retained realization jointly names Python, the vendor
     # subject and its independently qualified platform. This is a local CAS
     # verification ceiling, never an encoded remote response allowance.
@@ -609,12 +610,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch

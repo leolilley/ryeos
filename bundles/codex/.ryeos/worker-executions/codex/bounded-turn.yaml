@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:f18b1a2ecefc9e5a0fb7145e102dd50e6fc46d2a6b303ef3e6e3d91b189e2b69:ed25519.6BhuI5OpgYUvXztq9EYDOlA3UndY0LCtIwVUoSqJd1uCMbkCzRkyEUKxJH0NC5mewIPmVJb3l1/bUUYz7ViwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T12:59:38Z:3b8d5550ec64fa3c3d2fbf2d5d4eeaff7c560afb00bd3dc335d843313b8727ec:ed25519.3nPXS9n+QIJFY/Z1vDS3ThLmbhHy0CHdR/z9EHiRh4MLafaayxIFHJ4exnDVofoF3O7Mt6ZO5/MzPdqGLS0vCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Run one completion-fenced Codex turn and retain its private candidate for owner review.
@@ -7,6 +7,19 @@ config:
   environment_binding: environment
   required_credential_state: active
   route_set: session
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    credential.account.read: none
+    credential.rate_limits.read: none
+    model.list: none
+    session.persist: none
+    session.read: none
+    session.resume: none
+    session.start: none
+    turn.interrupt: interrupt
+    turn.start: followup
+    turn.steer: followup
   allowed_effect_classes:
     - credential_read
     - external_effect

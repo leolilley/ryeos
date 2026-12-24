@@ -27,6 +27,7 @@ mod init_rerun_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
 mod live_session_gc_e2e;
+mod live_session_route_act_e2e;
 mod node_journal_e2e;
 mod node_start_failure_e2e;
 mod node_status_exit_e2e;
