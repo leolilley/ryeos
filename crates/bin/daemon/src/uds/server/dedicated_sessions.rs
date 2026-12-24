@@ -306,6 +306,8 @@ struct AdmittedSession {
     subject_contract: Option<String>,
     /// The item's signed per-route request pins, empty when it states none.
     route_fixed_params: ryeos_engine::route_fixed_params::RouteFixedParams,
+    /// The item's signed word for each route of its route set.
+    route_acts: ryeos_engine::route_acts::RouteActs,
 }
 
 fn admitted_session_capsule(
@@ -397,12 +399,27 @@ fn admitted_session_capsule(
         Some(value) => ryeos_engine::route_fixed_params::parse_route_fixed_params(value)
             .context("admitted worker execution route_fixed_params is invalid")?,
     };
+    let route_acts = prepared
+        .runtime_data
+        .get("worker_execution")
+        .and_then(|value| value.get("route_acts"))
+        .ok_or_else(|| {
+            anyhow!(
+                "{}: the admitted worker execution names no route_acts",
+                ryeos_engine::route_acts::SESSION_ROUTE_ACT_MISSING
+            )
+        })
+        .and_then(|value| {
+            ryeos_engine::route_acts::parse_route_acts(value)
+                .context("admitted worker execution route_acts is invalid")
+        })?;
     Ok(AdmittedSession {
         capsule_hash,
         bounded_turn,
         continuation,
         subject_contract,
         route_fixed_params,
+        route_acts,
     })
 }
 
@@ -561,6 +578,7 @@ fn require_structured_session_route_effect_contract(
     allowed_effect_classes: &[String],
     recover_upstream_session: bool,
     route_fixed_params: &ryeos_engine::route_fixed_params::RouteFixedParams,
+    route_acts: &ryeos_engine::route_acts::RouteActs,
 ) -> Result<()> {
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
@@ -592,6 +610,13 @@ fn require_structured_session_route_effect_contract(
         &profile.contract,
         route_set,
         route_fixed_params,
+    )?;
+    // Every route of the set names its act, so a profile that gained a route
+    // the item never signed a word for is refused before any worker starts.
+    ryeos_engine::route_acts::check_route_acts_against_profile(
+        &profile.contract,
+        route_set,
+        route_acts,
     )?;
     // A start always binds a credential profile, so only the profile's
     // requirements for that credential kind are judged against this node's
@@ -1248,6 +1273,7 @@ pub(super) async fn start(
         continuation,
         subject_contract,
         route_fixed_params,
+        route_acts,
     } = admitted_session_capsule(state, &request.thread_id, &request.dependency_ref)?;
     if continuation != request.continue_from.is_some() {
         bail!(
@@ -1352,6 +1378,7 @@ pub(super) async fn start(
         &request.allowed_effect_classes,
         request.recover_upstream_session,
         &route_fixed_params,
+        &route_acts,
     )?;
     // A continuation's predecessor is judged before any secret, claim, lock or
     // worker exists, so a refusal leaves nothing to settle.

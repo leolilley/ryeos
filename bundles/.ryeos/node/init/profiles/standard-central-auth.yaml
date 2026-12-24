@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:41:34Z:d52de781af41b5d2f9013826888be97d23336ca89a7a1e69c7fd16cb7fea7521:ed25519.WHff9uOQkDElWT43RRy1zZgHtnqU+nbdmrj7hT1cMhIe987esbeJPW3qdFX6G7P16CteR+LEf73LpVeMZ1MhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T16:45:58Z:71cabe4bb0796c98ea8b358d1a4b1374acaf60e6bbfddb36ab40be7a61db1b54:ed25519.eb88604DLLWP4dB31RVIjDn3ZXDank4rXaLl49nM9M4045yoggCKr7O6H46vpM0t/5k9pdGRLAqgOHTl+GVCBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -623,12 +623,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch

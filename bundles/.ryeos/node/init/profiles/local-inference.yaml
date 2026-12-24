@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:41:34Z:6799966cb8000bdc3255d809157789172a79aa71238f6a32ca7194d1ddd613df:ed25519.SihSdKbGQkKhgptkdKp3HYFsykg1DSGp4WWQjO0bPBZfClx4CpElEdceFo1k5st99LXAYkIi581h4j69hZf7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T16:45:58Z:2a4ac85044e9f165cde5603629aba4fb3a369b8ffc2a68fbddf09bad84dbcae2:ed25519.Rgf9WLbmkeQsXAcufTIHymYwNYkzXoJROO1kfVqRmwvISD+sT1VmKcz1O7g3Z315UglLm4tE45R/71SXP3AjDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -654,12 +654,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch

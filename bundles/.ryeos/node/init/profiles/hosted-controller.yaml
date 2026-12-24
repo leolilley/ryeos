@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:41:34Z:2fef58d69965ae977d3837f240601c639eeefcb171b077e40cbf046748e20014:ed25519.foAXfcnxAuTDd4Cd61O4J8BFrQuMs5srvoOZHiG8IyLlVym8u6qaqBZ5Ne8qJck5L/na04xtUX5zln+p6xfSAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T16:45:58Z:59b8c2741a1ae8c6b2061e9b9ab1dcef94f0ed00b770021ba573b2fe788f9994:ed25519.WZ3c5mTd5q5Z4Xz44Hqc07KwR0VVbpN0Ik0Sop5apMkD1ypvXR5d60Skk5hXGeF4mhhlFXEJBrRKSPYh65VPDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -689,12 +689,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch
       - ryeos.execute.tool.ryeos/core/verify

@@ -327,6 +327,7 @@ fn build_app_state(
         extensions: {
             let extensions = ryeos_app::extension_state::ExtensionState::new();
             extensions.insert(Arc::new(crate::owner_resolvers::registry()));
+            extensions.insert(Arc::new(crate::value_resolvers::registry()));
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
