@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T03:31:13Z:acac9c0a7d2bf3cf5a86681d4481469ca8917a59a8f789d6078f654bdc636549:ed25519.WfPReBm0u1txyuXCD2e4ICQE+5vM1CwOBKYcT4M71XFZ1ueHN8XRexDr1TxTTA97+X2gRLBALI3UXRX0OKrrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T21:50:02Z:5cdb210b44ca930064729ed6e3cb09713c0b49777e65bd42d3f84e8d13853d1f:ed25519.7xYsCP06246ZmBxrBrK2U+2z6K9SsBRkT7hlSGC4r/IbhrxD8mMqGt+fND92WDhzgb+YTiu6ZRA5eX81Y4tCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -75,8 +75,8 @@ read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
 50) and `cursor`. Each row carries the fingerprint, label, principal class,
 scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
 or `revoked` (a revoked grant stays listed from its revocation tombstone). Each
-row also names the roles its grant gives (`roles`). The operator sees every grant and how it was issued (`issued`).
-Any other verified key sees only the grants of keys with its own owner (its own
+row also names the roles its grant gives (`roles`). A holder admitted at scope any sees every grant and how it was issued (`issued`).
+A holder at scope own sees only the grants of keys with its own owner (its own
 grant and those of the other keys its owner's principal record adds) and never `issued`; the page total counts only
 those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
 for every caller when any revocation tombstone on the node fails to verify:
