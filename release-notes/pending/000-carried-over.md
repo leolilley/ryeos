@@ -1726,7 +1726,7 @@ Operator steps:
 
 ### version crates/daemon/ryeos-api/src/handlers/grants_list.rs::SCHEMA
 
-The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. The operator sees every grant and who granted it; any other verified key sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
+The core read service `service:identity/grants/list` answers on the schema `ryeos.read.identity.grants.list/v1`: the node's authorized-key grants on the shared read envelope. A key that holds the list capability at scope any sees every grant and who granted it; a key that holds it at scope own sees only the grants of keys with its own owner, without the granting authority. It is new in this release; nothing stored holds the schema.
 
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
