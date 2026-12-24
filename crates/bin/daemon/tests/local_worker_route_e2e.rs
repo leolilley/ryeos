@@ -17,12 +17,13 @@ use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
 use common::local_worker_route;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
+/// Start a node with the fixture route and plant the directive in a project
+/// the node account can read.
+async fn start_with_route() -> (DaemonHarness, tempfile::TempDir) {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         local_worker_route::plant(state_path, fixture, &local_worker_route::worker_binary()?)
     };
-    let (mut h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
+    let (h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
         cmd.env(
             "RUST_LOG",
             "info,ryeosd=debug,ryeos_executor=debug,ryeos_app=debug",
@@ -31,17 +32,22 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     .await
     .expect("start daemon with the local worker route fixture");
     local_worker_route::assert_transport(&h.state_path).expect("signed record names a worker");
-
     let project = common::process_scopes::tempdir().expect("project tempdir");
     local_worker_route::plant_directive(project.path(), "test/local_route", &fixture)
         .expect("plant directive");
     common::process_scopes::hand_over(project.path())
         .expect("hand the project to the node account");
+    (h, project)
+}
+
+/// Run the planted directive once and return the answer text; a run that does
+/// not succeed panics with what the node knows about it.
+async fn run_directive(h: &mut DaemonHarness, project: &Path) -> String {
     let (status, body) = tokio::time::timeout(
         std::time::Duration::from_secs(60),
         h.post_execute(
             "directive:test/local_route",
-            project.path().to_str().unwrap(),
+            project.to_str().unwrap(),
             serde_json::json!({}),
         ),
     )
@@ -51,9 +57,9 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
     if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         let stderr = h.drain_stderr_nonblocking().await;
-        let threads = failure_threads(&h).await;
+        let threads = failure_threads(&*h).await;
         let modes = modes_under(&[
-            project.path(),
+            project,
             &h.state_path
                 .join(".ryeos/bundles")
                 .join(local_worker_route::BUNDLE),
@@ -62,30 +68,53 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
             "the run did not succeed: {status}\nbody={body:#}\n--- owners and modes (uid:gid mode path) ---\n{modes}\n--- threads (diagnostics, detail, chain) ---\n{threads}\n--- daemon stderr ---\n{stderr}"
         );
     }
+    let text = body["result"]["result"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     assert!(
-        body["result"]["result"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(local_worker_route::ANSWER_PREFIX),
+        text.contains(local_worker_route::ANSWER_PREFIX),
         "the run's text is the worker's answer: {body:#}"
     );
-    // The record is read through the daemon's replay service: a raw SQLite
-    // open of the node's operational store is refused outside the daemon.
-    let root = h
-        .list_threads(20)
+    text
+}
+
+/// The provider-call observations of every root thread, read through the
+/// daemon's replay service (a raw SQLite open of the node's operational
+/// store is refused outside the daemon): `(thread_id, record_hash, source)`.
+async fn provider_observations(h: &DaemonHarness) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    for thread in h.list_threads(20).await.expect("list threads") {
+        if thread.thread_id != thread.chain_root_id {
+            continue;
+        }
+        let events = h
+            .existing_thread_events(&thread.thread_id)
+            .await
+            .expect("the root thread's events");
+        for (kind, payload) in events {
+            if kind != "provider_call_observation_recorded" {
+                continue;
+            }
+            let hash = payload["record_hash"]
+                .as_str()
+                .expect("an observation names its record")
+                .to_owned();
+            let source = payload["source"].as_str().map(str::to_owned);
+            out.push((thread.thread_id.clone(), hash, source));
+        }
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
+    let (mut h, project) = start_with_route().await;
+    run_directive(&mut h, project.path()).await;
+    let hashes: std::collections::BTreeSet<String> = provider_observations(&h)
         .await
-        .expect("list threads")
         .into_iter()
-        .find(|thread| thread.thread_id == thread.chain_root_id)
-        .expect("the run's root thread");
-    let events = h
-        .existing_thread_events(&root.thread_id)
-        .await
-        .expect("the root thread's events");
-    let hashes: std::collections::BTreeSet<String> = events
-        .iter()
-        .filter(|(kind, _)| kind == "provider_call_observation_recorded")
-        .filter_map(|(_, payload)| payload.get("record_hash")?.as_str().map(str::to_owned))
+        .map(|(_, hash, _)| hash)
         .collect();
     assert_eq!(
         hashes.len(),
@@ -96,6 +125,38 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
         hashes.iter().next().map(String::len),
         Some(64),
         "the record hash is a sha256: {hashes:?}"
+    );
+    h.stop_gracefully().await.expect("stop the node");
+}
+
+/// The same request is answered from its record. The worker's answer names
+/// its own process and the request's place in it, so an answer the worker
+/// gave a second time would not carry the first one's bytes: equal bytes
+/// mean the worker was not asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
+    let (mut h, project) = start_with_route().await;
+    let first = run_directive(&mut h, project.path()).await;
+    let second = run_directive(&mut h, project.path()).await;
+    assert_eq!(
+        second, first,
+        "the replayed answer carries the recorded bytes"
+    );
+    let observations = provider_observations(&h).await;
+    let hashes: std::collections::BTreeSet<&str> = observations
+        .iter()
+        .map(|(_, hash, _)| hash.as_str())
+        .collect();
+    assert_eq!(
+        hashes.len(),
+        1,
+        "both runs name one provider-call record: {observations:?}"
+    );
+    assert!(
+        observations
+            .iter()
+            .any(|(_, _, source)| source.as_deref() == Some("replay")),
+        "the second run's observation is a replay: {observations:?}"
     );
     h.stop_gracefully().await.expect("stop the node");
 }
