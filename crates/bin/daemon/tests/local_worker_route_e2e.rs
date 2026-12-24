@@ -186,7 +186,7 @@ async fn live_contacts(h: &DaemonHarness) -> usize {
 /// inherited socket), so "no contact" is what the replay can be shown to be.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replay_makes_no_live_contact() {
-    let (mut h, _fixture, project) = start_with_route().await;
+    let (mut h, fixture, project) = start_with_route().await;
     let first = run_directive(&mut h, project.path(), ROUTE_A).await;
     assert_eq!(
         live_contacts(&h).await,
@@ -203,16 +203,13 @@ async fn a_replay_makes_no_live_contact() {
     );
 
     // A request the record does not cover: the same route, another prompt.
-    let original = project.path().join(".ryeos/directives/test/local_route.md");
-    let other = std::fs::read_to_string(&original)
-        .expect("read the planted directive")
-        .replace("name: local_route", "name: local_route_new")
-        .replace("Say anything.", "Say something else.");
-    std::fs::write(
-        project
-            .path()
-            .join(".ryeos/directives/test/local_route_new.md"),
-        other,
+    local_worker_route::plant_directive_saying(
+        project.path(),
+        "test/local_route_new",
+        &fixture,
+        local_worker_route::PROVIDER_ID,
+        local_worker_route::MODEL_A,
+        "Say something else.",
     )
     .expect("plant the uncovered request");
     common::process_scopes::hand_over(project.path())
