@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T07:05:07Z:4710e14baeb30b62f8f78692a160a020014bc15d28f1cf82f936b042a4804e8b:ed25519.2kIuGD2A0OgDmaqtjFba/FerZUQc+MEgmgC9iskoP4G17Vkh9CPU4oxt+pEsdoh0eG8XURjUH8DS9HA5E1ybBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:05:19Z:a5129f5117a46c1034fe23de2ad4070f8778b550ad5d69c0c97201e15b734dec:ed25519.yKHIAiJqk8nebBoJRVOWrGC9CxKjYuwmetr5paJiBBmLnYID8AVRKIPQ/KwSdVqWPT/3AJs8mAiqQReM5xo7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -43,7 +43,11 @@ def entry(scope):
         + ("      - fact: host_enforces_tool_limits\n" if launches(name) and not os.environ.get("MEMBER_ROLE_NO_HOST_LIMITS") else "")
         + "    pass_on: false\n"
     )
-body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+# A role states the notice before a grant ends, the data period and the
+# leaver role: a member of this proof's node gets no notice, no data period
+# and no leaver role.
+body = ("capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
+        "notice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n")
 text = open(node_pem).read()
 der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
 at = der.find(bytes.fromhex("04220420"))
