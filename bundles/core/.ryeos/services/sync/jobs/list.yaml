@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-24T02:47:12Z:b691b9e90189ddd422cc1bc621237af6b43d37bae8e79eadb02dbf60e536e30e:ed25519.2E5NpyHqj43csWxhoOdXOiQv8Qa4Rx5SCoeFoLRcXROJQCvXoyNCiXiBgz1VH+iwvu4DMf3toqjVfSSxh8VhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:48:54Z:566c274fdf40b57c7602889ef388da6dbc07848239501f81d125a2b29cea46bb:ed25519.T/tJHltbklum3j7T9zMd2qXJtv5v89Y3boyG23v8OCFVnBawZIbcWw5E/+r9VghAbxXlhtyjgju3sgGLi6B7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:
-  none: true
+  record_kind: sync_project
+  request_field: [project]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.sync/jobs/list"]
 schema:
@@ -10,6 +13,6 @@ schema:
   limit: number?
   peer: string?
   project: string?
-description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer"
-# Sync jobs are node-global with no owner: the handler admits only the node operator, and nothing a peer node calls reads them.
+description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer, and a project is named by its whole identity (pid:v1:<owner>/<name>)"
+# A call naming a project is judged at that project's owner; a call naming none is node-wide, so only a caller at scope any lists jobs, and a job recorded with no project is reachable only that way.
 disclosure: {}

@@ -9198,6 +9198,16 @@ impl StateDb {
             .list_sync_jobs_by_operation_type_before(operation_type, before, limit)
     }
 
+    pub fn list_sync_jobs_by_project_before(
+        &self,
+        project_identity: &str,
+        before: Option<(&str, &str)>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SyncJobRecord>> {
+        self.operational()?
+            .list_sync_jobs_by_project_before(project_identity, before, limit)
+    }
+
     pub fn list_active_sync_jobs_by_operation_type(
         &self,
         operation_type: &str,

@@ -131,6 +131,7 @@ fn plant_activation(state: &ryeos_app::state::AppState, program_digest: &str) ->
         .state_store
         .with_state_db(|db| {
             db.create_sync_job(&ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: MANAGED_ACTIVATION_OPERATION.to_owned(),
                 operation: operation.to_value().unwrap(),

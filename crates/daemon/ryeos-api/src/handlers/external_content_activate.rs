@@ -138,6 +138,7 @@ fn reserve_activation_job(
             Some(existing) => (existing, true),
             None => (
                 db.create_sync_job(&ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.to_owned(),
                     operation_type: MANAGED_ACTIVATION_OPERATION.to_owned(),
                     operation: operation.clone(),
@@ -3414,6 +3415,7 @@ mod tests {
         let existing = state_store
             .with_state_db(|db| {
                 db.create_sync_job(&ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: MANAGED_ACTIVATION_OPERATION.to_owned(),
                     operation: operation.to_value()?,

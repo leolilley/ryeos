@@ -3039,6 +3039,7 @@ fn seed_source_exported_handoff_with_kind(
     store.with_state_db(|db| {
         db.create_sync_job_with_initial_progress(
             &NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value()?,
@@ -3436,6 +3437,7 @@ fn plant_target_abort_state(
             job_id: Some(job_id.clone()),
         },
         &NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
             operation: target_operation.to_value()?,
