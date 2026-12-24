@@ -12,4 +12,5 @@ The `bundle_staging` node policy section is now schema 2. Its per-key bounds, `m
 
 Detector: a node whose installed policy generation holds `bundle_staging` at schema 1 refuses to start, naming the section, the stored and required schemas and the cure command
 Operator steps:
+- Only a stage made by a build from before stage records sealed their owning identity (before commit fce71bc55e) can be unowned, and it counts only against the node's bounds. To remove one, run `ryeos bundle stage-clear` with a key holding `ryeos.execute.service.bundle/stage-clear` at scope any.
 - With the daemon stopped, run the command the refusal prints: `ryeos node reset policy-generation --node-profile <profile> --host-class <host-class> --confirm`, adding `--reset-section bundle_staging` if you applied your own `bundle_staging` values, and then re-apply them with `ryeos node policy-apply` under the new field names.
