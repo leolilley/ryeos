@@ -53,14 +53,15 @@ pub(super) fn import_with_verified<T>(
     let guard = authority.acquire_shared_guard()?;
     let cas = authority.cas_store()?;
 
-    let witness_owner = witness_owner(&state, &authority, &guard, limits, &request.witness_hash)?
-        .ok_or_else(|| {
-        crate::handler_error::typed_refusal(
-            "product_witness_absent",
-            404,
-            "the witness names no published product on this node",
-        )
-    })?;
+    let witness_owner =
+        signed_witness_owner(&state, &authority, &guard, limits, &request.witness_hash)?
+            .ok_or_else(|| {
+                crate::handler_error::typed_refusal(
+                    "product_witness_absent",
+                    404,
+                    "the witness names no published product on this node",
+                )
+            })?;
     let exact = super::product_receipt::load_product_source(
         &state,
         &authority,
@@ -300,6 +301,29 @@ pub(super) fn witness_owner(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     witness_hash: &str,
 ) -> anyhow::Result<Option<String>> {
+    witness_owner_judging(state, authority, guard, limits, witness_hash, false)
+}
+
+/// [`witness_owner`] for a call that acts on the witness: one this node did
+/// not sign is refused on its signature, not taken for an absent one.
+pub(super) fn signed_witness_owner(
+    state: &AppState,
+    authority: &ryeos_state::PinnedStateAuthority,
+    guard: &ryeos_state::CasMutationGuard,
+    limits: ryeos_state::object_closure::ObjectClosureLimits,
+    witness_hash: &str,
+) -> anyhow::Result<Option<String>> {
+    witness_owner_judging(state, authority, guard, limits, witness_hash, true)
+}
+
+fn witness_owner_judging(
+    state: &AppState,
+    authority: &ryeos_state::PinnedStateAuthority,
+    guard: &ryeos_state::CasMutationGuard,
+    limits: ryeos_state::object_closure::ObjectClosureLimits,
+    witness_hash: &str,
+    refuse_unsigned: bool,
+) -> anyhow::Result<Option<String>> {
     if !lillux::valid_hash(witness_hash) {
         return Ok(None);
     }
@@ -312,11 +336,12 @@ pub(super) fn witness_owner(
     // that is not yet accepted) is not a published product of this node: it
     // names no owner, and a call that names it is judged as for a witness the
     // node does not hold.
-    if attestation
-        .verify_with_key(state.identity.verifying_key())
-        .is_err()
-    {
-        return Ok(None);
+    if let Err(error) = attestation.verify_with_key(state.identity.verifying_key()) {
+        return if refuse_unsigned {
+            Err(error.into())
+        } else {
+            Ok(None)
+        };
     }
     let Ok(evidence) = ProductCaptureEvidence::from_attestation(&attestation) else {
         return Ok(None);

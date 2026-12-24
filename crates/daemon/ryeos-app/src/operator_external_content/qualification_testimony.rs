@@ -1371,15 +1371,12 @@ struct AttesterGrant {
 /// The attester must hold a current node-signed `remote_principal` grant. Its
 /// key and configured origin site come from that grant alone.
 fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<AttesterGrant> {
-    let authority =
-        crate::operator_authority::admitted_operator_authority_for_principal(state, principal)?;
-    ensure!(
-        authority.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal,
-        "remote qualification attester must hold a remote_principal grant"
-    );
     let fingerprint = principal
         .strip_prefix("fp:")
         .context("remote qualification attester is not a fingerprint principal")?;
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        anyhow::anyhow!("remote qualification attester is not canonical: {error}")
+    })?;
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
         fingerprint,
         &state.config.authorized_keys_dir,
@@ -1387,12 +1384,16 @@ fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<A
     )?
     .context("remote qualification attester grant was revoked")?;
     ensure!(
-        grant.source_file_hash == authority.grant_digest,
-        "remote qualification attester grant changed while it was read"
+        grant.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal,
+        "remote qualification attester must hold a remote_principal grant"
     );
+    let origin_site_id = grant
+        .configured_origin_site_id
+        .clone()
+        .context("remote qualification attester grant has no configured origin site")?;
     Ok(AttesterGrant {
         key: grant.public_key,
-        origin_site_id: authority.origin_site_id,
+        origin_site_id,
     })
 }
 

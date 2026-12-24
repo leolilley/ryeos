@@ -336,7 +336,7 @@ fn select_products_verified(
         // The witness is read under the key it names as its owner; whether
         // this caller may use it was judged at the gate against that record.
         let witness = super::product_qualification::with_state_guard(&authority, |guard| {
-            let owner = super::retained_product::witness_owner(
+            let owner = super::retained_product::signed_witness_owner(
                 state,
                 &authority,
                 guard,
