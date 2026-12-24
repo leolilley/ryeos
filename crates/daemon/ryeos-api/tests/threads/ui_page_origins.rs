@@ -63,6 +63,46 @@ impl CompiledResponseMode for MustNotRunCompiled {
     }
 }
 
+/// A response mode that records what a route is handed: the principal, the
+/// captures, the body and nothing the request's headers say.
+struct Probe;
+
+static PROBED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+impl ResponseMode for Probe {
+    fn key(&self) -> &'static str {
+        "probe"
+    }
+    fn compile(
+        &self,
+        _raw: &RawRouteSpec,
+    ) -> Result<Arc<dyn CompiledResponseMode>, RouteConfigError> {
+        Ok(Arc::new(ProbeCompiled))
+    }
+}
+
+struct ProbeCompiled;
+
+#[axum::async_trait]
+impl CompiledResponseMode for ProbeCompiled {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    async fn handle(
+        &self,
+        _compiled: &CompiledRoute,
+        ctx: RouteDispatchContext,
+    ) -> Result<Response, RouteDispatchError> {
+        let mut captures: Vec<_> = ctx.captures.iter().collect();
+        captures.sort();
+        PROBED.lock().unwrap().push(format!(
+            "{:?}|{captures:?}|{:?}|{}",
+            ctx.principal, ctx.body_raw, ctx.request_parts.method
+        ));
+        Ok(StatusCode::OK.into_response())
+    }
+}
+
 fn policy(pages: &[&str], max_age: u64) -> UiBrowserSessionPolicy {
     UiBrowserSessionPolicy {
         schema: 8,
@@ -119,6 +159,7 @@ fn api_state(pages: &[&str], max_age: u64) -> (tempfile::TempDir, impl Sized, Ap
     state.node_policy = generation(pages, max_age);
     let mut modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     modes.register(Arc::new(MustNotRun));
+    modes.register(Arc::new(Probe));
     let routes = [
         route(
             "t/page",
@@ -127,6 +168,7 @@ fn api_state(pages: &[&str], max_age: u64) -> (tempfile::TempDir, impl Sized, Ap
             json!({"mode":"static","status":200,"content_type":"text/plain","body_b64":"aGk="}),
         ),
         route("t/call", "/call", &["POST"], json!({"mode":"must_not_run"})),
+        route("t/probe", "/probe", &["POST"], json!({"mode":"probe"})),
     ];
     let table = ryeos_api::routes::build_route_table(&routes, &modes)
         .unwrap_or_else(|errors| panic!("routes do not compile: {errors:?}"));
@@ -332,4 +374,22 @@ async fn no_answer_carries_allow_credentials() {
         );
     }
     let _ = StatusCode::OK.into_response();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listed_origin_and_a_made_up_one_hand_the_route_equal_request_facts() {
+    let (_tmp, _owner, api) = api_state(&[PAGE], 600);
+    for origin in [None, Some(PAGE), Some(OTHER), Some("null")] {
+        let headers: Vec<(&str, &str)> = origin.map(|o| ("origin", o)).into_iter().collect();
+        let response = send(&api, Method::POST, "/probe", &headers).await;
+        assert_eq!(response.status(), StatusCode::OK, "{origin:?}");
+        // Only what the answer says about the page differs.
+        let listed = response
+            .headers()
+            .contains_key("access-control-allow-origin");
+        assert_eq!(listed, origin == Some(PAGE), "{origin:?}");
+    }
+    let seen = PROBED.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert!(seen.windows(2).all(|pair| pair[0] == pair[1]), "{seen:?}");
 }
