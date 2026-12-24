@@ -115,6 +115,13 @@ async fn a_request_submitted_with_stop_is_applied_when_the_node_starts_again() -
 {
     let (mut daemon, _fixture) = DaemonHarness::start_fast().await?;
     let key = daemon.user_key.clone().expect("fast fixture operator key");
+    // The operator stops by the name its grant carries, not by its wildcard.
+    assert!(
+        common::fast_fixture::operator_first_holder_capabilities()
+            .iter()
+            .any(|capability| capability.name == STOP_CAPABILITY),
+        "the operator's grant names the stop"
+    );
     let delivery = signed_delivery(&daemon, &key).await?;
     let request_digest = delivery.request.digest()?;
 
@@ -181,63 +188,85 @@ async fn post_as(
     Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
 }
 
-/// A key that may queue an offline operation but holds no stop scope is
-/// refused `stop: now` with `offline_stop_scope_required`, nothing is queued
-/// and the node keeps serving; the same key queues the request without a stop.
-/// The holder of the stop scope stopping the node, and the restart applying
-/// what was queued, is the test above.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_queue_only_key_is_refused_a_stop_and_nothing_is_queued() -> anyhow::Result<()> {
-    let queue_only = Ed25519SigningKey::from_seed(&[191_u8; 32]);
-    let grant_to = queue_only.clone();
+const STOP_CAPABILITY: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
+
+/// The queue scopes a key needs to submit a request, with no stop.
+const QUEUE_SCOPES: [&str; 4] = [
+    "ryeos.execute.service.offline-operations/submit",
+    "ryeos.execute.service.offline-operations/facts",
+    "ryeos.execute.service.offline-operations/status",
+    "ryeos.offline.node.allow-restart",
+];
+
+/// A key holding `capabilities` is refused `stop: now` with
+/// `offline_stop_scope_required`, nothing is queued and the node keeps
+/// serving; the same key queues the request without a stop.
+async fn assert_a_stop_is_refused_and_nothing_is_queued(
+    seed: u8,
+    capabilities: Vec<ryeos_node_runtime::grant_body::GrantCapability>,
+) -> anyhow::Result<()> {
+    let key = Ed25519SigningKey::from_seed(&[seed; 32]);
+    let grant_to = key.clone();
     let plant = move |state: &std::path::Path,
                       _user: &std::path::Path,
                       fixture: &common::fast_fixture::FastFixture|
           -> anyhow::Result<()> {
-        common::fast_fixture::write_authorized_key_with_scopes(
+        common::fast_fixture::write_authorized_key_with_capabilities(
             state,
             &grant_to,
             &fixture.node,
-            &[
-                "ryeos.execute.service.offline-operations/submit",
-                "ryeos.execute.service.offline-operations/facts",
-                "ryeos.execute.service.offline-operations/status",
-                "ryeos.offline.node.allow-restart",
-            ],
+            &capabilities,
         )
     };
     let (daemon, _fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
-    let delivery = signed_delivery(&daemon, &queue_only).await?;
+    let delivery = signed_delivery(&daemon, &key).await?;
 
-    let (status, reply) = post_as(
-        &daemon,
-        &queue_only,
-        "/offline-operations",
-        body(&delivery, true),
-    )
-    .await?;
+    let (status, reply) =
+        post_as(&daemon, &key, "/offline-operations", body(&delivery, true)).await?;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
     assert_eq!(reply["code"], "offline_stop_scope_required", "{reply}");
-    assert_eq!(
-        reply["required_scope"], "ryeos.execute.service.offline-operations/stop",
-        "{reply}"
-    );
+    assert_eq!(reply["required_scope"], STOP_CAPABILITY, "{reply}");
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let (status, report) = get_as(&daemon, &queue_only, "/offline-operations").await?;
+    let (status, report) = get_as(&daemon, &key, "/offline-operations").await?;
     assert!(status.is_success(), "the node stopped without the scope");
     assert!(report["queued"].as_array().expect("queued").is_empty());
 
     // Queueing without a stop is still allowed to the same key.
-    let (status, reply) = post_as(
-        &daemon,
-        &queue_only,
-        "/offline-operations",
-        body(&delivery, false),
-    )
-    .await?;
+    let (status, reply) =
+        post_as(&daemon, &key, "/offline-operations", body(&delivery, false)).await?;
     assert!(status.is_success(), "{status}: {reply}");
     assert_eq!(reply["stop"], "not_requested");
     Ok(())
+}
+
+fn named(scopes: &[&str]) -> Vec<ryeos_node_runtime::grant_body::GrantCapability> {
+    scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
+        .collect()
+}
+
+/// A key that may queue an offline operation but holds no stop scope.
+/// The holder of the stop scope stopping the node, and the restart applying
+/// what was queued, is the test above.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_only_key_is_refused_a_stop_and_nothing_is_queued() -> anyhow::Result<()> {
+    assert_a_stop_is_refused_and_nothing_is_queued(191, named(&QUEUE_SCOPES)).await
+}
+
+/// A wildcard never carries the stop: a key whose grant holds `*` beside
+/// the queue scopes, and does not name the stop, is refused the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wildcard_key_that_does_not_name_the_stop_is_refused_it() -> anyhow::Result<()> {
+    let mut capabilities = named(&["*"]);
+    capabilities.extend(named(&QUEUE_SCOPES));
+    assert!(
+        capabilities
+            .iter()
+            .all(|capability| capability.name != STOP_CAPABILITY),
+        "the grant under test does not name the stop"
+    );
+    assert_a_stop_is_refused_and_nothing_is_queued(192, capabilities).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
