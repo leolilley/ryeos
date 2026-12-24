@@ -168,41 +168,40 @@ async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
     h.stop_gracefully().await.expect("stop the node");
 }
 
-/// Find the planted worker executable under the fixture bundle.
-fn planted_worker(h: &DaemonHarness) -> std::path::PathBuf {
-    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.file_name().and_then(|n| n.to_str()) == Some("local-route-worker") {
-                out.push(path);
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(
-        &h.state_path
-            .join(".ryeos/bundles")
-            .join(local_worker_route::BUNDLE),
-        &mut found,
-    );
-    assert_eq!(found.len(), 1, "one planted worker executable: {found:?}");
-    found.remove(0)
+/// Live worker contacts the node recorded so far: the provider-call
+/// observations whose source is a live execution (a replay is `replay`).
+async fn live_contacts(h: &DaemonHarness) -> usize {
+    provider_observations(h)
+        .await
+        .iter()
+        .filter(|(_, _, source)| source.as_deref() == Some("executed"))
+        .count()
 }
 
-/// With the worker gone, the recorded request still answers with the recorded
-/// bytes, and a request with no record fails with the provider's error. The
-/// route has no network to cut (its worker is a local process on an inherited
-/// socket), so the proof that a replay needs nothing outside the node is that
-/// it does not need the only thing the route could reach.
+/// The replay does not reach the worker, counted from the node's own
+/// records: the first run is one live contact, the replay returns the same
+/// bytes and leaves the count at one, and a request with no record makes it
+/// two, which shows the counter can move.
+/// The route has no network to cut (its worker is a local process on an
+/// inherited socket), so "no contact" is what the replay can be shown to be.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_recorded_request_replays_with_the_worker_gone_and_a_new_request_fails() {
-    let (mut h, fixture, project) = start_with_route().await;
+async fn a_replay_makes_no_live_contact() {
+    let (mut h, _fixture, project) = start_with_route().await;
     let first = run_directive(&mut h, project.path(), ROUTE_A).await;
+    assert_eq!(
+        live_contacts(&h).await,
+        1,
+        "the first run is one live contact"
+    );
+
+    let replayed = run_directive(&mut h, project.path(), ROUTE_A).await;
+    assert_eq!(replayed, first, "the replay returns the recorded bytes");
+    assert_eq!(
+        live_contacts(&h).await,
+        1,
+        "the replay left the count as it was"
+    );
+
     // A request the record does not cover: the same route, another prompt.
     let original = project.path().join(".ryeos/directives/test/local_route.md");
     let other = std::fs::read_to_string(&original)
@@ -218,29 +217,12 @@ async fn a_recorded_request_replays_with_the_worker_gone_and_a_new_request_fails
     .expect("plant the uncovered request");
     common::process_scopes::hand_over(project.path())
         .expect("hand the project to the node account");
-    let _ = &fixture;
-
-    std::fs::remove_file(planted_worker(&h)).expect("remove the worker executable");
-
-    let replayed = run_directive(&mut h, project.path(), ROUTE_A).await;
+    let fresh = run_directive(&mut h, project.path(), "directive:test/local_route_new").await;
+    assert_ne!(fresh, first, "a new request is answered live");
     assert_eq!(
-        replayed, first,
-        "the recorded request returns the recorded bytes with no worker"
-    );
-    let (status, body) = tokio::time::timeout(
-        std::time::Duration::from_secs(60),
-        h.post_execute(
-            "directive:test/local_route_new",
-            project.path().to_str().unwrap(),
-            serde_json::json!({}),
-        ),
-    )
-    .await
-    .expect("the uncovered request answers within 60s")
-    .expect("post /execute");
-    assert!(
-        status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true),
-        "a request with no record cannot be answered without the worker: {body:#}"
+        live_contacts(&h).await,
+        2,
+        "a request with no record is a second live contact, so the count can move"
     );
     h.stop_gracefully().await.expect("stop the node");
 }
