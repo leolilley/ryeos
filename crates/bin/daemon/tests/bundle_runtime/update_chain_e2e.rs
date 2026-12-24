@@ -309,7 +309,6 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
         0,
         None,
     );
-    b.respawn_with(|_| {}).await.expect("start again");
     let first = update(&mut b, &one).await;
     assert_applied(&b, "1.0.0");
     for _ in 0..2 {
