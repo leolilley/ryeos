@@ -28,7 +28,7 @@ use ryeos_state::{
     NewSyncJobAttempt, SyncJobAttemptState, SyncJobRecord, SyncJobState, SyncJobUpdate,
 };
 
-const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
+pub(crate) const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
 const OPERATION_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_operation.v1";
 const PROGRESS_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_progress.v1";
 const RESPONSE_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_result.v1";
@@ -544,7 +544,10 @@ async fn execute_operation(
                     },
                     phase: if retryable { "retryable" } else { "failed" },
                     error: Some(message),
-                    result: serde_json::to_value(&progress)?,
+                    result: crate::remote::move_job::with_error_code(
+                        Some(serde_json::to_value(&progress)?),
+                        &crate::remote::move_job::error_code(&failure.error),
+                    ),
                     heads: progress.merge_snapshot_hash.clone().into_iter().collect(),
                 },
             )?;
@@ -1204,7 +1207,10 @@ fn terminalize_without_attempt(
                 uploaded_hashes: job.uploaded_hashes.clone(),
                 fetched_hashes: job.fetched_hashes.clone(),
                 last_error: Some(bounded_error(&format!("{error:#}"))),
-                result: job.result.clone(),
+                result: Some(crate::remote::move_job::with_error_code(
+                    job.result.clone(),
+                    &crate::remote::move_job::error_code(error),
+                )),
             },
         )
     })
@@ -1229,7 +1235,10 @@ fn terminalize_if_exhausted(state: &AppState, job_id: &str) -> Result<()> {
                     last_error: Some(
                         "project-head reconciliation exhausted its admitted attempts".to_owned(),
                     ),
-                    result: job.result,
+                    result: Some(crate::remote::move_job::with_error_code(
+                        job.result,
+                        "attempts_exhausted",
+                    )),
                 },
             )
         })?;

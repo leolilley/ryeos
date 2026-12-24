@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:49Z:795548cb6935cadbaba00b5b56ae7311e016650914c2cab3021d6a83d2cca91e:ed25519.pEAuumh8cJHqL7zU/1nnA2vkQfe9WP3+RwiTBC6bYVYJrvOeXaxiGIiOl+DPD1cxTwuAIRrLbMgb/u2z6VJvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T02:47:12Z:b691b9e90189ddd422cc1bc621237af6b43d37bae8e79eadb02dbf60e536e30e:ed25519.2E5NpyHqj43csWxhoOdXOiQv8Qa4Rx5SCoeFoLRcXROJQCvXoyNCiXiBgz1VH+iwvu4DMf3toqjVfSSxh8VhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:
@@ -8,6 +8,8 @@ required_caps: ["ryeos.execute.service.sync/jobs/list"]
 schema:
   state: string?
   limit: number?
-description: "List durable distributed sync jobs with optional state filtering"
+  peer: string?
+  project: string?
+description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer"
 # Sync jobs are node-global with no owner: the handler admits only the node operator, and nothing a peer node calls reads them.
 disclosure: {}
