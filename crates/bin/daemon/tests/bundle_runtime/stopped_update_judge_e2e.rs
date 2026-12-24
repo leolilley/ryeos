@@ -124,6 +124,8 @@ async fn a_second_holder_of_the_replace_grant_is_not_refused_for_who_it_is() {
         &[scope.as_str()],
     )
     .expect("grant the second key the replace scope");
+    common::fast_fixture::record_operator_signer(&app_root, second.signing_key(), &fixture.node)
+        .expect("record the second key as a signer");
 
     let request = StoppedBundleSetUpdateRequest {
         schema: "ryeos.bundle-set-update-request.v1".into(),
@@ -151,4 +153,81 @@ async fn a_second_holder_of_the_replace_grant_is_not_refused_for_who_it_is() {
     );
     assert!(!text.contains("not the init-completion operator"), "{text}");
     assert!(text.contains("never-read"), "{text}");
+}
+
+/// A key that holds the replace grant but is not recorded as a signer is
+/// refused `apply_authority_signer_unknown` before anything is fetched,
+/// staged or signed: the grant says what it may do, not whose signatures the
+/// node trusts. Once the signer is recorded the same request goes on.
+#[tokio::test(flavor = "current_thread")]
+async fn a_grant_holder_that_is_not_a_recorded_signer_is_refused_before_it_signs_anything() {
+    let (_node_dir, app_root) = common::copy_core_to_temp();
+    let user_dir = tempfile::tempdir().expect("temporary fixture user");
+    let fixture = common::fast_fixture::populate_initialized_state_with_profile(
+        &app_root,
+        user_dir.path(),
+        common::fast_fixture::FastFixtureProfile::Core,
+    )
+    .expect("prepare isolated Core fixture");
+    common::fast_fixture::register_core_bundle_at_state(&app_root, &fixture)
+        .expect("register prepared Core");
+    common::fast_fixture::seal_initialized_state(&app_root).expect("seal the root completion");
+    let second_dir = tempfile::tempdir().expect("temporary second holder");
+    let key_path = second_dir.path().join("second-key.pem");
+    let second = ryeos_node_runtime::identity::NodeIdentity::create(&key_path)
+        .expect("create the second holder's key");
+    let scope = ryeos_node::offline_operation::table::lookup("node.bundle.replace")
+        .expect("the replace operation")
+        .scope();
+    common::fast_fixture::write_authorized_key_with_scopes(
+        &app_root,
+        second.signing_key(),
+        &fixture.node,
+        &[scope.as_str()],
+    )
+    .expect("grant the second key the replace scope");
+
+    let objects = app_root.join(".ryeos/state/objects");
+    let completion = app_root.join(".ryeos/config/onboarding/init-completion.json");
+    let objects_before = files_under(&objects);
+    let completion_before = std::fs::read(&completion).expect("root completion");
+    let request = || StoppedBundleSetUpdateRequest {
+        schema: "ryeos.bundle-set-update-request.v1".into(),
+        operation: StoppedBundleSetUpdateOperation::StoppedExactSetUpdate,
+        catalog_remote: "never-read".into(),
+        catalog_namespace: "official".into(),
+        selection: BundleSetUpdateSelection::Exact {
+            catalog_publication_attestation_hash: "a".repeat(64),
+            catalog_publication_hash: "b".repeat(64),
+            catalog_snapshot_hash: "c".repeat(64),
+            set_attestation_hash: "d".repeat(64),
+            set_hash: "e".repeat(64),
+        },
+        operator_signing_key: key_path.clone(),
+        allow_catalog_rollback: false,
+    };
+    let refused =
+        ryeos_api::remote::bundle_set_update::update_stopped_bundle_set(&app_root, request())
+            .await
+            .expect_err("a grant holder with no signer record is refused");
+    let text = format!("{refused:#}");
+    assert!(
+        text.contains(ryeos_node::apply_authority::SIGNER_UNKNOWN),
+        "{text}"
+    );
+    assert!(text.contains("ryeos trust pin"), "{text}");
+    assert!(!text.contains("never-read"), "{text}");
+    assert_eq!(files_under(&objects), objects_before, "no new CAS object");
+    assert_eq!(
+        std::fs::read(&completion).expect("root completion"),
+        completion_before,
+        "the completion is unchanged"
+    );
+    common::fast_fixture::record_operator_signer(&app_root, second.signing_key(), &fixture.node)
+        .expect("record the second key as a signer");
+    let after =
+        ryeos_api::remote::bundle_set_update::update_stopped_bundle_set(&app_root, request())
+            .await
+            .expect_err("the remote it names is not pinned");
+    assert!(format!("{after:#}").contains("never-read"), "{after:#}");
 }

@@ -214,6 +214,9 @@ pub fn require_node_seal(
 /// the operation a document records.
 pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
 
+/// The key signing is not a current recorded signer of this node.
+pub const SIGNER_UNKNOWN: &str = "apply_authority_signer_unknown";
+
 /// A key whose grant held an operation's scope when it was judged, with that
 /// grant's digest. Only [`judge_key`] makes one, so a key-signed document
 /// cannot be made without the judgement.
@@ -299,11 +302,45 @@ pub fn judge_key<'a>(
             OfflineRefusal::Unavailable(cause) => format!("the grant cannot be judged: {cause}"),
         })
     })?;
+    require_active_signer(app_root, &fingerprint)?;
     Ok(JudgedKey {
         key,
         grant_digest: grant.source_file_hash,
         node_key: node.signing_key().clone(),
     })
+}
+
+/// The grant says what a key may do; the signer registry says whose
+/// signatures the node trusts. A document a key signs is read back through the
+/// registry by every later reader, so the key must be a current, recorded
+/// signer when it is judged: a key with no record, or one the registry has
+/// retired or revoked, is refused before anything is fetched or signed.
+pub(crate) fn require_active_signer(app_root: &Path, fingerprint: &str) -> Result<()> {
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .context("load the node key to read the signer registry")?;
+    let records = ryeos_engine::trust::load_signer_records(
+        &ryeos_engine::trust::signers_dir(app_root),
+        &node_key,
+    )
+    .context("read the node signer registry")?;
+    let status = records
+        .iter()
+        .find(|record| record.fingerprint == fingerprint)
+        .map(|record| record.status);
+    match status {
+        Some(ryeos_engine::trust::SignerStatus::Active) => Ok(()),
+        None => Err(anyhow!(
+            "{SIGNER_UNKNOWN}: key {fingerprint} holds the grant but is not recorded as a signer \
+             on this node; record it with `ryeos trust pin --role operator`, as someone who may \
+             change trust, and run the update again"
+        )),
+        Some(status) => Err(anyhow!(
+            "{SIGNER_UNKNOWN}: key {fingerprint} is recorded as a signer on this node but is {}, \
+             so it cannot sign this document; record a current key with `ryeos trust pin --role \
+             operator`",
+            status.as_str()
+        )),
+    }
 }
 
 /// Every key the node's signer registry records, whatever its status now:

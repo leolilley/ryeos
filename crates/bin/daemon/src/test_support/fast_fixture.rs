@@ -1252,6 +1252,36 @@ pub fn write_authorized_key_with_scopes(
     write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
 }
 
+/// Record `key` as an operator signer in the node's signer registry, through
+/// the registry's own writer: the second act a key that signs node documents
+/// needs beside its grant. `node_sk` MUST be the node identity.
+pub fn record_operator_signer(
+    state_path: &Path,
+    key: &Ed25519SigningKey,
+    node_sk: &Ed25519SigningKey,
+) -> Result<()> {
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state_path),
+    )?;
+    let operator = lillux::signature::compute_fingerprint(&key.public_key());
+    ryeos_node::trust_registry::apply_change(
+        state_path,
+        &lock,
+        &ryeos_node::trust_registry::Actor {
+            node_key: node_sk,
+            operator: &operator,
+            request_digest: "fast-fixture-record-signer",
+        },
+        &ryeos_node::trust_registry::Change::Pin {
+            key: key.public_key(),
+            label: "fast-fixture-signer".to_owned(),
+            role: ryeos_engine::trust::SignerRole::Operator,
+            scope: ryeos_engine::trust::SignerScope::operator_default(),
+        },
+    )?;
+    Ok(())
+}
+
 /// Like [`write_authorized_key_with_scopes`] with each capability's scope
 /// stated, for tests that judge scope own against another identity's record.
 /// `signer_sk` MUST be the node identity.

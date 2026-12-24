@@ -141,6 +141,11 @@ async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_
         &[scope.as_str()],
     )
     .expect("grant the second key the replace scope");
+    // The grant says what the key may do; the signer registry says whose
+    // signatures the node trusts. A key that signs the node's documents needs
+    // both.
+    common::fast_fixture::record_operator_signer(&app_root, second.signing_key(), &fixture.node)
+        .expect("record the second key as a signer");
 
     // Two updates on one node: the init key's, then the second holder's, each
     // on a set the test publisher signed into the CAS adding one bundle.
