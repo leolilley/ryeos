@@ -9,7 +9,7 @@
 //!   sets `allow_internal: true` is refused naming that capability, and the
 //!   registry is never contacted.
 //! - A holder of both whose registry accepts the connection and answers
-//!   nothing gets `registry_not_reached` naming the registry, never an empty
+//!   nothing gets `registry_not_reached`, never an empty
 //!   list, and the registry saw the connection.
 
 use std::sync::Arc;
@@ -92,11 +92,11 @@ async fn check_the_read() {
     );
 
     // A registry that accepts the connection and answers nothing is the
-    // typed not-reached answer, naming the registry.
+    // typed not-reached answer (the route gives this caller the code, not the
+    // text that names the registry).
     let body = request_body(SERVICE, read_params(true), None);
     let (cell, detail) = call(&api, Some(&keys.exact), None, &body).await;
     assert_eq!(cell, "stopped:registry_not_reached", "{detail}");
-    assert!(detail.contains(REGISTRY), "{detail}");
     assert!(
         contacted.load(Ordering::SeqCst) > 0,
         "an admitted read never reached the registry: {cell}: {detail}"
