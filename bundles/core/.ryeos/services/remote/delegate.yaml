@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:57Z:cbafe8719428bde80164a89e4abd924727082752dafdd4d895f7a2db8deceff4:ed25519.t/4zSYNpAZ6E7vLWROrPmg3bQVvpA442c0cmophMx2TsUUabAq3WT3V22NQgXOwU4H9GvUuAdPwqWYh6RFbFDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:29Z:f345e735f199877506abdf3c149659b32b83fb29bdcae56ecdf98b7206cccd54:ed25519.2aOdjtoTrzs6o1WawwwxfV2W6a8M1UoSAVvV44ETNZn36AWcEIGsrhSWn4oBbbD/BiaUn3+M7rMn1ioQ5nz3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegate
 owner:
@@ -19,6 +19,7 @@ disclosure:
     - "/template/audience_site"
     - "/template/audience_node"
     - "/max_lifetime_secs"
+    - "/limit_role"
     - "/delegation_digest"
     - "/delegator"
     - "/scopes/*"

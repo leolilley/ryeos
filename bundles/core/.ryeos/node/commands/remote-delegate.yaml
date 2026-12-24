@@ -1,10 +1,13 @@
-# ryeos:signed:2026-12-22T00:04:33Z:075af6213f4dd06cbccb3ba581c9e3ef47333a22e30e2ffc8930a5a4762cc6b2:ed25519.aTq2FZfYb941JJtXWDm1ycJsHeaFH6OXomugGHd50T6s/fNFpEB2VKhXhtL6khcdvUM3T5lj6mKI6Pa1b469Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T14:41:04Z:cd378da0985394722c91d333a731ffa22ffea945290e1575a469a8bbb95682e5:ed25519.mC5Ipi+JxOubsq75BLNmOsNKxE3OJh/diGByJ1WQVFjSFgbrp+QPzbRDq993vadt+5itxQ7JWTF3Wvh6Z2LxBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote
 - delegate
 description: Sign a bounded delegation that lets this node act for you on a remote
 help:
   usage: "ryeos remote delegate --remote <name> --scopes <scope,scope,...> [--lifetime-secs <seconds>]"
+  options:
+    - flag: --lifetime-secs
+      summary: "How long the delegation lasts, in seconds, more than 0 (default: the item's default_lifetime_secs, 8 hours)"
   examples:
     - "ryeos remote delegate --remote hosted --scopes ryeos.execute.service.remote/run,ryeos.execute.service.remote/push --lifetime-secs 3600"
 parameter_binding:
@@ -14,3 +17,5 @@ dispatch:
   kind: local_handler
   handler: remote_delegate
   resolve: node
+  settings:
+    default_lifetime_secs: 28800
