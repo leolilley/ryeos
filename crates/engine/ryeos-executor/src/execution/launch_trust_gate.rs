@@ -279,6 +279,8 @@ pub(crate) fn admit_verified_service(
     .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
         .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
+    ryeos_app::service_registry::extract_requires_fresh_act(&verified.resolved.metadata.extra)
+        .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     Ok(AdmittedService {
         endpoint: descriptor.endpoint.to_owned(),
         required_caps: item_caps,
@@ -494,6 +496,9 @@ composed_value_contract:
         metadata
             .extra
             .insert("issues_authority".to_owned(), serde_json::json!(false));
+        metadata
+            .extra
+            .insert("requires_fresh_act".to_owned(), serde_json::json!(false));
         VerifiedItem {
             resolved: ResolvedItem {
                 logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -593,7 +598,7 @@ composed_value_contract:
         use ryeos_engine::contracts::TrustClass as Verdict;
         let (_root, kinds) = service_kinds();
         let caps = ["ryeos.execute.service.health/status"];
-        let mutations: [(&str, Option<serde_json::Value>, &str); 6] = [
+        let mutations: [(&str, Option<serde_json::Value>, &str); 9] = [
             ("owner", None, "service_owner_missing"),
             (
                 "owner",
@@ -610,6 +615,21 @@ composed_value_contract:
                 "issues_authority",
                 Some(serde_json::Value::Null),
                 "service_issues_authority_missing",
+            ),
+            (
+                "requires_fresh_act",
+                None,
+                "service_requires_fresh_act_missing",
+            ),
+            (
+                "requires_fresh_act",
+                Some(serde_json::json!("yes")),
+                "service_requires_fresh_act_invalid",
+            ),
+            (
+                "requires_fresh_act",
+                Some(serde_json::Value::Null),
+                "service_requires_fresh_act_missing",
             ),
             (
                 "capability_by_value",

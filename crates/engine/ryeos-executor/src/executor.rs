@@ -1134,10 +1134,25 @@ pub async fn execute_service_verified(
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
     let needed =
         crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
-    let exact = ryeos_app::service_registry::extract_exact_grant(&verified.resolved.metadata.extra)
-        .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
-    let proof =
-        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, exact, &acts)?;
+    let terms = ryeos_app::service_gate::GateTerms::from_item(
+        needed.clone(),
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+    // A service that must be the person's own act is refused, before anything
+    // is recorded, when the call is not one: a run's callback, a detached child
+    // and a followed child carry no fresh act.
+    let fresh_act = local_handler_context
+        .as_ref()
+        .is_some_and(|context| context.is_fresh_act());
+    let proof = crate::service_gate::judge(
+        &state.authorizer,
+        ctx,
+        service_ref,
+        &terms,
+        fresh_act,
+        &acts,
+    )?;
     // A word a record declares is read only now, once the caller has passed
     // for that record, and what it adds is judged by the same check.
     let (proof, effective_caps, declared_at) = match crate::service_gate::declared_for(
@@ -1148,11 +1163,25 @@ pub async fn execute_service_verified(
         service_ref,
         &needed,
     )? {
-        Some((more, declared_at)) => (
-            crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, exact, &acts)?,
-            more,
-            declared_at,
-        ),
+        Some((more, declared_at)) => {
+            let terms = ryeos_app::service_gate::GateTerms::from_item(
+                more.clone(),
+                &verified.resolved.metadata.extra,
+            )
+            .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
+            (
+                crate::service_gate::judge(
+                    &state.authorizer,
+                    ctx,
+                    service_ref,
+                    &terms,
+                    fresh_act,
+                    &acts,
+                )?,
+                more,
+                declared_at,
+            )
+        }
         None => (proof, needed, None),
     };
 

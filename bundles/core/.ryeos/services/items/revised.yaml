@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:0f8c52de418ee8f77f09da5e2b07c931e93d5819c2904f3ee05ab62fd00329b2:ed25519.MyvVpBDv6/JuYfjOZuF/59xQAIELF+GPEFrGkCU4Tio1wXLSBQPbmeaLRuH68i0PhTGYbr2t6/xohLeA6Xr9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:898996903b7b42f900ef9e847cbc079165b85b9783cf3d72c09a491df4f08911:ed25519.TeZz6bKCFVu6rGr5VWF3yW9yzM0dNYwBafFLxXeSGOrOnQdy6UsBF0KhmFAXQmSiHpmWVJBwPrdDGUX/A4hIBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: items.revised
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.items/revised"]
 schema:
   project_path: string

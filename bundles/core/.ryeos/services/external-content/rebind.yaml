@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:45Z:b580dd840f35d083a82e4dd3a73078448d9eef9111821319b75d4cfee5c816cf:ed25519.isB4AJQpmJyJ0TvoyVYd/biDeSSv8AJ2kuByCMLhs5oqbFF/8OUH67zT5c7k9g/tzBS6yti9CnaNOxuygtcEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:49ac2551309200d8f32f0e98f49ab955b3f2294aa1df3edac08feed7e7d3838f:ed25519.tyBebkRLjgGcgnqygc4weNQ4gbgRIILpnqLEnTLk7hggoYv3zgAg6tsD9G9m+Y3prFXjI1UikobjH3TmjXgCAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.rebind
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/rebind"]
 schema:
   prior_binding_hash: string

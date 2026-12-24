@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-22T05:40:25Z:556e4a9149a2cb56af7fb2bf7136912f03283c9e1f921322401170fa04d44e12:ed25519.GlOzPid77p8O5g+RWxh27GC/eBqZxPsf68NG1JuN+iSFsIOli232Tdn1+v5hKmbT6gyN73E+e7eg4hEuCYTtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:8c1ab7011cddc2b5208bfabdcda526dc5fa187d45daca78dc32c11285d2b23ed:ed25519.dxBXLbRPMROfqlKXh/fiEgmRlmGqqzXnHDV/m0iPGF6OgFDRGmjJGt7Nx9jE1jnhVUy+zi2CyCZ8QvxpC1KZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: models.routing
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

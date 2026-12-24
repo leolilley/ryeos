@@ -88,6 +88,17 @@ while (( $# > 0 )); do
     esac
 done
 [[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ryeos" ]]
+# Init is a command item of the installed package: the real binary finds it at
+# `<prefix>/share/ryeos` beside its own `<prefix>/bin`, so a bare binary
+# refuses. This one answers only from such a layout over its own --source.
+[[ -d "$(dirname "$0")/../share/ryeos" ]] || {
+    echo "no installed package beside this binary" >&2
+    exit 2
+}
+[[ "$(cd "$(dirname "$0")/../share/ryeos" && pwd -P)" == "$(cd "$source_dir" && pwd -P)" ]] || {
+    echo "the installed package is not the --source tree" >&2
+    exit 2
+}
 [[ "$substrate_digest" == "sha256:$(printf '0%.0s' {1..64})" ]]
 [[ "$substrate_protocol" == 1 ]]
 # The real gate refuses an app root outside the verification root's storage.
@@ -95,6 +106,7 @@ done
 # A first init that does not confirm its plan is refused before it writes.
 if (( confirm_plan == 0 )); then
     printf 'unconfirmed\n' >> "${FAKE_RYEOS_CALLS:?}"
+    echo "${FAKE_RYEOS_UNCONFIRMED_TEXT:-init_plan_unconfirmed: a first initialization shows its plan and waits for a confirmation}" >&2
     exit 2
 fi
 # The init item names the profile when the command does not; with no host
@@ -259,6 +271,22 @@ if FAKE_RYEOS_CALLS="$tmp/failing-pair-calls" FAKE_RYEOS_FAIL_PAIR="core hosted"
     exit 1
 fi
 [[ ! -e "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+
+# An init refused for any reason but its unconfirmed plan proves nothing about
+# the plan, so the release stops (a bare binary that finds no package is one).
+if FAKE_RYEOS_CALLS="$tmp/wrong-refusal-calls" \
+    FAKE_RYEOS_UNCONFIRMED_TEXT="unknown command: init" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$source_dir" \
+    --output "$tmp/wrong-refusal/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected packaging to stop when the unconfirmed init is refused for another reason" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/wrong-refusal/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
 
 # A host that cannot provide the enforced sandbox for one pair is reported and
 # the release goes on, whichever code it answers: the admission refusal, or the

@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-18T16:24:46Z:e8b0f85a627e836f76f26e71a7e634b45d9b4560554501b0b2e774b8e86eeb34:ed25519.n5JNYB67bxYGRP3uzNKaSQPmsJJxLbOR+bexIaywwyEnvGB7JSTvuD+QFGKYVb5JCTfELx6vSpPBVIO5OEMYAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:28Z:9cacd51235972aa37e2f3ce0b4ecea370552022aea2ea1e322ec0a50fa66dbc8:ed25519.0iX6vxwefYMdTfJa6HOY7qIH202K+txVdTlog0DT6BoA2CgGx4PPl5LWI2NbbcbJIkJqEt814ZIX28wqMEi+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.public_key
 owner:
   none: true
 issues_authority: false
-required_caps: []
+requires_fresh_act: false
+required_caps:
+  - ryeos.execute.service.identity/public_key
 record_thread: false
 description: "Return the node's public identity document"
 disclosure:

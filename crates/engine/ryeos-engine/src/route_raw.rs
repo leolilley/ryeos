@@ -30,6 +30,12 @@ pub struct RawRouteSpec {
     /// route the policy does not name is not served. Absent reads false.
     #[serde(default)]
     pub public: bool,
+    /// Capabilities the caller must hold before the route answers. A route
+    /// that reaches no service (a static route) has no item to name them, so
+    /// it names them here, conventionally `ryeos.serve.route.<id>`; a keyless
+    /// caller holds them only through the node's no-key role.
+    #[serde(default)]
+    pub required_caps: Vec<String>,
 }
 
 /// The authority a signed route asks for its principal.

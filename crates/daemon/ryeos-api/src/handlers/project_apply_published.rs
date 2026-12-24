@@ -212,8 +212,7 @@ fn select_checkout<'a>(
 ) -> Result<&'a std::path::PathBuf, ryeos_app::handler_error::HandlerError> {
     match requested {
         Some(requested) => registration
-            .paths
-            .iter()
+            .paths()
             .find(|path| path.as_path() == std::path::Path::new(requested))
             .ok_or_else(|| {
                 typed_refusal(
@@ -222,7 +221,7 @@ fn select_checkout<'a>(
                     "the requested checkout is not one of this project's registered paths",
                 )
             }),
-        None if registration.paths.len() == 1 => Ok(&registration.paths[0]),
+        None if registration.checkouts.len() == 1 => Ok(&registration.checkouts[0].path),
         None => Err(typed_refusal(
             "checkout_required",
             400,
@@ -430,7 +429,13 @@ mod tests {
                 owner.clone(),
                 name(project),
             ),
-            paths: paths.iter().map(std::path::PathBuf::from).collect(),
+            checkouts: paths
+                .iter()
+                .map(|path| ryeos_app::project_registry::RegisteredCheckout {
+                    id: format!("{:032x}", path.len()),
+                    path: std::path::PathBuf::from(path),
+                })
+                .collect(),
             request_digest: "0".repeat(64),
         }
     }
@@ -445,7 +450,7 @@ mod tests {
         ];
         let picked = select_registration(&registrations, &mine, &name("demo")).unwrap();
         assert_eq!(
-            picked.paths,
+            picked.paths().cloned().collect::<Vec<_>>(),
             vec![std::path::PathBuf::from("/home/me/demo")]
         );
         // Another owner's project of the same name, and a project the caller
@@ -454,7 +459,7 @@ mod tests {
         assert!(select_registration(&registrations, &mine, &name("missing")).is_none());
         // Project A's registration is never returned for project B.
         let a = select_registration(&registrations, &mine, &name("other")).unwrap();
-        assert_ne!(a.paths, picked.paths);
+        assert_ne!(a.checkouts, picked.checkouts);
     }
 
     #[test]
