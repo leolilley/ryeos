@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# The qwen3-0.6b routes qualified here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
 # Qualify the exact local-inference artifact contract through a fresh
 # disposable ryeos node. Acquisition is explicit: `--online` proves the
 # publisher's configured HTTPS distribution, while `--archive-root` proves the
