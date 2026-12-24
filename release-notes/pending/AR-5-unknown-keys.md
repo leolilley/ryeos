@@ -15,7 +15,7 @@ Operator steps:
 
 ## Cuts
 
-### node-policy section self_enrolment.rs
+### node-policy section self_enrolment.rs scopes retired
 
 The `self_enrolment` section no longer states `scopes`; a stored section that does is refused by name at load, before anything is enrolled.
 
