@@ -1756,6 +1756,17 @@ fn run_init_under_lock_on_storage(
     // order while dependency generations are activated in plan order.
     let bundle_registry_lock =
         ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(&opts.app_root)?;
+    // A run over an initialized node signs a new completion with a key its
+    // grant already decides: judge it now, before anything is removed or
+    // changed, so a key that holds nothing leaves the node as it was. A first
+    // run is judged after genesis writes the grant.
+    let early_judged =
+        match (&request_signer, &user_key) {
+            (None, Some(key)) if prior.completion_present => Some(
+                crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION)?,
+            ),
+            _ => None,
+        };
     // This file is the whole-node generation commit point. Remove its prior
     // occupant durably before the first bundle tree or registration changes;
     // a crash anywhere below must leave startup refusing the incomplete
@@ -2154,8 +2165,12 @@ fn run_init_under_lock_on_storage(
     let signer = match (request_signer, &user_key) {
         (Some(signer), _) => signer,
         (None, Some(key)) => {
-            grant_digest =
-                crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION)?;
+            grant_digest = match early_judged {
+                Some(judged) => judged,
+                None => {
+                    crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION)?
+                }
+            };
             crate::apply_authority::DocumentSigner::Key(&grant_digest)
         }
         (None, None) => unreachable!("the operator key was loaded"),
@@ -5838,8 +5853,10 @@ mod tests {
         std::fs::write(&key_path, &old_pem).unwrap();
         let refused = run_init(&make_opts(&state, &user)).expect_err("the retired key");
         std::fs::write(&key_path, &new_pem).unwrap();
+        // The rotated operator genesis names the new key, so the retired key
+        // is refused before its grant is asked.
         assert!(
-            format!("{refused:#}").contains(crate::apply_authority::CAPABILITY_MISSING),
+            format!("{refused:#}").contains("does not match operator key"),
             "{refused:#}"
         );
         assert_eq!(std::fs::read(init_completion_path(&state)).unwrap(), before);
@@ -6591,13 +6608,15 @@ mod tests {
             None,
         )
         .expect("operator key");
+        // The node's own operator, judged against the grant init wrote, so
+        // the node seals what it signs.
+        let amending = crate::apply_authority::judge_key(state, &operator, AMENDMENT_OPERATION)
+            .expect("the operator's grant holds the amendment");
         crate::native_capacity::amend_capacity_policy(
             crate::native_capacity::CapacityPolicyAmendmentRequest {
                 app_root: state,
                 state_lock: lock,
-                signer: crate::apply_authority::DocumentSigner::Key(
-                    &crate::apply_authority::JudgedKey::unjudged_for_tests(&operator),
-                ),
+                signer: crate::apply_authority::DocumentSigner::Key(&amending),
                 policy: &as_capacity_policy(&body),
                 reason: "operator applies native_capacity",
                 command: "test policy-apply native_capacity",
@@ -6617,7 +6636,8 @@ mod tests {
             update.generation().digest(),
             lock,
             crate::apply_authority::DocumentSigner::Key(
-                &crate::apply_authority::JudgedKey::unjudged_for_tests(&operator),
+                &crate::apply_authority::judge_key(state, &operator, COMPLETION_OPERATION)
+                    .expect("the operator's grant holds the completion"),
             ),
         )
         .expect("reseal");

@@ -267,11 +267,12 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
             .already_applied
     );
 
-    // Another operator key is refused before anything is read or written.
+    // Another key, holding no grant on this node, is refused before anything
+    // is read or written: its grant decides, not which key set the node up.
     let other = Ed25519SigningKey::from_seed(&[11; 32]);
-    let error = reissue(&app_root, &lock, &other, "e2e other key").expect_err("foreign operator");
+    let error = reissue(&app_root, &lock, &other, "e2e other key").expect_err("foreign key");
     assert!(
-        format!("{error:#}").contains("operator key differs"),
+        format!("{error:#}").contains(ryeos_node::apply_authority::CAPABILITY_MISSING),
         "{error:#}"
     );
     assert_eq!(std::fs::read(&document_path).unwrap(), document);
