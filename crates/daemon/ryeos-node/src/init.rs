@@ -352,7 +352,7 @@ pub(crate) const AMENDMENT_OPERATION: &str = "node.policy-apply";
 /// The offline operation whose scope a key must hold to sign the completion
 /// a stopped bundle-set update installs: the update replaces installed
 /// bundles, the act `node.bundle.replace` performs when queued.
-pub(crate) const BUNDLE_SET_COMPLETION_OPERATION: &str = "node.bundle.replace";
+pub const BUNDLE_SET_COMPLETION_OPERATION: &str = "node.bundle.replace";
 const SUBSTRATE_IDENTITY_SCHEMA: &str = "ryeos/substrate-identity/v2";
 const INIT_COMPLETION_MAX_BYTES: u64 = 384 * 1024;
 const INIT_SEED_MAX_BYTES: u64 = ryeos_node_runtime::node_document::MAX_ITEM_BYTES;
@@ -2585,10 +2585,12 @@ fn load_substrate_identity_record_from_input(
 }
 
 /// Derive the future whole-registry digest map from the exact action manifest
-/// and then sign it with explicit offline operator authority.
+/// and sign it with `judged`, the key whose grant was judged for
+/// [`BUNDLE_SET_COMPLETION_OPERATION`] once, before the update signed its
+/// selection. Nothing is judged again here.
 pub fn prepare_bundle_set_init_completion(
     app_root: &Path,
-    signer: &OfflineInitCompletionSigner,
+    judged: &crate::apply_authority::JudgedKey<'_>,
     node_fingerprint: String,
     vault_fingerprint: String,
     policy_generation_digest: String,
@@ -2623,15 +2625,12 @@ pub fn prepare_bundle_set_init_completion(
     }
     let verified = verify_init_completion(app_root)?
         .context("prospective bundle completion requires original verified capacity issuance")?;
-    let grant_digest = crate::apply_authority::judge_key(
-        app_root,
-        &signer.signing_key,
-        BUNDLE_SET_COMPLETION_OPERATION,
-    )?
-    .grant_digest()
-    .to_owned();
+    let grant_digest = judged.grant_digest().to_owned();
+    let signer = OfflineInitCompletionSigner {
+        signing_key: judged.key().clone(),
+    };
     prepare_prospective_init_completion(
-        signer,
+        &signer,
         &load_node_signing_key(app_root)?,
         ProspectiveInitCompletionInput {
             node_fingerprint,

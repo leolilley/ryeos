@@ -31,7 +31,12 @@ pub(super) enum Signing<'a> {
     /// The stopped-node command, run by a key's holder in their own process
     /// on the node's machine. Its request carries no signed set, so there is
     /// nothing to compare; the set it applied is printed.
-    OwnProcess { key_path: &'a Path },
+    /// Its key's grant was judged for `node.bundle.replace` once, before the
+    /// update fetched or signed anything; the selection and the successor
+    /// completion are both signed by this one judged key.
+    OwnProcess {
+        judged: &'a ryeos_node::apply_authority::JudgedKey<'a>,
+    },
     /// A request the person signed: the node signs under it.
     UnderRequest(UnderRequest<'a>),
 }
@@ -53,9 +58,9 @@ impl Signing<'_> {
         input: OfflineDeploymentSelectionInput,
     ) -> Result<OfflineDeploymentSelection> {
         match self {
-            Self::OwnProcess { key_path } => {
+            Self::OwnProcess { judged } => {
                 ryeos_node::bundle_set_update::prepare_offline_deployment_selection(
-                    key_path, coordinate, input,
+                    judged, coordinate, input,
                 )
             }
             Self::UnderRequest(under) => {
@@ -73,17 +78,11 @@ impl Signing<'_> {
     /// The built set is the one the person signed. This is the only place the
     /// comparison is made; a mismatch is a typed refusal before any receipt.
     pub(super) fn check_set(&self, built: &str, made_of: &str) -> Result<()> {
-        match self {
-            Self::OwnProcess { .. } => Ok(()),
-            Self::UnderRequest(under) if under.expected_bundle_set == built => Ok(()),
-            Self::UnderRequest(under) => Err(HandlerRefusal::error(
-                BUNDLE_SET_UPDATE_SET_MISMATCH,
-                format!(
-                    "the staged set builds installed set {built} from {made_of}, not the {} the request signed",
-                    under.expected_bundle_set
-                ),
-            )),
-        }
+        let signed = match self {
+            Self::OwnProcess { .. } => None,
+            Self::UnderRequest(under) => Some(under.expected_bundle_set),
+        };
+        check_signed_set(signed, built, made_of)
     }
 
     pub(super) fn successor_completion(
@@ -94,21 +93,15 @@ impl Signing<'_> {
         active_selection_digest: String,
     ) -> Result<ryeos_node::ProspectiveInitCompletion> {
         match self {
-            Self::OwnProcess { key_path } => {
-                let pem = lillux::read_regular_file_bounded_no_follow(key_path, 64 * 1024)?;
-                let signer = ryeos_node::OfflineInitCompletionSigner::from_pkcs8_pem(
-                    std::str::from_utf8(&pem)?,
-                )?;
-                ryeos_node::prepare_bundle_set_init_completion(
-                    app_root,
-                    &signer,
-                    completion.node_fingerprint.clone(),
-                    completion.vault_fingerprint.clone(),
-                    completion.policy_generation_digest.clone(),
-                    actions,
-                    active_selection_digest,
-                )
-            }
+            Self::OwnProcess { judged } => ryeos_node::prepare_bundle_set_init_completion(
+                app_root,
+                judged,
+                completion.node_fingerprint.clone(),
+                completion.vault_fingerprint.clone(),
+                completion.policy_generation_digest.clone(),
+                actions,
+                active_selection_digest,
+            ),
             Self::UnderRequest(under) => {
                 ryeos_node::init::update_completion::prepare_bundle_set_update_completion(
                     app_root,
@@ -124,6 +117,22 @@ impl Signing<'_> {
                 )
             }
         }
+    }
+}
+
+/// The set a request signed, compared with the one the staged set builds. A
+/// stopped-node command's request signs no set (`None`), so nothing is
+/// compared and the set it applied is printed.
+pub(super) fn check_signed_set(signed: Option<&str>, built: &str, made_of: &str) -> Result<()> {
+    match signed {
+        None => Ok(()),
+        Some(signed) if signed == built => Ok(()),
+        Some(signed) => Err(HandlerRefusal::error(
+            BUNDLE_SET_UPDATE_SET_MISMATCH,
+            format!(
+                "the staged set builds installed set {built} from {made_of}, not the {signed} the request signed"
+            ),
+        )),
     }
 }
 
