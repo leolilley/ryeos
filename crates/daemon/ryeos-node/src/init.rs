@@ -5692,28 +5692,8 @@ mod tests {
             .unwrap();
         let grants = crate::offline_operation::authorized_keys_dir(&state);
         let old_grant = grants.join(format!("{old_fp}.toml"));
-        // Init does not write the operator's grant; daemon bootstrap does.
-        // Write it as bootstrap would so the rotation has one to replace.
+        // Init wrote the operator's genesis grant; the rotation replaces it.
         let old_key = lillux::crypto::load_signing_key(&root.operator_signing_key_path()).unwrap();
-        ryeos_node_runtime::identity::write_authorized_key_toml(
-            &grants,
-            &old_fp,
-            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().raw_bytes()),
-            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
-            &lillux::time::iso8601_now(),
-            &ryeos_node_runtime::identity::GrantTerms {
-                expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
-                authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
-                    &old_fp, None,
-                ),
-                issued: ryeos_node_runtime::identity::Issuance::genesis(
-                    ryeos_node_runtime::grant_body::test_identity(),
-                ),
-            },
-            node.signing_key(),
-            ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
-        )
-        .unwrap();
         assert!(old_grant.exists());
 
         let prepared = prepare_rotation(&state, RotatedKey::Operator).expect("prepare");

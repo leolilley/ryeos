@@ -153,7 +153,13 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         .join(".ryeos/node/auth/authorized_keys")
         .join(format!("{}.toml", report.user_key_fingerprint));
     fs::remove_file(&grant).unwrap();
-    run_init(&make_opts(&state)).expect("init again");
+    // The later run signs a new completion, and its key is judged against
+    // the grant it holds now: none.
+    let refused = run_init(&make_opts(&state)).expect_err("a key with no grant signs nothing");
+    assert!(
+        format!("{refused:#}").contains(crate::apply_authority::CAPABILITY_MISSING),
+        "{refused:#}"
+    );
     assert!(
         !grant.exists(),
         "a lost genesis grant is not written again by a later run"
