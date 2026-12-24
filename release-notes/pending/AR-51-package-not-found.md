@@ -4,4 +4,4 @@
 
 Detector: the command answers `package_not_found` (in `--json`, `error.code`).
 
-Operator steps: run the installed binary, or install ryeos so its package sits beside the binary, for example with `scripts/pkg/install-local-direct.sh --prefix <dir>`.
+Operator steps: run the installed `ryeos`, or install the release so its package sits beside the binary: the distribution package, or unpack the release's node archive and run `./ryeos install`.

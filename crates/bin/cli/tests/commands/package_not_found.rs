@@ -78,7 +78,7 @@ fn a_bare_binary_refuses_each_package_verb_naming_where_it_looked() {
             text.contains(&share.display().to_string()),
             "{verb:?}: {text}"
         );
-        assert!(text.contains("install-local-direct.sh"), "{verb:?}: {text}");
+        assert!(text.contains("./ryeos install"), "{verb:?}: {text}");
     }
 }
 

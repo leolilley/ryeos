@@ -360,9 +360,9 @@ pub fn refuse_package_verb_without_install(
          binary was run without the package installed beside it",
         verb.join(" ")
     );
-    let fix = "install ryeos so its package sits beside the binary (`<prefix>/share/ryeos` for \
-               `<prefix>/bin/ryeos`), for example with `scripts/pkg/install-local-direct.sh \
-               --prefix <dir>`, then run the installed binary";
+    let fix = "install the release so its package sits beside the binary (`<prefix>/share/ryeos` \
+               for `<prefix>/bin/ryeos`): the distribution package, or unpack the release's node \
+               archive and run `./ryeos install`; then run the installed `ryeos`";
     Err(CliError::Refused(
         crate::error::CodedRefusal::new(PACKAGE_NOT_FOUND, message, fix, None).map_err(|bad| {
             CliError::Local {
@@ -372,3 +372,7 @@ pub fn refuse_package_verb_without_install(
         })?,
     ))
 }
+
+#[cfg(test)]
+#[path = "package_dispatch_tests.rs"]
+mod tests;

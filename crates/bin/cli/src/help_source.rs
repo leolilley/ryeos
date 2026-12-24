@@ -89,7 +89,7 @@ pub struct PackageCommands {
 }
 
 impl PackageCommands {
-    fn builtin_only() -> Self {
+    pub(crate) fn builtin_only() -> Self {
         Self {
             verified: Vec::new(),
             refused: Vec::new(),
