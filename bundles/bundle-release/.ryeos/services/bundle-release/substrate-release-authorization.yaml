@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:5ac166b9160606fa18d76acb6e0201ab53b2e8a40b7f84dea2921ff08bb13f18:ed25519.Sw5eWrpo+IkgbXIsaJBqACZXKzseWaL6EYKtgfzDjiI1VjFx/kvmKcye0qTAP+FZP+hPRaTaT5pAREllyFeEDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:28f46c3213455d1599bbe5ce60bb7dba21891385a878a1c3eabf4b0c85456fc8:ed25519.lxOedr2Lm7jEPBKlwpTJPGlonS4yiUSMaJ+HKqNTuaDLn14vA3HYWi+IYkQd6Fls4LB2x9OCkkg2/YGR/Ww7Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-release-authorization
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.substrate-release-authorization
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:45Z:bdd85a8b2ac1a61d8bfc98927fbe24a6bbb39e258aec23ea0ff7067a6b178b58:ed25519.xzNwgyPAZwFJrghg/xZ08VD9KBplKKTOwMXIVdvVJY7waxoKAwQpBkc9xvTEOAquNWx//AnbZUIDUEIjGv4wBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:3b6892e6db978d2844baa49e8046a91da3eac2cc0ae01f169e60211858677531:ed25519.C6zxK4p/0Kzjk/5WlEPExJ8VGERwDPI6bFTVlXiek7VuZF94B9dYy7mFU629VFuO/gPY89HMYxF27BS5ltl4Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.external-execution/status"]

@@ -72,6 +72,20 @@ fn from_answer(answer: &Value) -> CheckResult {
     if skipped.is_empty() {
         return row(OK, json!({ "skipped": [] }));
     }
+    let lending = skipped
+        .iter()
+        .any(|route| route["code"] == "route_lends_beyond_no_key_role");
+    if lending {
+        return row(
+            WARN,
+            json!({
+                "code": "route_lends_beyond_no_key_role",
+                "skipped": skipped,
+                "note": "a keyless route lends a capability the node's no-key role does not hold, so the node does not serve it (each skipped route carries its own code)",
+                "fix": "add the capability to the role the caller_roles policy names for no_key, or remove the bundle that carries the route, then restart",
+            }),
+        );
+    }
     row(
         WARN,
         json!({
@@ -104,5 +118,15 @@ mod tests {
         assert_eq!(check.status, WARN);
         assert_eq!(check.detail["code"], "public_route_not_named");
         assert_eq!(check.detail["skipped"][0]["id"], "public/front");
+    }
+
+    #[test]
+    fn a_route_set_aside_for_lending_beyond_the_no_key_role_is_named_by_its_code() {
+        let check = from_answer(&json!({
+            "skipped_public_routes": [
+                { "id": "hooks/lend", "path": "/hooks/lend", "code": "route_lends_beyond_no_key_role" }
+            ]
+        }));
+        assert_eq!(check.detail["code"], "route_lends_beyond_no_key_role");
     }
 }

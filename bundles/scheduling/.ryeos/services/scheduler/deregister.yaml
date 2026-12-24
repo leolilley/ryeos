@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:12Z:82e49db8179a6cfbb7d46ca4b840287f7ea6dcd258f6fc5f7a494e1ca9d84255:ed25519.F89+7xjiGhG1AK+NhREWQJsla6hsFz//HCdS6V6G+JJ/T1TTJv3I6Oh3stZvNv5fBAIip/ecEEhxiNpuo69qCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:e10f31a80e0ea4c0329204dc0c7e8ef794bcd9a16a01e48f23ccae6248e0cd29:ed25519.aBLyioGgmNMx7nMKxhDBDpz2HV1CTeCxej0ZZze8oHEUl4ZRZnTv3Bydf4Vwr9aJTyoeUwM3IOvGuAs2DEtDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "deregister"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: schedule_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.scheduler/deregister"]
 description: "Remove a schedule spec"
 disclosure:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:35:12Z:f25f4f98e0015ffee40f085d9473103d505360c12e2d36823040226cb23066cc:ed25519.MRPwXbEvcvr03LBPVLn+beGIhIp/SXJF436HRHuQtFXZii1Kz4+GAWW7KrTpWCdoKkr8GQXWMUvYwnD1MNAjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:00:59Z:4e90616bf30f891ca34d1b56ba2acf00beb2afb373a1ba0d84d9b994973c65c0:ed25519.20seBpwh9otD1lAOnr08yiTpAcTnha9QS3TN9ZmTiF+aKOFWzdAfMkXS09wVKqen3Lgom84qXABTMdl3u4/yDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.retire
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.publication/retire"]
 schema:
   id: string

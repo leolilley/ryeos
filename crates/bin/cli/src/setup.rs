@@ -33,7 +33,12 @@ pub(crate) struct ProviderCatalog {
 /// offers nothing from it (the inner `Err`). Both carry the warning text.
 type ReadProvider = (ProviderConfig, Result<ProviderSetupProjection, String>);
 
-fn read_provider(id: &str, value: serde_json::Value) -> Result<ReadProvider, String> {
+fn read_provider(
+    id: &str,
+    location: &str,
+    value: serde_json::Value,
+) -> Result<ReadProvider, String> {
+    ryeos_directive_definition::require_reviewed_field(id, location, &value)?;
     let provider: ProviderConfig = serde_json::from_value(value)
         .map_err(|error| format!("verified provider '{id}' has invalid schema: {error}"))?;
     provider
@@ -59,7 +64,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 detail: format!("build verified provider projection: {error:#}"),
                 fix: crate::error::fix::NODE.into(),
             })?;
-    let mut ids = BTreeSet::new();
+    let mut ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut warnings = Vec::new();
     for root in &bundle_roots {
         let directory = root
@@ -92,13 +97,16 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 continue;
             }
             if let Some(id) = path.file_stem().and_then(|value| value.to_str()) {
-                ids.insert(id.to_string());
+                ids.entry(id.to_string())
+                    .or_default()
+                    .push(path.display().to_string());
             }
         }
     }
     let mut providers = Vec::new();
     let mut configs = BTreeMap::new();
-    for id in ids {
+    for (id, files) in ids {
+        let location = files.join("; ");
         let item_ref = format!("config:ryeos-runtime/model-providers/{id}");
         let value = match crate::effective_metadata::resolve_effective_composed_value(
             app_root, &engine, &item_ref, None,
@@ -115,7 +123,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 continue;
             }
         };
-        let (provider, projection) = match read_provider(&id, value) {
+        let (provider, projection) = match read_provider(&id, &location, value) {
             Ok(read) => read,
             Err(warning) => {
                 warnings.push(warning);
@@ -514,6 +522,7 @@ mod tests {
             r#"
 family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}
@@ -572,7 +581,7 @@ extra:
                 serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
                     .expect("provider yaml");
             let (_provider, projection) =
-                read_provider(profile, value).expect("the shipped provider reads");
+                read_provider(profile, "bundle", value).expect("the shipped provider reads");
             let projection = projection.expect("the shipped provider projects for setup");
             assert!(
                 projection.tiers.is_empty(),

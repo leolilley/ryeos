@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:28Z:c4dd0d771858d7902e1eeec6c497bc5c6ccf18a1e9967480e963b16e57778177:ed25519.i5a1f6Oq7U+F9Feh43wyVgNickUfWHb9ThzCo/X08RH51wQtWpjQp2VhSRgTBi59246Zqk5L2vnH740Eumo/Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:f1586662994787daff7af79fe314f7937610a8f7a301f83679fb31fb4fd38f55:ed25519.CsUo3Oih3cbDsC+5QdIsYWHpbtzs7ABUaZfcchtp/86wBSjyzgoT8Cjqh8e8VVM8L19UWLHJAvstutqmb/EtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: upload
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-catalog.upload
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/upload"]
 result_retention: digest_only

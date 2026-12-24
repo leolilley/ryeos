@@ -207,9 +207,6 @@ impl RequiredPattern {
 /// Strongly-typed as an enum to prevent ambiguous or contradictory states.
 #[derive(Debug, Clone)]
 pub enum AuthorizationPolicy {
-    /// No authorization required — anyone can invoke.
-    Public,
-
     /// Require all of these clauses (AND). Each clause is an OR of
     /// equivalent capabilities.
     Protected { all_of: Vec<CapabilityClause> },
@@ -225,11 +222,6 @@ pub struct CapabilityClause {
 }
 
 impl AuthorizationPolicy {
-    /// Public resource — no authz check.
-    pub fn public() -> Self {
-        Self::Public
-    }
-
     /// Require a single capability.
     pub fn require(cap: &str) -> Self {
         Self::Protected {
@@ -297,14 +289,13 @@ impl Authorizer {
     /// Authorize a principal's scopes against a policy.
     ///
     /// Returns `Ok(())` if all clauses are satisfied, `Err(Unauthorized)` otherwise.
-    /// Public policies always pass. Empty scopes with non-public policies always fail.
+    /// Empty scopes fail every policy that requires a capability.
     pub fn authorize(
         &self,
         principal_scopes: &[String],
         policy: &AuthorizationPolicy,
     ) -> Result<(), AuthorizationError> {
         match policy {
-            AuthorizationPolicy::Public => Ok(()),
             AuthorizationPolicy::Protected { all_of } => {
                 for clause in all_of {
                     let satisfied = clause
@@ -779,13 +770,6 @@ mod tests {
     }
 
     // ── Authorizer: policy semantics ──────────────────────────────
-
-    #[test]
-    fn public_passthrough() {
-        let auth = test_authorizer();
-        let policy = AuthorizationPolicy::public();
-        assert!(auth.authorize(&[], &policy).is_ok());
-    }
 
     #[test]
     fn empty_scopes_denied() {

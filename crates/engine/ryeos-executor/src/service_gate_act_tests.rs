@@ -137,6 +137,15 @@ fn owned_by(owner: &PrincipalId) -> Target {
     }
 }
 
+/// The terms of an item that requires `needed` and no fresh act.
+fn terms_for(needed: &[String]) -> GateTerms {
+    GateTerms {
+        required_caps: needed.to_vec(),
+        exact: false,
+        requires_fresh_act: false,
+    }
+}
+
 /// The gate's answer for `grant` on `line`, at a thread `owner` holds.
 fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof, DispatchError> {
     let needed = needed_under(
@@ -151,7 +160,7 @@ fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof
         Some(grant),
         &grant.unnarrowed_names(),
         &line.path.service_ref,
-        &needed,
+        &terms_for(&needed),
         false,
         &owned_by(owner),
         Some(NonOwnerRefusal::NotFound),
@@ -277,7 +286,7 @@ fn an_unowned_chain_is_not_reached_at_scope_own() {
         Some(&held),
         &held.unnarrowed_names(),
         &line.path.service_ref,
-        &needed,
+        &terms_for(&needed),
         false,
         &Target {
             owner: Owner::NoneDeclared,
@@ -311,7 +320,7 @@ fn judged_route(
             Some(grant),
             &grant.unnarrowed_names(),
             &route.service_ref,
-            needed,
+            &terms_for(needed),
             false,
             &owned_by(owner),
             Some(NonOwnerRefusal::NotFound),
