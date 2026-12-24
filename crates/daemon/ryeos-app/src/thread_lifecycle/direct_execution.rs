@@ -4600,6 +4600,29 @@ mod process_containment_requirement_tests {
         assert!(error.contains("user namespaces refused"), "{error}");
         assert!(error.contains("never a substitute"), "{error}");
     }
+
+    /// The refusal is a typed error, and it stays one through the wrapping a
+    /// failed spawn gets (the spawn failure and its `into_error`), so a
+    /// failed run's answer can name it by type and never by text.
+    #[test]
+    fn the_containment_refusal_stays_typed_through_the_spawn_failure() {
+        let refusal = Requirement::AnyQualifiedContainment
+            .select(&readiness(false, false))
+            .unwrap_err();
+        assert!(
+            refusal
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some(),
+            "{refusal:#}"
+        );
+        let wrapped = super::SpawnItemFailure::before_contact(refusal).into_error();
+        assert!(
+            wrapped.chain().any(|link| link
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some()),
+            "{wrapped:#}"
+        );
+    }
 }
 
 #[cfg(test)]
