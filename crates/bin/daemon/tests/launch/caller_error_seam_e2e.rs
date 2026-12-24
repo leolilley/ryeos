@@ -326,24 +326,6 @@ async fn a_run_failing_before_its_thread_row_names_its_id_and_keeps_its_reason_r
     assert_no_planted_text(&refused);
 }
 
-/// The first object under `value` that carries both a `cause` and a
-/// `thread_id`.
-fn cause_and_thread(value: &Value) -> Option<(String, String)> {
-    match value {
-        Value::Object(map) => {
-            if let (Some(cause), Some(id)) = (
-                map.get("cause").and_then(Value::as_str),
-                map.get("thread_id").and_then(Value::as_str),
-            ) {
-                return Some((cause.to_owned(), id.to_owned()));
-            }
-            map.values().find_map(cause_and_thread)
-        }
-        Value::Array(items) => items.iter().find_map(cause_and_thread),
-        _ => None,
-    }
-}
-
 /// A graph node that runs an ordinary tool whose run fails reports the failure
 /// with its cause code and the thread whose diagnostics hold the reason, and
 /// that reason is readable.
@@ -405,9 +387,16 @@ config:
         .await
         .expect("post execute");
     assert_no_planted_text(&body);
-    let (cause, thread_id) = cause_and_thread(&body)
-        .unwrap_or_else(|| panic!("the node's error names no cause and thread: {body:#}"));
-    assert_eq!(cause, "unclassified", "{body:#}");
+    let error = body["result"]["result"]["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the graph names no node error: {body:#}"));
+    assert!(error.contains("(cause `unclassified`)"), "{error}");
+    let thread_id = error
+        .split("diagnostics of thread ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the node error names no thread: {error}"))
+        .to_owned();
     let reason = diagnostics_reason(&h, &thread_id)
         .await
         .expect("the stored reason is readable");
