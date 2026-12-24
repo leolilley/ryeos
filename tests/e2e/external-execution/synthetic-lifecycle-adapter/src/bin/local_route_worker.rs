@@ -7,9 +7,10 @@
 //!
 //! It speaks the persistent-session wire protocol (4-byte big-endian length,
 //! one JSON frame) on the socket the daemon passes in `RYEOS_SESSION_FD`:
-//! it sends `ready`, then answers every `request` frame with one `final`
-//! frame holding a fixed answer text that also names this process and the
-//! request's position in it, so two live answers never carry equal bytes.
+//! it sends `ready`, then answers every `request` frame with one `delta`
+//! frame carrying the answer text and one `final` frame holding the same
+//! fixed answer text, which also names this process and the request's
+//! position in it, so two live answers never carry equal bytes.
 //! A `cancel` frame is answered with an `error` frame.
 //!
 //! It is a contract fixture, not a model.
@@ -72,6 +73,15 @@ fn main() -> Result<()> {
                     "local route fixture answer from process {} request {served}",
                     std::process::id()
                 );
+                // The runtime refuses a final answer whose text differs from
+                // the deltas streamed before it, so the answer is streamed
+                // first, as one text delta.
+                send(
+                    &mut channel,
+                    "delta",
+                    request_id.clone(),
+                    json!({"kind": "text_delta", "text": text}),
+                )?;
                 send(
                     &mut channel,
                     "final",
