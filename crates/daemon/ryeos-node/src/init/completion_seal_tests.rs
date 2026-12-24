@@ -75,12 +75,10 @@ fn a_stored_completion_in_the_old_signer_form_is_refused_at_start_by_name() {
         .unwrap(),
     )
     .unwrap();
-    let refused = format!(
-        "{:#}",
-        verify_init_completion(root.path())
-            .err()
-            .expect("an old-form completion is refused")
-    );
+    let Err(refused) = verify_init_completion(root.path()) else {
+        panic!("an old-form completion is refused")
+    };
+    let refused = format!("{refused:#}");
     assert!(refused.contains(OLD_SIGNER_FORM), "{refused}");
     assert!(refused.contains("ryeos init"), "{refused}");
 }
