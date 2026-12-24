@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_branch_refuses_a_caller_that_is_not_the_attester() -> Result<()> {
+    fn remote_branch_refuses_an_attester_that_is_not_a_current_operator() -> Result<()> {
         let root = tempfile::tempdir()?;
         let (_state_owner, state) = crate::state::test_support::build(root.path())?;
         let fixture = fixture()?;
@@ -638,11 +638,9 @@ mod tests {
         });
         let refusal = admit_blocking(&state, &context, &remote, owner())
             .err()
-            .context("a caller other than the attester emitted the testimony")?;
+            .context("a testimony from a key that is no operator was emitted")?;
         ensure!(
-            refusal
-                .to_string()
-                .contains("the remote testimony names another operator"),
+            refusal.to_string().contains("operator grant was revoked"),
             "unexpected refusal: {refusal}"
         );
         Ok(())

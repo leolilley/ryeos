@@ -232,9 +232,16 @@ async fn check_the_family() {
         params
     };
     for (service, params) in [(ACCEPT, accept), (OFFER, offer(Some(&family.stage)))] {
+        // An accept finds no stage of the holder's own; an offer from a local
+        // key is refused by its handler before any stage is looked up.
+        let expected = if service == OFFER {
+            "refuse:origin_site_required"
+        } else {
+            "stopped:not_found"
+        };
         assert_eq!(
             cell(&family, &family.own, service, params.clone()).await.0,
-            "stopped:not_found",
+            expected,
             "{service}: another identity's stage answers a scope-own holder as absent",
         );
         let any = cell(&family, &family.any, service, params).await.0;
