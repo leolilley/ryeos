@@ -952,6 +952,15 @@ mod controls {
         exact
     }
 
+    /// The fixture's operator key, as `operator` holds it.
+    static FIXTURE_OPERATOR: std::sync::LazyLock<Ed25519SigningKey> =
+        std::sync::LazyLock::new(|| Ed25519SigningKey::from_seed(&[7; 32]));
+    /// A unit control makes no node, so the fixture's key is not judged.
+    static FIXTURE_JUDGED: std::sync::LazyLock<crate::apply_authority::JudgedKey<'static>> =
+        std::sync::LazyLock::new(|| {
+            crate::apply_authority::JudgedKey::unjudged_for_tests(&FIXTURE_OPERATOR)
+        });
+
     impl Fixture {
         fn new() -> Self {
             let temporary = tempfile::tempdir().unwrap();
@@ -1010,13 +1019,7 @@ mod controls {
 
         fn identity(&self) -> ReissueIdentity<'_> {
             ReissueIdentity {
-                // A unit control makes no node, so the key is not judged; the
-                // leak keeps the judged key for the control's whole run.
-                signer: DocumentSigner::Key(Box::leak(Box::new(
-                    crate::apply_authority::JudgedKey::unjudged_for_tests(Box::leak(Box::new(
-                        Ed25519SigningKey::from_seed(&[7; 32]),
-                    ))),
-                ))),
+                signer: DocumentSigner::Key(&FIXTURE_JUDGED),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
                     &self.operator.public_key(),
                 ),
