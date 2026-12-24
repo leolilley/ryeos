@@ -40,8 +40,7 @@ use ryeos_state::{
 use serde_json::{Value, json};
 
 use super::consumer::{
-    ConsumerPublicationPolicy, NodeSignedSelections, ResolvedSetCoordinate,
-    verify_deployment_signature,
+    ConsumerPublicationPolicy, DeploymentJudge, NodeSignedSelections, ResolvedSetCoordinate,
 };
 use super::{
     BundleReleaseEvidenceProof, PublisherMaterializationProof, ReleasePolicyBinding, tree,
@@ -103,8 +102,7 @@ pub struct TestPublisherPolicy {
 }
 
 struct Deployment {
-    operator_fingerprint: String,
-    operator_key: lillux::crypto::PublicKey,
+    judge: DeploymentJudge,
     node_signed: Option<NodeSignedSelections>,
 }
 
@@ -121,16 +119,21 @@ impl TestPublisherPolicy {
     /// signature stands, and a node-signed one stands behind its applied
     /// request.
     pub fn judging_deployments(
-        mut self,
-        operator_fingerprint: String,
+        self,
         operator_key: lillux::crypto::PublicKey,
         node_signed: Option<NodeSignedSelections>,
     ) -> Self {
-        self.deployment = Some(Deployment {
-            operator_fingerprint,
-            operator_key,
-            node_signed,
-        });
+        self.judging_deployments_as(DeploymentJudge::from_key(operator_key), node_signed)
+    }
+
+    /// As `judging_deployments`, with the judge the production policy builds
+    /// from a judged key.
+    pub fn judging_deployments_as(
+        mut self,
+        judge: DeploymentJudge,
+        node_signed: Option<NodeSignedSelections>,
+    ) -> Self {
+        self.deployment = Some(Deployment { judge, node_signed });
         self
     }
 }
@@ -154,12 +157,9 @@ impl ConsumerPublicationPolicy for TestPublisherPolicy {
             .deployment
             .as_ref()
             .context("the test publisher policy was not given a deployment judge")?;
-        verify_deployment_signature(
-            attestation,
-            &deployment.operator_fingerprint,
-            &deployment.operator_key,
-            deployment.node_signed.as_ref(),
-        )
+        deployment
+            .judge
+            .verify(attestation, deployment.node_signed.as_ref())
     }
 }
 

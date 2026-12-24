@@ -105,7 +105,6 @@ pub fn prepare_under_test_publisher(
     let app_root = request.app_root;
     let (completion, substrate) = node_facts(app_root)?;
     let policy = TestPublisherPolicy::trusting(publisher).judging_deployments(
-        completion.operator_fingerprint.clone(),
         operator_key(app_root, &completion.operator_fingerprint)?,
         Some(NodeSignedSelections {
             fingerprint: request.node.fingerprint().to_owned(),
@@ -181,9 +180,11 @@ impl ryeos_node::bundle_set_update::StoppedBundleSetUpdateAuthority
         request: &ryeos_node::bundle_set_update::StoppedBundleSetUpdateRequest,
     ) -> anyhow::Result<ryeos_node::bundle_set_update::PreparedStoppedBundleSetUpdate> {
         let (completion, substrate) = node_facts(app_root)?;
-        let policy = TestPublisherPolicy::trusting(self.publisher).judging_deployments(
-            lillux::crypto::fingerprint(&self.judged.key().public_key()),
-            self.judged.key().public_key(),
+        // The judge the production policy takes from the judged key.
+        let policy = TestPublisherPolicy::trusting(self.publisher).judging_deployments_as(
+            ryeos_app::bundle_publication::consumer::DeploymentJudge::from_key(
+                self.judged.key().public_key(),
+            ),
             None,
         );
         let cas = Arc::new(ryeos_node::bundle_set_update::open_stopped_bundle_cas(

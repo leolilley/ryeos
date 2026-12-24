@@ -1,5 +1,5 @@
 //! A second holder of `node.bundle.replace` runs a stopped-node bundle-set
-//! update to its end: the key the node was initialized with takes no part. The
+//! update to its end, on top of a selection the init key signed. The
 //! set is one the test publisher signed into the node's CAS and the update is
 //! the node's own code, run in this process with its judgement, selection,
 //! apply and completion; only the remote read and the release evidence are
@@ -9,8 +9,11 @@
 
 use ryeosd::test_support as common;
 
+use std::path::Path;
+
 use common::DaemonHarness;
 use ryeos_app::bundle_publication::ReleasePolicyBinding;
+use ryeos_app::bundle_publication::consumer::ResolvedSetCoordinate;
 use ryeos_app::bundle_publication::test_publication::{
     BundleTarget, SetSpec, TestPublisher, publish_set,
 };
@@ -30,6 +33,80 @@ fn binding() -> ReleasePolicyBinding {
         bundle_publication_policy_section_digest: "8".repeat(64),
         trust_epoch: 1,
     }
+}
+
+/// Publish a set that adds `extra` at `version`, then run the stopped update
+/// to it as the key at `key_path`.
+async fn update(
+    app_root: &Path,
+    scratch: &Path,
+    fixture: &common::fast_fixture::FastFixture,
+    version: &str,
+    sequence: u64,
+    previous: Option<String>,
+    key_path: std::path::PathBuf,
+) -> ResolvedSetCoordinate {
+    let tree = scratch.join(format!("extra-{version}"));
+    std::fs::create_dir_all(tree.join(".ryeos")).expect("tree dir");
+    let manifest = format!(
+        "name: extra\nversion: {version}\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+    );
+    std::fs::write(
+        tree.join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            &manifest,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )
+    .expect("write the signed manifest");
+    let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(app_root).expect("the CAS");
+    let substrate = ryeos_node::load_verified_substrate_identity(app_root).expect("substrate");
+    let core = app_root.join(ryeos_engine::AI_DIR).join("bundles/core");
+    let published = publish_set(
+        &cas,
+        &SetSpec {
+            publisher: &publisher(),
+            binding: binding(),
+            set_name: "development",
+            target: BundleTarget::Portable,
+            substrate_protocol: substrate.protocol,
+            substrate_image_digest: &substrate.image_digest,
+            sequence,
+            previous_publication_attestation_hash: previous,
+            bundles: vec![("core", core.as_path()), ("extra", tree.as_path())],
+        },
+    )
+    .expect("sign the set");
+    drop(cas);
+    let c = published.coordinate;
+    let request = StoppedBundleSetUpdateRequest {
+        schema: "ryeos.bundle-set-update-request.v1".into(),
+        operation: StoppedBundleSetUpdateOperation::StoppedExactSetUpdate,
+        catalog_remote: "release".into(),
+        catalog_namespace: NAMESPACE.into(),
+        selection: BundleSetUpdateSelection::Exact {
+            catalog_publication_attestation_hash: c.catalog_publication_attestation_hash.clone(),
+            catalog_publication_hash: c.catalog_publication_hash.clone(),
+            catalog_snapshot_hash: c.catalog_snapshot_hash.clone(),
+            set_attestation_hash: c.set_attestation_hash.clone(),
+            set_hash: c.set_hash.clone(),
+        },
+        operator_signing_key: key_path,
+        allow_catalog_rollback: false,
+    };
+    ryeos_api::remote::test_publication::update_stopped_under_test_publisher(
+        app_root,
+        request,
+        &publisher(),
+        binding(),
+        c.clone(),
+    )
+    .await
+    .expect("the update runs to its end");
+    c
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -65,73 +142,45 @@ async fn a_second_holder_of_the_replace_grant_runs_an_update_to_its_end_and_the_
     )
     .expect("grant the second key the replace scope");
 
-    // A set that adds one bundle, signed by the test publisher into the CAS.
+    // Two updates on one node: the init key's, then the second holder's, each
+    // on a set the test publisher signed into the CAS adding one bundle.
     let scratch = tempfile::tempdir().expect("scratch");
-    let tree = scratch.path().join("extra");
-    std::fs::create_dir_all(tree.join(".ryeos")).expect("tree dir");
-    std::fs::write(
-        tree.join(".ryeos/manifest.yaml"),
-        lillux::signature::sign_content_at(
-            "name: extra\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
-            &fixture.publisher,
-            "#",
-            None,
-            common::fast_fixture::FAST_FIXTURE_TIME,
-        ),
-    )
-    .expect("write the signed manifest");
-    let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(&app_root).expect("the CAS");
-    let substrate = ryeos_node::load_verified_substrate_identity(&app_root).expect("substrate");
-    let core = app_root.join(ryeos_engine::AI_DIR).join("bundles/core");
-    let published = publish_set(
-        &cas,
-        &SetSpec {
-            publisher: &publisher(),
-            binding: binding(),
-            set_name: "development",
-            target: BundleTarget::Portable,
-            substrate_protocol: substrate.protocol,
-            substrate_image_digest: &substrate.image_digest,
-            sequence: 0,
-            previous_publication_attestation_hash: None,
-            bundles: vec![("core", core.as_path()), ("extra", tree.as_path())],
-        },
-    )
-    .expect("sign the set");
-    drop(cas);
-
-    let c = &published.coordinate;
-    let request = StoppedBundleSetUpdateRequest {
-        schema: "ryeos.bundle-set-update-request.v1".into(),
-        operation: StoppedBundleSetUpdateOperation::StoppedExactSetUpdate,
-        catalog_remote: "release".into(),
-        catalog_namespace: NAMESPACE.into(),
-        selection: BundleSetUpdateSelection::Exact {
-            catalog_publication_attestation_hash: c.catalog_publication_attestation_hash.clone(),
-            catalog_publication_hash: c.catalog_publication_hash.clone(),
-            catalog_snapshot_hash: c.catalog_snapshot_hash.clone(),
-            set_attestation_hash: c.set_attestation_hash.clone(),
-            set_hash: c.set_hash.clone(),
-        },
-        operator_signing_key: key_path,
-        allow_catalog_rollback: false,
-    };
-    ryeos_api::remote::test_publication::update_stopped_under_test_publisher(
+    let init_key_path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.clone()).operator_signing_key_path();
+    let first = update(
         &app_root,
-        request,
-        &publisher(),
-        binding(),
-        c.clone(),
+        scratch.path(),
+        &fixture,
+        "1.0.0",
+        0,
+        None,
+        init_key_path,
     )
-    .await
-    .expect("the second holder's update runs to its end");
+    .await;
+    let by_init = ryeos_node::init::verify_init_completion(&app_root)
+        .expect("the first update's completion verifies")
+        .expect("a completion exists");
+    assert_eq!(by_init.operator_fingerprint, initial.operator_fingerprint);
+    // The selection now on the node is signed by the init key; the second
+    // holder's update goes on top of it.
+    let after_second = update(
+        &app_root,
+        scratch.path(),
+        &fixture,
+        "1.1.0",
+        1,
+        Some(first.catalog_publication_attestation_hash.clone()),
+        key_path,
+    )
+    .await;
+    assert_ne!(after_second.set_hash, first.set_hash);
 
     // The new completion names the second holder, and verifies.
     let after = ryeos_node::init::verify_init_completion(&app_root)
         .expect("the new completion verifies")
         .expect("a completion exists");
     assert_eq!(after.operator_fingerprint, second_fingerprint);
-    assert_ne!(after.completion_digest, initial.completion_digest);
+    assert_ne!(after.completion_digest, by_init.completion_digest);
     assert!(
         app_root
             .join(ryeos_engine::AI_DIR)
