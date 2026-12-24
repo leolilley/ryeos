@@ -98,12 +98,9 @@ pub fn reissue_capacity(request: ReissueRequest<'_>) -> Result<ReissueReport> {
         "operator re-issuance needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator key differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let binding: NativeCapacityAccountBinding = report.capacity_account;
     let policy = binding.policy.clone();
     ensure!(
@@ -645,9 +642,10 @@ impl<'lock> StoppedCapacityAccount<'lock> {
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
         let document = ReissuanceDocument {
-            body,
             request: identity.signer.request(),
             signature: identity.signer.sign(canonical.as_bytes()),
+            node_seal: identity.signer.node_seal(canonical.as_bytes()),
+            body,
         };
         let document_bytes = serde_json::to_vec(&document)?;
         ensure!(
@@ -955,6 +953,15 @@ mod controls {
         exact
     }
 
+    /// The fixture's operator key, as `operator` holds it.
+    static FIXTURE_OPERATOR: std::sync::LazyLock<Ed25519SigningKey> =
+        std::sync::LazyLock::new(|| Ed25519SigningKey::from_seed(&[7; 32]));
+    /// A unit control makes no node, so the fixture's key is not judged.
+    static FIXTURE_JUDGED: std::sync::LazyLock<crate::apply_authority::JudgedKey<'static>> =
+        std::sync::LazyLock::new(|| {
+            crate::apply_authority::JudgedKey::unjudged_for_tests(&FIXTURE_OPERATOR)
+        });
+
     impl Fixture {
         fn new() -> Self {
             let temporary = tempfile::tempdir().unwrap();
@@ -1013,7 +1020,7 @@ mod controls {
 
         fn identity(&self) -> ReissueIdentity<'_> {
             ReissueIdentity {
-                signer: DocumentSigner::Operator(&self.operator),
+                signer: DocumentSigner::Key(&FIXTURE_JUDGED),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
                     &self.operator.public_key(),
                 ),
@@ -1341,7 +1348,10 @@ mod controls {
             previous_reissuance_digest: None,
             reason: "foreign".to_owned(),
             issued_at: lillux::time::iso8601_now(),
-            authority: Authority::Operator,
+            authority: Authority::Key {
+                key_fingerprint: f.identity().operator_fingerprint,
+                grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+            },
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
         let signature = foreign.sign(canonical.as_bytes());
@@ -1352,6 +1362,7 @@ mod controls {
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
             ),
+            node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
         })
         .unwrap();
         std::fs::write(f.document_path(), &document).unwrap();

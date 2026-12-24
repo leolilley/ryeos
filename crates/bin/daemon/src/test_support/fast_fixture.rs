@@ -653,12 +653,13 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
             .operator_signing_key_path(),
     )
     .context("load the fixture operator key")?;
-    ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
-        .context("seal fast-fixture initialization transaction")?;
     // Daemon start writes no grant. The fixture plays a first
-    // initialization's grant for its operator key (every capability, and the
-    // offline operations as the direct entries a stopped node reads), unless
-    // the test already wrote one for it.
+    // initialization, which seals under the operator's first-holder grant
+    // (every capability, and the offline operations as the direct entries a
+    // stopped node reads): the completion is signed by a key judged against
+    // its grant. A test that narrowed the operator key's grant narrowed it
+    // after that initialization, so its grant is set aside for the seal and
+    // put back once the completion is written.
     let operator_grant = state_path
         .join(AI_DIR)
         .join("node/auth/authorized_keys")
@@ -666,22 +667,30 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
             "{}.toml",
             lillux::signature::compute_fingerprint(&operator.public_key())
         ));
-    if !operator_grant.exists() {
-        let node = lillux::crypto::load_signing_key(
-            &state_path
-                .join(AI_DIR)
-                .join("node/identity/private_key.pem"),
-        )
-        .context("load the fixture node key")?;
-        write_authorized_key_with_capabilities(
-            state_path,
-            &operator,
-            &node,
-            &operator_first_holder_capabilities(),
-        )
-        .context("write the fixture operator's grant")?;
+    let narrowed = match fs::read(&operator_grant) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).context("read the fixture operator's grant"),
+    };
+    let node = lillux::crypto::load_signing_key(
+        &state_path
+            .join(AI_DIR)
+            .join("node/identity/private_key.pem"),
+    )
+    .context("load the fixture node key")?;
+    write_authorized_key_with_capabilities(
+        state_path,
+        &operator,
+        &node,
+        &operator_first_holder_capabilities(),
+    )
+    .context("write the fixture operator's grant")?;
+    let sealed = ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
+        .context("seal fast-fixture initialization transaction");
+    if let Some(bytes) = narrowed {
+        fs::write(&operator_grant, bytes).context("put back the test's operator grant")?;
     }
-    Ok(())
+    sealed
 }
 
 /// Write a `kind: node` bundle record registering the core

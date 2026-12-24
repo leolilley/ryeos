@@ -9,4 +9,5 @@ mod grant_label_help;
 mod help_reads_no_app_root;
 mod json_error_codes;
 mod package_commands;
+mod package_not_found;
 mod package_resolved_items;
