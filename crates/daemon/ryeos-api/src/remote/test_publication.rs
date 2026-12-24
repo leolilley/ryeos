@@ -134,3 +134,104 @@ pub fn prepare_under_test_publisher(
         cas,
     )
 }
+
+/// The stopped-node update run to its end on a set the test publisher signed
+/// into the node's CAS, as the key at `request.operator_signing_key` runs it:
+/// the key is judged once for `node.bundle.replace`, signs the selection and
+/// the new completion, and the update applies, with the deployment selection
+/// judged against that key. No remote is read: the set is named by
+/// `coordinate`.
+pub async fn update_stopped_under_test_publisher(
+    app_root: &Path,
+    request: ryeos_node::bundle_set_update::StoppedBundleSetUpdateRequest,
+    publisher: &TestPublisher,
+    binding: ReleasePolicyBinding,
+    coordinate: ResolvedSetCoordinate,
+) -> anyhow::Result<ryeos_node::bundle_set_update::StoppedBundleSetUpdateReport> {
+    let key = ryeos_node::bundle_set_update::load_offline_update_signing_key(
+        &request.operator_signing_key,
+    )?;
+    let judged = ryeos_node::apply_authority::judge_key(
+        app_root,
+        &key,
+        ryeos_node::init::BUNDLE_SET_COMPLETION_OPERATION,
+    )?;
+    let authority = TestOwnProcessAuthority {
+        judged,
+        publisher,
+        binding,
+        coordinate,
+    };
+    ryeos_node::bundle_set_update::update_stopped_bundle_set(app_root, request, &authority).await
+}
+
+struct TestOwnProcessAuthority<'a> {
+    judged: ryeos_node::apply_authority::JudgedKey<'a>,
+    publisher: &'a TestPublisher,
+    binding: ReleasePolicyBinding,
+    coordinate: ResolvedSetCoordinate,
+}
+
+impl ryeos_node::bundle_set_update::StoppedBundleSetUpdateAuthority
+    for TestOwnProcessAuthority<'_>
+{
+    async fn prepare(
+        &self,
+        app_root: &Path,
+        request: &ryeos_node::bundle_set_update::StoppedBundleSetUpdateRequest,
+    ) -> anyhow::Result<ryeos_node::bundle_set_update::PreparedStoppedBundleSetUpdate> {
+        let (completion, substrate) = node_facts(app_root)?;
+        let policy = TestPublisherPolicy::trusting(self.publisher).judging_deployments(
+            lillux::crypto::fingerprint(&self.judged.key().public_key()),
+            self.judged.key().public_key(),
+            None,
+        );
+        let cas = Arc::new(ryeos_node::bundle_set_update::open_stopped_bundle_cas(
+            app_root,
+        )?);
+        let active =
+            ryeos_node::bundle_set_update::load_active_published_set(app_root, cas.as_ref())?;
+        let high_water = active
+            .as_ref()
+            .map(|(value, _, _)| value.catalog_high_water.clone())
+            .unwrap_or_default();
+        let resolution = consumer::verify_exact_coordinate(
+            &self.coordinate,
+            &request.catalog_namespace,
+            high_water.get(&request.catalog_namespace),
+            request.allow_catalog_rollback,
+            cas.as_ref(),
+            &policy,
+        )?;
+        super::bundle_set_update::prepare_from_cas(
+            &NodeFacts {
+                completion: &completion,
+                substrate: &substrate,
+            },
+            &Verification {
+                policy: &policy,
+                materialization: &AcceptingProof,
+                evidence: &AcceptingProof,
+                binding: self.binding.clone(),
+            },
+            app_root,
+            &super::bundle_set_update::CasPrepareInput {
+                catalog_namespace: &request.catalog_namespace,
+                signing: super::bundle_set_update_start::Signing::OwnProcess {
+                    judged: &self.judged,
+                },
+            },
+            cas,
+            active,
+            resolution,
+        )
+    }
+
+    fn admit_journal(
+        &self,
+        prepared: &ryeos_node::bundle_set_update::PreparedStoppedBundleSetUpdate,
+        journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
+    ) -> anyhow::Result<()> {
+        super::bundle_set_update::admit_journal_matches(prepared, journal)
+    }
+}

@@ -419,6 +419,10 @@ paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/graph/src/walker.rs"]
 
+[tests.second_holder_update_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-node"]
+paths = ["crates/daemon/ryeos-app/src/bundle_publication/consumer.rs", "crates/daemon/ryeos-api/src/remote/bundle_set_update*.rs"]
+
 [tests.stopped_update_judge_e2e]
 covers = ["ryeos-api", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/apply_authority.rs", "crates/daemon/ryeos-api/src/remote/bundle_set_update*.rs"]

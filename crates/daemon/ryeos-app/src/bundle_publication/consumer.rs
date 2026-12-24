@@ -234,6 +234,15 @@ impl CurrentConsumerPublicationPolicy {
         })
     }
 
+    /// Judge deployment selections against `key`, the one key whose grant was
+    /// judged for this update, in place of the signer the node's previous
+    /// completion names.
+    pub fn with_deployment_signer(mut self, key: lillux::crypto::PublicKey) -> Self {
+        self.operator_fingerprint = lillux::crypto::fingerprint(&key);
+        self.operator_key = key;
+        self
+    }
+
     /// Let a selection the node itself signed stand when `selections` proves
     /// the request it names was applied.
     pub fn with_node_signed_selections(mut self, selections: NodeSignedSelections) -> Self {

@@ -123,13 +123,19 @@ impl RemoteAuthority {
         let identity = Arc::new(
             ryeos_node_runtime::identity::NodeIdentity::from_signing_key(judged.key().clone())?,
         );
-        Self::build(
+        let mut authority = Self::build(
             app_root,
             &request.catalog_remote,
             &request.catalog_namespace,
             identity,
             completion,
-        )
+        )?;
+        // The selection this update signs is judged against the key that signs
+        // it, not against the signer the previous completion names.
+        authority.policy = authority
+            .policy
+            .with_deployment_signer(judged.key().public_key());
+        Ok(authority)
     }
 
     /// The authority for a remote named in the node's pinned remotes, talking
@@ -724,28 +730,36 @@ impl RemoteAuthority {
         prepared: &PreparedStoppedBundleSetUpdate,
         journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
     ) -> anyhow::Result<()> {
-        if journal.selection_hash != prepared.apply.selection_hash
-            || journal.new_installed_set_digest != prepared.installed_set_digest
-            || journal.old_catalog_high_water != prepared.apply.old_catalog_high_water
-            || journal.new_catalog_high_water != prepared.apply.new_catalog_high_water
-            || journal.catalog_rollback != prepared.apply.catalog_rollback
-            || journal.actions.len() != prepared.plan.entries.len()
-        {
-            bail!("transaction journal differs from admitted exact-set plan");
-        }
-        for (journal_action, admitted) in journal.actions.iter().zip(&prepared.apply.actions) {
-            if journal_action.bundle_name != admitted.bundle_name
-                || journal_action.kind != admitted.kind
-                || journal_action.old_tree_digest != admitted.old_tree_digest
-                || journal_action.new_tree_digest != admitted.new_tree_digest
-                || journal_action.old_registration_digest != admitted.old_registration_digest
-                || journal_action.new_registration_digest != admitted.new_registration_digest
-            {
-                bail!("transaction journal action differs from admitted prospective identity");
-            }
-        }
-        Ok(())
+        admit_journal_matches(prepared, journal)
     }
+}
+
+/// The transaction journal is the one the admitted plan describes.
+pub(super) fn admit_journal_matches(
+    prepared: &PreparedStoppedBundleSetUpdate,
+    journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
+) -> anyhow::Result<()> {
+    if journal.selection_hash != prepared.apply.selection_hash
+        || journal.new_installed_set_digest != prepared.installed_set_digest
+        || journal.old_catalog_high_water != prepared.apply.old_catalog_high_water
+        || journal.new_catalog_high_water != prepared.apply.new_catalog_high_water
+        || journal.catalog_rollback != prepared.apply.catalog_rollback
+        || journal.actions.len() != prepared.plan.entries.len()
+    {
+        bail!("transaction journal differs from admitted exact-set plan");
+    }
+    for (journal_action, admitted) in journal.actions.iter().zip(&prepared.apply.actions) {
+        if journal_action.bundle_name != admitted.bundle_name
+            || journal_action.kind != admitted.kind
+            || journal_action.old_tree_digest != admitted.old_tree_digest
+            || journal_action.new_tree_digest != admitted.new_tree_digest
+            || journal_action.old_registration_digest != admitted.old_registration_digest
+            || journal_action.new_registration_digest != admitted.new_registration_digest
+        {
+            bail!("transaction journal action differs from admitted prospective identity");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
