@@ -137,7 +137,7 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
 }
 
 /// The same request is answered from its record. The worker's answer names
-/// its own process and the request's place in it, so an answer the worker
+/// its own process, the clock and the request's place in it, so an answer the worker
 /// gave a second time would not carry the first one's bytes: equal bytes
 /// mean the worker was not asked again.
 #[tokio::test(flavor = "multi_thread")]

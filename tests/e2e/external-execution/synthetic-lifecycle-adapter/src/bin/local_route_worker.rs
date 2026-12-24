@@ -9,8 +9,8 @@
 //! one JSON frame) on the socket the daemon passes in `RYEOS_SESSION_FD`:
 //! it sends `ready`, then answers every `request` frame with one `delta`
 //! frame carrying the answer text and one `final` frame holding the same
-//! fixed answer text, which also names this process and the request's
-//! position in it, so two live answers never carry equal bytes.
+//! fixed answer text, which also names this process, the clock and the
+//! request's position in it, so two live answers never carry equal bytes.
 //! A `cancel` frame is answered with an `error` frame.
 //!
 //! It is a contract fixture, not a model.
@@ -69,8 +69,13 @@ fn main() -> Result<()> {
                 let digest = frame["body"]["request_body_sha256"]
                     .as_str()
                     .context("request frame has no body digest")?;
+                // The worker runs in its own process namespace, so its process
+                // id is 1 every time: the clock makes each contact's text its own.
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_nanos());
                 let text = format!(
-                    "local route fixture answer from process {} request {served}",
+                    "local route fixture answer from process {} at {nanos} request {served}",
                     std::process::id()
                 );
                 // The runtime refuses a final answer whose text differs from

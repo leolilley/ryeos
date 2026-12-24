@@ -7,7 +7,7 @@
 //! `persistent_session` worker must be a static executable, because its
 //! enclosure mounts no system directories; the CI step builds it statically.
 //! It is a contract fixture, not a model: it checks the route's records, never a model's output. Each answer names the
-//! worker's process and the request's position in it, so a replayed answer is
+//! worker's process, the clock and the request's position in it, so a replayed answer is
 //! the only way two runs can carry equal bytes.
 //!
 //! This is test support only. It adds no production path.
