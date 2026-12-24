@@ -51,17 +51,23 @@ mod codex_runtime_producer;
 mod candidate_requirement;
 
 #[path = "../../../../tests/e2e/external-execution/support/candidate_authoring.rs"]
+#[allow(dead_code)]
 mod candidate_authoring;
 #[cfg(all(unix, feature = "handoff-test-support"))]
 #[path = "../../../../tests/e2e/external-execution/support/guest_runtime_flow.rs"]
+#[allow(dead_code)]
 mod guest_runtime_flow;
 #[path = "../../../../tests/e2e/external-execution/support/guest_runtime_producer.rs"]
+#[allow(dead_code)]
 mod guest_runtime_producer;
 #[path = "../../../../tests/e2e/external-execution/support/qualification_fixture_node.rs"]
+#[allow(dead_code)]
 mod qualification_fixture_node;
 #[path = "../../../../tests/e2e/external-execution/support/qualification_node.rs"]
+#[allow(dead_code)]
 mod qualification_node;
 #[path = "../../../../tests/e2e/external-execution/support/runtime_qualification.rs"]
+#[allow(dead_code)]
 mod runtime_qualification;
 
 #[path = "../../../../tests/e2e/external-execution/support/independent_verifier_scenario.rs"]
@@ -75,6 +81,7 @@ mod independent_verifier_race;
 mod admitted_worker_evidence;
 
 #[path = "../../../../tests/e2e/external-execution/support/ordinary_direct.rs"]
+#[allow(dead_code)]
 mod ordinary_direct;
 
 #[path = "../../../../tests/e2e/external-execution/support/public_qualification.rs"]

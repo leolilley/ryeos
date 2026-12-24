@@ -295,12 +295,9 @@ pub async fn prepare_public_ordinary_fixture(
         // The daemon qualifies the guest runtime through its public services;
         // the binding is then signed again with that answer and the node
         // restarts to read it.
-        flow.qualify_and_restart(
-            &mut harness,
-            &fixture,
-            binding_parts.borrow().as_ref().context("binding parts")?,
-        )
-        .await?;
+        let parts = binding_parts.borrow_mut().take().context("binding parts")?;
+        flow.qualify_and_restart(&mut harness, &fixture, &parts)
+            .await?;
     }
     let relay = OrdinaryControllerRelay::start(listener, harness.bind)?;
     let mut project = tempfile::tempdir()?;
