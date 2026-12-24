@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:06:02Z:c039a5803704d1bfddf99c1c560a019c656b5ed958d54fed252a24d065ddcdc9:ed25519.4Z7zlLrxl7T/NoC0cmlehCD1pySaGxq62TJtCAlItu7UVe1Fx0eYLzhh6TDYZI3jR+ATY3BWet6okzLQmkRZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:10:35Z:2eaf793ad93ca64e8fdc7d7836971ce35655e271ecd8fe9d2deeff3f01735db5:ed25519.gWBuS7+yjFm4qX4aAzzz8wZl+nGEB4RPepjpLgMqiqrN017wjReGEDAEF0kNT24QWoyAjn80GbPBOxvnrHSDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/projects/list"]
 name: ryeos-ui/projects/list
@@ -17,7 +17,7 @@ availability: daemon_only
 disclosure:
   principal:
     - /version
-    - /projects/*/local_id
+    - /projects/*/project_key
     - /projects/*/added_at
     - /projects/*/exists
     - /projects/*/current

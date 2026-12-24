@@ -37,7 +37,7 @@ pub const OFFLINE_STOP_SCOPE_REQUIRED: &str = "offline_stop_scope_required";
 /// exact stop scope in its grant. A delivery another node forwarded also needs
 /// the exact stop scope in that node's own grant.
 fn require_stop_authority(ctx: &HandlerContext) -> Result<(), HandlerError> {
-    let holds = |scopes: &[String]| scopes.iter().any(|scope| scope == OFFLINE_STOP_SCOPE);
+    let holds = ryeos_node_runtime::identity::holds_offline_stop_scope;
     let forwarder_holds =
         ctx.delegated_via.is_none() || ctx.forwarding_scopes.as_deref().is_some_and(holds);
     if holds(&ctx.scopes) && forwarder_holds {

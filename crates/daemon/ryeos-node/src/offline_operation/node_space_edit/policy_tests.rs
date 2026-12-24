@@ -31,14 +31,14 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-struct Node {
+pub(super) struct Node {
     _tmp: tempfile::TempDir,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     node: NodeIdentity,
-    operator: Ed25519SigningKey,
+    pub(super) operator: Ed25519SigningKey,
 }
 
-fn initialized() -> Node {
+pub(super) fn initialized() -> Node {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("state");
     crate::init::run_init(&crate::InitOptions {
@@ -93,7 +93,7 @@ impl Node {
     }
 
     /// What the next start does: apply queued requests, then settle.
-    fn start(&self) -> anyhow::Result<crate::offline_operation::StartSettle> {
+    pub(super) fn start(&self) -> anyhow::Result<crate::offline_operation::StartSettle> {
         let report =
             crate::offline_operation::apply_pending_offline_operations(&self.root, &BareHost)
                 .unwrap();
@@ -110,7 +110,7 @@ impl Node {
         AuthorityLog::open_read(&self.root, self.node.verifying_key()).unwrap()
     }
 
-    fn policy_changes(&self) -> usize {
+    pub(super) fn policy_changes(&self) -> usize {
         self.log()
             .entries()
             .iter()
@@ -128,7 +128,7 @@ impl Node {
             .unwrap()
     }
 
-    fn body(&self, section: &str) -> Value {
+    pub(super) fn body(&self, section: &str) -> Value {
         ryeos_node_runtime::node_policy::generation::load_signed_policy_member(
             &self.root, &self.node, section,
         )
@@ -182,7 +182,7 @@ impl Node {
 
     /// A key on this machine holding only the policy-apply scope, with an
     /// identity the node's signer registry resolves.
-    fn local_holder(&self, scope: &str) -> Ed25519SigningKey {
+    pub(super) fn local_holder(&self, scope: &str) -> Ed25519SigningKey {
         let key = lillux::crypto::generate_signing_key();
         let document = ryeos_engine::trust::PublisherTrustDoc {
             public_key: format!(

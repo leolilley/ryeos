@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:06:01Z:916e05d8908e90d1a393df75945de1499bd3dba7b8dc1c79cbd87dc5e14daceb:ed25519.fwZLKL7TpNjhuwmCKo3Rx4rMr8VTUqCiyZ1eNEPGI/NRVf0P6VFPKRmQZ34TpuAYJn6OOXPsYf31/WLiUYhIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:10:35Z:75e70d4264185bc5dc93254293a35ce698b00acf43b5137466dd9f93e2411a89:ed25519.7Q+cRWWkH5rBOuV2HizEZWF1/TFrq9ej1/qjaKzV1tu2AWydAgt5unhboUG27YEhhXKgy3KS0aKLQxTRg5kbDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/list
 version: "1.0.0"
@@ -15,7 +15,7 @@ availability: daemon_only
 disclosure:
   principal:
     - "/version"
-    - "/projects/*/local_id"
+    - "/projects/*/project_key"
     - "/projects/*/name"
     - "/projects/*/added_at"
     - "/projects/*/tags"

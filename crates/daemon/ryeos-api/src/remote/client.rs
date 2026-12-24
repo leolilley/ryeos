@@ -5917,7 +5917,7 @@ mod tests {
     fn test_object_closure_policy()
     -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
         ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-            schema: 1,
+            schema: 2,
             max_roots: 256,
             max_objects: 32_768,
             max_blobs: 32_768,
@@ -5927,6 +5927,7 @@ mod tests {
             max_total_blob_bytes: 128 * 1024 * 1024,
             max_response_bytes: 256 * 1024 * 1024,
             max_links_per_object: 100_000,
+            restore_history_walk_limit: 10_000,
             local_verification: None,
         }
     }

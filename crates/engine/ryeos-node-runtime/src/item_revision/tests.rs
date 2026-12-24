@@ -593,6 +593,6 @@ fn the_node_lists_the_projects_it_holds_a_valid_head_for() {
     let heads = f.heads();
     assert!(heads.attested_projects().unwrap().is_empty());
     f.authored("value: 1\n");
-    let canonical = RevisionHeads::project_key(f.root()).unwrap();
+    let canonical = heads.key_for(f.root()).unwrap();
     assert_eq!(heads.attested_projects().unwrap(), vec![canonical]);
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:54Z:f7b2ba36feb0b18af99930a0acb67e065c0b9aee0e371ff3317f8f6a471995ba:ed25519.61NN+H1VJhEbrZIRwLqRM9aPDUzg2C4YiwwwbKZpEyumk+bWdPrH7A8/uR/o9lqLsfsEhYNThE7vQA9Te8/vAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:28Z:b02c065673ce2b17ff2a1b393210006df4c96f1738510a42a1524cf1b2fd1420:ed25519.u6YJx6mFSkH+hZChrteiChVZUhje2HgykjQRdZY0EJPkMbRnxoaHns5/3KqNxcEktnrbLkqgdhhiuCCBiQEtAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.channel-exchange
 owner:
@@ -7,7 +7,8 @@ issues_authority: false
 requires_fresh_act: false
 availability: daemon_only
 record_thread: false
-required_caps: []
+required_caps:
+  - ryeos.execute.service.external-execution/channel-exchange
 description: "Exchange exact signed frames with one attached external supervisor"
 disclosure:
   principal:
