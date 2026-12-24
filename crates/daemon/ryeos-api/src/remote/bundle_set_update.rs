@@ -58,8 +58,29 @@ pub async fn update_stopped_bundle_set(
     app_root: &Path,
     request: StoppedBundleSetUpdateRequest,
 ) -> anyhow::Result<StoppedBundleSetUpdateReport> {
-    let authority = RemoteAuthority::load(app_root, &request)?;
+    // The one judgement of the key, before anything is read from a remote,
+    // fetched or signed: a key without the grant leaves no selection,
+    // authorization or completion behind.
+    let key = ryeos_node::bundle_set_update::load_offline_update_signing_key(
+        &request.operator_signing_key,
+    )?;
+    let judged = ryeos_node::apply_authority::judge_key(
+        app_root,
+        &key,
+        ryeos_node::init::BUNDLE_SET_COMPLETION_OPERATION,
+    )?;
+    let authority = OwnProcessAuthority {
+        remote: RemoteAuthority::load(app_root, &request)?,
+        judged,
+    };
     ryeos_node::bundle_set_update::update_stopped_bundle_set(app_root, request, &authority).await
+}
+
+/// The stopped-node update's authority: the remote it fetches from, and the
+/// one key whose grant was judged for `node.bundle.replace` before it began.
+struct OwnProcessAuthority<'a> {
+    remote: RemoteAuthority,
+    judged: ryeos_node::apply_authority::JudgedKey<'a>,
 }
 
 /// Everything that judges a fetched set: who may publish it and what proves
@@ -632,11 +653,32 @@ pub(super) fn prepare_from_cas(
     }
 }
 
-impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
+impl StoppedBundleSetUpdateAuthority for OwnProcessAuthority<'_> {
     async fn prepare(
         &self,
         app_root: &Path,
         request: &StoppedBundleSetUpdateRequest,
+    ) -> anyhow::Result<PreparedStoppedBundleSetUpdate> {
+        self.remote
+            .prepare_own_process(app_root, request, &self.judged)
+            .await
+    }
+
+    fn admit_journal(
+        &self,
+        prepared: &PreparedStoppedBundleSetUpdate,
+        journal: &ryeos_app::bundle_set_transaction::BundleSetJournal,
+    ) -> anyhow::Result<()> {
+        self.remote.admit_journal(prepared, journal)
+    }
+}
+
+impl RemoteAuthority {
+    async fn prepare_own_process(
+        &self,
+        app_root: &Path,
+        request: &StoppedBundleSetUpdateRequest,
+        judged: &ryeos_node::apply_authority::JudgedKey<'_>,
     ) -> anyhow::Result<PreparedStoppedBundleSetUpdate> {
         if app_root != self.app_root {
             bail!("update authority changed app root");
@@ -665,9 +707,7 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             app_root,
             &CasPrepareInput {
                 catalog_namespace: &request.catalog_namespace,
-                signing: super::bundle_set_update_start::Signing::OwnProcess {
-                    key_path: &request.operator_signing_key,
-                },
+                signing: super::bundle_set_update_start::Signing::OwnProcess { judged },
             },
             cas,
             active,

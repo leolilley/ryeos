@@ -338,7 +338,13 @@ fn the_update_builders_and_judges_read_no_operator_fingerprint() {
 fn the_doctor_row_says_who_authorized_the_head_completion() {
     use crate::apply_authority::Authority;
     use crate::init::update_completion::describe_authority;
-    assert_eq!(describe_authority(&Authority::Operator), "operator");
+    assert_eq!(
+        describe_authority(&Authority::Key {
+            key_fingerprint: "k".repeat(64),
+            grant_digest: "g".repeat(64),
+        }),
+        format!("key {}", "k".repeat(64))
+    );
     assert_eq!(describe_authority(&Authority::Node), "node");
     let digest = "d".repeat(64);
     assert_eq!(

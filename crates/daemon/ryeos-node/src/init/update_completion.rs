@@ -38,12 +38,15 @@ pub struct UpdateSuccessorInput<'a> {
 }
 
 /// How the head completion was authorized, in words for `ryeos node doctor`:
-/// `operator` for a completion the operator signed, `node under request
+/// `key <fingerprint>` for a completion a person's own key signed in their
+/// own process, after its grant was judged, `node under request
 /// <digest>` for one the node signed under a person's request, with
 /// `, with an update proof` when the request was a bundle-set update.
 pub fn describe_authority(authority: &Authority) -> String {
     match authority {
-        Authority::Operator => "operator".to_owned(),
+        Authority::Key {
+            key_fingerprint, ..
+        } => format!("key {key_fingerprint}"),
         Authority::Node => "node".to_owned(),
         Authority::NodeUnderRequest {
             request_digest,
@@ -136,6 +139,7 @@ pub fn prepare_bundle_set_update_completion(
         body,
         request: Some(input.request.clone()),
         update_proof: Some(proof),
+        node_seal: None,
     };
     let bytes = serde_json::to_vec_pretty(&document)?;
     if bytes.len() as u64 > INIT_COMPLETION_MAX_BYTES {

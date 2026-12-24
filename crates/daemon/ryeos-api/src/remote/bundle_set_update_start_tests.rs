@@ -60,11 +60,7 @@ fn the_built_set_is_compared_in_this_one_place_and_a_mismatch_is_a_typed_refusal
     let refusal = error.downcast_ref::<HandlerRefusal>().expect("typed");
     assert_eq!(refusal.code, BUNDLE_SET_UPDATE_SET_MISMATCH);
     // The stopped-node command's request signs no set, so nothing is compared.
-    Signing::OwnProcess {
-        key_path: dir.path(),
-    }
-    .check_set(&"c".repeat(64), "")
-    .unwrap();
+    check_signed_set(None, &"c".repeat(64), "").unwrap();
 }
 
 #[test]

@@ -157,6 +157,10 @@ struct ReanchorDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<SignedRequest>,
     signature: String,
+    /// The node's seal over the canonical body, written as it installs a
+    /// document a key signed; a node-signed document carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node_seal: Option<String>,
 }
 
 fn document_name(document_digest: &str) -> String {
@@ -213,6 +217,7 @@ fn verify_document(
             MOVE_OPERATIONS
         },
         &body.operator_fingerprint,
+        document.node_seal.as_deref(),
     )?;
     Ok(body)
 }
@@ -536,12 +541,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
         "a capacity re-anchor needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let prior = report.capacity_account;
     let measured = prior.measured_at(app_root)?;
     let onboarding = onboarding(app_root)?;
@@ -646,6 +648,7 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
             let document = ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             };
             let document_bytes = serde_json::to_vec(&document)?;
@@ -860,8 +863,9 @@ struct AmendmentInputs {
 
 fn amendment_inputs(app_root: &Path, operator_fingerprint: &str) -> Result<AmendmentInputs> {
     let operator_fingerprint = operator_fingerprint.to_owned();
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/public-identity.json");
@@ -1123,6 +1127,7 @@ fn publish_or_adopt(
     let document = ReanchorDocument {
         request: identity.signer.request(),
         signature: identity.signer.sign(canonical.as_bytes()),
+        node_seal: identity.signer.node_seal(canonical.as_bytes()),
         body,
     };
     let document_bytes = serde_json::to_vec(&document)?;
@@ -1433,7 +1438,10 @@ mod controls {
                 policy: None,
                 reason: "controls".to_owned(),
                 anchored_at: "fixture".to_owned(),
-                authority: Authority::Operator,
+                authority: Authority::Key {
+                    key_fingerprint: self.operator_fingerprint.clone(),
+                    grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
+                },
             }
         }
 
@@ -1447,6 +1455,7 @@ mod controls {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         }
@@ -1534,6 +1543,7 @@ mod controls {
             let bytes = serde_json::to_vec(&ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             })
             .unwrap();
@@ -1604,6 +1614,7 @@ mod controls {
             body: f.body(&f.original, None, 2, 1, 0),
             request: None,
             signature: "ed25519:AA==".to_owned(),
+            node_seal: None,
         })
         .unwrap();
         body["body"]["schema"] = "ryeos/native-capacity-reanchor/v2".into();
@@ -1879,7 +1890,9 @@ mod controls {
                 prior,
                 policy,
                 &AmendmentIdentity {
-                    signer: DocumentSigner::Operator(&self.operator),
+                    signer: DocumentSigner::Key(
+                        &crate::apply_authority::JudgedKey::unjudged_for_tests(&self.operator),
+                    ),
                     operator_fingerprint: self.operator_fingerprint.clone(),
                     lineage: OperatorLineage::single(
                         &self.operator_fingerprint,

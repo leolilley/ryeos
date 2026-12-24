@@ -4485,6 +4485,8 @@ mod act_log;
 
 mod node_space_edit;
 
+mod apply_authority_judge;
+
 mod update_stages;
 
 mod update_refusals;

@@ -250,17 +250,29 @@ pub fn installed_generation_map(
         .collect()
 }
 
-/// Sign the exact local deployment decision. This is intentionally separate
-/// from publisher authorization: only the explicitly supplied operator key
-/// can authorize a published set for this node and policy generation.
+/// Read the key a stopped-node update is signed with, from the one explicit
+/// regular file its holder names. Its grant is judged next, before anything
+/// is signed.
+pub fn load_offline_update_signing_key(
+    key_path: &Path,
+) -> anyhow::Result<lillux::crypto::Ed25519SigningKey> {
+    require_explicit_private_key(key_path)?;
+    let signer = ryeos_node_runtime::identity::NodeIdentity::load(key_path)
+        .context("load explicit offline deployment-selection signer")?;
+    Ok(signer.signing_key().clone())
+}
+
+/// Sign the exact local deployment decision with `judged`, the key whose
+/// grant was judged for `node.bundle.replace` before this call. This is
+/// separate from publisher authorization: only a key holding that grant can
+/// select a published set for this node and policy generation.
 pub fn prepare_offline_deployment_selection(
-    operator_key_path: &Path,
+    judged: &crate::apply_authority::JudgedKey<'_>,
     coordinate: &ResolvedSetCoordinate,
     input: OfflineDeploymentSelectionInput,
 ) -> anyhow::Result<OfflineDeploymentSelection> {
-    require_explicit_private_key(operator_key_path)?;
-    let signer = ryeos_node_runtime::identity::NodeIdentity::load(operator_key_path)
-        .context("load explicit offline deployment-selection signer")?;
+    let signer =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(judged.key().clone())?;
     sign_deployment_selection(&signer, coordinate, input, None)
 }
 

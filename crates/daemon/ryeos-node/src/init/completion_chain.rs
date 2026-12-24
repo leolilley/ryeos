@@ -113,6 +113,8 @@ struct LooseDocument {
     #[serde(default)]
     update_proof: Option<UpdateProof>,
     signature: String,
+    #[serde(default)]
+    node_seal: Option<String>,
 }
 
 /// One completion document as the chain reads it: only what chaining judges.
@@ -134,6 +136,8 @@ pub(super) struct Link {
     request: Option<SignedRequest>,
     update_proof: Option<UpdateProof>,
     signature: String,
+    /// The node's seal over the body, which a key-signed root carries.
+    node_seal: Option<String>,
     canonical: Vec<u8>,
 }
 
@@ -176,6 +180,7 @@ impl Link {
             request: document.request,
             update_proof: document.update_proof,
             signature: document.signature,
+            node_seal: document.node_seal,
             canonical,
         })
     }
@@ -735,6 +740,17 @@ pub(super) fn read_chain(
             allow_node_alone: true,
             claimed_operator: claimed,
         },
+    )
+    .map_err(|error| {
+        ChainRefusal::new("completion_chain_broken", format!("the root: {error:#}"))
+    })?;
+    apply_authority::require_node_seal(
+        &root.authority,
+        root.node_seal.as_deref(),
+        verifier.node_key,
+        &root.canonical,
+        "init_completion_unsealed",
+        "the chain's root completion",
     )
     .map_err(|error| {
         ChainRefusal::new("completion_chain_broken", format!("the root: {error:#}"))
