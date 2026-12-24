@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T07:04:55Z:9ece03d0c51394f9f5387646b7453ac1b49d017b2ae06ae5d62590dac4015e72:ed25519.YvF9sZA/7n2aR8puFXgo4Obbx2P8iBkFRyJi+Dr8vFAsZKkrctF06/gC71tNp7G1h+8EEbeQvsO/M+DTrEmTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:49:26Z:36d16904a850400234ef88631d3b398528efe2fd55151bdbb9353af620b5ce4e:ed25519.l/oeXpmYMb9VUNoz87kzt6fb9YrXHlG1kHfUz6qDr83yNUrgPmcudcrRFvCqnMGQe8Pd2Uuh7cl7IFjELCE+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -22,7 +22,8 @@
 #      and 3 are refusals of ownership, not of B's key or role).
 #   5. B retiring A's publication is refused as a publication that does not
 #      exist; A retires it, naming itself; the same record put back is refused
-#      and retiring it again changes nothing.
+#      (409 publication_exists: a retired id is never reused), a read of it
+#      answers 410 publication_retired, and retiring it again changes nothing.
 #   6. The same two refusals on a frozen bundle export, through the shipped
 #      `ryeos publish` for the owner's own record.
 #
@@ -274,9 +275,14 @@ expect_status "5. A retires its publication" 200 "$got"
 expect_contains "5. the tombstone names A's identity" retired_by "$got"
 got="$(as_key a publication/publish "$params_a")"
 expect_status "5. the same record put back is refused" 409 "$got"
-[[ "$got" == *publication_exists* || "$got" == *publication_retired* ]] \
-    && pass "5. it is not stored again: ${got:0:200}" \
-    || fail_check "5. the put-back answer names neither publication_exists nor publication_retired: ${got:0:400}"
+expect_contains "5. the refusal is that the id is taken, not stored again" publication_exists "$got"
+# A read by a stranger of the retired publication answers that it is retired.
+read_out="$(curl -sS --max-time 30 -w '\n%{http_code}' "http://$bind/published/$id_a" || true)"
+read_status="${read_out##*$'\n'}"
+read_body="${read_out%$'\n'*}"
+[[ "$read_status" == 410 && "$read_body" == *publication_retired* ]] \
+    && pass "5. a read of the retired publication answers 410 publication_retired: ${read_body:0:160}" \
+    || fail_check "5. a read of the retired publication answered $read_status: ${read_body:0:300}"
 got="$(as_key a publication/retire "$(json_of id "$id_a")")"
 expect_contains "5. retiring it again changes nothing" '"newly_retired":false' "$got"
 got="$(as_key b publication/publish "$params_b")"
