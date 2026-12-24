@@ -68,6 +68,17 @@ pub fn capture_full_project_snapshot(
     capture_snapshot(source_root, parent, ProjectSyncScope::FullProject)
 }
 
+#[cfg(unix)]
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
 fn capture_snapshot(
     source_root: &Path,
     parent: Option<&str>,
@@ -111,7 +122,11 @@ fn capture_snapshot(
             let file = ProjectFile {
                 blob_hash: lillux::sha256_hex(&bytes),
                 size: u64::try_from(bytes.len())?,
-                normalized_mode: ProjectFile::REGULAR_MODE,
+                normalized_mode: if is_executable(&entry.metadata()?) {
+                    ProjectFile::EXECUTABLE_MODE
+                } else {
+                    ProjectFile::REGULAR_MODE
+                },
             };
             let file_value = file.to_value();
             files.insert(relative, object_hash(&file_value)?);

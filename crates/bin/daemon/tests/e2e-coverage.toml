@@ -669,6 +669,10 @@ authority = true
 covers = ["ryeos-api", "ryeos-state"]
 paths = ["crates/daemon/ryeos-api/src/handlers/project_restore.rs", "crates/state/ryeos-state/src/objects/project_snapshot.rs"]
 
+[tests.trace_branch_restore_e2e]
+covers = ["ryeos-api", "ryeos-state"]
+paths = ["crates/daemon/ryeos-api/src/handlers/trace_branch.rs", "crates/state/ryeos-state/src/objects/execution_project_authority_repin.rs"]
+
 [tests.project_registration_e2e]
 covers = ["ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/state/ryeos-state/src/project_discovery.rs", "crates/state/ryeos-state/src/project_identity.rs"]
@@ -689,6 +693,9 @@ paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeo
 [tests.provider_bad_turn_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeos-app/src/accounting_db/**"]
+
+[tests.provider_review_e2e]
+covers = ["ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-runtime"]
 
 [tests.public_page_e2e]
 covers = ["ryeos-ui"]
