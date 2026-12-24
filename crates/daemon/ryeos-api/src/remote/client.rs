@@ -1337,10 +1337,10 @@ impl RemoteClient {
                 .http
                 .post(&url)
                 .header("content-type", "application/json")
-                .header("x-ryeos-key-id", &headers.key_id)
-                .header("x-ryeos-timestamp", &headers.timestamp)
-                .header("x-ryeos-nonce", &headers.nonce)
-                .header("x-ryeos-signature", &headers.signature)
+                .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+                .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+                .header(crate::auth::NONCE_HEADER, &headers.nonce)
+                .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
                 .body(body_bytes);
             request = headers.apply_forwarding(request);
             let response = request
@@ -2106,10 +2106,10 @@ impl RemoteClient {
             .http
             .get(&url)
             .timeout(CONTROL_PLANE_TIMEOUT)
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature);
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature);
         request = headers.apply_forwarding(request);
         let resp = request
             .send()
@@ -2161,10 +2161,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let resp = request
@@ -2189,10 +2189,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let response = request

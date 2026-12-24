@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:42:48Z:ae9e13c036321a9273bd631466448b7993bd5d8fdbdc3254ff87773e3648b577:ed25519.XNcMHb2kMQp9uCx1HPBV1wW/jD57MOwX+EYkJqfqcGwGbBET+ThOyAefHTZsWBqUboX5LF27+9jQcXPRWGZQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T14:47:48Z:58069f98fcc1794249fbe2c2fd77f886d85a95725b79f144e00d6ae5ba73db47:ed25519.X09GdT+GiaJx7M/XOCtYHn1TqOjL/UHGPuPrdFRsd646qQug8WTjeRV5RITz/jBHJu83hGq91ZGMMtcqs+EyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -675,7 +675,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -722,6 +722,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500
