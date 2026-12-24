@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use ryeos_runtime::{
     CommandDef, CommandDispatch, CommandRegistrationPolicy, CommandRegistry, CommandResolve,
+    NodeAvailability,
 };
 use serde_json::Value;
 
@@ -92,6 +93,10 @@ pub struct BootstrapHandler {
     /// item that verifies only under a bundle's own trust file and names the
     /// handler is refused.
     pub install_publisher_only: bool,
+    /// Check the item's settings, typed, with every required one present,
+    /// before anything of the command runs: an item missing a default its
+    /// handler needs is refused naming the item and the setting.
+    pub check_settings: fn(&CommandDef) -> Result<(), CliError>,
 }
 
 /// The handlers that run from the installed package.
@@ -106,7 +111,14 @@ pub fn on_current_runtime<F: std::future::Future>(future: F) -> F::Output {
 
 /// The refusal for a refused item a command names.
 pub(crate) fn refusal(item: &crate::help_source::RefusedCommand) -> CliError {
-    if item.duplicate_of.is_empty() {
+    if item
+        .reason
+        .starts_with(crate::help_source::AVAILABILITY_MISSING)
+    {
+        CliError::CommandItemAvailabilityMissing {
+            item: item.name.clone(),
+        }
+    } else if item.duplicate_of.is_empty() {
         CliError::CommandItemUnverified {
             item: item.name.clone(),
             reason: item.reason.clone(),
@@ -173,12 +185,25 @@ fn run_handler(
     command: &CommandDef,
     tail: &[String],
     package: &PackageCommands,
+    presence: NodePresence,
     handlers: &[BootstrapHandler],
     console: &crate::tty::Console,
 ) -> Result<Value, CliError> {
-    let CommandDispatch::LocalHandler { handler, .. } = &command.dispatch else {
+    let CommandDispatch::LocalHandler {
+        handler,
+        availability,
+        ..
+    } = &command.dispatch
+    else {
         unreachable!("only local-handler items resolve from the package");
     };
+    // A package item needs a node only when its availability says so; the
+    // registry refused at load any package item that declares none.
+    if *availability == Some(NodeAvailability::Node) && presence == NodePresence::Absent {
+        return Err(CliError::CommandNeedsNode {
+            item: command.name.clone(),
+        });
+    }
     let Some(known) = handlers.iter().find(|known| known.name == handler.as_str()) else {
         return Err(CliError::CommandNeedsNode {
             item: command.name.clone(),
@@ -196,6 +221,7 @@ fn run_handler(
             });
         }
     }
+    (known.check_settings)(command)?;
     // Help for the command is its item's own, never the handler's parser's,
     // and reads no node file.
     if tail
@@ -245,6 +271,7 @@ pub fn run_without_node(
         &matched.command,
         &rest[matched.consumed..],
         package,
+        NodePresence::Absent,
         handlers,
         console,
     )
@@ -281,6 +308,7 @@ pub fn run_package_resolved(
         &matched.command,
         &rest[matched.consumed..],
         package,
+        presence,
         handlers,
         console,
     )
@@ -327,8 +355,18 @@ pub const PACKAGE_NOT_FOUND: &str = "package_not_found";
 /// items. With no package the binary has no item for them, so it names them
 /// itself, to refuse them with the cause rather than pass them on to a node
 /// config load that would fail for another reason.
-pub const PACKAGE_ONLY_VERBS: &[&[&str]] =
-    &[&["init"], &["start"], &["stop"], &["node", "host", "setup"]];
+pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
+    &["init"],
+    &["start"],
+    &["stop"],
+    &["node", "host", "setup"],
+    &["node", "status"],
+    &["node", "doctor"],
+    &["node", "backup", "create"],
+    &["node", "backup", "verify"],
+    &["node", "backup", "recovery-key", "create"],
+    &["node", "policy-apply"],
+];
 
 /// With no installed package (`package` came from no install), refuse a
 /// package verb, naming `share`, the place looked at, and the install step.

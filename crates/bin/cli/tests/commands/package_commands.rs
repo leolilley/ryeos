@@ -46,8 +46,9 @@ fn write(path: &Path, text: &str) {
 
 fn local_handler(tokens: &str, package: bool) -> String {
     let resolve = if package { "package" } else { "node" };
+    let availability = if package { "  availability: any\n" } else { "" };
     format!(
-        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  resolve: {resolve}\n"
+        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  resolve: {resolve}\n{availability}"
     )
 }
 
@@ -93,6 +94,7 @@ const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
 
 /// Counted only by the fail-closed test, so tests running beside it cannot
@@ -108,6 +110,7 @@ const FAIL_CLOSED_HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: fail_closed_probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
 
 fn console() -> Console {

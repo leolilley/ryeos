@@ -420,14 +420,9 @@ fn build_top_level_help(
     let mut lifecycle = crate::tty::Section::named("lifecycle");
     lifecycle.rows = package_rows(help);
     lifecycle.rows.extend([
-        crate::tty::Row::key_value("node status", "Show local node lifecycle status"),
         crate::tty::Row::key_value(
             "node host retire",
             "Retire a stopped node's host service, or every orphaned one",
-        ),
-        crate::tty::Row::key_value(
-            "node doctor",
-            "Offline checklist answering \"why won't it start\"",
         ),
         crate::tty::Row::key_value(
             "node reset execution-history",
@@ -1155,20 +1150,10 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "Configure a verified model provider and default model",
             "ryeos setup [--app-root <DIR>]",
         ),
-        "node status" => (
-            "ryeos node status",
-            "Show local node lifecycle status",
-            "ryeos node status [--json] [--app-root <DIR>]",
-        ),
         "node host retire" => (
             "ryeos node host retire",
             "Retire a stopped node's host service, or every orphaned one",
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
-        ),
-        "node doctor" => (
-            "ryeos node doctor",
-            "Diagnose the local node environment",
-            "ryeos node doctor [--json] [--no-bundles] [--app-root <DIR>]",
         ),
         "node reset execution-history" => (
             "ryeos node reset execution-history",
@@ -1259,11 +1244,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos codex login device",
             "Log a Codex credential profile in with a device code: open the login session, show the code, wait for the account, end the session, and confirm",
             "ryeos codex login device <profile-id> [--create] [--trusted] [--yes] [--json]",
-        ),
-        "node policy-apply" => (
-            "ryeos node policy-apply",
-            "Validate and atomically install an operator-authored node policy on a stopped node",
-            "ryeos node policy-apply (<section> <source.yaml> | --accept-shipped <section>...) [--json] [--app-root <DIR>]",
         ),
         "identity" => (
             "ryeos identity",
@@ -1415,6 +1395,10 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
 }
 
 #[cfg(test)]
+#[path = "help_names_tests.rs"]
+mod names_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1441,8 +1425,6 @@ mod tests {
                 descriptor.tokens
             );
         }
-        let apply = build_lifecycle_command_help(&["node".to_owned(), "policy-apply".to_owned()]);
-        assert_eq!(apply.title.as_deref(), Some("ryeos node policy-apply"));
     }
 
     use ryeos_app::node_config::NodeConfigSnapshot;

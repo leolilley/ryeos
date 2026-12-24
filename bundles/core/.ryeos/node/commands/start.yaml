@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T05:24:31Z:aef976605908fa586b649d1dcf2d8bf0501a15d70d8a4185fcf540210f95e8fc:ed25519.J3kwBKkQOyj4v7SSabBMRrYr1mPNNurxD11GNMihlHqAJnQWjR2Oswbba5nKW4paVQpKeeWK3WLKSwlnQipbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T23:40:58Z:0abe419b1a5c3860f0789d49f2b19c88e5b0bb7ad8dcf4742cf4e35428989c11:ed25519.Os4nakrF7E0ZjR6smOe8fsBzDwRPsfPRHD/BiWq6tkZWQG9lpG9DGoRDMWp2KMa5QpUu0ps5XRtzWvXSqkaMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [start]
 description: Bring the local node runtime online
 help:
@@ -16,3 +16,4 @@ dispatch:
   kind: local_handler
   handler: lifecycle_start
   resolve: package
+  availability: any

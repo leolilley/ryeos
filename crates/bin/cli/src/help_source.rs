@@ -403,6 +403,10 @@ fn install_trust(share: &Path) -> Option<(ryeos_engine::trust::TrustStore, Optio
     ))
 }
 
+/// The reason, and the start of it, of a package item refused for declaring
+/// no availability.
+pub(crate) const AVAILABILITY_MISSING: &str = "command_item_availability_missing";
+
 fn verified_command(
     file: &lillux::PinnedRegularFile,
     section_dir: &Path,
@@ -419,6 +423,17 @@ fn verified_command(
         anyhow::bail!("command declares a path-owned `name` field");
     }
     let mut command: CommandDef = serde_json::from_value(verified.body().clone())?;
+    if let CommandDispatch::LocalHandler {
+        resolve: ryeos_runtime::CommandResolve::Package,
+        availability: None,
+        ..
+    } = &command.dispatch
+    {
+        anyhow::bail!(
+            "{AVAILABILITY_MISSING}: the item resolves from the package and declares no \
+             availability (node or any)"
+        );
+    }
     command.name = verified.context().id.clone();
     command.source_file = verified.path().to_path_buf();
     Ok((command, verified.signer_fingerprint().to_owned()))

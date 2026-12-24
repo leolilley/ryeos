@@ -32,7 +32,8 @@ impl CliError {
             CliError::CommandNeedsNode { .. } => EX_CONFIG,
             CliError::CommandItemSettingMissing { .. }
             | CliError::CommandItemSettingInvalid { .. }
-            | CliError::CommandItemNameDuplicate { .. } => EX_CONFIG,
+            | CliError::CommandItemNameDuplicate { .. }
+            | CliError::CommandItemAvailabilityMissing { .. } => EX_CONFIG,
         }
     }
 }

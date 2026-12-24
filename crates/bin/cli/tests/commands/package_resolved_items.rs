@@ -61,8 +61,13 @@ fn install(share: &Path, items: &[(&str, String)]) {
 }
 
 fn item(tokens: &str, handler: &str, resolve: &str, extra: &str) -> String {
+    let availability = if resolve == "package" && !extra.contains("availability:") {
+        "  availability: any\n"
+    } else {
+        ""
+    };
     format!(
-        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: {handler}\n  resolve: {resolve}\n{extra}"
+        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: {handler}\n  resolve: {resolve}\n{availability}{extra}"
     )
 }
 
@@ -74,6 +79,7 @@ const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
 
 fn console() -> Console {

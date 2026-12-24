@@ -135,31 +135,6 @@ fn a_registry_refusal_keeps_the_trust_codes_own_code() {
 }
 
 #[test]
-fn node_policy_apply_reports_its_unreadable_source_code() {
-    let home = home();
-    let app = home.path().join("app");
-    let missing = home.path().join("missing-policy.yaml");
-    let output = run(
-        home.path(),
-        &[
-            "node",
-            "policy-apply",
-            "external_content",
-            missing.to_str().unwrap(),
-            "--app-root",
-            app.to_str().unwrap(),
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(value["error"]["code"], "policy_source_unreadable");
-    assert_eq!(
-        value["error"]["fix"],
-        "check that the policy source names a readable file, then retry"
-    );
-}
-
-#[test]
 fn without_json_stdout_stays_empty_on_failure() {
     let home = home();
     let app = home.path().join("app");

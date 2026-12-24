@@ -20,21 +20,61 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         name: "lifecycle_init",
         run: run_init_item,
         install_publisher_only: true,
+        check_settings: |command| init_settings(command).map(drop),
     },
     BootstrapHandler {
         name: "lifecycle_node_host_setup",
         run: run_node_host_setup_item,
         install_publisher_only: true,
+        check_settings: check_no_settings,
     },
     BootstrapHandler {
         name: "lifecycle_start",
         run: run_start_item,
         install_publisher_only: true,
+        check_settings: check_no_settings,
     },
     BootstrapHandler {
         name: "lifecycle_stop",
         run: run_stop_item,
         install_publisher_only: true,
+        check_settings: |command| stop_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_status",
+        run: super::node_items::run_status_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_doctor",
+        run: super::node_items::run_doctor_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_create",
+        run: super::node_items::run_backup_create_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_verify",
+        run: super::node_items::run_backup_verify_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_recovery_key_create",
+        run: super::node_items::run_recovery_key_create_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_policy_apply",
+        run: super::node_items::run_policy_apply_item,
+        install_publisher_only: true,
+        check_settings: |command| super::node_items::policy_apply_settings(command).map(drop),
     },
 ];
 
@@ -97,7 +137,7 @@ impl BundleSourceRule {
 }
 
 /// Whether the command's own arguments name `flag` (before any `--`).
-fn names_flag(tail: &[String], flag: &str) -> bool {
+pub(super) fn names_flag(tail: &[String], flag: &str) -> bool {
     tail.iter()
         .take_while(|token| token.as_str() != "--")
         .any(|token| token == flag || token.starts_with(&format!("{flag}=")))
@@ -107,19 +147,43 @@ fn names_flag(tail: &[String], flag: &str) -> bool {
 /// some, rather than ignore them.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NoSettings {}
+pub(super) struct NoSettings {}
 
-fn run_init_item(
-    command: &CommandDef,
-    tail: &[String],
-    console: &crate::tty::Console,
-) -> Result<serde_json::Value, CliError> {
+/// The settings check of a handler that reads none.
+pub(super) fn check_no_settings(command: &CommandDef) -> Result<(), CliError> {
+    let NoSettings {} = item_settings(command, &[])?;
+    Ok(())
+}
+
+/// `init`'s settings, typed, with the profile name checked.
+fn init_settings(command: &CommandDef) -> Result<InitSettings, CliError> {
     let settings: InitSettings = item_settings(command, &["profile", "bundle_source"])?;
     ryeos_node_runtime::node_policy::generation::validate_init_profile_name(&settings.profile)
         .map_err(|error| CliError::CommandItemSettingInvalid {
             item: command.name.clone(),
             reason: format!("profile: {error:#}"),
         })?;
+    Ok(settings)
+}
+
+/// `stop`'s settings, typed, with a positive wait.
+fn stop_settings(command: &CommandDef) -> Result<StopSettings, CliError> {
+    let settings: StopSettings = item_settings(command, &["timeout_secs"])?;
+    if settings.timeout_secs == 0 {
+        return Err(CliError::CommandItemSettingInvalid {
+            item: command.name.clone(),
+            reason: "timeout_secs is 0; a stop needs a positive wait".to_owned(),
+        });
+    }
+    Ok(settings)
+}
+
+fn run_init_item(
+    command: &CommandDef,
+    tail: &[String],
+    console: &crate::tty::Console,
+) -> Result<serde_json::Value, CliError> {
+    let settings = init_settings(command)?;
     let executable = std::env::current_exe()?;
     let source = settings
         .bundle_source
@@ -353,13 +417,7 @@ fn run_stop_item(
     tail: &[String],
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
-    let settings: StopSettings = item_settings(command, &["timeout_secs"])?;
-    if settings.timeout_secs == 0 {
-        return Err(CliError::CommandItemSettingInvalid {
-            item: command.name.clone(),
-            reason: "timeout_secs is 0; a stop needs a positive wait".to_owned(),
-        });
-    }
+    let settings = stop_settings(command)?;
     let argv = stop_argv(tail, &settings);
     on_current_runtime(run_stop_command(&argv, console)).map_err(map_local_err_with(
         "run `ryeos node status`; if the node is still running, retry `ryeos stop`",

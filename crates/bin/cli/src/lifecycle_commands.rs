@@ -71,6 +71,7 @@ mod first_run_plan;
 mod host_setup;
 mod host_setup_derive;
 mod init;
+mod node_items;
 mod package_items;
 mod start;
 mod stop;
@@ -109,16 +110,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["setup"],
         summary: "Configure a verified model provider and default model",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "status"],
-        summary: "Show local node lifecycle status",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "doctor"],
-        summary: "Diagnose local node startup and config",
         category: "lifecycle",
     },
     LocalCommandDescriptor {
@@ -250,21 +241,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
-        tokens: &["node", "backup", "recovery-key", "create"],
-        summary: "Create the operator-held key a credential backup is sealed to, outside the app root",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "backup", "create"],
-        summary: "Write a signed backup of a stopped node's credentials, its private keys sealed to a recovery key",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "backup", "verify"],
-        summary: "Verify a credential backup or revocation export offline, against a pinned node",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
         tokens: &["node", "reset", "accounting-ledger"],
         summary: "Remove an older-format accounting ledger and its anchor under a signed record",
         category: "maintenance",
@@ -297,11 +273,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "policy-generation"],
         summary: "Replace an obsolete node-policy generation",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "policy-apply"],
-        summary: "Validate and install a node-owned policy",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -491,18 +462,6 @@ pub async fn try_dispatch(
             run_setup_command(&argv[1..], console)
                 .await
                 .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("status")) => {
-            run_status_command(&argv[2..], console)
-                .await
-                .map_err(map_local_err_with(APP_ROOT_FIX))?;
-            Ok(true)
-        }
-        ("node", Some("doctor")) => {
-            run_node_doctor_command(&argv[2..], console)
-                .await
-                .map_err(map_local_err_with(APP_ROOT_FIX))?;
             Ok(true)
         }
         ("node", Some("authority-log")) if argv.get(2).map(String::as_str) == Some("check") => {
@@ -738,24 +697,6 @@ pub async fn try_dispatch(
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("backup"))
-            if argv.get(2).map(String::as_str) == Some("recovery-key")
-                && argv.get(3).map(String::as_str) == Some("create") =>
-        {
-            crate::lifecycle_credential_backup::run_recovery_key(&argv[4..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("create") => {
-            crate::lifecycle_credential_backup::run_create(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("backup")) if argv.get(2).map(String::as_str) == Some("verify") => {
-            crate::lifecycle_credential_backup::run_verify(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
         ("node", Some("authorization"))
             if argv.get(2).map(String::as_str) == Some("export-revocations") =>
         {
@@ -771,10 +712,6 @@ pub async fn try_dispatch(
         ("node", Some("authoring")) if argv.get(2).map(String::as_str) == Some("rotate") => {
             crate::lifecycle_key_rotation::run_authoring(&argv[3..], console)
                 .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("policy-apply")) => {
-            run_node_policy_apply_command(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("host-access")) if argv.get(2).map(String::as_str) == Some("grant") => {
@@ -1102,7 +1039,8 @@ fn run_node_policy_generation_reset_command(
     name = "ryeos node policy-apply",
     about = "Validate and atomically install an operator-authored node policy",
     long_about = "Validate a stopped-node policy through its registered node-policy compiler, replace that member in the complete generation, then node-sign and atomically publish the full generation. Bundle registrations, routes, and commands are separate node configuration and remain inaccessible. With --accept-shipped <section> (repeatable, no source) the command instead accepts the shipped profile's current value for a section that `ryeos node upgrade` reset from your own value: the node signs a record of the digest accepted, and `ryeos node doctor` stops listing the section until the shipped value changes. A section the upgrade did not reset is refused with policy_section_not_pending_acceptance.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
 struct NodePolicyApplyArgs {
     /// Registered node-policy section (for example external_content).
@@ -1137,11 +1075,13 @@ struct NodePolicyApplyArgs {
     json: bool,
 }
 
-/// Largest policy source the command reads; the operation's input slot
-/// allows the same.
-const POLICY_SOURCE_MAX_BYTES: u64 = 256 * 1024;
-
-fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+/// Install a policy section, reading a source of at most `source_max_bytes`
+/// (the `policy-apply` item's own bound).
+fn run_node_policy_apply_command(
+    argv: &[String],
+    source_max_bytes: u64,
+    console: &crate::tty::Console,
+) -> Result<()> {
     let Some(args) = parse_or_render_help::<NodePolicyApplyArgs>(argv, console)? else {
         return Ok(());
     };
@@ -1151,23 +1091,24 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
     let (Some(section), Some(source)) = (args.section.clone(), args.source.clone()) else {
         anyhow::bail!("policy-apply needs a section and a policy source");
     };
+    // Refused before any node config loads or the source is read.
+    node_items::refuse_policy_source_over_bound(&source, source_max_bytes)?;
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
     // Refused up front, before the source is read or the prospective
     // generation is computed, while another process applies an upgrade.
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
-    let policy =
-        crate::offline_apply::read_input(&source, "policy source", POLICY_SOURCE_MAX_BYTES)
-            .map_err(|error| {
-                anyhow::Error::new(
-                    crate::error::CodedRefusal::new(
-                        "policy_source_unreadable",
-                        format!("{error:#}"),
-                        "check that the policy source names a readable file, then retry",
-                        None,
-                    )
-                    .expect("a fixed snake_case code"),
+    let policy = crate::offline_apply::read_input(&source, "policy source", source_max_bytes)
+        .map_err(|error| {
+            anyhow::Error::new(
+                crate::error::CodedRefusal::new(
+                    "policy_source_unreadable",
+                    format!("{error:#}"),
+                    "check that the policy source names a readable file, then retry",
+                    None,
                 )
-            })?;
+                .expect("a fixed snake_case code"),
+            )
+        })?;
     // The request pins the generation it will publish. Computing it writes
     // nothing; the operation recomputes and refuses before any change if the
     // node's policy moved in between.
@@ -2413,7 +2354,8 @@ async fn run_setup_command(argv: &[String], console: &crate::tty::Console) -> Re
 #[command(
     name = "ryeos node status",
     about = "Show local node lifecycle status",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
 struct StatusArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
@@ -2980,7 +2922,8 @@ fn capacity_reanchor_banner(
     name = "ryeos node doctor",
     about = "Offline node-environment checklist: init state, lifecycle, sockets, \
              storage, installed bundles — one command answering \"why won't it start\"",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
 struct NodeDoctorArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
@@ -9070,6 +9013,7 @@ mod tests {
                     "--app-root".to_owned(),
                     app_root.display().to_string(),
                 ],
+                256 * 1024,
                 &console,
             )
             .expect("the operator applies their own section");
@@ -9121,6 +9065,7 @@ mod tests {
                     "--app-root".to_owned(),
                     self.app_root.display().to_string(),
                 ],
+                256 * 1024,
                 &self.console,
             )
         }
@@ -10147,7 +10092,7 @@ mod tests {
             .block_on(run_start_command(&start_argv, &console))
             .unwrap_err();
         assert!(is_upgrade_in_progress(&error), "{error:#}");
-        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        let error = run_node_policy_apply_command(&apply_argv, 256 * 1024, &console).unwrap_err();
         assert!(is_upgrade_in_progress(&error), "{error:#}");
 
         drop(held);
@@ -10156,7 +10101,7 @@ mod tests {
         if let Err(error) = runtime.block_on(run_start_command(&start_argv, &console)) {
             assert!(!is_upgrade_in_progress(&error), "{error:#}");
         }
-        let error = run_node_policy_apply_command(&apply_argv, &console).unwrap_err();
+        let error = run_node_policy_apply_command(&apply_argv, 256 * 1024, &console).unwrap_err();
         assert!(!is_upgrade_in_progress(&error), "{error:#}");
     }
 }

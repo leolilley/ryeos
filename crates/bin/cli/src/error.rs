@@ -130,6 +130,14 @@ pub enum CliError {
     /// refused, naming every file.
     #[error("command item {item} is given by more than one installed file: {}", files.join(", "))]
     CommandItemNameDuplicate { item: String, files: Vec<String> },
+
+    /// An item of the installed package that resolves from the package does
+    /// not say whether it needs a node (`availability: node` or `any`).
+    #[error(
+        "command item {item} resolves from the installed package and declares no availability \
+         (node or any)"
+    )]
+    CommandItemAvailabilityMissing { item: String },
 }
 
 /// A refusal that names its cause by a stable machine code, so a program
@@ -305,6 +313,7 @@ impl CliError {
             Self::CommandItemSettingMissing { .. } => "command_item_setting_missing",
             Self::CommandItemSettingInvalid { .. } => "command_item_setting_invalid",
             Self::CommandItemNameDuplicate { .. } => "command_item_name_duplicate",
+            Self::CommandItemAvailabilityMissing { .. } => "command_item_availability_missing",
         }
     }
 
@@ -372,7 +381,9 @@ impl CliError {
                 "reinstall ryeos so no two bundles ship a command item of one name, then retry"
                     .to_string(),
             ),
-            Self::CommandItemSettingMissing { .. } | Self::CommandItemSettingInvalid { .. } => (
+            Self::CommandItemSettingMissing { .. }
+            | Self::CommandItemSettingInvalid { .. }
+            | Self::CommandItemAvailabilityMissing { .. } => (
                 "COMMAND REFUSED",
                 "reinstall ryeos so its command items carry the settings their handlers read, \
                  then retry"
@@ -737,6 +748,7 @@ mod tests {
                 item: "i".into(),
                 files: vec!["a".into(), "b".into()],
             },
+            CliError::CommandItemAvailabilityMissing { item: "i".into() },
             CliError::Refused(refused),
         ];
         for sample in &samples {
@@ -747,7 +759,8 @@ mod tests {
                 | CliError::CommandNeedsNode { .. }
                 | CliError::CommandItemSettingMissing { .. }
                 | CliError::CommandItemSettingInvalid { .. }
-                | CliError::CommandItemNameDuplicate { .. } => true,
+                | CliError::CommandItemNameDuplicate { .. }
+                | CliError::CommandItemAvailabilityMissing { .. } => true,
                 CliError::Config(_)
                 | CliError::Dispatch(_)
                 | CliError::Transport(_)
