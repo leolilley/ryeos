@@ -718,6 +718,39 @@ fn restart_retry_refusal(
         .map(|error| format!("{error:#}"))
 }
 
+/// The longest reason a refused settlement puts in the daemon log.
+const SETTLE_REFUSAL_REASON_CHARS: usize = 256;
+
+/// The refusal's own message, without its cause chain (a decoded parameter
+/// can sit in a cause and carry the provider's content), cut to a bound.
+fn settle_refusal_reason(error: &anyhow::Error) -> String {
+    error
+        .to_string()
+        .chars()
+        .take(SETTLE_REFUSAL_REASON_CHARS)
+        .collect()
+}
+
+/// Say why a settlement was refused. The runtime that asked keeps the reason
+/// in its own process log, so without this line the daemon's log shows only
+/// the attempt left unsettled. Only the thread and attempt ids and the typed
+/// reason are logged: nothing of the request or the provider's answer.
+pub(super) fn log_settle_refusal(thread_id: &str, params: &Value, error: &anyhow::Error) {
+    let attempt_id: String = params
+        .get("attempt_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(64)
+        .collect();
+    tracing::warn!(
+        thread_id,
+        attempt_id = %attempt_id,
+        reason = %settle_refusal_reason(error),
+        "provider attempt settlement refused"
+    );
+}
+
 pub(super) fn handle_provider_attempt_settle(
     params: &Value,
     state: &AppState,
@@ -1716,6 +1749,23 @@ pub(super) fn handle_provider_attempt_local_stream_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_settlement_logs_its_own_message_and_never_its_causes() {
+        let error = anyhow!("provider text the model said")
+            .context("decode provider_attempt_settle params");
+        assert_eq!(
+            settle_refusal_reason(&error),
+            "decode provider_attempt_settle params"
+        );
+    }
+
+    #[test]
+    fn a_refused_settlement_reason_is_bounded() {
+        let error = anyhow!("é".repeat(SETTLE_REFUSAL_REASON_CHARS * 3));
+        let reason = settle_refusal_reason(&error);
+        assert_eq!(reason.chars().count(), SETTLE_REFUSAL_REASON_CHARS);
+    }
 
     #[test]
     fn provider_attempts_under_a_ceiling_are_refused_typed_when_the_launch_sealed_no_authority() {
