@@ -21,9 +21,6 @@ use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
 use ryeos_engine::route_raw::RawRouteSpec;
 use ryeos_node_runtime::node_policy::NodePolicySnapshot;
-use ryeos_node_runtime::node_policy::sections::client_address::{
-    ClientAddressHeader, ClientAddressPolicy,
-};
 use ryeos_node_runtime::node_policy::sections::ui_browser_sessions::{
     SeatPolicy, SharedPresentationPolicyLimits, UiBrowserSessionPolicy,
 };
@@ -60,6 +57,37 @@ impl CompiledResponseMode for MustNotRunCompiled {
         _ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
         panic!("a pre-request ran a route's handler");
+    }
+}
+
+/// A response mode that answers a plain 200: a page for the headers to ride.
+struct Plain;
+
+impl ResponseMode for Plain {
+    fn key(&self) -> &'static str {
+        "plain"
+    }
+    fn compile(
+        &self,
+        _raw: &RawRouteSpec,
+    ) -> Result<Arc<dyn CompiledResponseMode>, RouteConfigError> {
+        Ok(Arc::new(PlainCompiled))
+    }
+}
+
+struct PlainCompiled;
+
+#[axum::async_trait]
+impl CompiledResponseMode for PlainCompiled {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    async fn handle(
+        &self,
+        _compiled: &CompiledRoute,
+        _ctx: RouteDispatchContext,
+    ) -> Result<Response, RouteDispatchError> {
+        Ok(StatusCode::OK.into_response())
     }
 }
 
@@ -134,39 +162,31 @@ fn policy(pages: &[&str], max_age: u64) -> UiBrowserSessionPolicy {
     }
 }
 
-fn generation(pages: &[&str], max_age: u64) -> Arc<NodePolicySnapshot> {
-    Arc::new(NodePolicySnapshot::from_test_records(vec![
-        Arc::new(policy(pages, max_age)),
-        Arc::new(ClientAddressPolicy {
-            schema: 1,
-            trusted_proxies: Vec::new(),
-            header: ClientAddressHeader::XForwardedFor,
-        }),
-    ]))
+fn generation(base: &NodePolicySnapshot, pages: &[&str], max_age: u64) -> Arc<NodePolicySnapshot> {
+    Arc::new(
+        base.clone()
+            .with_test_record(Arc::new(policy(pages, max_age))),
+    )
 }
 
 fn route(id: &str, path: &str, methods: &[&str], response: serde_json::Value) -> RawRouteSpec {
     serde_json::from_value(json!({
         "id": id, "path": path, "methods": methods, "auth": "none",
-        "limits": {"body_bytes_max": if response["mode"] == "static" { 0 } else { 1024 }},
+        "limits": {"body_bytes_max": 1024},
         "response": response, "request": {"body": "none"},
     }))
     .unwrap()
 }
 
 fn api_state(pages: &[&str], max_age: u64) -> (tempfile::TempDir, impl Sized, ApiState) {
-    let (tmp, owner, mut state) = test_state::build_test_state();
-    state.node_policy = generation(pages, max_age);
+    let (tmp, owner, mut state) = test_state::build_test_state_with_bundles();
+    state.node_policy = generation(&state.node_policy, pages, max_age);
     let mut modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     modes.register(Arc::new(MustNotRun));
     modes.register(Arc::new(Probe));
+    modes.register(Arc::new(Plain));
     let routes = [
-        route(
-            "t/page",
-            "/page",
-            &["GET"],
-            json!({"mode":"static","status":200,"content_type":"text/plain","body_b64":"aGk="}),
-        ),
+        route("t/page", "/page", &["GET"], json!({"mode":"plain"})),
         route("t/call", "/call", &["POST"], json!({"mode":"must_not_run"})),
         route("t/probe", "/probe", &["POST"], json!({"mode":"probe"})),
     ];
@@ -219,6 +239,7 @@ fn vary(headers: &HeaderMap) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listed_origin_gets_the_pre_request_answered_with_no_handler_run() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     let response = send(
         &api,
@@ -243,8 +264,8 @@ async fn a_listed_origin_gets_the_pre_request_answered_with_no_handler_run() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_added_for_an_unlisted_origin_a_method_the_path_does_not_declare_or_an_unserved_path()
- {
+async fn nothing_is_added_for_an_unlisted_origin_an_undeclared_method_or_an_unserved_path() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     for (origin, method, path, expected) in [
         (OTHER, "POST", "/call", StatusCode::METHOD_NOT_ALLOWED),
@@ -276,6 +297,7 @@ async fn nothing_is_added_for_an_unlisted_origin_a_method_the_path_does_not_decl
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pre_request_with_no_requested_method_is_today_s_answer() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     let response = send(&api, Method::OPTIONS, "/call", &[("origin", PAGE)]).await;
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -289,6 +311,7 @@ async fn a_pre_request_with_no_requested_method_is_today_s_answer() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listed_origin_reads_the_answer_and_every_answer_varies_by_origin() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     let listed = send(&api, Method::GET, "/page", &[("origin", PAGE)]).await;
     if listed.status() != StatusCode::OK {
@@ -329,6 +352,7 @@ async fn a_listed_origin_reads_the_answer_and_every_answer_varies_by_origin() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_policy_generation_changes_the_next_answer_with_no_restart() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut api) = api_state(&[], 600);
     let ask = |api: &ApiState| {
         let api = api.clone();
@@ -344,19 +368,20 @@ async fn a_new_policy_generation_changes_the_next_answer_with_no_restart() {
     };
     assert_eq!(ask(&api).await.status(), StatusCode::METHOD_NOT_ALLOWED);
     let mut state = (*api.app).clone();
-    state.node_policy = generation(&[PAGE], 120);
+    state.node_policy = generation(&state.node_policy, &[PAGE], 120);
     api.app = Arc::new(state);
     let answer = ask(&api).await;
     assert_eq!(answer.status(), StatusCode::NO_CONTENT);
     assert_eq!(answer.headers()["access-control-max-age"], "120");
     let mut state = (*api.app).clone();
-    state.node_policy = generation(&[], 120);
+    state.node_policy = generation(&state.node_policy, &[], 120);
     api.app = Arc::new(state);
     assert_eq!(ask(&api).await.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_answer_carries_allow_credentials() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     for (method, path, headers) in [
         (Method::OPTIONS, "/call", preflight_headers(PAGE, "POST")),
@@ -378,6 +403,7 @@ async fn no_answer_carries_allow_credentials() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listed_origin_and_a_made_up_one_hand_the_route_equal_request_facts() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, api) = api_state(&[PAGE], 600);
     for origin in [None, Some(PAGE), Some(OTHER), Some("null")] {
         let headers: Vec<(&str, &str)> = origin.map(|o| ("origin", o)).into_iter().collect();
