@@ -736,7 +736,7 @@ class E2ERouting(unittest.TestCase):
     select = E2ESelection.select
     MAP = E2ESelection.MAP + (
         '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
-        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\n\n'
+        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\nsynthetic_bins = true\n\n'
         '[tests.three_e2e]\ncovers = []\n'
     )
     BASE_FILES = {
@@ -761,7 +761,7 @@ class E2ERouting(unittest.TestCase):
         out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
         self.assertEqual(json.loads(out["e2e_tests"]), [])
         self.assertEqual(json.loads(out["e2e_routed"]), [
-            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"]},
+            {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"], "synthetic_bins": True},
             {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
         ])
         self.assertEqual(out["e2e_exclude"], "binary(bs_e2e) | binary(ra_e2e)")

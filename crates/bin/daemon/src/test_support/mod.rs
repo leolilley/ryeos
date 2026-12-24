@@ -56,6 +56,7 @@ pub mod fast_fixture;
 pub mod installed_cli;
 pub mod launcher;
 pub mod live_session;
+pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
