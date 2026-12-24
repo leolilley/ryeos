@@ -623,6 +623,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/scheduler_register.rs",
         "admit_handler_live_path(",
     ),
+    ("sync/jobs/list", "project", Class::ScopeAnyOnly, "", ""),
     (
         "system/push-head",
         "project",

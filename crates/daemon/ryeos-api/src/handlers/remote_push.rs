@@ -250,6 +250,13 @@ pub async fn handle(
     let project_name = config::push_project_name(binding.as_ref(), &abs_project_path)?;
     let remote_owner = binding.as_ref().map(|binding| binding.remote_owner.clone());
 
+    let job = crate::remote::move_job::begin(
+        &state,
+        crate::remote::move_job::MoveKind::Push,
+        &req.remote,
+        &project_name,
+    )?;
+    let outcome: Result<Value> = async {
     match scope {
         ProjectSyncScope::AiOnly => {
             // Apply remote ignore rules client-side so `.pyc`,
@@ -336,6 +343,10 @@ pub async fn handle(
             }))
         }
     }
+    }
+    .await;
+    crate::remote::move_job::finish(&state, &job, &outcome);
+    outcome
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
