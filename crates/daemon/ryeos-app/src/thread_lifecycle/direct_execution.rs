@@ -3989,11 +3989,9 @@ impl ProcessContainmentRequirement {
             Self::CgroupScope => Ok(Some(Guarantee::CgroupScope)),
             Self::AnyQualifiedContainment => match containment.enforced_guarantee() {
                 Some(guarantee) => Ok(Some(guarantee)),
-                None => {
-                    return Err(anyhow::Error::new(ProcessContainmentUnavailable {
-                        pid_namespace_detail: containment.pid_namespace.detail.to_string(),
-                    }));
-                }
+                None => Err(anyhow::Error::new(ProcessContainmentUnavailable {
+                    pid_namespace_detail: containment.pid_namespace.detail.to_string(),
+                })),
             },
         }
     }
