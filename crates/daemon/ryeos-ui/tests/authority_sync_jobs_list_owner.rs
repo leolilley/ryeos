@@ -123,7 +123,7 @@ async fn ask(node: &Node, signer: &Ed25519SigningKey, params: Value) -> (u16, Va
 }
 
 fn job_ids(body: &Value) -> Vec<String> {
-    body["jobs"]
+    body["result"]["jobs"]
         .as_array()
         .map(|jobs| {
             jobs.iter()
@@ -154,7 +154,7 @@ async fn run() {
     // empty list.
     let (status, body) = ask(&node, &node.other, json!({"project": node.project})).await;
     assert_eq!(status, 404, "{body}");
-    assert!(body.get("jobs").is_none(), "{body}");
+    assert!(body["result"]["jobs"].is_null(), "{body}");
 
     // A holder at scope any reads the same moves, and a node-wide call.
     let (status, body) = ask(&node, &node.any, json!({"project": node.project})).await;
@@ -171,7 +171,7 @@ async fn run() {
     // A call naming no project is node-wide: scope own is refused.
     let (status, body) = ask(&node, &node.own, json!({})).await;
     assert_ne!(status, 200, "{body}");
-    assert!(body.get("jobs").is_none(), "{body}");
+    assert!(body["result"]["jobs"].is_null(), "{body}");
 
     // A value that is not an identity names no record: scope own is answered
     // not found, scope any reaches the handler's own typed refusal, and a bare

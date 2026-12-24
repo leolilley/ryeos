@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T04:48:54Z:566c274fdf40b57c7602889ef388da6dbc07848239501f81d125a2b29cea46bb:ed25519.T/tJHltbklum3j7T9zMd2qXJtv5v89Y3boyG23v8OCFVnBawZIbcWw5E/+r9VghAbxXlhtyjgju3sgGLi6B7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:17:07Z:d4382510ef1511e476358774751031e1c69b30363deee0e4a23b42fd0bc14860:ed25519.VXJ9R9glGbK1gz/AC5MV68G+0yV+eODh0ZPr6nGYNAKIAx7ZTQ5se4/dab9O2n7ubgDSZns6+lqBVR5yW9z8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:
@@ -15,4 +15,20 @@ schema:
   project: string?
 description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer, and a project is named by its whole identity (pid:v1:<owner>/<name>)"
 # A call naming a project is judged at that project's owner; a call naming none is node-wide, so only a caller at scope any lists jobs, and a job recorded with no project is reachable only that way.
-disclosure: {}
+disclosure:
+  principal:
+    - "/jobs/*/job_id"
+    - "/jobs/*/operation_type"
+    - "/jobs/*/peer"
+    - "/jobs/*/project"
+    - "/jobs/*/state"
+    - "/jobs/*/phase"
+    - "/jobs/*/attempt_count"
+    - "/jobs/*/max_attempts"
+    - "/jobs/*/error_code"
+    - "/jobs/*/created_at"
+    - "/jobs/*/updated_at"
+    - "/jobs/*/finished_at"
+  # The failure's own text can carry a path or a peer's answer.
+  free_text:
+    - "/jobs/*/last_error"
