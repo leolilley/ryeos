@@ -649,7 +649,6 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/scheduler_register.rs",
         "admit_handler_live_path(",
     ),
-    ("sync/jobs/list", "project", Class::ScopeAnyOnly, "", ""),
     (
         "system/push-head",
         "project",
@@ -700,6 +699,11 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
 /// reason, which must say what the value is and why it reaches nothing of the
 /// host or of another principal.
 const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
+    (
+        "sync/jobs/list",
+        "project",
+        "a pid:v1 project identity, parsed strictly and never a path; the gate judges it at the identity that owns the project (the item declares the owner, and a caller at another owner is told not found), and the handler only selects the moves recorded under exactly that identity",
+    ),
     (
         "identity/end-grant",
         "fingerprint",
