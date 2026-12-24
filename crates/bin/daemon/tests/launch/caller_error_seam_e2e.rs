@@ -266,8 +266,7 @@ async fn a_run_failing_before_its_thread_row_leaves_its_reason_in_the_stored_rec
                     .query_row("SELECT COUNT(*) FROM thread_runtime", [], |row| row.get(0))?;
             Ok((reasons, thread_rows))
         },
-    )
-    .expect("read the runtime store");
+    );
     eprintln!("x163-step0 stored: {reasons:?} runtime rows: {thread_rows}");
     assert!(
         reasons
