@@ -183,6 +183,20 @@ pub(super) fn entry_view(
     }))
 }
 
+/// An index that lists more than [`MAX_ENTRIES`] is refused, never cut short.
+pub(super) fn refuse_too_large(registry: &str, listed: usize) -> HandlerResult<()> {
+    if listed > MAX_ENTRIES {
+        return Err(super::coded(
+            INDEX_TOO_LARGE,
+            422,
+            format!(
+                "the registry `{registry}` lists {listed} bundles; the read answers at most {MAX_ENTRIES}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn handle(
     req: Request,
     _ctx: HandlerContext,
@@ -198,16 +212,7 @@ pub async fn handle(
     let http = super::PublicHttp::new(req.allow_internal).map_err(refuse)?;
     let verified = fetch_verified_index(&http, &state, &registry, req.allow_internal).await?;
     let entries = &verified.index.body.entries;
-    if entries.len() > MAX_ENTRIES {
-        return Err(super::coded(
-            INDEX_TOO_LARGE,
-            422,
-            format!(
-                "the registry `{registry}` lists {} bundles; the read answers at most {MAX_ENTRIES}",
-                entries.len()
-            ),
-        ));
-    }
+    refuse_too_large(&registry, entries.len())?;
     // The comparison the pull makes, with nothing written.
     let admission = crate::registry_pin::check_index(
         &state.config.app_root,

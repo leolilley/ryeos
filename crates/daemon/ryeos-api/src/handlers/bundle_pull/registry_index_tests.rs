@@ -6,7 +6,7 @@ use ryeos_engine::trust::{BundleLane, IndexEntry, IndexLane};
 use serde_json::json;
 
 use super::lane_update::Held;
-use super::registry_index::{Judged, entry_view};
+use super::registry_index::{INDEX_TOO_LARGE, Judged, entry_view, refuse_too_large};
 
 const NODE: &str = "nodefp";
 const PUBLISHER: &str = "fp:pinned";
@@ -148,4 +148,20 @@ fn a_pull_the_update_rules_refuse_is_listed_with_their_code() {
         native["pull_would"]["code"],
         json!("index_lane_unsupported")
     );
+}
+
+/// An index of more than 512 entries is refused with its own code, naming the
+/// registry and the count; 512 is answered.
+#[test]
+fn an_index_of_more_than_512_entries_is_refused_and_512_is_answered() {
+    assert!(refuse_too_large("main", 512).is_ok());
+    match refuse_too_large("main", 513) {
+        Err(crate::handler_error::HandlerError::Structured { code, status, body }) => {
+            assert_eq!(code, INDEX_TOO_LARGE);
+            assert_eq!(status, 422);
+            let text = body["error"].as_str().unwrap();
+            assert!(text.contains("main") && text.contains("513"), "{text}");
+        }
+        other => panic!("not refused as too large: {other:?}"),
+    }
 }
