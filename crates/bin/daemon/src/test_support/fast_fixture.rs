@@ -1224,7 +1224,15 @@ pub fn write_authorized_key_with_capabilities(
         &ryeos_node_runtime::identity::GrantContent {
             identity: solo_identity(&fp)?,
             label: "fast-fixture-authorized-key".to_owned(),
-            roles: Vec::new(),
+            // A key holding the wildcard is the operator's: it names the
+            // shipped full role, which carries the delegation limit. A key
+            // that holds only a delegation capability names a role a test
+            // plants for it, so it keeps exactly the list it was given.
+            roles: if capabilities.iter().any(|capability| capability.name == "*") {
+                vec!["full".to_owned()]
+            } else {
+                Vec::new()
+            },
             capabilities: capabilities.to_vec(),
             conditions: Vec::new(),
         },
