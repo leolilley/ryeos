@@ -171,6 +171,22 @@ fn owned_session(
     // timing do not turn owner rows into an accidental multi-tenant boundary.
     ryeos_app::operator_authority::require_admitted_operator(state, ctx)
         .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+    let session = chain_session(state, chain_root_id)?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
+    Ok(session)
+}
+
+/// The hosted session of chain `chain_root_id`: the chain's current
+/// placement and its session record. It judges nothing: a service whose item
+/// names the chain as its owner record is judged by the gate before its
+/// handler loads the session here.
+fn chain_session(
+    state: &AppState,
+    chain_root_id: &str,
+) -> Result<ryeos_app::state_store::DedicatedSessionRecord, HandlerError> {
     let placement_thread_id = state
         .state_store
         .current_chain_placement_thread_id(chain_root_id)
@@ -186,10 +202,6 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
-    )?;
     Ok(session)
 }
 
@@ -6238,6 +6250,26 @@ fn verify_target_placement_attestation(
     Ok(())
 }
 
+/// The route's word was judged at the placement the gate read; a chain that
+/// has moved to another placement since is not the execution the word was
+/// judged for, so the command is refused and the caller sends it again.
+fn judged_at_this_placement(
+    ctx: &HandlerContext,
+    placement_thread_id: &str,
+) -> Result<(), HandlerError> {
+    if ctx.declared_at.as_deref() == Some(placement_thread_id) {
+        return Ok(());
+    }
+    Err(HandlerError::Structured {
+        code: "worker_execution_placement_moved".to_owned(),
+        status: 409,
+        body: json!({
+            "error": "the chain moved to another placement after its route was judged; send the command again",
+            "error_code": "worker_execution_placement_moved",
+        }),
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandRequest {
@@ -6275,7 +6307,8 @@ async fn command(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
+    judged_at_this_placement(&ctx, &session.placement_thread_id)?;
     if req.route_id.is_empty()
         || req.route_id.len() > 256
         || req.route_id.chars().any(char::is_control)
@@ -7149,7 +7182,7 @@ async fn resolve_approval(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let initial_session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let initial_session = chain_session(&state, &req.chain_root_id)?;
     let placement_thread_id = initial_session.placement_thread_id.clone();
     let _delivery_guard = approval_delivery_lock(&placement_thread_id)
         .lock_owned()
@@ -7166,7 +7199,7 @@ async fn resolve_approval(
     )
     .await
     .map_err(internal)?;
-    let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let session = chain_session(&state, &req.chain_root_id)?;
     if session.placement_thread_id != placement_thread_id {
         return Err(HandlerError::BadRequest(
             "hosted execution placement changed while approval delivery was reserved".into(),
@@ -13742,6 +13775,55 @@ mod tests {
             >(invalid)
             .is_err()
         );
+    }
+
+    /// A chain whose placement hosts no dedicated session declares no route
+    /// word, so the gate answers the route as absent (400 naming `route_id`)
+    /// rather than as an unavailable node; the placement the word was read
+    /// at is named for the handler all the same.
+    #[test]
+    fn a_chain_with_no_hosted_session_declares_no_route_word_at_its_placement() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_store_owner, state) =
+            ryeos_app::state::test_support::build(root.path()).expect("test application");
+        state
+            .state_store
+            .create_thread_for_test(&placement_thread("T-root", "T-root"))
+            .expect("root thread");
+        let resolve = crate::value_resolvers::registry()
+            .get("session_route")
+            .expect("registered");
+        assert_eq!(
+            resolve(&state, "T-root", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved {
+                word: None,
+                at: Some("T-root".to_owned()),
+            }
+        );
+        assert_eq!(
+            resolve(&state, "T-unknown", "turn.start").unwrap(),
+            ryeos_app::value_resolvers::Resolved::default()
+        );
+    }
+
+    /// The command runs at the placement its route word was judged at, or not
+    /// at all.
+    #[test]
+    fn a_command_judged_at_another_placement_is_refused() {
+        let ctx = |at: Option<&str>| {
+            super::HandlerContext::new("fp:caller".to_owned(), Vec::new(), true)
+                .with_declared_at(at.map(str::to_owned))
+        };
+        super::judged_at_this_placement(&ctx(Some("T-placement")), "T-placement").unwrap();
+        for judged in [Some("T-earlier"), None] {
+            match super::judged_at_this_placement(&ctx(judged), "T-placement") {
+                Err(super::HandlerError::Structured { code, status, .. }) => {
+                    assert_eq!(code, "worker_execution_placement_moved");
+                    assert_eq!(status, 409);
+                }
+                other => panic!("{judged:?}: {other:?}"),
+            }
+        }
     }
 
     #[test]

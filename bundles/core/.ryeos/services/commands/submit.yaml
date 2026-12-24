@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:52Z:a2c0f51431d860dce7829f25225c8d7f4b331cdf7da64509910b6e8ce30e06c2:ed25519.hMVLRP3dpl1PMiCipKcQ1zZZQDJsg6Shv/W/4WEfD3hvlqEMhf3z3GIYqoN3/QEwwREBBphndY0LPl/mMb7gAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:db68257f10225c97ab59f47861f5f0138ce4d1d0bb1006ab343e5f260cb45ac6:ed25519.uIl2OD3aW6mxArJw2H5U+9bYmBjwVWak3IzOh/jFwBqjL2LlH8geIPvEOfCBPQIaMORILdJa4o/LelkFgivRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "submit"
 kind: service
@@ -10,6 +10,19 @@ non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.commands/submit"]
+# Interrupt and continue each need their act's capability too; cancel and
+# kill need the service's own only. Any other command type is refused here,
+# with the answer the command store's closed set gives later.
+capability_by_value:
+  request_field: command_type
+  applies: always
+  cases:
+    - {value: interrupt, adds: ryeos.act.thread.interrupt}
+    - {value: continue, adds: ryeos.act.thread.followup}
+    - {value: cancel, adds: nothing}
+    - {value: kill, adds: nothing}
+  other_value: refused
+  absent: refused
 schema:
   thread_id: string
   command_type: string
