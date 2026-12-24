@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:47Z:7c97b3cbcbcad9aba2b664906c9152c5c31d55f1a8de290277ff007db6a5c776:ed25519.EK2nASwMbcwOPp3i5wTUNUBqJi8UShUfmG7z8tKaT/Aw+ZtVuO3WiLNu4MrWIZDua8tXN+82pNlwgbUJYB4tAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:26734055375413d63fd7a5067acc0fab1c75afbe51435231b9464108fc4b5e1d:ed25519.YOMUQAgsS7hb4rgrBeh0qjQDSSnotH6r13t6BZgRae/BXj8qdQp4xzBvejXV/sq856ru7yaHVkRTvff/RK1ICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.apply-published
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.project/apply-published"]
 schema:
   project_name: string

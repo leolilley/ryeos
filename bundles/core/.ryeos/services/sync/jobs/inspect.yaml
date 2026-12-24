@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:f0f20008393ddafe0240db3cec436fd3236d648a296b57247891672da8e82656:ed25519.JIKCjT9/kHZyKDOKmaLcjrBfkv15ojrY28xW6SypTI8T3KlY+57GHfjNwNdxRsJga1wiJQ56gqEBtv6JUS9fAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:f4791c9465b60232972d4b2938ff4b284159b7bdb6171c22840d1f5cc2a713bb:ed25519.9ms2jbwV2N+9gmds6rqK7RdRuNDqT+17Vjy+DPzVmtZZd5g6mGeTNRr5yzO8TO3s//FZku8PxKNLpElJ9UnFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.inspect
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.sync/jobs/inspect"]
 schema:
   job_id: string

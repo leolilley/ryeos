@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:06Z:7dea4aa708f73757b2db2bfcb6d27d993d413aa2cd15bd4f0bbd45fb240c3b57:ed25519.miJHP5JWzd1qxGInKhod3StArNWNHHw7hOd13cOao9wfXisX38nlVT8AbXHuJkA1yM0qxsy5bV0P9eLvEWYQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:4c1b573d50ea2a629981614d9d564f4d453f2bbe34790be44c0682c3a39ee8f8:ed25519.cZ+VDXq7EpHvzetmsIdORJ4FKztnjqLhs1WzjZ/LZwlxDo2F7X9PGjDSRRGHkQb/D+/HJfdWXXxn/ZzQ8+qNCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/forget
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: projects.forget
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 disclosure:
   principal:

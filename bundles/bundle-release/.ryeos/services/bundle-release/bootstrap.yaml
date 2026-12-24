@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T20:30:13Z:02d93a6502351fa553f13887e283cf16667eac4303f011f461f8123d79a9d9bd:ed25519./IJQyvQKvU4KDDMxjPJlbSnmCMdb6JN1+IhRauxcgXmzy8VgtovnrCEaRaIHN5+G8Lx8nmmMq9AhafaQzadgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:61fdb92a46198059ea3d53cdd12d8c69161787b4c9cc22d549f2140b167bd9d4:ed25519.KqthC1XsZzKz6HA3vtVdYVzMWQlOFu/d4X2mFOdD0qtyEDFTNu9hJcv+67F9Tz9jp4r0r/vJsTL2KPHkWZ8BBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: bootstrap
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.bootstrap
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/bootstrap"]
 schema:

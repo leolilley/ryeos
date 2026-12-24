@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:e70173ef5e2c3f020964679d6f7e6d16ced87a214e468dc9035ba968f7e86433:ed25519.humuXvWezusT2JUelRvHtostPiQ35+1YIA2PisnLVoMvIbAGgaLTa9VO06RSC6bRdexRWvFEvgvfnlxGRVxYBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:fe17c1a82d6009328fefad82cb99b8142fe240454de084123e01717673d9c255:ed25519.vYvFzy7O3sA/BcxaAJx1XXD+7QJ4rVBuQ7rsTySBKUdQpPyUNwrLC2cD+QceCUC1zEb7fCQMtqJaFm4pgtlcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: fetch
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: local
 local_execute: tool:ryeos/core/fetch
 required_caps: ["ryeos.execute.service.fetch"]

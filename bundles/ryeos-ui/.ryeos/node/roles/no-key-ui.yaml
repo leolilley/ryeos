@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T22:21:29Z:8f16efb9766187ddaa7059d8c4878045abd6a9ba3c922215147c86284a4c6c68:ed25519.u3+60OHm6bRXeR6JV80Ebc06nvqrSNBtnAotm5BVr4KR8bYi0PXfoGTgcbkZCltnFT34x9WmAcol7jBJ5gSBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role of a caller with no key on a node with the web UI, shipped with
+# the UI whose routes it opens: the core no-key role's capabilities, the UI
+# launch link, and the UI page and its files. An owner may narrow it.
+capabilities:
+  - name: ryeos.execute.service.health/status
+    scope: any
+  - name: ryeos.execute.service.identity/public_key
+    scope: any
+  - name: ryeos.execute.service.admission/claim
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-attach
+    scope: any
+  - name: ryeos.execute.service.external-execution/channel-exchange
+    scope: any
+  - name: ryeos.execute.service.ui/launch
+    scope: any
+  - name: ryeos.serve.route.ui/index
+    scope: any
+  - name: ryeos.serve.route.ui/assets
+    scope: any
+expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none

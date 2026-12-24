@@ -6057,6 +6057,15 @@ fn attach_completion_diagnostic(
 fn process_completion_diagnostic(
     completion: &ryeos_engine::contracts::ExecutionCompletion,
 ) -> String {
+    // A worker the launcher never executed has no exit status at all. Say
+    // that, and record the launcher's own reason operator-side only: the
+    // answer carries no stage or errno, as for every other spawn failure.
+    if let Some(reason) = completion.launch_failure_diagnostic.as_deref() {
+        let bounded: String = reason.chars().take(512).collect();
+        tracing::warn!(reason = %bounded, "persistent-session worker was not launched");
+        return "persistent-session worker was not launched; the launcher's reason is in the daemon log"
+            .to_owned();
+    }
     let exit_code = completion
         .error
         .as_ref()
@@ -6798,6 +6807,45 @@ fn spawn_idle_reaper(inner: Weak<PoolInner>) {
 
 #[cfg(test)]
 mod tests {
+    use ryeos_engine::contracts::{ExecutionCompletion, ThreadTerminalStatus};
+
+    fn failed_completion(
+        error: Option<Value>,
+        launch_failure: Option<&str>,
+    ) -> ExecutionCompletion {
+        ExecutionCompletion {
+            launch_failure_diagnostic: launch_failure.map(str::to_owned),
+            status: ThreadTerminalStatus::Failed,
+            outcome_code: None,
+            result: None,
+            error,
+            artifacts: Vec::new(),
+            final_cost: None,
+            continuation_request: None,
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn a_worker_the_launcher_never_executed_is_named_so_and_its_reason_stays_off_the_answer() {
+        let text = process_completion_diagnostic(&failed_completion(
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"})),
+            Some("the target was not executed: stage=exec errno=13 permission"),
+        ));
+        assert!(text.contains("was not launched"), "{text}");
+        assert!(!text.contains("errno"), "{text}");
+        assert!(!text.contains("unknown"), "{text}");
+    }
+
+    #[test]
+    fn a_worker_that_exited_keeps_its_exit_code_in_the_diagnostic() {
+        let text = process_completion_diagnostic(&failed_completion(
+            Some(serde_json::json!({"exit_code": 7, "stderr": ""})),
+            None,
+        ));
+        assert_eq!(text, "persistent-session process exited with code 7");
+    }
+
     use super::*;
 
     mod park_tests;

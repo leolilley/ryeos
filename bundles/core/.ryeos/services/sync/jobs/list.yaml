@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T07:17:07Z:d4382510ef1511e476358774751031e1c69b30363deee0e4a23b42fd0bc14860:ed25519.VXJ9R9glGbK1gz/AC5MV68G+0yV+eODh0ZPr6nGYNAKIAx7ZTQ5se4/dab9O2n7ubgDSZns6+lqBVR5yW9z8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:53:05Z:5ca101e850f39430d9a95971e7cad38f6707aca51aa45d9b588a784102f0a578:ed25519.aldxc0y5Knv16E8KOmc4vIulxLy4yoxABYFxo0MpAVtx+8Z4deZhAUprbwc9ePea0jE4kxsRoYf44Sb1w9OaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:
@@ -7,6 +7,7 @@ owner:
   when_absent: node_wide
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.sync/jobs/list"]
 schema:
   state: string?

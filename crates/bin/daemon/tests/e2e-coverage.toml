@@ -366,6 +366,10 @@ paths = ["crates/daemon/ryeos-app/src/node_config/**"]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/hooks.rs"]
 
+[tests.fresh_act_execute_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-executor"]
+paths = ["crates/daemon/ryeos-app/src/root_fresh_act.rs", "crates/daemon/ryeos-app/src/service_gate.rs", "crates/engine/ryeos-executor/src/service_gate.rs", "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
+
 [tests.grant_lifecycle_e2e]
 covers = ["ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
@@ -402,6 +406,14 @@ paths = ["bundles/directive/.ryeos/services/models/*", "crates/daemon/ryeos-api/
 [tests.staged_cache_prefix_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
+
+[tests.execute_cap_one_code_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs", "crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs"]
+
+[tests.follow_child_caps_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 
 [tests.staged_gates_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
@@ -545,6 +557,10 @@ authority = true
 covers = ["ryeos-cli"]
 paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]
 
+[tests.init_plan_prompt_pty_e2e]
+covers = ["ryeos-cli"]
+paths = ["crates/bin/cli/src/lifecycle_commands/package_items.rs", "crates/bin/cli/src/lifecycle_commands/first_run_plan.rs", "crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]
+
 [tests.live_session_route_act_e2e]
 covers = ["ryeos-executor", "ryeos-structured-session"]
 paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/value_resolvers.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/service_capability_clause.rs", "bundles/core/.ryeos/services/worker-executions/command.yaml"]
@@ -572,6 +588,12 @@ paths = ["crates/daemon/ryeos-app/src/live_project_path.rs", "crates/kernel/lill
 [tests.live_session_gc_e2e]
 covers = ["ryeos-api", "ryeos-executor", "ryeos-state"]
 paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/maintenance.rs", "crates/daemon/ryeos-api/src/maintenance_park.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+
+[tests.local_worker_route_e2e]
+covers = ["ryeos-accounting", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract"]
+paths = ["crates/bin/daemon/src/test_support/local_worker_route.rs", "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+isolation = "process_scope"
+synthetic_bins = true
 
 [tests.loop_guards_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
@@ -954,6 +976,26 @@ paths = [
     "crates/kernel/lillux/src/test_hooks.rs",
     "crates/runtimes/directive/src/runner.rs",
     "scripts/gate.sh",
+]
+
+[full_ci.init]
+reason = "the real init of every shipped profile and host class runs the built ryeos binary against the shipped profiles and command items"
+# The package the `init-profiles` job builds in ci.yml (a classifier test reads
+# that job's build line and fails when it builds another). A changed file of
+# any workspace package in its dependency closure selects the job, so the
+# binary's own code needs no entry here.
+closure_of = "ryeos-cli"
+paths = [
+    ".github/workflows/ci.yml",
+    ".ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py",
+    "bundles/*/.ryeos/node/commands/**",
+    "bundles/.ryeos/PUBLISHER_TRUST.toml",
+    "bundles/.ryeos/node/init/**",
+    "scripts/ci/prepare-runner.sh",
+    "scripts/ci/unpack-bundle-state.sh",
+    "scripts/lib/ryeos-terminal.sh",
+    "scripts/pkg/bundle-sets.sh",
+    "tests/e2e/init-profiles/**",
 ]
 
 [full_ci.process_scope]

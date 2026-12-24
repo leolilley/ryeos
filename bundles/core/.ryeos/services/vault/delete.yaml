@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:51Z:f8be8e6f25d8fba29447a869a16f79b3f4ccc094f98b9c2fee6604e03dd71767:ed25519.f3Y0Dw6Mr3hpOFqc7MHmr7JwvILNMgNjzBVK0zx6xTpd7mxetV83nBfjPt5iNIfjwXfFzxwqQmM6EUBeB9ikAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:00Z:837ccae9b4c46ff1afa6f66e7944b54240a2739c69dddb87f93fed71b2daf5c3:ed25519.TI7AonrEi9nKHpgn35MbW4CWMIrGin9gZ5ly2v0aFEAjTs3qlHxWdOzF7DROp/571uxFjFHOn2Ngn2ds5DVbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: vault.delete
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.vault/delete"]
 schema:
   name: string

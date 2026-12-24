@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T20:30:13Z:478d12215d75c6dbac4f4560d7bc5e41223c13438634088f656349f303792a8e:ed25519.CAx7VmKb30tfPOMPc1WSOqMsIlnQcUZalVUAWb5wbDmb3QkfGd7m6TajruMaH9qBWrRewF30xQbYu9fgR4M4Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:558eca942299ae5dbb3927247b34eaecc8d9fbc2e4160b4700d518aa35751d1d:ed25519.Uib65ffKagCJSKHgWJtuJjvidnb0Ufr94vghGrqQZShEbmPA9maYS+B8c7rLrRxNJruh/QurCZLrqvD4PGSQDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: status
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
