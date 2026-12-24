@@ -26,6 +26,7 @@ struct Node {
     other: Ed25519SigningKey,
     any: Ed25519SigningKey,
     bare: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
     project: String,
     job_id: String,
     _owner: ryeos_app::test_support::TestStateStore,
@@ -37,6 +38,7 @@ fn plant() -> Node {
         _tmp,
         _owner,
         state,
+        keys,
         ..
     } = planted_node();
     let (own, other, any, bare) = (key(0xe1), key(0xe2), key(0xe3), key(0xe4));
@@ -82,6 +84,20 @@ fn plant() -> Node {
                 heads: Vec::new(),
                 max_attempts: 1,
             })?;
+            // The move failed, with a text that could carry a path.
+            db.update_sync_job(
+                &job_id,
+                &ryeos_state::SyncJobUpdate {
+                    state: ryeos_state::SyncJobState::Failed,
+                    phase: "failed".to_owned(),
+                    roots: None,
+                    heads: None,
+                    uploaded_hashes: Vec::new(),
+                    fetched_hashes: Vec::new(),
+                    last_error: Some("peer refused at /srv/private/path".to_owned()),
+                    result: Some(json!({"error_code": "remote_refused"})),
+                },
+            )?;
             // A move of an unregistered checkout: recorded with no project.
             db.create_sync_job(&ryeos_state::NewSyncJob {
                 job_id: "0000000000000000002:remote_project_push:unowned".to_owned(),
@@ -107,6 +123,7 @@ fn plant() -> Node {
         other,
         any,
         bare,
+        operator: keys.operator,
         project,
         job_id,
         _owner,
@@ -149,6 +166,22 @@ async fn run() {
     let (status, body) = ask(&node, &node.own, json!({"project": node.project})).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(job_ids(&body), [node.job_id.clone()], "{body}");
+
+    // The failure's code is disclosed to the owner; its text, which can carry a
+    // path, is not, while the operator reads the whole job.
+    let job = &body["result"]["jobs"][0];
+    assert_eq!(job["error_code"], "remote_refused", "{body}");
+    assert!(job.get("last_error").is_none(), "{body}");
+    assert!(
+        job.get("roots").is_none() && job.get("result").is_none(),
+        "{body}"
+    );
+    let (status, full) = ask(&node, &node.operator, json!({"project": node.project})).await;
+    assert_eq!(status, 200, "{full}");
+    assert_eq!(
+        full["result"]["jobs"][0]["last_error"], "peer refused at /srv/private/path",
+        "{full}"
+    );
 
     // Another identity at scope own naming that project: not found, never an
     // empty list.
