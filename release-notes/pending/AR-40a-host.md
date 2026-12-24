@@ -4,7 +4,7 @@ Host setup now records the four numbers, each with where it came from, as the no
 
 Detector: none: an existing node's policy loads without the `host_resources` member; host setup refuses it with `host_resources_member_missing`
 Operator steps:
-- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm` (add `--keep-section <section>` for each section you changed yourself), then run `ryeos node host setup`. A node initialized by an earlier release has no `host_resources` member, and a plain `ryeos init` over it is refused because the profile no longer matches its policy, so its host setup is refused `host_resources_member_missing` until the reset.
+- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`, then run `ryeos node host setup`. Sections you applied with `ryeos node policy-apply` carry forward; on an older node the command names any section that differs from the profile and asks for `--keep-section` or `--reset-section` for each. The reset keeps the node's identity, vault credentials, projects and execution history. A node initialized by an earlier release has no `host_resources` member, and a plain `ryeos init` over it is refused because the profile no longer matches its policy, so its host setup is refused `host_resources_member_missing` until the reset.
 
 ## Cuts
 
@@ -14,7 +14,7 @@ The node policy gains a `host_resources` section (schema 1) that holds the four 
 
 Detector: none: an existing node's policy loads without the `host_resources` member; host setup refuses it with `host_resources_member_missing`
 Operator steps:
-- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm` (add `--keep-section <section>` for each section you changed yourself), then run `ryeos node host setup`.
+- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`, then run `ryeos node host setup`. Sections you applied with `ryeos node policy-apply` carry forward; on an older node the command names any section that differs from the profile and asks for `--keep-section` or `--reset-section` for each. The reset keeps the node's identity, vault credentials, projects and execution history.
 
 ### node-policy section host_resources_tests.rs
 
@@ -22,4 +22,4 @@ The section's own tests; the same cut as `node-policy section host_resources.rs`
 
 Detector: none: an existing node's policy loads without the `host_resources` member; host setup refuses it with `host_resources_member_missing`
 Operator steps:
-- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm` (add `--keep-section <section>` for each section you changed yourself), then run `ryeos node host setup`.
+- Stop the node and run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`, then run `ryeos node host setup`. Sections you applied with `ryeos node policy-apply` carry forward; on an older node the command names any section that differs from the profile and asks for `--keep-section` or `--reset-section` for each. The reset keeps the node's identity, vault credentials, projects and execution history.
