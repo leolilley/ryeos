@@ -1363,14 +1363,14 @@ pub(crate) fn verify_retained_remote_content_testimony_guarded(
     Ok(())
 }
 
-pub(super) struct AttesterGrant {
+pub(crate) struct AttesterGrant {
     key: lillux::crypto::PublicKey,
     origin_site_id: String,
 }
 
 /// The attester must hold a current node-signed `remote_principal` grant. Its
 /// key and configured origin site come from that grant alone.
-pub(super) fn current_attester_grant(
+pub(crate) fn current_attester_grant(
     state: &AppState,
     principal: &str,
 ) -> anyhow::Result<AttesterGrant> {
