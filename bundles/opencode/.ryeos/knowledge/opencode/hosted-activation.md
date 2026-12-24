@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:57Z:6041a886caacb2d22f2e17da0a484e6045520dfbc0a40e7e23f4e9511b1e2b90:ed25519.XFPdfJELhp+YXx6EbSGqJ2AjMHD+8VLTHXFAC1pROhpxomImZ4Wj88hJFe7FskJSNCPi423SgnZjVubZjbXiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T00:09:03Z:6f84b3fc032e9282fe6b6534189da6511c0e29a1709ce016c0f1090f2f4e7f85:ed25519.yAVyiaYhiRcbuLnVt74QMBI9sWuiCJxdAkn1vswrOgfdrmLUt+8quCTL+EOnZAynTEHlC2XEm3VHkQoGZYcoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: opencode
 tags: [opencode, hosted-worker, activation, runbook]
@@ -52,9 +52,16 @@ flow of the Codex bundle README; only the opencode-specific facts live here.
   mechanism: a worker environment may name a `delivered_secret`, read at
   session start under the root's sealed environment authority and installed
   only in the workload's environment, with only the name retained in durable
-  testimony. OpenCode's own environment and credential profile are not yet
-  wired to it; that needs a slot-backed credential profile, which is not
-  built. Until then no OpenCode turn is credentialed.
+  testimony. OpenCode's shipped environment now names one such secret,
+  `ANTHROPIC_API_KEY` (the same name the claude-code environments
+  deliver; the entry is one line to change for another provider). It names
+  it and nothing else: no key is stored in the bundle, and a live session
+  still needs a slot-backed credential profile activated with that name by
+  the node's owner, which is not shipped. A session whose owner has not
+  provided it is refused `session_secret_missing` before it starts. No
+  gateway address is delivered: nothing here shows that OpenCode reads one
+  from the environment, so one is added only through a route OpenCode is
+  shown to honour.
 - Account facts are not projected: `credential_subject` is null because
   API-key providers expose no account identity through the server API.
 - Session state lives in the credential-bearing unified `opencode.db`;

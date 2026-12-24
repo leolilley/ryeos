@@ -387,7 +387,7 @@ fn refuse(
 
 /// Open the staging area without creating it. An area the node cannot trust
 /// is a refusal; an unreadable one is a fault.
-fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
+pub(super) fn open_area(app_root: &Path) -> Result<Option<StagingArea>> {
     match StagingArea::open_if_present(app_root) {
         Ok(area) => Ok(area),
         Err(StagingRefusal::Invalid(reason)) => Err(anyhow::Error::new(ApplyRefusal::new(
@@ -420,7 +420,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
     // before any byte is copied. The digest argument is checked here; the
     // stage itself is read below and must hash to it.
     let installed = installed_bundle_names(ctx.app_root)?;
-    let after = bundle_set_after(&installed, &arguments.name, &arguments.staged_digest)?;
+    let after = super::bundle_apply_plan::expected_bundle_set(&installed, &[arguments.stage()])?;
     if after != arguments.expected_bundle_set {
         return Err(anyhow::Error::new(ApplyRefusal::new(
             ApplyRefusalCode::BundleSetMismatch,
@@ -698,8 +698,8 @@ fn apply_plan(
 ) -> Result<Value> {
     let area = open_area(ctx.app_root)?;
     let installed = installed_bundle_names(ctx.app_root)?;
-    let pairs = plan_pairs(&arguments.bundles);
-    let after = bundle_set_after_plan(&installed, &pairs)?;
+    let stages: Vec<_> = arguments.bundles.iter().map(PlanStage::stage).collect();
+    let after = super::bundle_apply_plan::expected_bundle_set_of_plan(&installed, &stages)?;
     if after != arguments.expected_bundle_set {
         return Err(anyhow::Error::new(ApplyRefusal::new(
             ApplyRefusalCode::BundleSetMismatch,

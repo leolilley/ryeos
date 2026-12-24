@@ -19,7 +19,10 @@ const SITES: &[&str] = &[
     "daemon/ryeos-app/src/runtime_vault_service.rs",
     "daemon/ryeos-ui/src/compiled_binding.rs",
     "engine/ryeos-executor/src/execution/runtime_dispatch.rs",
-    "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+    // The stop's one exact-rule helper: it reads the scopes of a verified
+    // caller's grant, a forwarder's grant or a stored delegation, never a list
+    // a request supplied, and answers only whether the exact stop is named.
+    "engine/ryeos-node-runtime/src/identity.rs",
     // A stored delegation's lent list, sealed when the delegation was stored.
     "engine/ryeos-node-runtime/src/remote_delegation.rs",
 ];

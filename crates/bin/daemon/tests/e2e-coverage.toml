@@ -403,6 +403,14 @@ paths = ["bundles/directive/.ryeos/services/models/*", "crates/daemon/ryeos-api/
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
 
+[tests.execute_cap_one_code_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs", "crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs"]
+
+[tests.follow_child_caps_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
+
 [tests.staged_gates_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/graph/src/walker.rs"]
@@ -545,6 +553,10 @@ authority = true
 covers = ["ryeos-cli"]
 paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]
 
+[tests.init_plan_prompt_pty_e2e]
+covers = ["ryeos-cli"]
+paths = ["crates/bin/cli/src/lifecycle_commands/package_items.rs", "crates/bin/cli/src/lifecycle_commands/first_run_plan.rs", "crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/pty.rs"]
+
 [tests.live_session_route_act_e2e]
 covers = ["ryeos-executor", "ryeos-structured-session"]
 paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/value_resolvers.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/service_capability_clause.rs", "bundles/core/.ryeos/services/worker-executions/command.yaml"]
@@ -572,6 +584,12 @@ paths = ["crates/daemon/ryeos-app/src/live_project_path.rs", "crates/kernel/lill
 [tests.live_session_gc_e2e]
 covers = ["ryeos-api", "ryeos-executor", "ryeos-state"]
 paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/maintenance.rs", "crates/daemon/ryeos-api/src/maintenance_park.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+
+[tests.local_worker_route_e2e]
+covers = ["ryeos-accounting", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract"]
+paths = ["crates/bin/daemon/src/test_support/local_worker_route.rs", "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+isolation = "process_scope"
+synthetic_bins = true
 
 [tests.loop_guards_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
