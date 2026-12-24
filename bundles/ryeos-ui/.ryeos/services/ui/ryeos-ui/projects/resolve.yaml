@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:07Z:dd4c8f5c8cc748228c5ef5681c1b7f5908548794818442f650dceb2af7d6c61a:ed25519.TdqPRwsm2esKSGLK+nNV6Mh0I8kLlCuqEoDQNjdLOoLSn44VpQUas6DQY0XX4OUxnwxoesoQ80FHdh5HVlalAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T13:31:56Z:4a43140bbf1ca0e7883523aadf0a4e8a48eb604b31c5c61aaaa49b35d6914336:ed25519.qT6FJpqjTQ7HCf19osFeYDPqOfkurkPl1zPcW4/zG8NaG6f6iwxo9cBdrnxU84j2GKhpcTquALsqFFOyn7lWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/projects/resolve"]
 name: ryeos-ui/projects/resolve
@@ -15,7 +15,7 @@ record_thread: false
 availability: daemon_only
 disclosure:
   principal:
-    - /project/local_id
+    - /project/project_key
     - /project/added_at
     - /project/exists
     - /project/current

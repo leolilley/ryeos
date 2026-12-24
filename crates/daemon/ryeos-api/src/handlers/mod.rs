@@ -33,6 +33,7 @@ pub(crate) mod bundle_release_execution;
 pub mod bundle_remove;
 pub mod bundle_smoke;
 pub mod bundle_stage_clear;
+pub mod bundle_stage_plan;
 pub mod bundle_verify;
 pub mod commands_dispatch;
 pub mod commands_get;
@@ -41,6 +42,7 @@ pub mod commands_submit;
 pub mod commands_wait;
 pub mod credential_profiles;
 pub mod dedicated_sessions;
+pub mod end_grant;
 pub mod endorsements;
 pub mod events_chain_replay;
 pub mod events_replay;
@@ -106,6 +108,7 @@ pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
+pub mod project_restore;
 pub mod project_snapshot_status;
 pub mod project_status;
 pub mod publication;
@@ -168,9 +171,11 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
+pub mod sync_table;
 pub mod system_routes;
 pub mod threads_attestation;
 pub mod threads_cancel;
@@ -262,6 +267,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     model_providers_validate::DESCRIPTOR,
     system_routes::DESCRIPTOR,
     ingest_ignore::DESCRIPTOR,
+    sync_table::DESCRIPTOR,
     objects_has::DESCRIPTOR,
     objects_put::DESCRIPTOR,
     objects_get::DESCRIPTOR,
@@ -275,6 +281,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
+    project_restore::DESCRIPTOR,
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
@@ -388,6 +395,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
     bundle_stage_clear::DESCRIPTOR,
+    bundle_stage_plan::DESCRIPTOR,
     trust_list::LIST_DESCRIPTOR,
     records::GET_DESCRIPTOR,
     records::LIST_DESCRIPTOR,
@@ -440,6 +448,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
+    end_grant::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,

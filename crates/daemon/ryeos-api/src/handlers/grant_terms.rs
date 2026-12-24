@@ -335,6 +335,8 @@ pub(crate) fn renewal_refusal(error: &AuthorizedKeyRenewError) -> HandlerError {
         AuthorizedKeyRenewError::NotGranterOrOperator { .. }
         | AuthorizedKeyRenewError::ScopesNoLongerCovered { .. } => 403,
         AuthorizedKeyRenewError::NeverExpires => 400,
+        AuthorizedKeyRenewError::PastEnd { .. } => 409,
+        AuthorizedKeyRenewError::ExpiryRequired => 400,
     };
     HandlerError::Structured {
         code: error.code().to_owned(),

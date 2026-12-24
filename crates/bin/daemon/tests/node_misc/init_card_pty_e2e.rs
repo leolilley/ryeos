@@ -62,9 +62,18 @@ fn start_init(harness: &DaemonHarness) -> TerminalChild {
 /// provider is installed. Starting that node takes a while on a loaded
 /// machine and draws nothing new, so the bound here is the whole walk's.
 fn reach_card(child: &mut TerminalChild) {
+    // The root is already initialised, so init asks nothing first: an
+    // existing node is never shown the first-run plan.
     assert!(
         child.read_until("Identity reveal", STEP).unwrap(),
         "no identity screen:\n{}",
+        child.screen_text()
+    );
+    assert!(
+        !child
+            .screen_text()
+            .contains("Initialize this node as planned?"),
+        "an initialised node was shown the first-run plan:\n{}",
         child.screen_text()
     );
     child.forget_screen();

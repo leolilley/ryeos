@@ -224,8 +224,7 @@ async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPr
 /// [`live_shipped_presentation`] seat reads: the operator's own.
 pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
     let store = operator_seat_store(state).await;
-    let projects: crate::handlers::ui_projects::ProjectsFile =
-        store.load_yaml(&store.paths().projects_config()).unwrap();
+    let projects = crate::handlers::ui_projects::load_projects(&store, state).unwrap();
     projects
         .projects
         .into_iter()
@@ -240,11 +239,27 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
-    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("second-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let identity = register_operator_checkout(state, &project_root, &name);
+    let checkout_id = ryeos_app::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )
+    .expect("the registrations")
+    .into_iter()
+    .find(|loaded| loaded.registration.identity == identity)
+    .and_then(|loaded| {
+        loaded
+            .registration
+            .checkout_id(&project_root)
+            .map(str::to_owned)
+    })
+    .expect("the checkout's id");
+    let project_key = format!("{identity}/{checkout_id}");
     projects
         .projects
         .push(crate::handlers::ui_projects::ProjectEntry {
-            local_id: local_id.clone(),
+            project_key: project_key.clone(),
             name: "Second".into(),
             root: project_root.display().to_string(),
             added_at: lillux::time::iso8601_now(),
@@ -253,7 +268,7 @@ pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Pat
     store
         .write_yaml(&store.paths().projects_config(), &projects)
         .unwrap();
-    local_id
+    project_key
 }
 
 /// A presentation under the shipped shared Config bound to `project_root`,
@@ -1060,6 +1075,7 @@ fn build_app_state(
             let ext = ryeos_app::extension_state::ExtensionState::new();
             ext.insert(std::sync::Arc::new(crate::UiState::new()));
             ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
+            ext.insert(Arc::new(ryeos_api::value_resolvers::registry()));
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),

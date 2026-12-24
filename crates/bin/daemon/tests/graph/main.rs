@@ -7,6 +7,8 @@
 #[path = "../common/stub_rig.rs"]
 mod stub_rig;
 
+mod execute_cap_one_code_e2e;
+mod follow_child_caps_e2e;
 mod goal_judge_e2e;
 mod graph_action_completes_with_permitted_cap_e2e;
 mod graph_fail_node_e2e;
@@ -17,5 +19,6 @@ mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
 mod model_routing_e2e;
 mod staged_cache_prefix_e2e;
+mod staged_gates_e2e;
 mod thread_title_e2e;
 mod walkthrough_e2e;
