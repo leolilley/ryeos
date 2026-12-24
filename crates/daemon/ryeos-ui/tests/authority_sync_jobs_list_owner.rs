@@ -14,7 +14,7 @@ mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 use route::{api_state, request_body, send};
-use shapes::{Planted, fingerprint, key, planted_node, scoped_grant_until};
+use shapes::{Planted, fingerprint, key, operator_grant, planted_node, scoped_grant_until};
 
 const STACK_BYTES: usize = 64 << 20;
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
@@ -42,6 +42,7 @@ fn plant() -> Node {
         ..
     } = planted_node();
     let (own, other, any, bare) = (key(0xe1), key(0xe2), key(0xe3), key(0xe4));
+    operator_grant(&state, &keys.operator);
     let caps = [LIST.to_owned()];
     scoped_grant_until(&state, &own, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &other, &caps, GrantScope::Own, UNTIL);
