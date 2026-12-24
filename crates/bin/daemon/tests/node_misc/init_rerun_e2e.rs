@@ -123,6 +123,26 @@ fn authority_files(app_root: &Path, dirs: &[&str]) -> std::collections::BTreeMap
     found
 }
 
+/// The lines of the node's authority log, one entry each.
+fn log_lines(app_root: &Path) -> Vec<String> {
+    let path = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/authority-log/log.jsonl");
+    std::fs::read_to_string(&path)
+        .expect("the node's authority log")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn entry_kind(line: &str) -> String {
+    let entry: Value = serde_json::from_str(line).expect("a log entry");
+    entry["envelope"]["kind"]
+        .as_str()
+        .expect("an entry kind")
+        .to_owned()
+}
+
 /// A second `ryeos init` leaves the authority log and every grant file as the
 /// first run wrote them.
 fn assert_second_init_writes_no_genesis(
@@ -203,6 +223,7 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
     // The grants are what a re-admission must leave alone; admitting core is
     // itself a logged act, so the log is not compared here.
     let before = authority_files(app, &["node/auth"]);
+    let log_before = log_lines(app);
     let applied = ryeos(
         app,
         home,
@@ -226,4 +247,16 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
         authority_files(app, &["node/auth"]),
         "the upgrade's init changed a grant"
     );
+    // The log only grows, its genesis entries stay as written, and what the
+    // upgrade added is core's re-admission and nothing of genesis.
+    let log_after = log_lines(app);
+    assert!(
+        log_after.starts_with(&log_before),
+        "the upgrade's init rewrote entries the log already held"
+    );
+    let added = &log_after[log_before.len()..];
+    assert!(!added.is_empty(), "re-admitting core is a logged act");
+    for line in added {
+        assert_eq!(entry_kind(line), "bundle_install", "{line}");
+    }
 }
