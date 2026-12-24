@@ -53,11 +53,14 @@ class WorkerEnvironmentSecrets(unittest.TestCase):
     def test_every_shipped_worker_environment_names_the_secret_its_contract_requires(self):
         paths = sorted(glob.glob(str(ROOT / PATTERN), recursive=True))
         self.assertTrue(paths, "no worker environments found")
+        opencode = ROOT / "bundles/opencode/.ryeos/config/opencode/environments/default.yaml"
+        self.assertIn(
+            str(opencode),
+            paths,
+            "the OpenCode environment is not among the files read; the pattern or the file moved",
+        )
         for path in paths:
-            environment = load(path)
-            if "credential_requirement" not in environment:
-                continue
-            self.assertEqual(problems(environment), [], path)
+            self.assertEqual(problems(load(path)), [], path)
 
     def test_the_check_refuses_an_environment_that_names_no_secret(self):
         bare = {

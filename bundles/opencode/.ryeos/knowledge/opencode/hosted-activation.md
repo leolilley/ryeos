@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T03:23:08Z:d91d4a6c9a27719548d4ebe623a82c5b4a6e285598e6c2aa75bf6a040dc7187f:ed25519.sGJx8/MG6bpCGEZy2ILK/8Yi+dfHC+gcGSi+0at0E4jQmgJciKZNlTYmUdI9syPgVghAbDQanAi1NouLO+wGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T00:03:35Z:edd8dce76ed84d801838147279715012a3840d2c08df9ac0b9ac9ff75b5da5d0:ed25519.dxzPceYv6iHEmXXB89hADveQLE6PF0jQEQzFItmP0i7oXhOubaTVNGecnVSIs6u/LKQ0cj6EL9Ou/A0Ex4daAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: opencode
 tags: [opencode, hosted-worker, activation, runbook]
@@ -58,7 +58,9 @@ flow of the Codex bundle README; only the opencode-specific facts live here.
   another provider). It names them and nothing else: no key is stored in
   the bundle, and a live session still needs a slot-backed credential
   profile activated with those names by the node's owner, which is not
-  shipped.
+  shipped. The owner has to provide both `ANTHROPIC_API_KEY` and
+  `ANTHROPIC_BASE_URL`: a session that is missing either is refused
+  `session_secret_missing` before it starts.
 - Account facts are not projected: `credential_subject` is null because
   API-key providers expose no account identity through the server API.
 - Session state lives in the credential-bearing unified `opencode.db`;
