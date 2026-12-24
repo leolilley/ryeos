@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T06:15:44Z:6d2305d1b7696dd2137600816a39bf2f41de51926b170df05c626807f038f3f1:ed25519.LZAH41UIHyd096EVZ5bWToxIB0iugsUnnaY86vs+VixERQ0Z9nE8z0OAHvVKWcxXtVWNo9GfHMFfD1jxuXScAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:04:55Z:9ece03d0c51394f9f5387646b7453ac1b49d017b2ae06ae5d62590dac4015e72:ed25519.YvF9sZA/7n2aR8puFXgo4Obbx2P8iBkFRyJi+Dr8vFAsZKkrctF06/gC71tNp7G1h+8EEbeQvsO/M+DTrEmTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -21,8 +21,8 @@
 #   4. B publishes a record for B's own run, signed by B: stored (so claims 2
 #      and 3 are refusals of ownership, not of B's key or role).
 #   5. B retiring A's publication is refused as a publication that does not
-#      exist; A retires it, naming itself; the same record put back stays
-#      retired.
+#      exist; A retires it, naming itself; the same record put back is refused
+#      and retiring it again changes nothing.
 #   6. The same two refusals on a frozen bundle export, through the shipped
 #      `ryeos publish` for the owner's own record.
 #
@@ -273,7 +273,12 @@ got="$(as_key a publication/retire "$(json_of id "$id_a")")"
 expect_status "5. A retires its publication" 200 "$got"
 expect_contains "5. the tombstone names A's identity" retired_by "$got"
 got="$(as_key a publication/publish "$params_a")"
-expect_contains "5. the same record put back stays retired" publication_retired "$got"
+expect_status "5. the same record put back is refused" 409 "$got"
+[[ "$got" == *publication_exists* || "$got" == *publication_retired* ]] \
+    && pass "5. it is not stored again: ${got:0:200}" \
+    || fail_check "5. the put-back answer names neither publication_exists nor publication_retired: ${got:0:400}"
+got="$(as_key a publication/retire "$(json_of id "$id_a")")"
+expect_contains "5. retiring it again changes nothing" '"newly_retired":false' "$got"
 got="$(as_key b publication/publish "$params_b")"
 [[ "$got" != *publication_retired* ]] \
     && pass "5. B's own publication is not retired by A's retirement: ${got:0:200}" \
