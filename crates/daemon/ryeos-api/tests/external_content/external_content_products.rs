@@ -1320,7 +1320,12 @@ async fn exact_import_refuses_unpublished_wrong_owner_and_wrong_node_witnesses()
     );
     assert_eq!(key_of(&"e".repeat(64)), None);
     let wrong_node = import(&fixture, &wrong_node_hash, 11).await.unwrap_err();
-    assert!(format!("{wrong_node:#}").contains("signature"));
+    // A witness another node signed names that node as its issuer: the
+    // import refuses it there, before its signature is read.
+    assert!(
+        format!("{wrong_node:#}").contains("issuer fingerprint mismatch"),
+        "{wrong_node:#}"
+    );
 }
 
 #[tokio::test]
