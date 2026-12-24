@@ -21,7 +21,6 @@
 use anyhow::{Context as _, bail, ensure};
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
-use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_state::external_content::products::composition::{
     AdmittedProductQualification, ProductRelationship, ProductRelationshipQualification,
     ProductSelection,
@@ -156,6 +155,37 @@ fn selection_refused(message: &str) -> anyhow::Error {
 pub struct TestimonyPreparation {
     pub unsigned: Attestation,
     pub coordinate_id: String,
+    /// The key that owns the qualification and is asked to sign.
+    pub issuer: TestimonyIssuer,
+}
+
+/// The key a testimony is issued under: the owner of the qualification it
+/// speaks to. The node holds no such key; it knows the public half from the
+/// key's own node-signed grant.
+#[derive(Debug, Clone)]
+pub struct TestimonyIssuer {
+    pub principal: String,
+    pub fingerprint: String,
+    pub key: lillux::crypto::PublicKey,
+}
+
+fn testimony_issuer(state: &AppState, owner_principal: &str) -> anyhow::Result<TestimonyIssuer> {
+    let fingerprint = owner_principal
+        .strip_prefix("fp:")
+        .context("the qualification's owner is not a fingerprint principal")?;
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )?
+    .context(
+        "the qualification's owner key holds no current grant, so it cannot issue a testimony",
+    )?;
+    Ok(TestimonyIssuer {
+        principal: owner_principal.to_owned(),
+        fingerprint: fingerprint.to_owned(),
+        key: grant.public_key,
+    })
 }
 
 /// The origin's exported, operator-signed testimony.
@@ -404,7 +434,6 @@ fn content_acceptance_refusal(error: anyhow::Error) -> anyhow::Error {
 pub fn prepare_testimony_blocking(
     state: &AppState,
     context: &HandlerContext,
-    operator: &OperatorPublicIdentity,
     qualification_hash: &str,
     acceptance_policy_ref: &str,
     now: &str,
@@ -415,7 +444,18 @@ pub fn prepare_testimony_blocking(
         lillux::valid_hash(qualification_hash),
         "qualification hash must be a canonical hash"
     );
-    let owner_principal = operator.principal_id();
+    // The qualification is exported for the identity that owns it; whether
+    // this caller may export it was judged at the gate against that record.
+    let owner_principal =
+        super::qualification_owner::qualification_owner_key(state, qualification_hash)?
+            .ok_or_else(|| {
+                crate::handler_error::typed_refusal(
+                    "qualification_absent",
+                    404,
+                    "the hash names no qualification published on this node",
+                )
+            })?;
+    let issuer = testimony_issuer(state, &owner_principal)?;
     let limits = closure_limits(state)?;
     let authority = state.state_store.pinned_state_authority()?;
     let witness = with_state_guard(&authority, |guard| {
@@ -439,10 +479,6 @@ pub fn prepare_testimony_blocking(
         .consumer_execution_context
         .is_some()
     {
-        ensure!(
-            context.fingerprint == owner_principal,
-            "product qualification testimony export requires the configured operator"
-        );
         verify_current_product_qualification_for_export(
             state,
             context,
@@ -478,8 +514,9 @@ pub fn prepare_testimony_blocking(
         acceptance_policy_ref.to_owned(),
     )?;
     Ok(TestimonyPreparation {
-        unsigned: body.prepare(operator.fingerprint(), now.to_owned(), expires_at)?,
+        unsigned: body.prepare(&issuer.fingerprint, now.to_owned(), expires_at)?,
         coordinate_id: witness.coordinate_id,
+        issuer,
     })
 }
 
@@ -501,7 +538,6 @@ pub struct ContentExportSelection {
 pub fn prepare_content_testimony_blocking(
     state: &AppState,
     context: &HandlerContext,
-    operator: &OperatorPublicIdentity,
     selection: &ContentExportSelection,
     qualification_hash: &str,
     acceptance_policy_ref: &str,
@@ -518,14 +554,20 @@ pub fn prepare_content_testimony_blocking(
             "content {label} must be a canonical hash"
         );
     }
-    let owner_principal = operator.principal_id();
-    ensure!(
-        context.fingerprint == owner_principal,
-        "content testimony export requires the configured operator"
-    );
+    let owner_principal =
+        super::qualification_owner::qualification_owner_key(state, qualification_hash)?
+            .ok_or_else(|| {
+                crate::handler_error::typed_refusal(
+                    "qualification_absent",
+                    404,
+                    "the hash names no qualification published on this node",
+                )
+            })?;
+    let issuer = testimony_issuer(state, &owner_principal)?;
     let published = load_current_qualified_content(
         state,
         context,
+        &owner_principal,
         &selection.activation_ref,
         &selection.coordinate_id,
         qualification_hash,
@@ -535,7 +577,7 @@ pub fn prepare_content_testimony_blocking(
         published.coordinate_id == selection.coordinate_id
             && published.attestation_hash == qualification_hash
             && published.evidence.purpose.owner_fingerprint == owner_principal,
-        "published content qualification differs from the requested coordinate or operator"
+        "published content qualification differs from the requested coordinate or owner"
     );
     let expires_at = testimony_expiry(&published.attestation, now)?;
     let body = RemoteQualificationTestimonyBody::new_content(
@@ -545,8 +587,9 @@ pub fn prepare_content_testimony_blocking(
         acceptance_policy_ref.to_owned(),
     )?;
     Ok(TestimonyPreparation {
-        unsigned: body.prepare(operator.fingerprint(), now.to_owned(), expires_at)?,
+        unsigned: body.prepare(&issuer.fingerprint, now.to_owned(), expires_at)?,
         coordinate_id: published.coordinate_id,
+        issuer,
     })
 }
 
@@ -602,7 +645,6 @@ pub fn testimony_issue_time(signed: &Attestation, now_unix: i64) -> anyhow::Resu
 /// it, and the origin node's own qualification.
 pub fn finish_testimony_export(
     state: &AppState,
-    operator: &OperatorPublicIdentity,
     prepared: TestimonyPreparation,
     signed: &Attestation,
 ) -> anyhow::Result<TestimonyExport> {
@@ -616,7 +658,7 @@ pub fn finish_testimony_export(
         return Err(TestimonySubmissionRefusal::Differs.into());
     }
     let bad_signature = |reason: String| TestimonySubmissionRefusal::BadSignature {
-        operator: operator.principal_id(),
+        operator: prepared.issuer.principal.clone(),
         reason,
     };
     let signature = base64::engine::general_purpose::STANDARD
@@ -625,7 +667,7 @@ pub fn finish_testimony_export(
     let testimony = RemoteQualificationTestimonyBody::finish(
         prepared.unsigned,
         &signature,
-        operator.verifying_key(),
+        &prepared.issuer.key,
         state.identity.verifying_key(),
     )
     .map_err(|error| bad_signature(format!("{error:#}")))?;
@@ -663,18 +705,19 @@ fn testimony_expiry(qualification: &Attestation, now: &str) -> anyhow::Result<St
 /// to the received product. The content lane has no product: it records the
 /// offline re-derivations it performed and leaves source preparation to every
 /// use of the acceptance.
-pub fn accept_testimony_for_owner(
+pub fn accept_testimony(
     state: &AppState,
-    owner_principal: &str,
     origin_node_key: &lillux::crypto::PublicKey,
     testimony: Attestation,
     now: &str,
 ) -> anyhow::Result<TestimonyAcceptance> {
     require_unguarded_resolution("remote qualification testimony acceptance")?;
-    ensure!(
-        testimony.issuer == owner_principal,
-        "remote qualification testimony was not issued by the authenticated operator"
-    );
+    // The testimony names its owner; whether this caller may accept testimony
+    // about that identity was judged at the gate. The signature below is
+    // checked under that owner's own key, so a body whose owner was edited
+    // after signing verifies nowhere and writes nothing.
+    let owner_principal = testimony.issuer.clone();
+    let owner_principal = owner_principal.as_str();
     let grant = current_attester_grant(state, owner_principal)?;
     let verified = verify_remote_qualification_testimony(&testimony, &grant.key, origin_node_key)?;
     ensure!(
@@ -926,11 +969,10 @@ pub(crate) fn verify_current_remote_runtime_testimony(
 /// the current signed relationship and policy still accept the testimony's
 /// claims, the verifier is the identity this node resolves for it, and the
 /// consumer content the origin qualified is, apart from node-local cache
-/// identity, the content this node would run. `context` is the selecting
-/// operator's admitted authority and must be the testimony's attester.
+/// identity, the content this node would run. The testimony's attester must
+/// be the selected product's owner.
 pub(crate) fn verify_current_remote_selection_testimony(
     state: &AppState,
-    context: &HandlerContext,
     authority: &PinnedStateAuthority,
     limits: ObjectClosureLimits,
     selector: &ProductSelection,
@@ -955,11 +997,6 @@ pub(crate) fn verify_current_remote_selection_testimony(
     };
     require_unguarded_resolution("remote product testimony selection check")?;
     let owner_principal = product.evidence.owner_principal.as_str();
-    if owner_principal != context.fingerprint {
-        return Err(selection_refused(
-            "the remote product testimony's attester is not the selecting operator",
-        ));
-    }
     let grant = current_attester_grant(state, owner_principal)?;
     let acceptance_policy = resolve_acceptance_policy(state, &remote.acceptance_policy_ref)?;
     acceptance_policy.require_lane(QualificationLane::Product)?;
@@ -1004,9 +1041,9 @@ pub(crate) fn verify_current_remote_selection_testimony(
         &origin_node_key,
     )?;
     let evidence = live.evidence.product()?;
-    if live.testimony.issuer != context.fingerprint {
+    if live.testimony.issuer != owner_principal {
         return Err(selection_refused(
-            "the remote product testimony's attester is not the selecting operator",
+            "the remote product testimony's attester is not the selected product's owner",
         ));
     }
     if live.body.qualification_attestation_hash != qualification_hash {
@@ -1334,15 +1371,12 @@ struct AttesterGrant {
 /// The attester must hold a current node-signed `remote_principal` grant. Its
 /// key and configured origin site come from that grant alone.
 fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<AttesterGrant> {
-    let authority =
-        crate::operator_authority::admitted_operator_authority_for_principal(state, principal)?;
-    ensure!(
-        authority.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal,
-        "remote qualification attester must hold a remote_principal grant"
-    );
     let fingerprint = principal
         .strip_prefix("fp:")
         .context("remote qualification attester is not a fingerprint principal")?;
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        anyhow::anyhow!("remote qualification attester is not canonical: {error}")
+    })?;
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
         fingerprint,
         &state.config.authorized_keys_dir,
@@ -1350,12 +1384,16 @@ fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<A
     )?
     .context("remote qualification attester grant was revoked")?;
     ensure!(
-        grant.source_file_hash == authority.grant_digest,
-        "remote qualification attester grant changed while it was read"
+        grant.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal,
+        "remote qualification attester must hold a remote_principal grant"
     );
+    let origin_site_id = grant
+        .configured_origin_site_id
+        .clone()
+        .context("remote qualification attester grant has no configured origin site")?;
     Ok(AttesterGrant {
         key: grant.public_key,
-        origin_site_id: authority.origin_site_id,
+        origin_site_id,
     })
 }
 
@@ -1919,26 +1957,28 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (_owner, state) = crate::state::test_support::build(root.path()).unwrap();
         let owner = format!("fp:{}", f.attester.fingerprint());
-        let error = accept_testimony_for_owner(
+        assert_eq!(f.testimony.issuer, owner);
+        let error = accept_testimony(
             &state,
-            &owner,
             &f.origin_node.verifying_key(),
             f.testimony.clone(),
             "2026-10-22T00:00:00Z",
         )
         .unwrap_err();
         assert!(error.to_string().contains("grant was revoked"));
-        // The authenticated submitter must be the issuer.
-        let stranger = format!("fp:{}", "1".repeat(64));
-        let error = accept_testimony_for_owner(
-            &state,
-            &stranger,
-            &f.origin_node.verifying_key(),
-            f.testimony,
-            "2026-10-22T00:00:00Z",
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("authenticated operator"));
+        // A testimony whose owner was edited after signing names an owner
+        // whose key did not sign it: it is refused and nothing is written.
+        let mut forged = f.testimony;
+        forged.issuer = format!("fp:{}", "1".repeat(64));
+        assert!(
+            accept_testimony(
+                &state,
+                &f.origin_node.verifying_key(),
+                forged,
+                "2026-10-22T00:00:00Z",
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2133,7 +2173,6 @@ mod tests {
         // test fire before any closure traversal needs real bounds.
         let limits = ryeos_state::object_closure::ObjectClosureLimits::default();
         let owner = format!("fp:{}", "9".repeat(64));
-        let context = HandlerContext::new(owner.clone(), vec![], true);
         let product = selection_fixture_product(&owner);
         let acceptance_hash = "3".repeat(64);
         let mut selector = ProductSelection {
@@ -2146,12 +2185,9 @@ mod tests {
             remote_testimony: None,
         };
         let relationship = selection_fixture_relationship(Some("config:fixtures/qualification"));
-        let check = |context: &HandlerContext,
-                     selector: &ProductSelection,
-                     relationship: &ProductRelationship| {
+        let check = |selector: &ProductSelection, relationship: &ProductRelationship| {
             verify_current_remote_selection_testimony(
                 &state,
-                context,
                 &authority,
                 limits,
                 selector,
@@ -2161,7 +2197,7 @@ mod tests {
             .unwrap_err()
             .to_string()
         };
-        assert!(check(&context, &selector, &relationship).contains("names no remote testimony"));
+        assert!(check(&selector, &relationship).contains("names no remote testimony"));
         selector.remote_testimony = Some(
             ryeos_state::external_content::products::composition::ProductSelectionRemoteTestimony {
                 acceptance_hash,
@@ -2169,18 +2205,10 @@ mod tests {
             },
         );
         let unqualified = selection_fixture_relationship(None);
-        assert!(
-            check(&context, &selector, &unqualified)
-                .contains("requires a signed qualification policy")
-        );
-        let stranger = HandlerContext::new(format!("fp:{}", "1".repeat(64)), vec![], true);
-        assert!(
-            check(&stranger, &selector, &relationship)
-                .contains("attester is not the selecting operator")
-        );
+        assert!(check(&selector, &unqualified).contains("requires a signed qualification policy"));
         // Without a current node-signed grant for the selecting operator,
         // nothing about the testimony is consulted.
-        assert!(check(&context, &selector, &relationship).contains("grant was revoked"));
+        assert!(check(&selector, &relationship).contains("grant was revoked"));
     }
 
     #[test]

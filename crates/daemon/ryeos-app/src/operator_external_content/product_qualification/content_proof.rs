@@ -68,6 +68,7 @@ pub struct ContentQualificationResponse {
 pub(crate) fn load_current_qualified_content(
     state: &AppState,
     context: &HandlerContext,
+    owner: &str,
     activation_ref: &str,
     coordinate: &str,
     qualification_hash: &str,
@@ -90,7 +91,7 @@ pub(crate) fn load_current_qualified_content(
                 authority,
                 coordinate,
                 qualification_hash,
-                &context.fingerprint,
+                owner,
                 state.identity.verifying_key(),
                 limits,
                 guard,

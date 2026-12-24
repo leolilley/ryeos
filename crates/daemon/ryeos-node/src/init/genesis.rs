@@ -115,7 +115,7 @@ pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 /// when the request shows the `local_socket` fact.
 pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 4] = [
     "ryeos.execute.service.external-content/stranded",
-    "ryeos.execute.service.external-content/import",
+    "ryeos.execute.service.external-content/import-filesystem",
     "ryeos.execute.service.external-content/capture-product",
     "ryeos.execute.service.bundle/verify",
 ];

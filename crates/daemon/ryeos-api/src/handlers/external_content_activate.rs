@@ -724,7 +724,7 @@ fn completed_activation_receipt_is_reusable(
         if binding.manifest_kind != component.expected_manifest_kind {
             bail!("completed managed activation component manifest kind changed");
         }
-        if binding.authorizer_grant_digest != operation.operator_authority_digest
+        if binding.authorized_by != operation.operator_fingerprint
             || binding_hash != receipt_component.binding_hash
         {
             return Ok(false);
@@ -826,7 +826,7 @@ fn complete_job_from_current_bindings(
         if binding.manifest_kind != component.expected_manifest_kind {
             bail!("current managed activation component manifest kind changed");
         }
-        if binding.authorizer_grant_digest != operation.operator_authority_digest {
+        if binding.authorized_by != operation.operator_fingerprint {
             return Ok(None);
         }
         components.push(

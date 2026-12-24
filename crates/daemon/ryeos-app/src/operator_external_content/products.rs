@@ -120,12 +120,20 @@ fn found_response(
 /// the key acts for, at the service gate. A thread with no stored key, or a
 /// root that is not the named chain's, is refused typed.
 fn producing_key(state: &AppState, request: &ProductRequest) -> anyhow::Result<String> {
+    producing_key_of_chain(state, &request.chain_root_id)
+}
+
+/// The key that created the named chain's root thread, read from the record.
+pub(super) fn producing_key_of_chain(
+    state: &AppState,
+    chain_root_id: &str,
+) -> anyhow::Result<String> {
     let refuse = |code: &str, status: u16, text: &str| -> anyhow::Error {
         crate::handler_error::typed_refusal(code, status, text).into()
     };
     let root = state
         .state_store
-        .get_authoritative_root_thread_snapshot(&request.chain_root_id)?
+        .get_authoritative_root_thread_snapshot(chain_root_id)?
         .ok_or_else(|| {
             refuse(
                 "product_producer_root_missing",
@@ -133,7 +141,7 @@ fn producing_key(state: &AppState, request: &ProductRequest) -> anyhow::Result<S
                 "product producer root does not exist",
             )
         })?;
-    if root.thread_id != request.chain_root_id || root.chain_root_id != request.chain_root_id {
+    if root.thread_id != chain_root_id || root.chain_root_id != chain_root_id {
         return Err(refuse(
             "product_producer_root_mismatch",
             409,
@@ -912,7 +920,7 @@ mod tests {
             .unwrap();
         let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ryeos/services/external-content/import.yaml"
+            "/../../../bundles/core/.ryeos/services/external-content/import-retained-product.yaml"
         )))
         .unwrap();
         let contract =
@@ -934,14 +942,11 @@ mod tests {
         assert_eq!(
             bound,
             serde_json::json!({
-                "source": "retained_product", "witness_hash": "a".repeat(64),
+                "witness_hash": "a".repeat(64),
                 "witness_source": {"kind":"local_capture"}, "maximum_bytes": 4096,
             })
         );
-        assert!(matches!(
-            serde_json::from_value::<ImportRequest>(bound).unwrap(),
-            ImportRequest::RetainedProduct(_)
-        ));
+        serde_json::from_value::<RetainedProductImportRequest>(bound).unwrap();
     }
 
     #[test]

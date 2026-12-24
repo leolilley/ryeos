@@ -123,6 +123,74 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     )
 }
 
+/// An upload stage, read by its id: the identity the key that opened it acts
+/// for.
+fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::upload_stage_key(state, id).map_err(internal)? {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A published product witness, read by its hash: the identity the key that
+/// owns its coordinate acts for, for a local capture and a received product
+/// alike. A hash that names no product witness is absent.
+fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::product_witness_key(state, hash)
+        .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A published content or product qualification, read by its hash: the
+/// identity the key that owns it acts for. A hash that names no qualification
+/// is absent.
+fn qualification(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::qualification_owner::qualification_owner_key(
+        state, hash,
+    )
+    .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A project, named by its identity `pid:v1:<owner>/<name>`: the identity the
+/// name begins with. A value that is not a project identity names no project.
+fn project_identity(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
+    Ok(
+        match identity.parse::<ryeos_state::project_identity::ProjectIdentity>() {
+            Ok(project) => RecordOwner::Owned(project.owner().clone()),
+            Err(_) => RecordOwner::Absent,
+        },
+    )
+}
+
+/// An identity named by a signed statement's issuer, `fp:<key fingerprint>`:
+/// the identity that key acts for. The statement is verified under that key
+/// before anything is stored, so a forged issuer reaches no record. A value
+/// that is not a key principal names no identity.
+fn testimony_issuer(state: &AppState, issuer: &str) -> Result<RecordOwner, String> {
+    match issuer.strip_prefix("fp:") {
+        Some(key) => producing_key(state, key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
+/// A retained binding, read by its hash: the identity the key that authorized
+/// it acts for.
+fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
+    match ryeos_app::operator_external_content::retained_binding_key(state, hash)
+        .map_err(internal)?
+    {
+        Some(key) => producing_key(state, &key),
+        None => Ok(RecordOwner::Absent),
+    }
+}
+
 /// What a publication covers: a frozen export, named by its manifest hash (the
 /// identity that froze it; a hash the node never froze is absent), or a
 /// recorded run, named by its chain root id (the identity stamped on the run).
@@ -286,9 +354,14 @@ pub fn registry() -> OwnerResolvers {
         ("chain", chain as ResolveOwner),
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
+        ("product_witness", product_witness as ResolveOwner),
         ("project", project as ResolveOwner),
+        ("project_identity", project_identity as ResolveOwner),
         ("publication", publication as ResolveOwner),
         ("publication_root", publication_root as ResolveOwner),
+        ("qualification", qualification as ResolveOwner),
+        ("testimony_issuer", testimony_issuer as ResolveOwner),
+        ("retained_binding", retained_binding as ResolveOwner),
         (
             "qualification_operation",
             qualification_operation as ResolveOwner,
@@ -304,6 +377,7 @@ pub fn registry() -> OwnerResolvers {
         ("snapshot_operation", snapshot_operation as ResolveOwner),
         ("sync_project", sync_project as ResolveOwner),
         ("thread", thread as ResolveOwner),
+        ("upload_stage", upload_stage as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
     entries.extend([
@@ -351,16 +425,22 @@ mod tests {
             "chain",
             "command",
             "producing_key",
+            "product_witness",
             "bundle_stage",
             "project",
+            "project_identity",
             "publication",
             "publication_root",
+            "qualification",
             "qualification_operation",
             "qualification_termination",
             "remote_worker_workflow",
+            "retained_binding",
             "snapshot_operation",
             "sync_project",
+            "testimony_issuer",
             "thread",
+            "upload_stage",
         ];
         if cfg!(feature = "scheduling") {
             expected.extend(["fire", "schedule"]);
