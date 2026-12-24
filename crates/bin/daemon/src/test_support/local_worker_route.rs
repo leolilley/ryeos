@@ -315,3 +315,7 @@ pub fn assert_transport(state_path: &Path) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "local_worker_route_tests.rs"]
+mod tests;

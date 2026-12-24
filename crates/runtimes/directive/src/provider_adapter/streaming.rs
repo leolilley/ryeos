@@ -5872,6 +5872,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
     #[test]
     fn retained_local_observation_reconstructs_the_complete_terminal_without_delta_replay() {
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         let provider_value: Value = serde_yaml::from_str(include_str!(
             "../../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
         ))
