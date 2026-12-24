@@ -64,42 +64,7 @@ fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Resu
     edit_public_routes(state_path, node, &[(FRONT, Some(1_048_576), 8)], &[])
 }
 
-/// Set the limits of the keyless routes in `set` and drop the routes in
-/// `remove`, keeping every other route the node's `public_routes` section
-/// names (the profile's own keyless routes), and sign the section again.
-pub(crate) fn edit_public_routes(
-    state_path: &Path,
-    node: &Ed25519SigningKey,
-    set: &[(&str, Option<u64>, u32)],
-    remove: &[&str],
-) -> anyhow::Result<()> {
-    let path = state_path.join(".ryeos/node/policies/public_routes.yaml");
-    let text = std::fs::read_to_string(&path)?;
-    let mut section: serde_json::Value = serde_yaml::from_str(
-        &text
-            .lines()
-            .filter(|line| !line.starts_with("# ryeos:signed:"))
-            .map(|line| format!("{line}\n"))
-            .collect::<String>(),
-    )?;
-    let routes = section["routes"]
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("public_routes has no routes map"))?;
-    for id in remove {
-        routes.remove(*id);
-    }
-    for (id, daily_bytes, concurrent_max) in set {
-        routes.insert(
-            (*id).to_owned(),
-            json!({ "daily_bytes": daily_bytes, "concurrent_max": concurrent_max }),
-        );
-    }
-    std::fs::write(
-        path,
-        lillux::signature::sign_content(&serde_yaml::to_string(&section)?, node, "#", None),
-    )?;
-    Ok(())
-}
+pub(crate) use common::public_routes::edit_public_routes;
 
 /// The role a keyless caller holds on a node that serves a public page: the
 /// UI node's no-key role and the capability to read `route_id`'s route. The
