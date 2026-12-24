@@ -154,13 +154,7 @@ fn sort_read_error(error: anyhow::Error) -> StageReadError {
         // The file is not a regular file, or it is over the size bound.
         return StageReadError::Unverified(error);
     };
-    #[cfg(unix)]
-    let shape = matches!(
-        io.raw_os_error(),
-        Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::EINVAL)
-    );
-    #[cfg(not(unix))]
-    let shape = false;
+    let shape = lillux::is_not_a_regular_file_error(io);
     if shape || matches!(io.kind(), std::io::ErrorKind::InvalidData) {
         StageReadError::Unverified(error)
     } else {
