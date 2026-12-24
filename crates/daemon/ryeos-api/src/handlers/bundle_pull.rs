@@ -47,8 +47,8 @@ use ryeos_bundle::update::{
 };
 use ryeos_engine::trust::{
     IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
-    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
-    compute_fingerprint, is_publication_id,
+    PublicationManifest, PublicationRefusal, ServedPublication, TrustStore, compute_fingerprint,
+    is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
@@ -1757,38 +1757,13 @@ async fn resolve_through_registry(
         )));
     }
     let app_root = &state.config.app_root;
-    let pin =
-        crate::registry_pin::load_registry_pin(app_root, registry).map_err(registry_refusal)?;
-    let origin = parse_origin(&pin.url, allow_internal)
-        .map_err(refuse)?
-        .origin()
-        .ascii_serialization();
-
-    // The pinned fingerprint decides which key the index must verify under.
-    let (key_doc, node_key) = fetch_node_key(http, &origin, &pin.node_fingerprint)
-        .await
-        .map_err(refuse)?;
-    let index_url = format!("{origin}/published/index");
-    let bytes = http
-        .get_bounded(&index_url, MAX_INDEX_BYTES)
-        .await
-        .map_err(refuse)?
-        .ok_or_else(|| {
-            refuse(PullRefusal::FetchFailed(format!(
-                "GET {index_url} answered more than {MAX_INDEX_BYTES} bytes"
-            )))
-        })?;
-    let index: ServedIndex = serde_json::from_slice(&bytes).map_err(|error| {
-        index_refusal(ryeos_engine::trust::IndexRefusal::Malformed(format!(
-            "the index does not parse: {error}"
-        )))
-    })?;
-    // Staleness comes only from the index's own signed times, never from an
-    // HTTP header.
-    index
-        .verify(&node_key, lillux::time::unix_secs_now())
-        .map_err(index_refusal)?;
-    let digest = index.body.entries_digest().map_err(index_refusal)?;
+    let index_fetch::VerifiedIndex {
+        pin,
+        origin,
+        key_doc,
+        index,
+        digest,
+    } = index_fetch::fetch_verified_index(http, state, registry, allow_internal).await?;
     crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
         .map_err(registry_refusal)?;
 
@@ -2289,6 +2264,11 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+mod index_fetch;
+#[cfg(test)]
+mod registry_index_tests;
+pub(crate) mod registry_index;
 
 #[cfg(test)]
 mod tests;
