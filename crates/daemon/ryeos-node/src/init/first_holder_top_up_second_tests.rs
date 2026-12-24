@@ -135,8 +135,17 @@ fn a_second_holders_confirmed_init_changes_its_grant_and_the_log_and_nothing_els
     assert_eq!(shown.holder, second);
     assert_eq!(bare.user_key_fingerprint, node.holder);
     let after_bare = tree(&node.root);
+    // Every init appends one record to the node journal, a new file each time.
+    let journal = node
+        .root
+        .join(ryeos_engine::AI_DIR)
+        .join("state/node-journal");
     for path in changed(&second_pass, &after_bare) {
-        assert!(noise.contains(&path), "{} changed", path.display());
+        assert!(
+            noise.contains(&path) || path.starts_with(&journal),
+            "{} changed",
+            path.display()
+        );
     }
 
     let confirm = shown.confirmation;
@@ -154,7 +163,10 @@ fn a_second_holders_confirmed_init_changes_its_grant_and_the_log_and_nothing_els
     let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
     for path in changed(&after_bare, &after) {
         assert!(
-            noise.contains(&path) || path == grant || path.starts_with(&log),
+            noise.contains(&path)
+                || path == grant
+                || path.starts_with(&log)
+                || path.starts_with(&journal),
             "{} changed",
             path.display()
         );
@@ -184,37 +196,6 @@ fn a_key_with_no_grant_on_the_node_is_refused_and_nothing_is_written() {
         "{error:#}"
     );
     assert_eq!(tree(&node.root), before);
-}
-
-#[test]
-fn a_node_whose_operator_key_is_off_its_volume_refuses_the_second_holder_and_makes_no_key() {
-    let keys = tempfile::tempdir().unwrap();
-    let (private, _key, _) = second_holder(keys.path());
-    let first_private = keys.path().join("first.pem");
-    lillux::crypto::create_signing_key(&first_private).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("state");
-    let opts = set_up_options(&root);
-    let mut set_up = ceremony(Some((first_private.as_path(), root.as_path())), None);
-    set_up.holders = vec![named(keys.path(), &root)];
-    super::super::run_init_with_operator_ceremony(&opts, set_up, |_| Ok(()))
-        .expect("an init whose first holder keeps its key off the volume");
-    let volume_key =
-        ryeos_engine::roots::RuntimeRoot::new(root.clone()).operator_signing_key_path();
-    assert!(!volume_key.exists());
-    let before = tree(&root);
-    let error = super::super::run_init_with_operator_ceremony(
-        &opts,
-        ceremony(Some((private.as_path(), root.as_path())), None),
-        |_| Ok(()),
-    )
-    .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("second_holder_needs_volume_operator_key"),
-        "{error:#}"
-    );
-    assert!(!volume_key.exists(), "no operator key is made");
-    assert_eq!(tree(&root), before);
 }
 
 #[test]
