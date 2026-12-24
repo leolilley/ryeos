@@ -265,12 +265,23 @@ fn assert_wrong_set_refused(b: &DaemonHarness, published: &PublishedSet) {
 /// The set a person signs: the installed names plus the added bundle and its
 /// tree, as `ryeos` computes it with the node stopped. It carries no
 /// registration, so it is the same whenever the node prepares.
-fn signed_set(b: &DaemonHarness, tree: &Path) -> String {
+fn signed_set(b: &DaemonHarness, tree: &Path, scratch: &Path) -> String {
     let installed =
         ryeos_node::offline_operation::bundle_apply::installed_bundle_names(&b.state_path)
             .expect("installed names");
-    let tree_digest = ryeos_app::bundle_transaction::tree_digest(tree).expect("tree digest");
-    eprintln!("signed set from {installed:?} and extra {tree_digest}");
+    // The tree as the node installs it: captured, then laid down again.
+    let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(&b.state_path).expect("CAS");
+    let captured = ryeos_app::bundle_publication::tree::capture_bundle_tree(
+        tree,
+        &cas,
+        &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+    )
+    .expect("capture the tree");
+    let laid = scratch.join("laid-down");
+    let _ = std::fs::remove_dir_all(&laid);
+    ryeos_app::bundle_publication::tree::materialize_bundle_tree(captured.manifest(), &cas, &laid)
+        .expect("lay the tree down");
+    let tree_digest = ryeos_app::bundle_transaction::tree_digest(&laid).expect("tree digest");
     ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
         &installed,
         &[("extra", tree_digest.as_str())],
@@ -281,12 +292,17 @@ fn signed_set(b: &DaemonHarness, tree: &Path) -> String {
 /// Run one update through the stage, the prepare and the receipt in this
 /// process, stopped before the effect; then let the real daemon finish it.
 /// The node is stopped on entry and running on return.
-async fn update(b: &mut DaemonHarness, published: &PublishedSet, tree: &Path) -> String {
+async fn update(
+    b: &mut DaemonHarness,
+    published: &PublishedSet,
+    tree: &Path,
+    scratch: &Path,
+) -> String {
     assert_wrong_set_refused(b, published);
     // A later second: the node's registration is signed afresh, and the set
     // the person signed still holds.
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-    let built = signed_set(b, tree);
+    let built = signed_set(b, tree, scratch);
     let args = arguments(&published.coordinate, &built);
     let key = b.user_key.clone().expect("operator key");
     let digest = queue_update(&b.state_path, &key, &args);
@@ -351,7 +367,7 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     let tree_one = extra_tree(scratch.path(), &fixture, "1.0.0");
     let one = publish(&b.state_path, &tree_one, 0, None);
     assert_genesis_entry(&b);
-    let first = update(&mut b, &one, &tree_one).await;
+    let first = update(&mut b, &one, &tree_one, scratch.path()).await;
     assert_applied(&b, "1.0.0");
     for _ in 0..2 {
         b.stop_gracefully().await.expect("stop");
@@ -376,6 +392,6 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
         1,
         Some(one.coordinate.catalog_publication_attestation_hash.clone()),
     );
-    update(&mut b, &two, &tree_two).await;
+    update(&mut b, &two, &tree_two, scratch.path()).await;
     assert_applied(&b, "1.1.0");
 }
