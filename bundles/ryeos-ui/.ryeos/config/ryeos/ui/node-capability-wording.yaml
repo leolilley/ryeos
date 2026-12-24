@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:03Z:a0b1c034cf349f6d238bdd3da8090854e0edb13185ba74d4c3fc1f0a57c71755:ed25519.e9D9mflkbDj1lS5vOHICrn3x8INGU8wLkp/oIF3r0rMn2gwdBlG0iSvM3ZPG4bib4d9n7cqzfu2QuV7KAb7qCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:25:03Z:cdbcb32dd20cb52f58f0c3230b0d9e5968fa7e7b671634e66e18fd0906839a97:ed25519.DBuJVTU5yFSiC4TEmQ/DKdYrBgYSaxX7gyxKx8cH9tPhuFPvCWKwTwcSfAJVBtFOmaS5Dn8TyzqdwZzTJlMMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The sentence and tone the node moment shows for each fact the node capability service reports.
@@ -43,7 +43,7 @@ isolation_modes:
     tone: good
   disabled:
     label: Trusted, not contained
-    detail: This host cannot keep jobs apart. Runs are operator-equivalent here, able to read the node's keys and change its files, so only run code you would run yourself.
+    detail: This node does not keep jobs apart. Runs are operator-equivalent here, able to read the node's keys and change its files, so only run code you would run yourself.
     tone: warn
 host_classes:
   local:
@@ -80,8 +80,8 @@ grades:
     tone: warn
 guarantees:
   isolation:namespaces:
-    label: Each job kept apart
-    detail: Each job gets its own view of the machine.
+    label: Can give a job its own view
+    detail: This machine can give a job its own view of itself. Whether this node does is told by its isolation mode.
     tone: none
   limits:scope:
     label: Limits per job

@@ -245,6 +245,96 @@ mod tests {
         assert!(response_from_config(json!([])).is_err());
     }
 
+    /// Words that say a job is kept apart from the node or from other jobs.
+    const KEPT_APART: [&str; 4] = [
+        "kept apart",
+        "keeps jobs apart",
+        "each job gets",
+        "runs on its own",
+    ];
+
+    fn says_kept_apart(entry: &Entry) -> bool {
+        let text = format!(
+            "{} {}",
+            entry.label,
+            entry.detail.as_deref().unwrap_or_default()
+        )
+        .to_lowercase();
+        KEPT_APART.iter().any(|phrase| text.contains(phrase))
+    }
+
+    /// The lines the node page shows for a report: the isolation mode the
+    /// report's `isolation:enforced` decision selects, then the wording of each
+    /// proof the report provides that the wording lists.
+    fn page_lines<'a>(wording: &'a Wording, enforced: bool, provided: &[&str]) -> Vec<&'a Entry> {
+        let mode = if enforced { "enforce" } else { "disabled" };
+        std::iter::once(&wording.isolation_modes[mode])
+            .chain(
+                provided
+                    .iter()
+                    .filter_map(|name| wording.guarantees.get(*name)),
+            )
+            .collect()
+    }
+
+    #[test]
+    fn no_shipped_sentence_says_jobs_are_kept_apart_on_a_node_that_does_not_keep_them_apart() {
+        let wording = wording_from_config(shipped()).unwrap();
+        // What the machine can do is not what the node does.
+        let namespaces = &wording.guarantees["isolation:namespaces"];
+        assert!(!says_kept_apart(namespaces), "{namespaces:?}");
+        // A node that does not keep jobs apart says so, and not that the host cannot.
+        let disabled = &wording.isolation_modes["disabled"];
+        let disabled_detail = disabled.detail.as_deref().unwrap_or_default();
+        assert!(
+            disabled_detail.contains("does not keep jobs apart"),
+            "{disabled:?}"
+        );
+        assert!(
+            !disabled_detail.to_lowercase().contains("cannot"),
+            "{disabled:?}"
+        );
+        // Only the contained mode says it, and any `isolation:enforced`
+        // guarantee entry would be the other place.
+        for (name, entry) in &wording.guarantees {
+            assert!(
+                !says_kept_apart(entry) || name == "isolation:enforced",
+                "{name}: {entry:?}"
+            );
+        }
+        for (name, entry) in &wording.isolation_modes {
+            assert_eq!(
+                says_kept_apart(entry),
+                name == "enforce",
+                "{name}: {entry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_says_jobs_are_kept_apart_only_on_a_node_that_enforces_it() {
+        let wording = wording_from_config(shipped()).unwrap();
+        let reported = ["isolation:namespaces", "limits:scope"];
+        let machine_can = page_lines(&wording, false, &reported);
+        assert_eq!(
+            machine_can
+                .iter()
+                .filter(|entry| says_kept_apart(entry))
+                .count(),
+            0,
+            "{machine_can:?}"
+        );
+        let node_does = page_lines(&wording, true, &reported);
+        assert_eq!(
+            node_does
+                .iter()
+                .filter(|entry| says_kept_apart(entry))
+                .count(),
+            1,
+            "{node_does:?}"
+        );
+    }
+
     /// Every table entry of the shipped wording has a tone from the closed
     /// list, and the config reads as a response.
     #[test]
