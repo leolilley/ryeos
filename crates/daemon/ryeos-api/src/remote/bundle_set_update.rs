@@ -564,7 +564,29 @@ pub(super) fn prepare_from_cas(
         }
         let new_installed_set_digest =
             ryeos_app::bundle_set_transaction::installed_set_digest(future.values().cloned())?;
-        request.signing.check_set(&new_installed_set_digest)?;
+        // The set a person signs names the bundles and their trees, never the
+        // node's own signed registrations, so it is the same on every prepare.
+        let installed: std::collections::BTreeSet<String> = future.keys().cloned().collect();
+        let applied: Vec<(&str, &str)> = actions
+            .iter()
+            .filter(|action| {
+                matches!(
+                    action.kind,
+                    BundleSetActionKind::Add | BundleSetActionKind::Replace
+                )
+            })
+            .filter_map(|action| {
+                Some((
+                    action.bundle_name.as_str(),
+                    action.new_tree_digest.as_deref()?,
+                ))
+            })
+            .collect();
+        request.signing.check_set(
+            &ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
+                &installed, &applied,
+            )?,
+        )?;
         let next_completion =
             request
                 .signing

@@ -28,7 +28,8 @@ use super::bundle_set_update::{
 
 /// Who signs the selection and the successor completion of an update.
 pub(super) enum Signing<'a> {
-    /// The stopped-node command: an explicit operator key.
+    /// The stopped-node command, run by the person at the node with their own
+    /// key. Its request carries no signed set, so there is nothing to compare.
     Operator { key_path: &'a Path },
     /// A request the person signed: the node signs under it.
     UnderRequest(UnderRequest<'a>),

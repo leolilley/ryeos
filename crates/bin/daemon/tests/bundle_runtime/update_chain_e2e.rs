@@ -244,36 +244,48 @@ fn assert_genesis_entry(b: &DaemonHarness) {
     );
 }
 
-/// What a person does to learn the set an update builds: ask with a digest
-/// that cannot match, and read the one the refusal names. The node is stopped.
-fn built_set_digest(b: &DaemonHarness, published: &PublishedSet) -> String {
-    let coordinate = &published.coordinate;
-    let probe = arguments(coordinate, &"0".repeat(64));
+/// A request that signs the wrong set is refused, typed, before any receipt.
+/// The node is stopped.
+fn assert_wrong_set_refused(b: &DaemonHarness, published: &PublishedSet) {
+    let probe = arguments(&published.coordinate, &"0".repeat(64));
     let key = b.user_key.clone().expect("operator key");
     let digest = queue_update(&b.state_path, &key, &probe);
-    stage(&b.state_path, &digest, &probe, coordinate);
+    stage(&b.state_path, &digest, &probe, &published.coordinate);
     let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
-    let refusal = report
-        .refused
-        .first()
-        .unwrap_or_else(|| panic!("the probe is refused: {:?}", report.log_lines()));
-    let _ = refusal;
-    let detail = ryeos_node::offline_operation::test_stop::refusal_details(&b.state_path)
+    assert_eq!(report.refused.len(), 1, "{:?}", report.log_lines());
+    let details = ryeos_node::offline_operation::test_stop::refusal_details(&b.state_path)
         .expect("refusals")
         .join(" | ");
-    detail
-        .split("builds installed set ")
-        .nth(1)
-        .and_then(|rest| rest.get(..64))
-        .unwrap_or_else(|| panic!("the refusal names the built set: {detail}"))
-        .to_owned()
+    assert!(
+        details.contains("bundle_set_update_set_mismatch"),
+        "{details}"
+    );
+}
+
+/// The set a person signs: the installed names plus the added bundle and its
+/// tree, as `ryeos` computes it with the node stopped. It carries no
+/// registration, so it is the same whenever the node prepares.
+fn signed_set(b: &DaemonHarness, tree: &Path) -> String {
+    let installed =
+        ryeos_node::offline_operation::bundle_apply::installed_bundle_names(&b.state_path)
+            .expect("installed names");
+    let tree_digest = ryeos_app::bundle_transaction::tree_digest(tree).expect("tree digest");
+    ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
+        &installed,
+        &[("extra", tree_digest.as_str())],
+    )
+    .expect("the signed set")
 }
 
 /// Run one update through the stage, the prepare and the receipt in this
 /// process, stopped before the effect; then let the real daemon finish it.
 /// The node is stopped on entry and running on return.
-async fn update(b: &mut DaemonHarness, published: &PublishedSet) -> String {
-    let built = built_set_digest(b, published);
+async fn update(b: &mut DaemonHarness, published: &PublishedSet, tree: &Path) -> String {
+    assert_wrong_set_refused(b, published);
+    // A later second: the node's registration is signed afresh, and the set
+    // the person signed still holds.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    let built = signed_set(b, tree);
     let args = arguments(&published.coordinate, &built);
     let key = b.user_key.clone().expect("operator key");
     let digest = queue_update(&b.state_path, &key, &args);
@@ -335,14 +347,10 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     .expect("start the node");
     let scratch = tempfile::tempdir().expect("scratch");
     b.stop_gracefully().await.expect("stop to publish");
-    let one = publish(
-        &b.state_path,
-        &extra_tree(scratch.path(), &fixture, "1.0.0"),
-        0,
-        None,
-    );
+    let tree_one = extra_tree(scratch.path(), &fixture, "1.0.0");
+    let one = publish(&b.state_path, &tree_one, 0, None);
     assert_genesis_entry(&b);
-    let first = update(&mut b, &one).await;
+    let first = update(&mut b, &one, &tree_one).await;
     assert_applied(&b, "1.0.0");
     for _ in 0..2 {
         b.stop_gracefully().await.expect("stop");
@@ -360,12 +368,13 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     }
     // A second update on top of the selection the node signed.
     b.stop_gracefully().await.expect("stop to publish");
+    let tree_two = extra_tree(scratch.path(), &fixture, "1.1.0");
     let two = publish(
         &b.state_path,
-        &extra_tree(scratch.path(), &fixture, "1.1.0"),
+        &tree_two,
         1,
         Some(one.coordinate.catalog_publication_attestation_hash.clone()),
     );
-    update(&mut b, &two).await;
+    update(&mut b, &two, &tree_two).await;
     assert_applied(&b, "1.1.0");
 }
