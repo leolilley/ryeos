@@ -465,7 +465,7 @@ async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
     // `Accepted` answers once the run is accepted, not when it ends.
     let (status, body) = daemon
         .post_json(
-            "/execute",
+            "/execute/launch",
             json!({
                 "item_ref": "graph:held",
                 "ref_bindings": {},
