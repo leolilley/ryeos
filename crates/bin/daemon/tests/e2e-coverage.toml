@@ -968,6 +968,26 @@ paths = [
     "scripts/gate.sh",
 ]
 
+[full_ci.init]
+reason = "the real init of every shipped profile and host class runs the built ryeos binary against the shipped profiles and command items"
+# The package the `init-profiles` job builds in ci.yml (a classifier test reads
+# that job's build line and fails when it builds another). A changed file of
+# any workspace package in its dependency closure selects the job, so the
+# binary's own code needs no entry here.
+closure_of = "ryeos-cli"
+paths = [
+    ".github/workflows/ci.yml",
+    ".ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py",
+    "bundles/*/.ryeos/node/commands/**",
+    "bundles/.ryeos/PUBLISHER_TRUST.toml",
+    "bundles/.ryeos/node/init/**",
+    "scripts/ci/prepare-runner.sh",
+    "scripts/ci/unpack-bundle-state.sh",
+    "scripts/lib/ryeos-terminal.sh",
+    "scripts/pkg/bundle-sets.sh",
+    "tests/e2e/init-profiles/**",
+]
+
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
 # A Rust file that builds its execution isolation through one of these test

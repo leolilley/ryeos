@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T00:42:36Z:aae6680576c6c2a64d01eb86a112ca701cdd3c0f9573071de424dfd96f6ce9c4:ed25519.EbcCVe4UIK+q2O6MHHWX7Qz/hJNTAM8x3s/02S9NKtoE2P+ozBZ/F1z+rgwGXJ/NzLhPfSeMLs1AmD/cB3lWAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T07:12:08Z:58cb12c4a8b048b77c58a3c5f92d3ddeabc82d29f66edd66929045dff5a254df:ed25519.82QSZVCfvTu7Wxmfe0RN8sY8oXmRd6hAFSx7q/S1oa3m7f5O4SAbP6DAZRLFR2gByCFy2hx/IVWc+Z/LsKstBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -747,7 +747,7 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
     return out
 
 
-FULL_CI_SUITES = ("process_scope", "crash")
+FULL_CI_SUITES = ("process_scope", "crash", "init")
 
 
 def known_bundle_sets(root: Path) -> set[str]:
@@ -796,8 +796,8 @@ def load_full_ci(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} needs exactly [full_ci.{'], [full_ci.'.join(FULL_CI_SUITES)}]")
     out: dict[str, dict] = {}
     for name, entry in table.items():
-        if not isinstance(entry, dict) or not {"reason", "paths"} <= set(entry) or not set(entry) <= {"reason", "paths", "tokens"}:
-            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, and may hold `tokens`, nothing else")
+        if not isinstance(entry, dict) or not {"reason", "paths"} <= set(entry) or not set(entry) <= {"reason", "paths", "tokens", "closure_of"}:
+            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, and may hold `tokens` and `closure_of`, nothing else")
         if not isinstance(entry["reason"], str) or not entry["reason"]:
             raise ValueError(f"[full_ci.{name}].reason must be a non-empty string")
         paths = entry["paths"]
@@ -806,7 +806,10 @@ def load_full_ci(root: Path) -> dict[str, dict]:
         tokens = entry.get("tokens", [])
         if not isinstance(tokens, list) or not all(isinstance(v, str) and v for v in tokens):
             raise ValueError(f"[full_ci.{name}].tokens must be a list of non-empty strings")
-        out[name] = {"reason": entry["reason"], "paths": paths, "tokens": tokens}
+        closure_of = entry.get("closure_of")
+        if closure_of is not None and (not isinstance(closure_of, str) or not closure_of):
+            raise ValueError(f"[full_ci.{name}].closure_of must be a package name")
+        out[name] = {"reason": entry["reason"], "paths": paths, "tokens": tokens, "closure_of": closure_of}
     return out
 
 
@@ -827,9 +830,22 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
     changed path at all is doubt and selects both; a fault in the map raises.
     A suite also selects when a changed Rust file's text names one of its
     `tokens` (the constructors a test fixture builds a policy through), so a
-    new fixture needs no hand entry in `paths`.
+    new fixture needs no hand entry in `paths`. A suite that names `closure_of`
+    (the package its job builds) also selects when a changed file belongs to a
+    workspace package in that package's dependency closure, so the files the
+    built binary is made of need no entry either. A `closure_of` that is not a
+    workspace package raises.
     """
-    coverage = load_full_ci(Path(root).resolve())
+    top = Path(root).resolve()
+    coverage = load_full_ci(top)
+    closures: dict[str, set[str]] = {}
+    for name in FULL_CI_SUITES:
+        package = coverage[name]["closure_of"]
+        if package is not None:
+            edges = workspace_edges(top)
+            if package not in edges:
+                raise ValueError(f"[full_ci.{name}].closure_of {package!r} is not a root-workspace package")
+            closures[name] = package_closure(edges, package)
     out: dict[str, tuple[bool, str]] = {}
     for name in FULL_CI_SUITES:
         patterns = [(g, glob_regex(g)) for g in coverage[name]["paths"]]
@@ -841,7 +857,11 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
             out[name] = (True, f"{hit[0]} matches {hit[1]}")
             continue
         named = next(((p, t) for p in paths for t in coverage[name]["tokens"] if names_token(root, p, t)), None)
-        out[name] = (True, f"{named[0]} names {named[1]}") if named else (False, "no changed path matches its declared paths")
+        if named:
+            out[name] = (True, f"{named[0]} names {named[1]}")
+            continue
+        built = next(((p, o[0]) for p in paths if p.startswith("crates/") and (o := owning_package(top, p)) and o[2] is None and o[0] in closures.get(name, ())), None)
+        out[name] = (True, f"{built[0]} is in {built[1]}, which the job builds from {coverage[name]['closure_of']}") if built else (False, "no changed path matches its declared paths")
     return out
 
 
