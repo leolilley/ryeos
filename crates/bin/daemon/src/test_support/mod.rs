@@ -59,6 +59,7 @@ pub mod live_session;
 pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
+pub mod public_routes;
 pub mod remote_delegation;
 mod respawn_retry;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
