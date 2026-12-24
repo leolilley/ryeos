@@ -70,7 +70,7 @@ pub async fn update_stopped_bundle_set(
         ryeos_node::init::BUNDLE_SET_COMPLETION_OPERATION,
     )?;
     let authority = OwnProcessAuthority {
-        remote: RemoteAuthority::load(app_root, &request)?,
+        remote: RemoteAuthority::load(app_root, &request, &judged)?,
         judged,
     };
     ryeos_node::bundle_set_update::update_stopped_bundle_set(app_root, request, &authority).await
@@ -110,15 +110,19 @@ pub(super) struct RemoteAuthority {
 }
 
 impl RemoteAuthority {
-    fn load(app_root: &Path, request: &StoppedBundleSetUpdateRequest) -> anyhow::Result<Self> {
+    /// The authority for the update `judged` was judged for: the remote is
+    /// talked to as that key, whose grant is the only thing that decides who
+    /// may update the node.
+    fn load(
+        app_root: &Path,
+        request: &StoppedBundleSetUpdateRequest,
+        judged: &ryeos_node::apply_authority::JudgedKey<'_>,
+    ) -> anyhow::Result<Self> {
         let completion = ryeos_node::verify_init_completion(app_root)?
             .context("node has no verified initialization completion")?;
-        let identity = Arc::new(ryeos_node_runtime::identity::NodeIdentity::load(
-            &request.operator_signing_key,
-        )?);
-        if identity.fingerprint() != completion.operator_fingerprint {
-            bail!("explicit update signer is not the init-completion operator");
-        }
+        let identity = Arc::new(
+            ryeos_node_runtime::identity::NodeIdentity::from_signing_key(judged.key().clone())?,
+        );
         Self::build(
             app_root,
             &request.catalog_remote,
