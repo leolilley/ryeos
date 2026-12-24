@@ -293,7 +293,9 @@ async fn update(b: &mut DaemonHarness, published: &PublishedSet) -> String {
             .receipts
             .iter()
             .any(|receipt| receipt.body.request_digest == digest),
-        "the receipt is in the ledger"
+        "the receipt is in the ledger: {:?} {:?}",
+        report.log_lines(),
+        ryeos_node::offline_operation::test_stop::refusal_details(&b.state_path)
     );
     // The real daemon's start runs recovery, the effect and boot.
     b.respawn_with(|_| {})
