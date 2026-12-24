@@ -325,3 +325,91 @@ async fn a_run_failing_before_its_thread_row_names_its_id_and_keeps_its_reason_r
     assert!(!refused_status.is_success(), "{refused_status} {refused}");
     assert_no_planted_text(&refused);
 }
+
+/// The first object under `value` that carries both a `cause` and a
+/// `thread_id`.
+fn cause_and_thread(value: &Value) -> Option<(String, String)> {
+    match value {
+        Value::Object(map) => {
+            if let (Some(cause), Some(id)) = (
+                map.get("cause").and_then(Value::as_str),
+                map.get("thread_id").and_then(Value::as_str),
+            ) {
+                return Some((cause.to_owned(), id.to_owned()));
+            }
+            map.values().find_map(cause_and_thread)
+        }
+        Value::Array(items) => items.iter().find_map(cause_and_thread),
+        _ => None,
+    }
+}
+
+/// A graph node that runs an ordinary tool whose run fails reports the failure
+/// with its cause code and the thread whose diagnostics hold the reason, and
+/// that reason is readable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graph_node_running_a_failing_tool_reports_its_cause_and_the_stored_reason() {
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _user_space, fixture| {
+            common::fast_fixture::register_workflow_bundles(state_path, fixture)
+        },
+        |command| {
+            command.env(
+                ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV,
+                "pre_thread",
+            );
+        },
+    )
+    .await
+    .expect("start the fast-fixture daemon with the workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), &fixture);
+    let graphs = project.path().join(".ryeos/graphs");
+    std::fs::create_dir_all(&graphs).expect("graphs dir");
+    std::fs::write(
+        graphs.join("probe.yaml"),
+        lillux::signature::sign_content(
+            r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.tool.x98/seam-probe
+config:
+  start: run
+  nodes:
+    run:
+      action:
+        item_id: "tool:x98/seam-probe"
+        ref_bindings: {}
+        params: {}
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+"#,
+            &fixture.publisher,
+            "#",
+            None,
+        ),
+    )
+    .expect("write signed graph");
+
+    let (_, body) = h
+        .post_execute(
+            "graph:probe",
+            project.path().to_str().expect("utf-8 path"),
+            json!({}),
+        )
+        .await
+        .expect("post execute");
+    assert_no_planted_text(&body);
+    let (cause, thread_id) = cause_and_thread(&body)
+        .unwrap_or_else(|| panic!("the node's error names no cause and thread: {body:#}"));
+    assert_eq!(cause, "unclassified", "{body:#}");
+    let reason = diagnostics_reason(&h, &thread_id)
+        .await
+        .expect("the stored reason is readable");
+    assert!(reason.contains("x98-planted-seam-cause"), "{reason}");
+}
