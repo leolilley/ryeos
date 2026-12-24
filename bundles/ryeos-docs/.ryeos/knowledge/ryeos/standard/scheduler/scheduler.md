@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T20:55:10Z:834863aa6117aea3798a4515af40c091b0fcae9e7e495b5c02b26fac8d08a2a5:ed25519.TeKyvpHjWhn+feHF7Y5HrAEQ+o70/+HHpV1McqCvmyA6yHFUJ7FT6wnEsn6DJznWR+vYNQmSUWhrq20f7jYNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T03:09:39Z:d21b93af0d05df3ed2bf8183e74953380b52da5d9bd4d59b6bc8516bccc76888:ed25519.XLnbdDqwya+dyJ3/qSTZvhxPQQIjIF1eBBwiAriMr4INrUUfoRzwYxzGXCWoJx1rdrIT8BpUHlo4uMf4zQuIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"
@@ -283,9 +283,10 @@ covers what this schedule declares.
 A schedule that ended because its own lifetime ran out is not renewed by
 anything else. After `max_fires_reached` or `expired`, `ryeos renew-key` leaves
 it paused, and `scheduler.resume` answers 409 `schedule_lifetime_exhausted`; to
-run it again, register a schedule with a new bound. Renewing a key re-seals the
-schedules whose own bounds still hold and pauses with `authority_narrowed` the
-ones the renewed grant no longer covers.
+run it again, register a schedule with a new bound. Renewing a key re-seals to the
+new grant every schedule pinned to the old one whose declared capabilities it
+still covers, without resuming any that are paused, and pauses with
+`authority_narrowed` the ones it no longer covers.
 
 This page states the rule for schedules only. It names no mechanism for other
 retained goals, such as a persistent worker session or a paused approval.
