@@ -27,6 +27,8 @@ pub(crate) struct Acts {
     /// a grant narrowed to one record's resource id does not reach another's.
     pub more: Vec<Target>,
     pub non_owner: Option<NonOwnerRefusal>,
+    /// Whether the request named the record the owner block declares.
+    pub record_named: bool,
 }
 
 fn refusal_400(code: &str, message: String) -> DispatchError {
@@ -138,6 +140,7 @@ pub(crate) fn target_of(
                 target: Target::undeclared(),
                 more: Vec::new(),
                 non_owner: None,
+                record_named: false,
             });
         }
         ServiceOwner::Collection { .. } => {
@@ -145,6 +148,7 @@ pub(crate) fn target_of(
                 target: Target::reachable(),
                 more: Vec::new(),
                 non_owner: None,
+                record_named: false,
             });
         }
         ServiceOwner::Records { .. } => unreachable!("the records form returned above"),
@@ -198,6 +202,7 @@ pub(crate) fn target_of(
             },
             more: Vec::new(),
             non_owner: Some(non_owner),
+            record_named: false,
         });
     }
     let resolve = state
@@ -217,6 +222,7 @@ pub(crate) fn target_of(
                     },
                     more: Vec::new(),
                     non_owner: Some(non_owner),
+                    record_named: true,
                 });
             }
         };
@@ -238,7 +244,134 @@ pub(crate) fn target_of(
         target,
         more: targets.collect(),
         non_owner: Some(non_owner),
+        record_named: true,
     })
+}
+
+/// The capabilities the gate requires of this request: the item's own, and
+/// the one its `capability_by_value` clause adds for the request's value. A
+/// clause the node cannot read is the node's refusal (503).
+pub(crate) fn required_for(
+    verified: &ryeos_engine::contracts::VerifiedItem,
+    params: &Value,
+    acts: &Acts,
+    service_ref: &str,
+    required_caps: &[String],
+) -> Result<Vec<String>, DispatchError> {
+    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|refusal| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause: format!("{}: {refusal}", refusal.code()),
+    })?;
+    needed_under(clause.as_ref(), params, acts.record_named, required_caps)
+}
+
+/// [`required_for`] once the clause is read. A value the clause refuses is
+/// answered 400 naming the field, never the value.
+fn needed_under(
+    clause: Option<&ryeos_app::service_capability_clause::CapabilityByValue>,
+    params: &Value,
+    record_named: bool,
+    required_caps: &[String],
+) -> Result<Vec<String>, DispatchError> {
+    use ryeos_app::service_capability_clause::Applies;
+    let mut needed = required_caps.to_vec();
+    let Some(clause) = clause else {
+        return Ok(needed);
+    };
+    if clause.applies == Applies::RecordNamed && !record_named {
+        return Ok(needed);
+    }
+    // A word a record declares is read only once the caller is judged for
+    // that record: see `declared_for`.
+    if clause.declared_by.is_some() {
+        return Ok(needed);
+    }
+    add_required(clause, field_at(params, &clause.request_field), &mut needed)?;
+    Ok(needed)
+}
+
+/// Add what `clause` requires for `value` to `needed`; a value the clause
+/// refuses is answered 400 naming the field, never the value.
+fn add_required(
+    clause: &ryeos_app::service_capability_clause::CapabilityByValue,
+    value: Option<&Value>,
+    needed: &mut Vec<String>,
+) -> Result<(), DispatchError> {
+    use ryeos_app::service_capability_clause::Requires;
+    match clause.requires(value) {
+        Requires::Nothing => {}
+        Requires::Capability(capability) => {
+            if !needed.contains(capability) {
+                needed.push(capability.clone());
+            }
+        }
+        Requires::Refused => {
+            return Err(refusal_400(
+                "request_value_not_admitted",
+                format!(
+                    "the value of request field `{}` is not one this service admits",
+                    clause.request_field
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a clause whose word a record declares adds to `needed`, read once
+/// the caller has passed the gate for that record with `needed`: the
+/// resolver reads another identity's admitted data, so a caller the owner
+/// check turns away never learns what it holds. `None` when the item has no
+/// such clause, or it does not apply. A resolver the node does not register,
+/// or one that cannot read the record, is the node's refusal (503).
+pub(crate) fn declared_for(
+    verified: &ryeos_engine::contracts::VerifiedItem,
+    params: &Value,
+    acts: &Acts,
+    state: &AppState,
+    service_ref: &str,
+    needed: &[String],
+) -> Result<Option<(Vec<String>, Option<String>)>, DispatchError> {
+    use ryeos_app::service_capability_clause::Applies;
+    let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause,
+    };
+    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(
+        &verified.resolved.metadata.extra,
+    )
+    .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    let Some(clause) = clause else {
+        return Ok(None);
+    };
+    let Some(source) = &clause.declared_by else {
+        return Ok(None);
+    };
+    if clause.applies == Applies::RecordNamed && !acts.record_named {
+        return Ok(None);
+    }
+    let resolve = state
+        .extensions
+        .get::<ryeos_app::value_resolvers::ValueResolvers>()
+        .and_then(|resolvers| resolvers.get(&source.resolver))
+        .ok_or_else(|| unavailable(format!("no value resolver named `{}`", source.resolver)))?;
+    let resolved = match (
+        field_at(params, &source.record_field).and_then(Value::as_str),
+        field_at(params, &clause.request_field).and_then(Value::as_str),
+    ) {
+        (Some(record), Some(value)) => resolve(state, record, value).map_err(unavailable)?,
+        _ => Default::default(),
+    };
+    let mut more = needed.to_vec();
+    add_required(
+        &clause,
+        resolved.word.map(Value::String).as_ref(),
+        &mut more,
+    )?;
+    Ok(Some((more, resolved.at)))
 }
 
 /// The targets of an item that names several records of different kinds:
@@ -291,6 +424,7 @@ fn records_acts(
         target,
         more: targets.collect(),
         non_owner: Some(non_owner),
+        record_named: true,
     })
 }
 
@@ -366,3 +500,7 @@ fn judge_grant(
 #[cfg(test)]
 #[path = "service_gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service_gate_act_tests.rs"]
+mod act_tests;

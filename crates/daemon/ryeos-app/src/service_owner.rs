@@ -235,7 +235,7 @@ fn text<'a>(
 }
 
 /// Whether `path` is one or more named struct fields joined by dots.
-fn is_field_path(path: &str) -> bool {
+pub(crate) fn is_field_path(path: &str) -> bool {
     path.split('.').all(|segment| {
         let mut chars = segment.chars();
         chars

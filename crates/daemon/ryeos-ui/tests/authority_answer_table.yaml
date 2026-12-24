@@ -4992,6 +4992,41 @@ rows:
   why: ''
   changes_with: ''
 - kind: service
+  id: project/restore
+  gap: none
+  params:
+    expected_head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    project:
+      kind: named
+      name: answer-table
+    snapshot_hash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  today:
+    g01_full: stopped:project_head_conflict
+    g02_exact: stopped:service_failed
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:project_head_conflict
+    g02_exact: stopped:service_failed
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the table's placeholder request observes a head the node does not hold, so every shape that passes the gate stops on the head check (`project_head_conflict`, shown to the operator key only; every other key is answered the fixed `service_failed`); who may restore, the history walk and its limit are proved by project_restore_e2e and the unit tests in project_restore.rs
+- kind: service
   id: project/snapshot-status
   gap: none
   today:
@@ -7289,30 +7324,31 @@ rows:
     target:
       kind: thread
       thread_id: T-00000000-0000-4000-8000-0000000000a1
+    intent: steer
   today:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: refuse:service_cap_denied
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: admit
+    g05_second_key: refuse:service_cap_denied
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
-    g08_class: admit
+    g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: refuse:service_cap_denied
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
+    g05_second_key: refuse:service_cap_denied
+    g06_remote_principal: refuse:service_cap_denied
+    g07_remote_node: stopped:not_found
+    g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  why: 'a thread of the first identity, and the act is a capability: the row''s intent (steer) needs the follow-up act capability on top of the base one, which shapes holding only the service''s capabilities (g02_exact, g05_second_key, g08_class) lack, so the gate refuses them service_cap_denied; the full grant holds it and is admitted. g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` gives g06_remote_principal g02_exact''s answer'
   changes_with: AR-17
 - kind: service
   id: threads/list
@@ -9675,31 +9711,37 @@ rows:
 - kind: service
   id: worker-executions/command
   gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    idempotency_key: answer-table
+    route_id: turn.start
+    payload: {}
   today:
-    g01_full: stopped:not_found
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g01_full: stopped:request_value_not_admitted
+    g02_exact: stopped:request_value_not_admitted
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:not_found
+    g05_second_key: stopped:request_value_not_admitted
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:request_value_not_admitted
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g01_full: stopped:request_value_not_admitted
+    g02_exact: stopped:request_value_not_admitted
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g05_second_key: stopped:request_value_not_admitted
+    g06_remote_principal: stopped:request_value_not_admitted
+    g07_remote_node: stopped:request_value_not_admitted
+    g08_class: stopped:request_value_not_admitted
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
-  changes_with: unassigned
+  why: 'a worker execution belongs to the owner of its chain: the row''s chain names no placement on the node, so no route word is declared for it, and every shape whose scope reaches the chain''s owner is refused the route as a value the service does not admit; a scope that does not reach the owner gets the absent-object answer (g02_exact, g05_second_key, g08_class take the full grant''s answer). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries; `after` gives them the full grant''s answer'
+  changes_with: AR-17
+  not_reached: 'the route''s word is read from the chain''s current placement once the owner check has passed: the row''s chain names no placement and the table plants no hosted session, so every shape whose scope reaches the owner is refused the route before the handler is reached; a route a placement declares is judged by the thread act table and the live session route test'
 - kind: service
   id: worker-executions/command-observation
   gap: none
@@ -9871,31 +9913,37 @@ rows:
 - kind: service
   id: worker-executions/resolve-approval
   gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    approval_id: answer-table
+    request_digest: answer-table
+    option_set_digest: answer-table
+    accept: false
   today:
     g01_full: stopped:not_found
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: refuse:service_cap_denied
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:not_found
+    g05_second_key: refuse:service_cap_denied
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:not_found
-    g02_exact: stopped:not_found
+    g02_exact: refuse:service_cap_denied
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
+    g05_second_key: refuse:service_cap_denied
+    g06_remote_principal: refuse:service_cap_denied
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a worker execution belongs to an identity: the row names no existing worker execution, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer; no family row names this service yet'
-  changes_with: unassigned
+  why: 'a worker execution belongs to the owner of its chain, and the decision is a capability: the row''s accept: false needs the decline act capability on top of the base one, which shapes holding only the service''s capabilities (g02_exact, g05_second_key, g08_class) lack, so the gate refuses them service_cap_denied; the full grant holds it and gets the absent-object answer, since the row''s chain names no placement on the node. g04_other''s scope own does not reach the chain''s owner (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries; `after` gives g06_remote_principal g02_exact''s answer and g07_remote_node the absent-object answer'
+  changes_with: AR-17
 - kind: service
   id: worker-executions/resume
   gap: none

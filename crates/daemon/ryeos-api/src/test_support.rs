@@ -335,6 +335,7 @@ fn build_app_state(
         extensions: {
             let extensions = ryeos_app::extension_state::ExtensionState::new();
             extensions.insert(Arc::new(crate::owner_resolvers::registry()));
+            extensions.insert(Arc::new(crate::value_resolvers::registry()));
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
@@ -399,7 +400,7 @@ fn build_app_state(
 fn test_object_closure_policy()
 -> ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
     ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy {
-        schema: 1,
+        schema: 2,
         max_roots: 256,
         max_objects: 32_768,
         max_blobs: 32_768,
@@ -409,6 +410,7 @@ fn test_object_closure_policy()
         max_total_blob_bytes: 128 * 1024 * 1024,
         max_response_bytes: 256 * 1024 * 1024,
         max_links_per_object: 100_000,
+        restore_history_walk_limit: 10_000,
         local_verification: None,
     }
 }

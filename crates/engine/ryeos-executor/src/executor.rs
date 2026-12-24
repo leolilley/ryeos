@@ -333,6 +333,21 @@ fn recording_integrity(detail: impl Into<String>) -> anyhow::Error {
     .into()
 }
 
+/// What the gate judged, handed to a service handler: its proof, where the
+/// caller's grant was declared, and the grant itself. A recorded call and a hot
+/// read build their handler context through this one step, so neither can
+/// leave a piece out.
+fn with_gate_judgement(
+    hctx: ryeos_app::handler_context::HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
+    declared_at: Option<String>,
+    grant: ryeos_runtime::grant_check::CallerGrant,
+) -> ryeos_app::handler_context::HandlerContext {
+    hctx.with_gate_proof(proof)
+        .with_declared_at(declared_at)
+        .with_gate_grant(grant)
+}
+
 fn select_service_handler_context(
     metadata: &std::collections::HashMap<String, Value>,
     local_handler_context: Option<ryeos_app::handler_context::HandlerContext>,
@@ -1117,17 +1132,29 @@ pub async fn execute_service_verified(
     // 5. Cap enforcement, in every mode: a stopped-node call is judged by
     // the same check as a live one, from the caller's stored grant.
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
+    let needed =
+        crate::service_gate::required_for(&verified, &params, &acts, service_ref, &required_caps)?;
     let exact = ryeos_app::service_registry::extract_exact_grant(&verified.resolved.metadata.extra)
         .map_err(|error| anyhow::anyhow!("{service_ref}: {error:#}"))?;
-    let proof = crate::service_gate::judge(
-        &state.authorizer,
-        ctx,
-        service_ref,
-        &required_caps,
-        exact,
+    let proof =
+        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &needed, exact, &acts)?;
+    // A word a record declares is read only now, once the caller has passed
+    // for that record, and what it adds is judged by the same check.
+    let (proof, effective_caps, declared_at) = match crate::service_gate::declared_for(
+        &verified,
+        &params,
         &acts,
-    )?;
-    let effective_caps = required_caps.clone();
+        state,
+        service_ref,
+        &needed,
+    )? {
+        Some((more, declared_at)) => (
+            crate::service_gate::judge(&state.authorizer, ctx, service_ref, &more, exact, &acts)?,
+            more,
+            declared_at,
+        ),
+        None => (proof, needed, None),
+    };
 
     // 5b. Disclosure: a caller other than the operator receives only the
     // tiers the service item declares. Parsed here so a malformed block
@@ -1419,6 +1446,7 @@ pub async fn execute_service_verified(
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
         let task_proof = proof.clone();
+        let task_declared_at = declared_at.clone();
         let task_gate_grant = ryeos_runtime::grant_check::CallerGrant::at_gate(
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
@@ -1446,8 +1474,12 @@ pub async fn execute_service_verified(
                 let scope = hctx.task_scope().cloned();
                 let call = handler(
                     task_params.clone(),
-                    hctx.with_gate_proof(task_proof.clone())
-                        .with_gate_grant(task_gate_grant),
+                    with_gate_judgement(
+                        hctx,
+                        task_proof.clone(),
+                        task_declared_at,
+                        task_gate_grant,
+                    ),
                     task_proof,
                     Arc::new(task_state.clone()),
                 );
@@ -1553,7 +1585,10 @@ pub async fn execute_service_verified(
             .clone();
         let result = handler(
             params,
-            hctx.with_gate_proof(proof.clone()).with_gate_grant(
+            with_gate_judgement(
+                hctx,
+                proof.clone(),
+                declared_at,
                 ryeos_runtime::grant_check::CallerGrant::at_gate(
                     ctx.caller_grant.as_ref(),
                     &ctx.caller_scopes,

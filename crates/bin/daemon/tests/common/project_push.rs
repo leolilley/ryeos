@@ -144,8 +144,56 @@ fn capture_snapshot(
     })
 }
 
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; one that only pushes snapshots goes through post_ok_as"
+)]
 pub(crate) async fn post_ok(h: &DaemonHarness, route: &str, body: Value) -> Result<Value> {
-    let (status, response) = h.post_json(route, body).await?;
+    post_ok_as(h, None, route, body).await
+}
+
+/// POST `body` to `route` as `key`, or as the harness's own key when none is
+/// given, and return the status and body as answered.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary posts as another key"
+)]
+pub(crate) async fn post_json_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let Some(key) = key else {
+        return h.post_json(route, body).await;
+    };
+    let bytes = serde_json::to_vec(&body)?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{route}", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in crate::common::build_signed_headers_for_bytes(
+        key,
+        &crate::common::fast_fixture::node_signing_key(),
+        "POST",
+        route,
+        &bytes,
+    ) {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
+}
+
+/// [`post_json_as`], requiring a success answer.
+pub(crate) async fn post_ok_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    route: &str,
+    body: Value,
+) -> Result<Value> {
+    let (status, response) = post_json_as(h, key, route, body).await?;
     anyhow::ensure!(
         status.is_success(),
         "{route} refused with {status}: {response}"
@@ -161,9 +209,24 @@ pub async fn push_snapshot(
     live_project: &str,
     captured: &CapturedSnapshot,
 ) -> Result<PushedHead> {
+    push_snapshot_as(h, None, live_project, captured).await
+}
+
+/// [`push_snapshot`] as `key`: the head published is that key's own.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries; not every binary pushes as another key"
+)]
+pub async fn push_snapshot_as(
+    h: &DaemonHarness,
+    key: Option<&lillux::crypto::Ed25519SigningKey>,
+    live_project: &str,
+    captured: &CapturedSnapshot,
+) -> Result<PushedHead> {
     let project = pushed_project(live_project)?;
-    let session = post_ok(
+    let session = post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": null,
@@ -199,8 +262,9 @@ pub async fn push_snapshot(
         .iter()
         .map(|value| json!({"value": value}))
         .collect();
-    post_ok(
+    post_ok_as(
         h,
+        key,
         "/objects/put",
         json!({
             "staging_id": staging_id,
@@ -211,8 +275,9 @@ pub async fn push_snapshot(
         }),
     )
     .await?;
-    post_ok(
+    post_ok_as(
         h,
+        key,
         "/push-head",
         json!({
             "staging_id": staging_id,
