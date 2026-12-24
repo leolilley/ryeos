@@ -2266,9 +2266,9 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 mod index_fetch;
+pub(crate) mod registry_index;
 #[cfg(test)]
 mod registry_index_tests;
-pub(crate) mod registry_index;
 
 #[cfg(test)]
 mod tests;
