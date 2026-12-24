@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T02:23:54Z:d7146a1c94251662c4fddf1b1f8d8c76e3d9ae2d08201e7b4d17d324cb9deb4e:ed25519.dTuRsooCoYPYwYDKZc6wqELCzIKStsh8K4mh7S6crQ2hONtkssjIUveGZX1ZLWctA55buRfqYsFgehmeYVcLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:40:34Z:af4ed4892261f83adffe03f2d459d0ba649ef49d6fbe1e261a2bf481c0870a45:ed25519.vHW65Iz0IhMqy5pO40KwWY8ZhQ8gwSok0e9mjZixLL8ePLsUMIXpyCot8FmCV2DCM+BbLtelGT5PJDDgeNsKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;
@@ -18,6 +18,10 @@ capabilities:
     conditions:
       - fact: custody
         accepted: [file, hardware_store, node_volume_file]
+# The longest delegation a holder of this role may sign for a remote, in
+# seconds (30 days). The delegate service reads it; it has no default.
+limits:
+  delegation_lifetime_secs: 2592000
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 0

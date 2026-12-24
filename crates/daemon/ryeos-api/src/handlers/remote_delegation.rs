@@ -20,8 +20,7 @@ use ryeos_app::handler_error::delegation_handler_error;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::remote_delegation::{
-    self as delegation_lib, DelegationError, DelegationParties, MAX_DELEGATION_LIFETIME_SECS,
-    SignedDelegation,
+    self as delegation_lib, DelegationError, DelegationParties, SignedDelegation,
 };
 
 fn default_remote() -> String {
@@ -74,6 +73,38 @@ pub async fn delegate(
     remote.outbound_url()?;
     let own_site = state.threads.site_id().to_owned();
     let own_node = state.identity.principal_id();
+    // The caller's grant, as this node admitted it, and the longest delegation
+    // its roles let it sign.
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+    .ok_or_else(|| HandlerError::Forbidden("the caller's grant is not on this node".into()))?;
+    let roles = grant
+        .content
+        .roles
+        .iter()
+        .map(|name| {
+            ryeos_node_runtime::role::Role::read_live(
+                &state.engine,
+                name,
+                state.identity.fingerprint(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|refusal| HandlerError::Structured {
+            code: refusal.code().to_owned(),
+            status: 403,
+            body: json!({
+                "error": refusal.to_string(),
+                "error_code": refusal.code(),
+                "role": refusal.role(),
+            }),
+        })?;
+    let limit = delegation_lib::delegation_limit(&roles)
+        .map_err(|error| HandlerError::Forbidden(error.to_string()))?;
     let Some(signed) = req.delegation else {
         return Ok(json!({
             "remote": remote.name,
@@ -84,7 +115,8 @@ pub async fn delegate(
                 "audience_site": remote.site_id,
                 "audience_node": remote.principal_id,
             },
-            "max_lifetime_secs": MAX_DELEGATION_LIFETIME_SECS,
+            "max_lifetime_secs": limit.secs,
+            "limit_role": limit.role,
         }));
     };
 
@@ -95,13 +127,6 @@ pub async fn delegate(
     }
     // The signature must verify under the caller's own key as this node
     // admitted it.
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        &fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )
-    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
-    .ok_or_else(|| HandlerError::Forbidden("the caller's grant is not on this node".into()))?;
     signed
         .verify(&grant.public_key)
         .map_err(|error| delegation_handler_error(&error))?;
@@ -117,10 +142,11 @@ pub async fn delegate(
             },
         )
         .map_err(|error| delegation_handler_error(&error))?;
-    if signed.body.not_after > now.saturating_add(MAX_DELEGATION_LIFETIME_SECS) {
+    if signed.body.not_after > now.saturating_add(limit.secs) {
         return Err(HandlerError::BadRequest(format!(
-            "a delegation may last at most {MAX_DELEGATION_LIFETIME_SECS} seconds; sign one with \
-             an earlier not_after"
+            "delegation_lifetime_exceeds_limit: a delegation may last at most {} seconds under \
+             role `{}`; sign one with an earlier not_after",
+            limit.secs, limit.role
         )));
     }
     ryeos_node_runtime::identity::reject_offline_scopes(&signed.body.scopes)
@@ -440,7 +466,31 @@ mod tests {
 
     #[tokio::test]
     async fn delegating_for_an_outbound_pin_returns_the_signing_facts() {
-        let (_tmp, _store, state) = crate::test_support::build_test_state();
+        let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
+        // The caller's grant is on this node and names the full role, whose
+        // item states the longest delegation.
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[92u8; 32]);
+        let vk = key.public_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        let mut content = ryeos_node_runtime::identity::GrantContent::for_tests("delegator", &[]);
+        content.roles = vec!["full".to_owned()];
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
+            &content,
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        let caller = HandlerContext::new_with_authority(
+            format!("fp:{}", fp.trim_start_matches("fp:")),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
         let node = state.identity.signing_key().clone();
         config::write_remote_pin(
             &state.config.app_root,
@@ -455,7 +505,7 @@ mod tests {
                 remote: "nat".to_owned(),
                 delegation: None,
             },
-            caller(),
+            caller,
             Arc::new(state),
         )
         .await

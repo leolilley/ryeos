@@ -326,6 +326,21 @@ class E2ESelection(unittest.TestCase):
     def test_uncovered_package_is_reported(self):
         self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), ([], ["pkg-b"]))
 
+    def test_a_directive_definition_change_selects_the_local_worker_route_test_in_this_tree(self):
+        # next went red when a change to the crate that parses provider records
+        # (R-77c) merged without the test that plants one: the map did not name
+        # the crate for that test. A diff touching only that crate must select
+        # it, and it must land in the process-scope job.
+        top = str(TOP)
+        selected, _, _ = classify_mod.select_e2e_tests(
+            top, ["crates/kinds/directive-definition/src/provider_review.rs"]
+        )
+        self.assertIn("local_worker_route_e2e", selected)
+        groups = classify_mod.routed_groups(
+            classify_mod.load_e2e_coverage(TOP), ["local_worker_route_e2e"]
+        )
+        self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
+
     def test_changed_test_binary_selects_itself(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"}), (["two_e2e"], []))
 
