@@ -48,6 +48,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use bundle_set_update::load_current_consumer_publication_policy;
+pub use init::first_holder_top_up::{ScopeAdditions, ShownAddition};
 pub use init::{
     InitAuthority, InitCompletionReport, InitOperatorCeremony, InitOperatorProfile, InitOptions,
     InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner,

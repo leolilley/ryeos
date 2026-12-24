@@ -96,6 +96,17 @@ pub fn plan(
     grant
         .ensure_unexpired(now)
         .map_err(|error| anyhow::anyhow!("top_up_grant_not_live: {error}"))?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load the node signer registry")?;
+    let node_principal = ryeos_node_runtime::identity::identity_of_key(
+        &trust,
+        &ryeos_engine::trust::compute_fingerprint(&node.signing_key().public_key()),
+    )?;
+    if !grant.issued.is_genesis_by(&node_principal) {
+        bail!(
+            "first_holder_key_unavailable: the key {holder} is not a first holder's key of this node"
+        );
+    }
     let additions = missing_capabilities(&grant);
     if additions.is_empty() {
         return Ok(None);
@@ -161,6 +172,74 @@ pub fn apply(
     .map_err(|refusal| anyhow::anyhow!("{refusal}"))
     .context("add the first holder's capabilities")?;
     Ok(signed)
+}
+
+/// What an init reports of a first holder's top-up: the list, the digest that
+/// confirms it, and whether it was applied by this run.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ScopeAdditions {
+    pub confirmation: String,
+    pub applied: bool,
+    pub additions: Vec<ShownAddition>,
+}
+
+/// One capability of the list, as the person is shown it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ShownAddition {
+    pub scope: String,
+    pub operation: &'static str,
+    pub authority_bearing: bool,
+    pub local_socket_only: bool,
+}
+
+/// The top-up an init run owes the grant of `holder_key`: the list with its
+/// digest, applied when `confirm` is that digest. None when the grant lacks
+/// nothing, or, with no digest given, when the key holds no live first
+/// holder's grant (a digest given for such a key is refused, typed).
+pub fn run(
+    app_root: &Path,
+    held: &dyn HeldStateLock,
+    node_key: &Ed25519SigningKey,
+    holder_key: &Ed25519SigningKey,
+    confirm: Option<&str>,
+) -> Result<Option<ScopeAdditions>> {
+    let node = NodeIdentity::from_signing_key(node_key.clone())?;
+    let holder = ryeos_engine::trust::compute_fingerprint(&holder_key.public_key());
+    let plan = match plan(app_root, &node, &holder, lillux::time::unix_secs_now()) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => {
+            if confirm.is_some() {
+                bail!(
+                    "top_up_nothing_to_add: the first holder's grant lacks no capability of the operation table"
+                );
+            }
+            return Ok(None);
+        }
+        Err(error) if confirm.is_none() => {
+            tracing::debug!(%error, "no first holder's top-up is offered to this key");
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let shown = |applied| ScopeAdditions {
+        confirmation: plan.confirmation.clone(),
+        applied,
+        additions: plan
+            .additions
+            .iter()
+            .map(|addition| ShownAddition {
+                scope: addition.scope.clone(),
+                operation: addition.operation,
+                authority_bearing: addition.authority_bearing,
+                local_socket_only: addition.local_socket_only,
+            })
+            .collect(),
+    };
+    let Some(confirm) = confirm else {
+        return Ok(Some(shown(false)));
+    };
+    apply(app_root, held, node_key, &node, holder_key, &plan, confirm)?;
+    Ok(Some(shown(true)))
 }
 
 #[cfg(test)]

@@ -194,6 +194,11 @@ pub struct InitOperatorCeremony {
     /// More identities the genesis names as holders, each by a public key
     /// and the custody stated for it (`ryeos init --holder`).
     pub holders: Vec<genesis::GenesisHolderKey>,
+    /// The digest of the list of capabilities an init over a set-up node
+    /// would add to the first holder's grant, as an earlier init showed it
+    /// (`--confirm-first-holder-scope-additions`). Nothing is added without
+    /// it.
+    pub confirm_first_holder_scope_additions: Option<String>,
 }
 
 /// An operator key read from a path outside the app root. The key material
@@ -313,6 +318,11 @@ pub struct InitReport {
     /// pinning artifacts it removed, as the operator named them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidated_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
+    /// The capabilities of the operation table the first holder's grant
+    /// lacks, with the digest that confirms the list; present only when the
+    /// grant lacks some. `applied` says whether this run added them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
 }
@@ -1234,6 +1244,9 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let confirm_scope_additions = ceremony
+        .as_ref()
+        .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.clone());
     let extra_holders = ceremony
         .as_mut()
         .map(|ceremony| std::mem::take(&mut ceremony.holders))
@@ -2116,6 +2129,18 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
+    let first_holder_scope_additions = match (start, authority, user_key.as_ref()) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -2138,6 +2163,7 @@ fn run_init_under_lock_on_storage(
         offline_limits_replacement,
         capacity_amendment,
         invalidated_bindings,
+        first_holder_scope_additions,
         next_steps,
     })
 }

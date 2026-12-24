@@ -57,6 +57,7 @@ fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
         entropy_contribution: None,
         supplied_key: Some(supplied),
         holders: Vec::new(),
+        confirm_first_holder_scope_additions: None,
     }
 }
 
@@ -625,6 +626,7 @@ fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCere
         entropy_contribution: None,
         supplied_key: None,
         holders,
+        confirm_first_holder_scope_additions: None,
     }
 }
 
