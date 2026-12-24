@@ -91,6 +91,7 @@ impl Signing<'_> {
         app_root: &Path,
         completion: &ryeos_node::InitCompletionReport,
         actions: &[PreparedBundleSetAction],
+        active_selection_digest: String,
     ) -> Result<ryeos_node::ProspectiveInitCompletion> {
         match self {
             Self::OwnProcess { key_path } => {
@@ -105,6 +106,7 @@ impl Signing<'_> {
                     completion.vault_fingerprint.clone(),
                     completion.policy_generation_digest.clone(),
                     actions,
+                    active_selection_digest,
                 )
             }
             Self::UnderRequest(under) => {
@@ -117,6 +119,7 @@ impl Signing<'_> {
                         grant_position: under.grant_position.clone(),
                         expected_bundle_set: under.expected_bundle_set.to_owned(),
                         actions,
+                        active_selection_digest,
                     },
                 )
             }

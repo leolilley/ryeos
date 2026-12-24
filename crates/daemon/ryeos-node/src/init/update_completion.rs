@@ -33,6 +33,8 @@ pub struct UpdateSuccessorInput<'a> {
     pub grant_position: GrantPosition,
     pub expected_bundle_set: String,
     pub actions: &'a [PreparedBundleSetAction],
+    /// `ActiveBundleSelection::digest` of the record the update activates.
+    pub active_selection_digest: String,
 }
 
 /// How the head completion was authorized, in words for `ryeos node doctor`:
@@ -118,6 +120,7 @@ pub fn prepare_bundle_set_update_completion(
     };
     let mut body = sealed.document.body.clone();
     body.registration_digests = future;
+    body.active_selection_digest = Some(input.active_selection_digest);
     body.authority = Authority::NodeUnderRequest {
         request_digest,
         proof_digest: Some(proof.digest()?),

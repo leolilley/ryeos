@@ -107,6 +107,14 @@ pub struct ActiveBundleSelection {
 impl ActiveBundleSelection {
     pub const SCHEMA: u32 = 2;
 
+    /// The digest of this record's content, which the node's sealed
+    /// completion pins: the selection it names, the installed set and the
+    /// catalog high-water, whatever the file's formatting.
+    pub fn digest(&self) -> anyhow::Result<String> {
+        let canonical = lillux::canonical_json(&serde_json::to_value(self)?)?;
+        Ok(lillux::sha256_hex(canonical.as_bytes()))
+    }
+
     fn validate(&self) -> anyhow::Result<()> {
         if self.schema != Self::SCHEMA {
             bail!("unsupported active bundle-selection schema");

@@ -362,6 +362,12 @@ struct InitCompletionBody {
     /// every offline request, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record this node's files
+    /// must hold (`ActiveBundleSelection::digest`), or absent while no
+    /// selection is active. A bundle-set update sets it; every other reseal
+    /// carries it. The record is read only if it matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_selection_digest: Option<String>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
@@ -656,6 +662,9 @@ pub struct ProspectiveInitCompletionInput {
     pub substrate_identity: Option<SubstrateIdentity>,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The active-selection digest the completion pins, or the previous
+    /// completion's when `None`.
+    pub active_selection_digest: Option<String>,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -695,6 +704,8 @@ pub struct InitCompletionReport {
     pub bundles_verified: usize,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record the completion pins.
+    pub active_selection_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2369,6 +2380,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         offline_limits,
+        active_selection_digest: carried_active_selection_digest(app_root)?,
         authority: signer.authority()?,
         previous_completion_digest: None,
     };
@@ -2435,6 +2447,7 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         offline_limits: input.offline_limits,
+        active_selection_digest: input.active_selection_digest,
         authority: crate::apply_authority::Authority::Operator,
         previous_completion_digest: None,
     };
@@ -2477,6 +2490,7 @@ pub fn prepare_bundle_set_init_completion(
     vault_fingerprint: String,
     policy_generation_digest: String,
     actions: &[ryeos_app::bundle_set_transaction::PreparedBundleSetAction],
+    active_selection_digest: String,
 ) -> Result<ProspectiveInitCompletion> {
     if actions.is_empty() || actions.len() > 256 {
         bail!("prospective init completion requires a bounded nonempty action set");
@@ -2516,6 +2530,7 @@ pub fn prepare_bundle_set_init_completion(
             substrate_identity: Some(load_verified_substrate_identity(app_root)?),
             capacity_account: verified.capacity_account,
             offline_limits: verified.offline_limits,
+            active_selection_digest: Some(active_selection_digest),
         },
     )
 }
@@ -2757,6 +2772,19 @@ pub fn seal_test_fixture_init_completion(
     .map_err(|error| issuance.retain_error(error))
 }
 
+/// The active-selection digest the completion on disk records, read without
+/// judging the completion, as a reseal carries it forward.
+fn carried_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(read_sealed_completion(app_root)?
+        .and_then(|sealed| sealed.document.body.active_selection_digest))
+}
+
+/// The active-selection digest the node's verified completion pins; `None`
+/// when the node has no completion or pins none.
+pub fn pinned_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(verify_init_completion(app_root)?.and_then(|report| report.active_selection_digest))
+}
+
 pub fn verify_init_completion(app_root: &Path) -> Result<Option<InitCompletionReport>> {
     verify_init_completion_checking_capacity(app_root, true)
 }
@@ -2988,6 +3016,7 @@ fn verify_init_completion_checking_capacity(
         bundles_verified: registrations.len(),
         capacity_account: document.body.capacity_account,
         offline_limits: document.body.offline_limits,
+        active_selection_digest: document.body.active_selection_digest,
     }))
 }
 

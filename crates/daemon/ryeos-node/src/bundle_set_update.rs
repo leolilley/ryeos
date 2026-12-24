@@ -176,6 +176,10 @@ pub fn load_current_consumer_publication_policy(
     )
 }
 
+/// The code of the refusal of an active-selection record the completion does
+/// not pin.
+pub const ACTIVE_SELECTION_UNPINNED: &str = "active_selection_unpinned";
+
 /// Reconstruct the exact installed generation map through the active
 /// selection's immutable CAS chain. Once a published selection exists, the
 /// mutable registry is never treated as generation authority.
@@ -194,6 +198,16 @@ pub fn load_active_published_set(
     else {
         return Ok(None);
     };
+    // The record is read only as the node's verified completion pins it, so a
+    // swapped file, or one with its catalog high-water lowered, is refused.
+    let pinned = crate::init::pinned_active_selection_digest(app_root)?;
+    if pinned.as_deref() != Some(active.digest()?.as_str()) {
+        bail!(
+            "{ACTIVE_SELECTION_UNPINNED}: the active bundle-selection record is not the one the \
+             node's completion pins; with the node stopped, restore the record the last update \
+             wrote, or re-run the update"
+        );
+    }
     let selection_value = ryeos_app::bundle_publication::PublicationObjectReader::get_object(
         cas,
         &active.selection_hash,
@@ -802,5 +816,43 @@ mod catalog_rollback_tests {
         assert!(!parsed.allow_catalog_rollback);
         document["allow_catalog_rollback"] = serde_json::Value::Bool(true);
         assert!(serde_json::from_value::<StoppedBundleSetUpdateRequest>(document).is_err());
+    }
+
+    /// The active-selection record has one reader, the loader that checks the
+    /// completion's pin, and one writer. No other source file touches it.
+    #[test]
+    fn only_the_loader_and_the_transaction_touch_the_active_selection_record() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    if text.contains("ActiveBundleSelectionStore")
+                        || text.contains("active_selection_path")
+                    {
+                        found.push(path.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        walk(&crates, &mut found);
+        let allowed = [
+            "ryeos-app/src/bundle_set_transaction.rs",
+            "ryeos-node/src/bundle_set_apply.rs",
+            "ryeos-node/src/bundle_set_update.rs",
+            "bin/daemon/src/test_support/",
+            "bin/daemon/tests/bundle_runtime/update_chain_e2e.rs",
+        ];
+        let stray: Vec<_> = found
+            .iter()
+            .filter(|path| !allowed.iter().any(|ok| path.contains(ok)))
+            .collect();
+        assert!(stray.is_empty(), "reads the active selection: {stray:?}");
     }
 }

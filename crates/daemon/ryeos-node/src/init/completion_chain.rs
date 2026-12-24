@@ -127,6 +127,9 @@ pub(super) struct Link {
     registrations: BTreeMap<String, String>,
     /// The body without the fields a successor may change.
     fixed: Value,
+    /// The active-selection digest the body pins, apart from `fixed` because
+    /// a bundle-set update changes it and nothing else may.
+    selection: Option<String>,
     authority: Authority,
     request: Option<SignedRequest>,
     update_proof: Option<UpdateProof>,
@@ -148,6 +151,10 @@ impl Link {
                 .remove("registration_digests")
                 .context("completion link has no registration digests")?,
         )?;
+        let selection: Option<String> = object
+            .remove("active_selection_digest")
+            .map(serde_json::from_value)
+            .transpose()?;
         let authority: Authority = serde_json::from_value(
             object
                 .remove("authority")
@@ -164,6 +171,7 @@ impl Link {
             previous,
             registrations,
             fixed: body,
+            selection,
             authority,
             request: document.request,
             update_proof: document.update_proof,
@@ -299,6 +307,21 @@ fn judge_link(
             ),
         ));
     };
+    match (&entry.check, link.selection.is_some()) {
+        (SuccessorCheck::OperatorSigned(_), _) if link.selection != pred.selection => {
+            return Err(ChainRefusal::new(
+                "completion_successor_changed_field",
+                "only a bundle-set update changes the active-selection digest the completion pins",
+            ));
+        }
+        (SuccessorCheck::Receipted(_), false) => {
+            return Err(ChainRefusal::new(
+                "completion_successor_selection_unpinned",
+                "a bundle-set update's successor pins the active selection it activates",
+            ));
+        }
+        _ => {}
+    }
     match entry.check {
         SuccessorCheck::OperatorSigned(check) => {
             refuse_proof_fields(link)?;
@@ -1008,6 +1031,8 @@ pub fn write_test_fixture_update_successor(
             grant_position,
             expected_bundle_set,
             actions: &actions,
+            // A fixture node has no selection file to match.
+            active_selection_digest: "f".repeat(64),
         },
     )?;
     let successor = Link::parse(prospective.bytes)?;

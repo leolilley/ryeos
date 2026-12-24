@@ -354,6 +354,41 @@ fn assert_applied(b: &DaemonHarness, version: &str) {
         .expect("a completion exists");
 }
 
+/// The active-selection record is read only as the completion pins it: the
+/// honest file loads, a file naming another selection or with its catalog
+/// high-water lowered is refused `active_selection_unpinned`. The node is
+/// stopped.
+fn assert_selection_pinned(b: &DaemonHarness) {
+    let app_root = &b.state_path;
+    let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(app_root).expect("CAS");
+    let load = || ryeos_node::bundle_set_update::load_active_published_set(app_root, &cas);
+    let path = ryeos_app::bundle_set_transaction::active_selection_path(app_root);
+    let honest = std::fs::read(&path).expect("the active-selection record");
+    assert!(load().expect("the honest record loads").is_some());
+    let refused = |bytes: Vec<u8>, what: &str| {
+        std::fs::write(&path, bytes).expect("replace the record");
+        let error = load().err().unwrap_or_else(|| panic!("{what} loaded"));
+        assert!(
+            format!("{error:#}").contains(ryeos_node::bundle_set_update::ACTIVE_SELECTION_UNPINNED),
+            "{what}: {error:#}"
+        );
+    };
+    let mut other: serde_json::Value = serde_json::from_slice(&honest).expect("record json");
+    other["selection_hash"] = serde_json::json!("a".repeat(64));
+    refused(
+        serde_json::to_vec_pretty(&other).unwrap(),
+        "a swapped selection",
+    );
+    let mut lowered: serde_json::Value = serde_json::from_slice(&honest).expect("record json");
+    lowered["catalog_high_water"] = serde_json::json!({});
+    refused(
+        serde_json::to_vec_pretty(&lowered).unwrap(),
+        "a lowered high-water",
+    );
+    std::fs::write(&path, honest).expect("restore the record");
+    assert!(load().expect("the restored record loads").is_some());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_and_boots_twice_more()
 {
@@ -394,4 +429,6 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
     );
     update(&mut b, &two, &tree_two, scratch.path()).await;
     assert_applied(&b, "1.1.0");
+    b.stop_gracefully().await.expect("stop to read the record");
+    assert_selection_pinned(&b);
 }

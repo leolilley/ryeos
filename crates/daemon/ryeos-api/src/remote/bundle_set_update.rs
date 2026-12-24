@@ -588,10 +588,20 @@ pub(super) fn prepare_from_cas(
         request
             .signing
             .check_set(&bundle_set, &format!("{installed:?} {applied:?}"))?;
-        let next_completion =
-            request
-                .signing
-                .successor_completion(app_root, node.completion, &actions)?;
+        // The completion pins the active-selection record this update writes.
+        let active_selection_digest = ryeos_app::bundle_set_transaction::ActiveBundleSelection {
+            schema: ryeos_app::bundle_set_transaction::ActiveBundleSelection::SCHEMA,
+            selection_hash: offline.selection_hash.clone(),
+            installed_set_digest: new_installed_set_digest.clone(),
+            catalog_high_water: new_catalog_high_water.clone(),
+        }
+        .digest()?;
+        let next_completion = request.signing.successor_completion(
+            app_root,
+            node.completion,
+            &actions,
+            active_selection_digest,
+        )?;
         let old_completion_bytes = lillux::read_regular_file_bounded_no_follow(
             &ryeos_app::bundle_set_transaction::init_completion_path(app_root),
             256 * 1024,
