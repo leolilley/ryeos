@@ -221,6 +221,16 @@ fn a_node_renamed_by_hand_re_issues_its_registrations_after_the_first_holders_to
         "{added}"
     );
 
+    // The control directory was renamed by hand: the registrations still name
+    // the old directory. (Planted after the top-up, which runs an init that
+    // reads them, so the init sees the node whole.)
+    plant_old_registrations(&app_root);
+    let planted = registration_paths(&app_root);
+    assert!(
+        planted.iter().all(|path| path.contains("/.ai/")),
+        "{planted:?}"
+    );
+
     // The command now runs with the node's own key and moves each path.
     let done = reissue(&app_root, &home);
     assert!(done.status.success(), "{}", printed(&done));
