@@ -117,8 +117,8 @@ fn every_shipped_profile_carries_the_bundle_staging_bounds() {
             (
                 policy.max_node_bytes,
                 policy.max_node_stages,
-                policy.max_key_bytes,
-                policy.max_key_stages
+                policy.max_owner_bytes,
+                policy.max_owner_stages
             ),
             (2 * 1024 * 1024 * 1024, 64, 512 * 1024 * 1024, 16),
             "{} drifted from the shipped bundle_staging bounds",
