@@ -517,6 +517,9 @@ jobs:
       - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
         run: python3 -B tests/development/test_reuse_merge_check.py
 
+      - name: A contract fixture provider is never offered, and every file naming it says what it is
+        run: python3 -B tests/development/test_contract_fixture_never_offered.py
+
       - name: Check composition daemon features match their bundle sets
         run: |
           python3 -B scripts/release/test-check-composition-daemon-features.py
