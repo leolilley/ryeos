@@ -419,6 +419,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["project", "move"],
+        summary: "Record that a registered checkout now lives at a new path on a stopped node, keeping its identity",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "bundle-set", "update"],
         summary: "Install an exact published bundle set while the node is stopped",
         category: "maintenance",
@@ -718,7 +723,7 @@ pub async fn try_dispatch(
             crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
-        ("project", Some(verb @ ("register" | "unregister"))) => {
+        ("project", Some(verb @ ("register" | "unregister" | "move"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
@@ -6510,11 +6515,11 @@ fn project_registration_checks(
     };
     let shared: Vec<serde_json::Value> = registrations
         .iter()
-        .filter(|loaded| loaded.registration.paths.len() > 1)
+        .filter(|loaded| loaded.registration.checkouts.len() > 1)
         .map(|loaded| {
             serde_json::json!({
                 "identity": loaded.registration.identity,
-                "paths": loaded.registration.paths,
+                "paths": loaded.registration.paths().collect::<Vec<_>>(),
                 "fix": "unregister every checkout that is not this project with `ryeos project unregister <path>`",
             })
         })
@@ -6537,7 +6542,7 @@ fn project_registration_checks(
     let mut drifted = Vec::new();
     for loaded in &registrations {
         let identity = &loaded.registration.identity;
-        for path in &loaded.registration.paths {
+        for path in loaded.registration.paths() {
             // The source manifest is read only to compare its name with the
             // manifest's; it never decides identity.
             let source = std::fs::read(path.join(".ryeos/manifest.source.yaml"))
