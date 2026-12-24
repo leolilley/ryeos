@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:31:57Z:b6e8a547cd70f5ccfef7c65f2d78d232eda2b2cd0ca461a6e02697092451df01:ed25519.P2F8hZmywCL5AyQZvQnRnGryDhvGfHGOUJXQbD2nZtkSvsTCt3wVLK4EPnBX2MHG4y7vv70CJIZ41dkD/M3LBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:10:35Z:81fcef557ad776ba5e379396c08dd598b3d5d328d1bbd41f09f739db6d90e40b:ed25519.s9PbFCdO55MITos00CIG5ud568IgveXBW2o0m4kHDBrr5VE9Al8xWkhkOLSAFw2G+xnDfHutfflujfVBbQG6CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/touch"]
 name: ryeos-ui/recent/touch
@@ -9,6 +9,7 @@ owner:
   record_kind: project
   of: caller
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 disclosure:
   principal:

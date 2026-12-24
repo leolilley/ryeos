@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:42Z:2037b97f0c6ffad67430686a372381f1749f74867e5dbeb5fe4f9d4624912cf8:ed25519.7/ypbNho3DAwxJ8kx/pmoIjJPdwJueuGzJzo/GJVVjiOvxMLboAHxIxGc+EZJRTln8+i25Ik96xd0uqopCOACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:054416e60e9735ff7d293db3202244ed5a0b84d487855072e488db46b9ff405f:ed25519.1F30r+6s2LEsxFYdkutYYAlwO7TLsESspE0OLyc6KnTehl/ZXFw2MPEiqkahUsBxMBETC7AoLyG4pW0MgbixDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: authority-log.read
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: both
 state_access: read_only_existing
 record_thread: false

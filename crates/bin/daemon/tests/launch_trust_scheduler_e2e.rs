@@ -63,48 +63,43 @@ async fn schedule_tool(
     tool_bare_id: &str,
     project_root: &str,
 ) {
-    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
-        lillux::time::timestamp_millis() + 6_000,
+    let (status, body) = common::schedule_at::register_at(
+        6_000,
+        json!({
+            "schedule_id": schedule_id,
+            "item_ref": format!("tool:{tool_bare_id}"),
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": "",
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": project_root,
+            "capabilities": [
+                format!("ryeos.execute.tool.{tool_bare_id}"),
+                "ryeos.read.project.live"
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_only",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
+        |params| h.post_execute("service:scheduler/register", ".", params),
     )
-    .unwrap();
-    let (status, body) = h
-        .post_execute(
-            "service:scheduler/register",
-            ".",
-            json!({
-                "schedule_id": schedule_id,
-                "item_ref": format!("tool:{tool_bare_id}"),
-                "ref_bindings": {},
-                "schedule_type": "at",
-                "expression": fire_at,
-                "params": {},
-                "timezone": "UTC",
-                "misfire_policy": "skip",
-                "overlap_policy": "skip",
-                "lateness_grace_secs": 60,
-                "enabled": true,
-                "project_root": project_root,
-                "capabilities": [
-                    format!("ryeos.execute.tool.{tool_bare_id}"),
-                    "ryeos.read.project.live"
-                ],
-                "execution_policy": {
-                    "schema_version": 2,
-                    "ownership": "daemon_owned",
-                    "recovery": "restart_recoverable",
-                    "response": "accepted",
-                    "target": {"kind": "here"},
-                    "environment": {"kind": "none"},
-                    "project": {
-                        "kind": "live_direct",
-                        "access": "read_only",
-                        "child_policy": {"kind": "inherit"}
-                    }
-                },
-            }),
-        )
-        .await
-        .expect("post service:scheduler/register");
+    .await
+    .expect("post service:scheduler/register");
     assert!(
         status.is_success(),
         "registration must succeed; the target is judged at fire time, not here: \

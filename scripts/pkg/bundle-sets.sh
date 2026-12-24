@@ -276,6 +276,24 @@ ryeos_node_init_generation_matches() {
   }
 }
 
+# Lay out a copy of the `ryeos` binary the way a person's install does, and print
+# the path of the copy. `ryeos init` and the other lifecycle verbs are command
+# items of the installed package, which the binary finds at `<prefix>/share/ryeos`
+# beside its own `<prefix>/bin`; a bare build-directory binary finds no package
+# and refuses them. The copy is a real file (the binary resolves its own path, so
+# a link to it would look in the build directory) and `share/ryeos` links to the
+# tree standing in for the package.
+#
+# Usage: ryeos_installed_layout <ryeos-bin> <package-tree> <prefix>
+ryeos_installed_layout() {
+  local ryeos_bin="$1" package_tree="$2" prefix="$3" tree
+  tree="$(cd "$package_tree" && pwd)" || return 1
+  mkdir -p "$prefix/bin" "$prefix/share" || return 1
+  install -m 0755 -- "$ryeos_bin" "$prefix/bin/ryeos" || return 1
+  ln -sfn -- "$tree" "$prefix/share/ryeos" || return 1
+  printf '%s\n' "$prefix/bin/ryeos"
+}
+
 # Run the real `ryeos init` for every node profile `source_dir` ships, under
 # every host class that profile declares, each on a fresh app root under
 # `work`, and check each generation it publishes. Profiles and host classes
@@ -303,6 +321,12 @@ ryeos_init_every_profile() {
   local passed=0 host_refused=0 skipped=0 failed=0 n=0
   local -a trust_args=()
   [[ -z "$trust_file" ]] || trust_args=(--trust-file "$trust_file")
+  # Every init below runs from an installed layout over `source_dir` as the
+  # package, as a person's does, whatever binary the caller names.
+  ryeos_bin="$(ryeos_installed_layout "$ryeos_bin" "$source_dir" "$work/installed-ryeos")" || {
+    printf 'ryeos_init_every_profile: could not lay out an installed ryeos\n' >&2
+    return 2
+  }
   [[ "$missing_mode" == skip || "$missing_mode" == fail ]] || {
     printf 'ryeos_init_every_profile: missing_mode must be skip or fail\n' >&2
     return 2

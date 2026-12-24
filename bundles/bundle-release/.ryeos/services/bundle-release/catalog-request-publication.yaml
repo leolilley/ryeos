@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:74d1205d2c49a4e3d2ab910f7c5a3ca5bdca516330208f59e52fc9a86c6f9b24:ed25519.FgPMmZzl5ITs875gfRh/0TgMYKb6KDcrMiDimYwvqoYB+mvlApCQSbGcLpwZkfoUIwIjKhddZ2fulJNd0On5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:50Z:9e5b398a51fa0cb2d730f2fc9e81cd7129ccb126fa424b35678eecd7e1112cab:ed25519.suMaXfMCAWMa9rJv42LRTQURE3WLV5z92SdRFfAC70F/8JhjE0DEYXgrEcD5TUdNtJpgjZxCT9mos242w/NRBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: catalog-request-publication
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.catalog-request-publication
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/catalog-request-publication"]
 schema:

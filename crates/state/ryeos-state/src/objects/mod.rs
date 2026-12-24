@@ -37,6 +37,7 @@ pub mod chain_writer_transition;
 pub mod effect_record;
 pub mod execution_identity;
 pub mod execution_project_authority;
+mod execution_project_authority_repin;
 pub mod execution_realization;
 pub mod external_content_activation;
 pub mod external_content_binding;

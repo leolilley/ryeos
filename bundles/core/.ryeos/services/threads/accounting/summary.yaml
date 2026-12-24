@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:50Z:a21e200c955b7ebde50add9ae01675ed388a7f8c1ba01ef6e577eddbf2a66aed:ed25519.KKR6v75M8KJrDVmdzKJVQZKJFgifApp4c2AS0Jxpny0rGSQyr7HG4+vUXL5/qiwZuB2YQgxtiZfAAEUReNxDBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:df496c36c767a25ad9a03f523eb34485e676586db2423b8d4368703c32e998c5:ed25519.K6VG5F9gIlZcWOlRuLxILVQVn0cgEJsDETOPpRqYcFDqtuiMm7LpJn+eXdeBXIHgLa/upkuY1pbCCYgw9ZtNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.accounting.summary
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.threads/accounting/summary"]
 schema:
   occurred_at_gte_ms: integer?

@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-18T16:24:53Z:76881552566eaa6498014dc7387f9f82a872ae21cd578ca7b6ec0d4ad61fef04:ed25519.l0Yx67TVnH7WNDXdLRDCc52+2MxSXRAfSYfhUtSqni7t7TgnWVoPKHEJS+4sRngu0YuTl3d7mSAfOJhALQpABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:43:33Z:cf85d6265a6abaa55b169318c97c3bc381b7c89947f2a094293970bd47b2046d:ed25519.KdKQWZm2YOuEhTcbwkH1O/7GpZGxI/hax9Y37sJCSJVXKnN+tBM9MO/BH8XuO9PlmQIe6gmaGU/lVxY7Px8fCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: content_blocks
 capabilities: {seed: false, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "https://api.anthropic.com/v1/messages"

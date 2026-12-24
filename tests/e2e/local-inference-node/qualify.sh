@@ -505,7 +505,10 @@ init_args=(
 if [[ -n "$trust_file" ]]; then
     init_args+=(--trust-file "$trust_file")
 fi
-HOME="$home_root" "$ryeos_bin" "${init_args[@]}" >/dev/null
+# Init resolves from an installed layout over the source tree as the package, as
+# a person's does; every later call keeps the binary beside its `ryeosd`.
+init_ryeos_bin="$(ryeos_installed_layout "$ryeos_bin" "$qualification_source" "$qualification_root/installed-ryeos")"
+HOME="$home_root" "$init_ryeos_bin" "${init_args[@]}" >/dev/null
 snapshot_persistent_session_policy \
     initialized-baseline \
     "$qualification_root/persistent-policy-baseline.json" \

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:33:38Z:284edfbb237ce40da080c840c95cf335abc32a542f209989f3e169e5706f4872:ed25519.qRerkoiOaPhDjmveXgHbgJoGkJf7OwudCK3O0B70r+YIm+sAcX0rjXsTDI9UpLhX9ApqSRXNkHuXw2IE5uWyAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:db68257f10225c97ab59f47861f5f0138ce4d1d0bb1006ab343e5f260cb45ac6:ed25519.uIl2OD3aW6mxArJw2H5U+9bYmBjwVWak3IzOh/jFwBqjL2LlH8geIPvEOfCBPQIaMORILdJa4o/LelkFgivRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "submit"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.commands/submit"]
 # Interrupt and continue each need their act's capability too; cancel and
 # kill need the service's own only. Any other command type is refused here,
