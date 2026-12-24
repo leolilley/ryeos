@@ -15,7 +15,7 @@ use anyhow::Result;
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
+use common::fast_fixture::{FastFixture, write_authorized_key_with_capabilities};
 use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
@@ -33,7 +33,21 @@ fn typed_fingerprint(key: &Ed25519SigningKey) -> String {
 }
 
 fn plant_second_key(state_path: &Path, _user: &Path, fixture: &FastFixture) -> Result<()> {
-    write_authorized_key_with_scopes(state_path, &second_key(), &fixture.node, &[LIST_CAP])
+    write_authorized_key_with_capabilities(
+        state_path,
+        &second_key(),
+        &fixture.node,
+        &[own_list_capability()],
+    )
+}
+
+/// The capability to list, held at scope own: the key reaches the grants of
+/// keys with its own owner and no other.
+fn own_list_capability() -> ryeos_node_runtime::grant_body::GrantCapability {
+    ryeos_node_runtime::grant_body::GrantCapability {
+        scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+        ..ryeos_node_runtime::grant_body::GrantCapability::any(LIST_CAP)
+    }
 }
 
 async fn list_as_second_key(
@@ -175,10 +189,10 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
         &base64::engine::general_purpose::STANDARD.encode(subject.raw_bytes()),
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
-            LABEL_SECRET,
-            &[LIST_CAP.to_owned()],
-        ),
+        &ryeos_node_runtime::identity::GrantContent {
+            capabilities: vec![own_list_capability()],
+            ..ryeos_node_runtime::identity::GrantContent::for_tests(LABEL_SECRET, &[])
+        },
         common::fast_fixture::FAST_FIXTURE_TIME,
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
