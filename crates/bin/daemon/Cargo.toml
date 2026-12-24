@@ -155,6 +155,11 @@ path = "tests/claude_code_worker_follow_e2e.rs"
 name = "launch_thread_acts_e2e"
 path = "tests/launch_thread_acts_e2e.rs"
 
+# process-scope suite: the documented stop and start steps keep a run in flight; run by name under sudo with --test-threads 1.
+[[test]]
+name = "supervision_restart_e2e"
+path = "tests/supervision_restart_e2e.rs"
+
 # feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
 name = "detached_birth_refusal_e2e"

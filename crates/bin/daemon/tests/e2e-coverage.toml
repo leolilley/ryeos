@@ -524,6 +524,10 @@ paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state
 covers = ["lillux", "ryeos-accounting", "ryeos-claude-code-adapter", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-session-exec", "ryeos-structured-session", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/command_service.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/thread_acts.rs", "crates/daemon/ryeos-app/src/thread_acts/**", "crates/daemon/ryeos-api/src/handlers/commands_submit.rs", "crates/daemon/ryeos-api/src/handlers/threads_input.rs"]
 
+[tests.supervision_restart_e2e]
+covers = ["lillux", "ryeos-claude-code-adapter", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-session-exec"]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md"]
+
 [tests.launch_trust_directive_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs", "crates/engine/ryeos-node-runtime/src/launch_trust_admit.rs", "crates/engine/ryeos-executor/src/execution/launch_trust_gate.rs"]
