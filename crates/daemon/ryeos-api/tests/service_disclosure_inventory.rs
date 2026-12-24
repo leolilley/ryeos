@@ -693,6 +693,7 @@ const INTERIM_FREE_TEXT: &[(&str, &str, &str)] = &[
         "m4",
     ),
     ("ui/session/surfaces/open", "/ui_transition/opening", "m4"),
+    ("worker-executions/command", "/result", "m4"),
 ];
 
 /// The `interim_free_text` entries of every service item, read from the item's
