@@ -36,6 +36,7 @@ mod key_custody;
 mod keys;
 mod known_public;
 mod node_signature;
+pub use node_signature::old_form_advice;
 mod ownership;
 mod principal_inception;
 mod principal_pin;

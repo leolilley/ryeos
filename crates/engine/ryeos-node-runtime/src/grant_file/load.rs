@@ -145,7 +145,15 @@ pub(crate) fn load_grant_ignoring_revocation(
         &header.signer_fingerprint,
         &header.signature_b64,
     )
-    .map_err(|refusal| anyhow::anyhow!("authorized-key signature refused: {}", refusal.code()))?;
+    .map_err(|refusal| {
+        let advice = ryeos_engine::trust::old_form_advice(refusal.code())
+            .map(|advice| format!(": {advice}"))
+            .unwrap_or_default();
+        anyhow::anyhow!(
+            "authorized-key signature refused: {}{advice}",
+            refusal.code()
+        )
+    })?;
 
     let header: GrantBodyHeader = toml::from_str(&body)
         .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;

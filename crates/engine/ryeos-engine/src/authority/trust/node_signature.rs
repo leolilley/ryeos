@@ -19,14 +19,23 @@ pub(crate) fn node_signature_refusal(header: &SignatureHeader, node_key: &Public
         &header.signature_b64,
     ) {
         Ok(()) => "Ed25519 signature verification failed".to_owned(),
-        Err(refusal) if refusal.code() == "signature_malformed" => format!(
-            "{}: the signature is in the form used before this release; a node's own files \
-             cannot be re-signed in place, so set the node up again (stop it, move its app \
-             root aside, install this release and run ryeos)",
-            refusal.code()
-        ),
-        Err(refusal) => format!("{}: Ed25519 signature verification failed", refusal.code()),
+        Err(refusal) => match old_form_advice(refusal.code()) {
+            Some(advice) => format!("{}: {advice}", refusal.code()),
+            None => format!("{}: Ed25519 signature verification failed", refusal.code()),
+        },
     }
+}
+
+/// What to do about a node's own file whose signature was refused with
+/// `code`: only a line in the form used before the signature envelope
+/// (`signature_malformed`) has advice, because such a file cannot be re-signed
+/// in place. Every node-file reader appends this one text.
+pub fn old_form_advice(code: &str) -> Option<&'static str> {
+    (code == "signature_malformed").then_some(
+        "the signature is in the form used before this release; a node's own files \
+         cannot be re-signed in place, so set the node up again (stop it, move its app \
+         root aside, install this release and run ryeos)",
+    )
 }
 
 #[cfg(test)]
