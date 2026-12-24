@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T00:00:41Z:dd99ff51228fda2135e442233d030afcb4f22f279b162796fcdd73a40384da9c:ed25519.eGRpA2ReEvOtqhmjyE9L0llfZj8rFvri1vDeH5NE7ll+ud//GYe8DSnmQPjgik/RjUFEaOErFQgIC974Up4ZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:48:38Z:3a1d2155d5dc497c4ca3dfae332a12c6966f32cda335bd8991327da18b19b0bb:ed25519.Iri/W83zJlLvVIMPOSICUSRxi/06Up4RMjokTXnCIzR16EAuoU3oW/G0Plh1mihP2ffJGXuHdaGQNGnYeXdMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -524,6 +524,13 @@ policies:
   host_access:
     schema: 1
     grants: []
+  # The four host numbers `ryeos node host setup` provisioned, each with
+  # the profile rule, measurement or flag it came from. Nothing until host
+  # setup runs; it records them through the signed `node.policy-apply`
+  # before it provisions anything.
+  host_resources:
+    schema: 1
+    recorded: null
   # Longest lifetime of an authorized-key grant per principal class, in
   # seconds (365, 90 and 30 days). A grant request that names no lifetime
   # receives its class maximum; the configured operator's own grant is the

@@ -13,6 +13,7 @@ pub mod event_storage;
 pub mod execution;
 pub mod external_content;
 pub mod host_access;
+pub mod host_resources;
 pub mod hosted;
 pub mod ingest_ignore;
 pub mod isolation;
