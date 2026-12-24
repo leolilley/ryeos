@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-23T21:49:14Z:57531495ea2355db96c8054dbdf814e2a482da6670b9b69a54a6f6a882e7d5da:ed25519.8OEfLN/vJUejYjUWz2x+kYTMy1mmz2HQIp+nku19aRTODd29M5DWBmSC93pUGfBFHtkUvM8YgR3npYQ+4EmxCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T10:23:20Z:9d5dafa5abd15e9f55e0ee21f58594d4b70794eca065ef98cf0a98b87efe84b5:ed25519.hrk9Ky3FBE0eEwn0UlCTPcSGOsf2B8+eS+ncgZo04bhqIq29/ctHEg09iQ49tTD/vGpTtqjHN8+ev2ptKvG9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
 owner:
-  none: true
+  record_kind: producing_key
+  of: caller
 issues_authority: false
 requires_fresh_act: false
 availability: both
