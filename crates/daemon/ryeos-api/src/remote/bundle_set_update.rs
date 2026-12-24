@@ -582,11 +582,10 @@ pub(super) fn prepare_from_cas(
                 ))
             })
             .collect();
-        request.signing.check_set(
-            &ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
-                &installed, &applied,
-            )?,
+        let bundle_set = ryeos_node::offline_operation::bundle_apply::bundle_set_after_plan(
+            &installed, &applied,
         )?;
+        request.signing.check_set(&bundle_set)?;
         let next_completion =
             request
                 .signing
@@ -616,6 +615,7 @@ pub(super) fn prepare_from_cas(
             plan,
             apply,
             installed_set_digest: new_installed_set_digest,
+            bundle_set,
         })
     }
 }
@@ -653,7 +653,7 @@ impl StoppedBundleSetUpdateAuthority for RemoteAuthority {
             app_root,
             &CasPrepareInput {
                 catalog_namespace: &request.catalog_namespace,
-                signing: super::bundle_set_update_start::Signing::Operator {
+                signing: super::bundle_set_update_start::Signing::OwnProcess {
                     key_path: &request.operator_signing_key,
                 },
             },

@@ -79,6 +79,8 @@ pub struct StoppedBundleSetUpdateReport {
     pub catalog_rollback: Option<CatalogRollback>,
     pub selection_hash: String,
     pub installed_set_digest: String,
+    /// The signed-set digest the update applied.
+    pub bundle_set: String,
     pub actions: ExactSetActionCounts,
 }
 
@@ -110,6 +112,10 @@ pub struct PreparedStoppedBundleSetUpdate {
     pub plan: ExactSetPlan,
     pub apply: StoppedBundleSetApplyRequest,
     pub installed_set_digest: String,
+    /// The set a person signs for this update (bundle names and tree
+    /// digests), which the command prints so the key's holder sees what it
+    /// authorised.
+    pub bundle_set: String,
 }
 
 /// Immutable local deployment authority produced with the operator key. Both
@@ -390,6 +396,7 @@ pub async fn update_stopped_bundle_set(
         catalog_rollback: prepared.apply.catalog_rollback,
         selection_hash,
         installed_set_digest: prepared.installed_set_digest,
+        bundle_set: prepared.bundle_set,
         actions: counts,
     })
 }
@@ -673,6 +680,7 @@ mod catalog_rollback_tests {
                     actions: Vec::new(),
                 },
                 installed_set_digest: hash('7'),
+                bundle_set: hash('8'),
             })
         }
 

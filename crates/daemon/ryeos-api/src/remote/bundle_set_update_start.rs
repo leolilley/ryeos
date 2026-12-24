@@ -28,9 +28,10 @@ use super::bundle_set_update::{
 
 /// Who signs the selection and the successor completion of an update.
 pub(super) enum Signing<'a> {
-    /// The stopped-node command, run by the person at the node with their own
-    /// key. Its request carries no signed set, so there is nothing to compare.
-    Operator { key_path: &'a Path },
+    /// The stopped-node command, run by a key's holder in their own process
+    /// on the node's machine. Its request carries no signed set, so there is
+    /// nothing to compare; the set it applied is printed.
+    OwnProcess { key_path: &'a Path },
     /// A request the person signed: the node signs under it.
     UnderRequest(UnderRequest<'a>),
 }
@@ -52,7 +53,7 @@ impl Signing<'_> {
         input: OfflineDeploymentSelectionInput,
     ) -> Result<OfflineDeploymentSelection> {
         match self {
-            Self::Operator { key_path } => {
+            Self::OwnProcess { key_path } => {
                 ryeos_node::bundle_set_update::prepare_offline_deployment_selection(
                     key_path, coordinate, input,
                 )
@@ -73,7 +74,7 @@ impl Signing<'_> {
     /// comparison is made; a mismatch is a typed refusal before any receipt.
     pub(super) fn check_set(&self, built: &str) -> Result<()> {
         match self {
-            Self::Operator { .. } => Ok(()),
+            Self::OwnProcess { .. } => Ok(()),
             Self::UnderRequest(under) if under.expected_bundle_set == built => Ok(()),
             Self::UnderRequest(under) => Err(HandlerRefusal::error(
                 BUNDLE_SET_UPDATE_SET_MISMATCH,
@@ -92,7 +93,7 @@ impl Signing<'_> {
         actions: &[PreparedBundleSetAction],
     ) -> Result<ryeos_node::ProspectiveInitCompletion> {
         match self {
-            Self::Operator { key_path } => {
+            Self::OwnProcess { key_path } => {
                 let pem = lillux::read_regular_file_bounded_no_follow(key_path, 64 * 1024)?;
                 let signer = ryeos_node::OfflineInitCompletionSigner::from_pkcs8_pem(
                     std::str::from_utf8(&pem)?,
