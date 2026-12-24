@@ -897,11 +897,79 @@ pub enum ProjectHead {
     Invalid(String),
 }
 
+/// The name one checkout's revision head and announce cursor are kept under.
+/// A registered checkout is named by its project identity and the id its
+/// registration minted, which a move of the folder keeps; a checkout the
+/// registry does not hold is named by its canonical path.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeadKey(String);
+
+impl HeadKey {
+    /// The key of a checkout registered under `identity` with `checkout_id`.
+    pub fn registered(identity: &impl std::fmt::Display, checkout_id: &str) -> Self {
+        Self(format!("{identity}/{checkout_id}"))
+    }
+
+    /// The key of a checkout the registry holds no identity for.
+    pub fn unregistered(canonical_path: &Path) -> Result<Self> {
+        let text = canonical_path
+            .to_str()
+            .ok_or_else(|| anyhow!("project root is not valid UTF-8"))?;
+        Ok(Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// A key read back from storage as text.
+    pub fn from_text(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+
+    /// Whether this names a registered checkout rather than a path.
+    pub fn is_registered(&self) -> bool {
+        self.0.starts_with("pid:v1:")
+    }
+}
+
+impl std::fmt::Display for HeadKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// How a checkout path becomes its [`HeadKey`] and back. The one place a key
+/// is made: the head, the announce cursor and every reader go through it.
+pub trait CheckoutKeys: Send + Sync {
+    /// The key of the checkout at `checkout` (any spelling of its path).
+    fn key_for(&self, checkout: &Path) -> Result<HeadKey>;
+    /// The path the checkout named by `key` is at now, or `None` when no
+    /// such checkout is registered any more.
+    fn checkout_of(&self, key: &HeadKey) -> Option<PathBuf>;
+}
+
+/// Keys for checkouts the registry holds nothing for: the canonical path.
+pub struct PathKeys;
+
+impl CheckoutKeys for PathKeys {
+    fn key_for(&self, checkout: &Path) -> Result<HeadKey> {
+        let canonical = std::fs::canonicalize(checkout)
+            .with_context(|| format!("resolve project root {}", checkout.display()))?;
+        HeadKey::unregistered(&canonical)
+    }
+
+    fn checkout_of(&self, key: &HeadKey) -> Option<PathBuf> {
+        (!key.is_registered()).then(|| PathBuf::from(key.as_str()))
+    }
+}
+
 /// The node-signed heads of every project the node has recorded for.
 pub struct RevisionHeads {
     directory: PathBuf,
     node_key: PublicKey,
     signer: Option<Ed25519SigningKey>,
+    keys: std::sync::Arc<dyn CheckoutKeys>,
 }
 
 static HEAD_WRITE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -914,6 +982,7 @@ impl RevisionHeads {
                 .revision_heads_dir(),
             node_key: node.verifying_key().clone(),
             signer: Some(node.signing_key().clone()),
+            keys: std::sync::Arc::new(PathKeys),
         }
     }
 
@@ -924,7 +993,24 @@ impl RevisionHeads {
                 .revision_heads_dir(),
             node_key,
             signer: None,
+            keys: std::sync::Arc::new(PathKeys),
         }
+    }
+
+    /// These heads, naming checkouts through `keys`.
+    pub fn with_keys(mut self, keys: std::sync::Arc<dyn CheckoutKeys>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// The key of the checkout at `checkout`.
+    pub fn key_for(&self, checkout: &Path) -> Result<HeadKey> {
+        self.keys.key_for(checkout)
+    }
+
+    /// The path of the checkout `key` names, when it is still registered.
+    pub fn checkout_of(&self, key: &HeadKey) -> Option<PathBuf> {
+        self.keys.checkout_of(key)
     }
 
     fn path(&self, project: &str) -> PathBuf {
@@ -932,20 +1018,9 @@ impl RevisionHeads {
             .join(format!("{}.yaml", lillux::sha256_hex(project.as_bytes())))
     }
 
-    /// The name a project is attested under: its canonical path, so the
-    /// writer and every reader agree however the root was spelled.
-    pub fn project_key(project_root: &Path) -> Result<String> {
-        let canonical = std::fs::canonicalize(project_root)
-            .with_context(|| format!("resolve project root {}", project_root.display()))?;
-        canonical
-            .to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow!("project root is not valid UTF-8"))
-    }
-
     /// Read and check the project's head document.
     pub fn read(&self, project_root: &Path) -> Result<ProjectHead> {
-        let project = Self::project_key(project_root)?;
+        let project = self.key_for(project_root)?.to_string();
         let path = self.path(&project);
         let Some(bytes) =
             lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_HEAD_BYTES)?
@@ -984,7 +1059,7 @@ impl RevisionHeads {
 
     /// The projects the node holds a valid signed head for. A document that
     /// is not this node's valid head is left out.
-    pub fn attested_projects(&self) -> Result<Vec<String>> {
+    pub fn attested_projects(&self) -> Result<Vec<HeadKey>> {
         let reader = match std::fs::read_dir(&self.directory) {
             Ok(reader) => reader,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -1014,7 +1089,7 @@ impl RevisionHeads {
                 continue;
             }
             if self.verify_document(&bytes, &document.project).is_ok() {
-                projects.push(document.project);
+                projects.push(HeadKey::from_text(&document.project));
             }
         }
         projects.sort();
@@ -1033,7 +1108,7 @@ impl RevisionHeads {
             .signer
             .as_ref()
             .ok_or_else(|| anyhow!("these heads were opened for reading"))?;
-        let project = Self::project_key(project_root)?;
+        let project = self.key_for(project_root)?.to_string();
         let _guard = HEAD_WRITE.lock().unwrap_or_else(|error| error.into_inner());
         let mut items = match self.read(project_root)? {
             ProjectHead::Absent => BTreeMap::new(),

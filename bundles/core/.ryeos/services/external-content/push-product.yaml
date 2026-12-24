@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:45Z:c78207b1f52fc3ff9fd5438f31b2389eee424635461f7782be8188e626a9451e:ed25519.WrKQOJCU6LfvikwokkOR17uNCIg3zCvGrU5V9rKP2zQ4LgKVJ3DrldZIM3rcx277j2EV+IpwLay4bg83289WBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:54Z:f2539e3cc705eb8d4dfe845e1c42b66ca610120349b3c3293205c2397b3f35b7:ed25519.tHKV7HCsiF47TsDleCKiGVharq1J8XKOoBlaFSd+MmtbQxU9KGE0VdABGRqRzeEQj10CcQoFSyLDyzcrmVNyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.push-product
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/push-product"]
 schema:
   remote: string

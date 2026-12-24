@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T07:33:38Z:1129b5a75978291942908abaf9971d5fead0de04f430d526fda6de8289666111:ed25519.WvegAx0WPtoQfsTYFSxOSz2ZTyHQl65MXIqO3Ht2s7C/VIbfpbWlcVBSx+GC6i/KPBGMC1ScnZj0atE08q1TDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:fdc8e95c8261fb2ddd652b80eaffb9e40d36facb932b44da00c8354490abad46:ed25519.yWFkoYaar9e1uH2ozlxFgBrPTKGF0e0lN7ejFG0DS4wqtp/4lL5oH0FiP2TJcc8MQ+TaxCks08x/l+/gljSVCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: chain_root_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: true
 description: Resolve one digest- and worker-epoch-fenced execution approval.
 required_caps: ["ryeos.execute.service.worker-executions/resolve-approval"]
 # A decline (`accept: false`) needs the decline capability too; `accept` is

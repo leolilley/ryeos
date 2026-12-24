@@ -2633,4 +2633,6 @@ mod tests {
         assert_eq!(cut.policies()[section], fixture.profile.policies()[section]);
         assert_eq!(cut.policies()["ingest_ignore"], operator_ingest_ignore());
     }
+
+    mod host_resources_carry;
 }

@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-24T01:35:39Z:1275d3193c890328f68c5ca1d5b9d12c9f5eaf53fe6f634e2e16731bc5e967af:ed25519.FdebhBkggFZEPGpzxic61pAsEmOB8yHqcpozyF3vSsRmHU6CRShYQvUBbFrkFYgYXzL25LKP7zDFULr64LlzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:49:21Z:53129f47500c0843400c66f267dbfc2f3be1c190e885c84f53e9e999fdde25be:ed25519.58nYob9EjRaU8PT8JZBGwN09yiPcbq8CKTlzd915YCtyKBwsb4fLQEwmqYbNc4wgm6Ksni5B169y2CAhS8ouBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle/pull"]
 # Fetching from a loopback, private or metadata address is its own
 # capability: the gate asks for it only when the request sets

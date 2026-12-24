@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:49d6b392beebd981f48908245fd573ed085e9c15f6a18d4c3dc29163116b2a8a:ed25519.WDLX6JRz6Tie9hsMWJQPeEX+D5AJcvRDrN4MhrtHluhWfrcuixIj5HmaKkQyQm2iYUNSlhfzJXxE99pGFx+iDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:24bec3ff764e4d67c1a8f6e1f5fba4e7c913dab751be4a13d390d64477c734f9:ed25519.+v0n0oP4ItVvxdmtkjso31qPGsUwahypypklDtUgK5cCOrod+8ACOHFgC9vxGPYRL7OIRR8UlmaGc6Zijsj2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-current
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.session.current
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 record_thread: false
 availability: daemon_only

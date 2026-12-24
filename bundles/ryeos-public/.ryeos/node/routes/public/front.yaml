@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-18T16:25:03Z:317a60314b13135f7ec7d35be8c14737f0d0d9ef5029786506cb6e057716ef3c:ed25519.MTZ24eT/RPoF+l7d5sn4RcqVdqPpURFFp1kuaPzZedR63Z/8RT6o/4IwXrzwOE4Hv500zqiDrfA573ooe11TBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T06:23:53Z:deb402986d0e397470b1880557022f435ce2d6558ead0d56263c4f8e7f3235b6:ed25519.DUOqf5ngtoDT0nRZFQdGlMXoRmlGJ7mb7CcmlrEyo+pmB+V/PIhdrbzEqWIKHonRGR5P+QwrBz58eeokk09GCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: public/front
 path: /
 methods:
   - GET
   - HEAD
 auth: none
+required_caps:
+  - ryeos.serve.route.public/front
 limits:
   body_bytes_max: 0
   timeout_ms: 5000

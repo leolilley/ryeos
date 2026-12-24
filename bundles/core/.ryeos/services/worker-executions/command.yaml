@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T23:10:10Z:a89090577d5ffa178d174b025c669c63d2aa26d5b143123b51dc862b82f43101:ed25519.bYAEhYrB5tKneHLP3Ty9OA60OxKqudhmBRM6MhpJx2BN6Zva2GG2e8PNotxWPMptIOgg3sb45yHoQDrg7qXDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:01:55Z:4138aeddf2974d1ba6f1f4d688194ddb99137189cd8ccdfc26df5a6e509017ca:ed25519.IBIO9cYtYsaGLwL5GUhWNvg0NkB5lG1kTKJsgj60DTwf5f76gt0es9zWq6nLMzoJZJR+qkmaHIgLyuy8iJAgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -6,6 +6,7 @@ owner:
   request_field: chain_root_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.worker-executions/command"]
 # A routed command is the thread act its route is: the execution's worker
 # item signs the word for each route of its set (`route_acts`), read for the

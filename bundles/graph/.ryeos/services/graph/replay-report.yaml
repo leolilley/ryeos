@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:56Z:8d97eaa7bbde8b4662d8f5e53e6575963db39b88f22ed71ee2e332ed313221ed:ed25519.N/ZW7idRdXR/aUYENWZ98FROQZhfWWmWzewf06hQGu7tfSU+6QgU2aeWAxwBBb4LdW8bPmRx6vniIyrpS/xLBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:01Z:53df7eaeeb73eab7214ba7b84e27447dd89ec97e042ec06664d7e2cd0a3e5d4b:ed25519.Cwkm7cUZVO+So0H6QLe1wQYvHfNJT8wvle5jvxhzvptB853eD6Ccc/d6ulbCPmveFgHl7NiNKlEs+2zWkWvBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: graph.replay-report
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.graph/replay-report"]

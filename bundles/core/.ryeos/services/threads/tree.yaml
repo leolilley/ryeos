@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:953483528e503c00df7e3e8e34c5d44d802ee14c7fe10bbf8079f5b4dbec4cff:ed25519.DRfMKVobDclkzjAGkY/oXmH28DwQIgChWAABoeUfYCyHHlopYWKJAv1G6cpzoqFXGieA7kdpC2bSjOLx+YcdAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:ace9ef003b521cb9a12d8da4ba7b296a86bb341b53493fdb75db8f8c5c9ef92b:ed25519.0QOIf2v7sdFJnkvCLqNJhexNXcbx7PZphhsTGVs+aaphZM3zkRofpMHiyU5RxcSMnzr56146sIm5bhZSJ43lBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "tree"
 kind: service
@@ -7,6 +7,7 @@ owner:
   record_kind: thread
   of: caller
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

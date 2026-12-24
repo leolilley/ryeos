@@ -23,6 +23,7 @@
 mod act;
 pub mod apply;
 pub mod bundle_apply;
+pub mod bundle_apply_plan;
 pub mod contract;
 pub mod deliver;
 mod envelope;
