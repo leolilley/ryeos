@@ -95,6 +95,7 @@ async fn dispatch_probe(
         },
         source_file: "/test/probe-source-address.yaml".into(),
         public: false,
+        required_caps: Vec::new(),
         authority: None,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));

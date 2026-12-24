@@ -112,6 +112,102 @@ fn the_routing_capabilities_belong_to_the_full_role_and_to_no_other_shipped_role
     }
 }
 
+#[test]
+fn the_caller_roles_check_reads_each_named_role_and_refuses_one_the_node_lacks() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    use ryeos_node_runtime::role_gate::{CALLER_ROLE_UNKNOWN, require_caller_roles_installed};
+
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let node = state.identity.fingerprint();
+    let policy = |no_key: &str, token: Option<&str>| {
+        caller_roles::read(&serde_json::json!({
+            "schema": 1,
+            "no_key": no_key,
+            "unknown_key": {"token": token, "listed": null, "open": null},
+        }))
+        .unwrap()
+    };
+    // The test state reads every bundle of the tree, the UI's among them.
+    for shipped in ["no-key", "no-key-ui"] {
+        require_caller_roles_installed(&state.engine, &policy(shipped, Some("full")), node)
+            .unwrap_or_else(|error| panic!("{shipped}: {error:#}"));
+    }
+    for (policy, field, role) in [
+        (policy("no-such-role", None), "`no_key`", "no-such-role"),
+        (
+            policy("no-key", Some("no-such-role")),
+            "`unknown_key.token`",
+            "no-such-role",
+        ),
+    ] {
+        let refusal = format!(
+            "{:#}",
+            require_caller_roles_installed(&state.engine, &policy, node).unwrap_err()
+        );
+        assert!(
+            refusal.starts_with(CALLER_ROLE_UNKNOWN)
+                && refusal.contains(field)
+                && refusal.contains(role),
+            "{refusal}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_keyless_request_holds_exactly_the_no_key_role_and_no_identity() {
+    use ryeos_api::routes::invocation::RouteInvocationResult;
+
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let verifier = ryeos_api::routes::invokers::compile_auth_invoker("none", None, "health/status")
+        .expect("the none verifier compiles");
+    let principal = match verifier
+        .invoke(ryeos_api::routes::invocation::RouteInvocationContext {
+            route_id: "health/status".into(),
+            method: axum::http::Method::GET,
+            uri: "/health".parse().unwrap(),
+            captures: Default::default(),
+            headers: axum::http::HeaderMap::new(),
+            body_raw: vec![],
+            input: serde_json::Value::Null,
+            principal: None,
+            workspace_lifeline: None,
+            launch_timings: None,
+            state: state.clone(),
+            publication: None,
+            webhook_dedupe: std::sync::Arc::new(
+                ryeos_api::routes::webhook_dedupe::WebhookDedupeStore::new(),
+            ),
+            arrival: Default::default(),
+        })
+        .await
+        .expect("a keyless caller is the anonymous identity")
+    {
+        RouteInvocationResult::Principal(principal) => principal,
+        _ => panic!("the none verifier answers with a principal"),
+    };
+    let role = Role::read_live(&state.engine, "no-key", state.identity.fingerprint()).unwrap();
+    let mut held = principal.scopes.clone();
+    held.sort();
+    let mut names: Vec<String> = role.capabilities.iter().map(|c| c.name.clone()).collect();
+    names.sort();
+    assert_eq!(
+        held, names,
+        "a keyless caller's scopes are the no-key role's"
+    );
+    let context = principal.handler_context();
+    assert!(!context.verified);
+    let grant = context
+        .caller_grant
+        .expect("the no-key role's grant rides along");
+    assert_eq!(
+        grant.identity, None,
+        "the anonymous identity owns no record"
+    );
+    assert_eq!(grant.entries.len(), names.len());
+}
+
 /// A person's role names the role they keep after a grant ends, and that role
 /// names none of its own, so reading `full` reads the leaver role too.
 #[test]

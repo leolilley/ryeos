@@ -1318,6 +1318,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.project.move",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::ProjectRegistrationArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::project_move),
+        recovery: Recovery {
+            record: "the owner's registration record under the project name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "moving a checkout to the path it already has, or one already moved, changes nothing",
+        },
+    },
+    OperationSpec {
         id: "node.principal.pin",
         authority_bearing: true,
         local_socket_only: true,
@@ -1481,13 +1504,14 @@ mod tests {
             "node.authoring.rotate",
             "node.project.register",
             "node.project.unregister",
+            "node.project.move",
             "node.principal.pin",
             "node.principal.unpin",
             "node.bundle-release.abandon-record",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 46);
+        assert_eq!(operations().len(), 47);
     }
 
     #[test]
@@ -1553,6 +1577,7 @@ mod tests {
                 "node.authoring.rotate",
                 "node.project.register",
                 "node.project.unregister",
+                "node.project.move",
                 "node.principal.pin",
                 "node.principal.unpin",
             ]
@@ -1640,7 +1665,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 28);
     }
 
     #[test]

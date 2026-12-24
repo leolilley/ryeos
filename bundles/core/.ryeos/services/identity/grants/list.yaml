@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:a28a249de59d6b8321008ad80e9b54fe8b8043d46bc87b8feaf6382948e9c144:ed25519.BPHRhgrUcXNdAKYvVn8vKcd0ca5tGSeKdnkIb8kAVuakB6M3VezgEn6uVN73TCfI9iglUbU49cZXbV1XTxxvCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:cdc8a603433b8c91af9c4960f8b6ef1e1bb9fdcc14c4479374c7c77093d8b2a7:ed25519.ZC2SXsWun/Dtimlu16aBIxVvapnzj+FHORM9XD2lEl7a6G++7YMFjq+X60Ou6QUk3cYb+6z35HwTULBO7p+bAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: both
 state_access: read_only_existing
 record_thread: false

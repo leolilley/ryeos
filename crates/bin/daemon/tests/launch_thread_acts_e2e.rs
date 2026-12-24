@@ -801,6 +801,158 @@ async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -
     Ok(())
 }
 
+/// A thread's status as `threads/get` projects it.
+async fn status_of(daemon: &DaemonHarness, project: &Path, thread: &str) -> Result<String> {
+    let (status, read) = call(
+        daemon,
+        project,
+        "service:threads/get",
+        json!({"thread_id": thread}),
+    )
+    .await?;
+    anyhow::ensure!(status.is_success(), "threads/get failed: {status} {read:#}");
+    read.pointer("/result/thread/status")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .with_context(|| format!("threads/get returned no status: {read:#}"))
+}
+
+/// Whether a thread status is one a thread no longer leaves.
+fn is_terminal(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "failed" | "cancelled" | "killed" | "timed_out" | "continued"
+    )
+}
+
+/// An act sent to a thread that is still running answers from the acts its
+/// launch sealed, not from the item as it reads now: the item is re-signed
+/// with other modes while the turn is held open, the node restarts, and an
+/// interrupt reaches the running thread, which refuses it with the sealed
+/// mode `none` even though the item now says `mid_turn`.
+///
+/// A finished thread is refused before its act mode is read, so the
+/// finished-thread case above cannot show which facts the answer uses; this
+/// one holds a stub turn open for that reason. A host that cannot qualify
+/// process scopes fails here when `RYEOS_TEST_REQUIRE_PROCESS_SCOPES` is set and
+/// otherwise reports that it skipped the proof.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_thread_answers_an_act_from_the_modes_its_launch_sealed() -> Result<()> {
+    let (mut daemon, fixture) = DaemonHarness::start_fast_development_hosted_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_claude_code(state_path, fixture)?;
+            plant_stub_environment(state_path, fixture)?;
+            plant_acts_item(state_path, fixture, "none", "none", "none")
+        },
+        |_| {},
+    )
+    .await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "held",
+        ACTS_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"duration_ms": 300_000, "outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    let (status, body) = daemon
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": "graph:held",
+                "ref_bindings": {},
+                "project_path": project.path(),
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                )
+                .retain_child_results()?,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "graph launch returned {status}: {body:#}"
+    );
+
+    // The turn is in flight once a worker thread records its second contact
+    // (the session start first, the turn start second), and the stub holds it.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let worker = loop {
+        let events = daemon.principal_events().await;
+        let mut per_thread: BTreeMap<&str, usize> = BTreeMap::new();
+        for (thread, event, _) in &events {
+            if event == "hosted_command.contacting" {
+                *per_thread.entry(thread.as_str()).or_default() += 1;
+            }
+        }
+        if let Some((thread, _)) = per_thread.into_iter().find(|(_, count)| *count >= 2) {
+            break thread.to_owned();
+        }
+        if Instant::now() >= deadline {
+            let stderr = daemon.drain_stderr_nonblocking().await;
+            if stderr.contains("qualified node process-scope support") {
+                common::process_scopes::skip_or_fail_unqualified(
+                    "launch thread acts suite: no qualified node process-scope support",
+                );
+                eprintln!(
+                    "SKIPPED: the running-thread acts proof did not run on this host (no process-scope support)"
+                );
+                return Ok(());
+            }
+            anyhow::bail!("the held turn never started.\n--- daemon stderr ---\n{stderr}");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+
+    let none = json!({"interrupt": "none", "followup": "none", "decline": "none"});
+    let before = status_of(&daemon, project.path(), &worker).await?;
+    assert!(
+        !is_terminal(&before),
+        "the worker thread must be running when the item is re-signed, found `{before}`"
+    );
+    assert_eq!(
+        acts_of(&daemon, project.path(), &worker).await?,
+        Some(none.clone())
+    );
+
+    plant_acts_item(
+        &daemon.state_path.clone(),
+        &fixture,
+        "mid_turn",
+        "between_turns",
+        "in_reply",
+    )?;
+    daemon.restart().await?;
+
+    let after = status_of(&daemon, project.path(), &worker).await?;
+    assert!(
+        !is_terminal(&after),
+        "the worker thread must still be running when the act is sent, found `{after}`"
+    );
+    assert_eq!(
+        acts_of(&daemon, project.path(), &worker).await?,
+        Some(none),
+        "the running thread keeps the acts its launch sealed"
+    );
+    let (status, refused) = call(
+        &daemon,
+        project.path(),
+        "service:commands/submit",
+        json!({"thread_id": worker, "command_type": "interrupt"}),
+    )
+    .await?;
+    assert_eq!(status.as_u16(), 409, "{refused:#}");
+    assert_eq!(refused["code"], "thread_act_not_supported", "{refused:#}");
+    assert_eq!(
+        refused["mode"], "none",
+        "the item now signs mid_turn, the running thread's launch sealed none: {refused:#}"
+    );
+    Ok(())
+}
+
 /// The capabilities one holder's graph declares, bar the worker's own: the
 /// environment config it binds and the dedicated-session acts it follows
 /// through.

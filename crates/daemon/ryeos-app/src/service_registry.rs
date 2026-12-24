@@ -289,6 +289,55 @@ pub fn extract_issues_authority(
     }
 }
 
+/// A refusal of a service item's `requires_fresh_act` field. There is no
+/// default: an item that omits or misspells it is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiresFreshActRefusal {
+    Missing,
+    Invalid,
+}
+
+impl RequiresFreshActRefusal {
+    /// Stable machine-readable refusal code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing => "service_requires_fresh_act_missing",
+            Self::Invalid => "service_requires_fresh_act_invalid",
+        }
+    }
+}
+
+impl std::fmt::Display for RequiresFreshActRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => write!(
+                f,
+                "service item must declare `requires_fresh_act: true | false`"
+            ),
+            Self::Invalid => write!(f, "service field 'requires_fresh_act' must be a boolean"),
+        }
+    }
+}
+
+impl std::error::Error for RequiresFreshActRefusal {}
+
+/// Code of the refusal a service that requires a fresh act answers with when
+/// the call is not itself the act of the person it acts for.
+pub const FRESH_REQUEST_REQUIRED: &str = "fresh_request_required";
+
+/// Whether the service may be reached only by a call that is itself the act
+/// of the person it acts for (`true`), not by a call made from inside a run.
+/// The item's own field is the only source; absent values are refused.
+pub fn extract_requires_fresh_act(
+    metadata_extra: &HashMap<String, Value>,
+) -> Result<bool, RequiresFreshActRefusal> {
+    match metadata_extra.get("requires_fresh_act") {
+        None | Some(Value::Null) => Err(RequiresFreshActRefusal::Missing),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(RequiresFreshActRefusal::Invalid),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StandaloneStateAccess {
     ReadWrite,
@@ -440,6 +489,35 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), value.clone()))
             .collect()
+    }
+
+    #[test]
+    fn requires_fresh_act_is_required_and_boolean() {
+        for (value, code) in [
+            (None, "service_requires_fresh_act_missing"),
+            (Some(Value::Null), "service_requires_fresh_act_missing"),
+            (
+                Some(serde_json::json!("true")),
+                "service_requires_fresh_act_invalid",
+            ),
+            (
+                Some(serde_json::json!(1)),
+                "service_requires_fresh_act_invalid",
+            ),
+        ] {
+            let metadata = match value {
+                Some(value) => metadata_of(&[("requires_fresh_act", value)]),
+                None => HashMap::new(),
+            };
+            assert_eq!(
+                extract_requires_fresh_act(&metadata).unwrap_err().code(),
+                code
+            );
+        }
+        for value in [true, false] {
+            let metadata = metadata_of(&[("requires_fresh_act", serde_json::json!(value))]);
+            assert_eq!(extract_requires_fresh_act(&metadata), Ok(value));
+        }
     }
 
     #[test]

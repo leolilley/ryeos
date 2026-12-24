@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:26Z:e5712ad5d2dbb0c5e9b194487e57bf7bfe5adf57a678c49a4f9ac6dd45903ca4:ed25519.Crq8iuBk67Z6y1hChiObbn1zSB0Lsqx6VUJ5SuE/b2g7YaajKAROWvfQFYTPqqLc436Xl5NOabbpacSOC528AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:e81ee5ef366bd51deb83882c653a11af0273b0ec87f1c86ed096fe3f08d5260b:ed25519.nRJ+5iPqr5fqpfdPUaC8gSG1RMudmEILgestlUBeX5KGI1vioLVEhikULGwnN44yAb5rOsudfieEtjyL+aDUCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-release-finalize
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: bundle-release.substrate-release-finalize
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

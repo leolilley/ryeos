@@ -479,9 +479,7 @@ impl Authorizer {
         policy: &AuthorizationPolicy,
         target: &Target,
     ) -> Result<Proof, Refusal> {
-        let AuthorizationPolicy::Protected { all_of } = policy else {
-            return Ok(Proof::empty());
-        };
+        let AuthorizationPolicy::Protected { all_of } = policy;
         let mut proof = Proof::empty();
         for clause in all_of {
             let mut refusal: Option<Refusal> = None;

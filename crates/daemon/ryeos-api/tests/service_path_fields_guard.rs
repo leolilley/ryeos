@@ -730,6 +730,11 @@ const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
         "the claiming key's own public key, admitted only under a one-time token and the claim signature",
     ),
     (
+        "projects/open",
+        "project_key",
+        "a pid:v1 project key with its checkout id, which only selects one row of the caller's own registry; the root the handler opens comes from that row's node registration, never from the field, and an unregistered key is refused",
+    ),
+    (
         "records/get",
         "key",
         "a record key inside the caller's readable records; cross-principal reads by key are covered by the two-person isolation test",
