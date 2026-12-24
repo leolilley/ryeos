@@ -168,6 +168,83 @@ async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
     h.stop_gracefully().await.expect("stop the node");
 }
 
+/// Find the planted worker executable under the fixture bundle.
+fn planted_worker(h: &DaemonHarness) -> std::path::PathBuf {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some("local-route-worker") {
+                out.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(
+        &h.state_path
+            .join(".ryeos/bundles")
+            .join(local_worker_route::BUNDLE),
+        &mut found,
+    );
+    assert_eq!(found.len(), 1, "one planted worker executable: {found:?}");
+    found.remove(0)
+}
+
+/// With the worker gone, the recorded request still answers with the recorded
+/// bytes, and a request with no record fails with the provider's error. The
+/// route has no network to cut (its worker is a local process on an inherited
+/// socket), so the proof that a replay needs nothing outside the node is that
+/// it does not need the only thing the route could reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_request_replays_with_the_worker_gone_and_a_new_request_fails() {
+    let (mut h, fixture, project) = start_with_route().await;
+    let first = run_directive(&mut h, project.path(), ROUTE_A).await;
+    // A request the record does not cover: the same route, another prompt.
+    let original = project.path().join(".ryeos/directives/test/local_route.md");
+    let other = std::fs::read_to_string(&original)
+        .expect("read the planted directive")
+        .replace("name: local_route", "name: local_route_new")
+        .replace("Say anything.", "Say something else.");
+    std::fs::write(
+        project
+            .path()
+            .join(".ryeos/directives/test/local_route_new.md"),
+        other,
+    )
+    .expect("plant the uncovered request");
+    common::process_scopes::hand_over(project.path())
+        .expect("hand the project to the node account");
+    let _ = &fixture;
+
+    std::fs::remove_file(planted_worker(&h)).expect("remove the worker executable");
+
+    let replayed = run_directive(&mut h, project.path(), ROUTE_A).await;
+    assert_eq!(
+        replayed, first,
+        "the recorded request returns the recorded bytes with no worker"
+    );
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        h.post_execute(
+            "directive:test/local_route_new",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("the uncovered request answers within 60s")
+    .expect("post /execute");
+    assert!(
+        status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true),
+        "a request with no record cannot be answered without the worker: {body:#}"
+    );
+    h.stop_gracefully().await.expect("stop the node");
+}
+
 /// A second signed route, another provider record naming another model and
 /// another worker item, is recorded and replayed the same way: its records
 /// are its own, and nothing engine-side knows either route by name.
