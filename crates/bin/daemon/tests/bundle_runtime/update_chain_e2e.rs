@@ -228,7 +228,10 @@ fn built_set_digest(b: &DaemonHarness, published: &PublishedSet) -> String {
     let digest = queue_update(&b.state_path, &key, &probe);
     stage(&b.state_path, &digest, &probe, coordinate);
     let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
-    let refusal = report.refused.first().expect("the probe is refused");
+    let refusal = report
+        .refused
+        .first()
+        .unwrap_or_else(|| panic!("the probe is refused: {:?}", report.log_lines()));
     let detail = format!("{refusal:?}");
     detail
         .split("builds installed set ")
@@ -252,7 +255,7 @@ async fn update(b: &mut DaemonHarness, published: &PublishedSet) -> String {
     assert!(
         report.applied.is_empty(),
         "the run stopped before the effect: {:?}",
-        report.applied
+        report.log_lines()
     );
     let node = node_identity(&b.state_path);
     let receipts =
