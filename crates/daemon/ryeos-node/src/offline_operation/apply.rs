@@ -29,6 +29,8 @@ use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 use serde_json::{Value, json};
 
 pub use ledger::{LEDGER_KEEP, LEDGER_ROTATE_AT, Ledger, LedgerState};
+#[cfg(feature = "test-support")]
+pub use ledger::{append_fixture_receipt, append_fixture_receipts};
 
 use super::contract::{
     REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody, SignedReceipt, SignedRequest, bound_result,

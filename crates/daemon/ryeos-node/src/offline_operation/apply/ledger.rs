@@ -226,6 +226,46 @@ impl<'a> Ledger<'a> {
     }
 }
 
+/// Record the applied receipt a live apply writes for `request` with `result`,
+/// so a fixture node's chain has the receipt boot looks for.
+#[cfg(feature = "test-support")]
+pub fn append_fixture_receipt(
+    app_root: &std::path::Path,
+    node: &NodeIdentity,
+    request: SignedRequest,
+    result: Value,
+) -> Result<()> {
+    append_fixture_receipts(app_root, node, std::iter::once((request, result)))
+}
+
+/// Record several applied receipts one after the other, as a long-lived node
+/// accumulates them, so the ledger's rotation can be driven in a fixture.
+#[cfg(feature = "test-support")]
+pub fn append_fixture_receipts(
+    app_root: &std::path::Path,
+    node: &NodeIdentity,
+    receipts: impl IntoIterator<Item = (SignedRequest, Value)>,
+) -> Result<()> {
+    let store = Store::for_app_root(app_root);
+    let ledger = Ledger::new(&store, node);
+    let mut state = ledger.load()?;
+    for (request, result) in receipts {
+        state = ledger
+            .append(
+                &state,
+                ReceiptDraft {
+                    request,
+                    measured_preconditions: Default::default(),
+                    result,
+                    discarded_grant_digests: Vec::new(),
+                    signer_public_key: None,
+                },
+            )?
+            .1;
+    }
+    Ok(())
+}
+
 /// What the application records about one applied request.
 pub(super) struct ReceiptDraft {
     pub request: SignedRequest,

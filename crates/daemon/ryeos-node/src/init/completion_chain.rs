@@ -199,16 +199,6 @@ pub(super) struct Verifier<'a> {
         &'a dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 }
 
-/// What a missing apply receipt means to the one judging a chain. Boot
-/// refuses it. A reseal, which ends the chain and signs a new root, reads it
-/// as the ledger having dropped the receipt: every signature and link is still
-/// checked, and the embedded signed request still verifies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MissingReceipt {
-    Refuse,
-    ReadAsDropped,
-}
-
 /// What the offline-operation ledger holds about one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Receipt {
@@ -891,7 +881,6 @@ pub(super) fn verify_head_chain(
     node_key: &PublicKey,
     operator_key: &dyn Fn(&str) -> Result<PublicKey>,
     root_operations: &[&str],
-    missing_receipt: MissingReceipt,
 ) -> Result<()> {
     let onboarding = head_path
         .parent()
@@ -926,9 +915,7 @@ pub(super) fn verify_head_chain(
                     .unwrap_or_default()
                     .to_owned(),
             ),
-            None if read.dropped > 0 || missing_receipt == MissingReceipt::ReadAsDropped => {
-                Receipt::Dropped
-            }
+            None if read.dropped > 0 => Receipt::Dropped,
             None => Receipt::Absent,
         })
     };
@@ -1006,6 +993,58 @@ pub fn write_test_fixture_successor(
     document["signature"] = Value::String(signature);
     let successor = Link::parse(serde_json::to_vec_pretty(&document)?)?;
     write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
+/// Record the applied receipt a live apply writes for `request`, naming the
+/// head successor the fixture just wrote, as the live delivery does.
+#[cfg(feature = "test-support")]
+pub fn write_test_fixture_apply_receipt(app_root: &Path, request: &SignedRequest) -> Result<()> {
+    let head_path = super::init_completion_path(app_root);
+    let bytes =
+        lillux::read_regular_file_bounded_no_follow(&head_path, super::INIT_COMPLETION_MAX_BYTES)?;
+    let head = Link::parse(bytes)?;
+    let node = crate::offline_operation::apply::node_identity(app_root)
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .context("the node has no identity; it is not initialized")?;
+    crate::offline_operation::apply::append_fixture_receipt(
+        app_root,
+        &node,
+        request.clone(),
+        serde_json::json!({ RECEIPT_SUCCESSOR_KEY: head.digest }),
+    )
+}
+
+/// Record enough later applied receipts that the ledger rotates and drops the
+/// oldest, as a node that has applied many requests since does.
+#[cfg(feature = "test-support")]
+pub fn write_test_fixture_aged_out_receipts(app_root: &Path) -> Result<()> {
+    use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
+    let node = crate::offline_operation::apply::node_identity(app_root)
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .context("the node has no identity; it is not initialized")?;
+    let key = lillux::crypto::generate_signing_key();
+    let requests = (0..=crate::offline_operation::apply::LEDGER_ROTATE_AT).map(|tag| {
+        let request = SignedRequest::sign(
+            RequestBody {
+                schema: REQUEST_SCHEMA.to_owned(),
+                node_fingerprint: node.fingerprint().to_owned(),
+                signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&key.public_key()),
+                signer_grant_digest: None,
+                signer_origin_site_id: None,
+                operation: "node.allow-restart".to_owned(),
+                arguments: serde_json::json!({ "tag": tag }),
+                inputs: Default::default(),
+                expected_result: Default::default(),
+                precondition: Default::default(),
+                issued_at: "2026-12-24T00:00:00Z".to_owned(),
+                not_after: "2026-12-24T01:00:00Z".to_owned(),
+            },
+            &key,
+        )
+        .expect("sign a filler request");
+        (request, serde_json::json!({ "tag": tag }))
+    });
+    crate::offline_operation::apply::append_fixture_receipts(app_root, &node, requests)
 }
 
 /// Write a successor of a `node.bundle-set.update` as the head, for a fixture

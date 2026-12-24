@@ -75,7 +75,10 @@ pub mod update_proof;
 
 pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
-pub use completion_chain::{write_test_fixture_successor, write_test_fixture_update_successor};
+pub use completion_chain::{
+    write_test_fixture_aged_out_receipts, write_test_fixture_apply_receipt,
+    write_test_fixture_successor, write_test_fixture_update_successor,
+};
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
 };
@@ -2781,12 +2784,8 @@ pub fn seal_test_fixture_init_completion(
 /// The active-selection digest the completion on disk records, read without
 /// judging the completion, as a reseal carries it forward.
 fn carried_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
-    // The head is judged in full: every signature and link. Only a missing
-    // apply receipt is read as dropped, because this reseal ends the chain.
-    Ok(
-        read_sealed_completion_with(app_root, completion_chain::MissingReceipt::ReadAsDropped)?
-            .and_then(|sealed| sealed.document.body.active_selection_digest),
-    )
+    Ok(read_sealed_completion(app_root)?
+        .and_then(|sealed| sealed.document.body.active_selection_digest))
 }
 
 /// The active-selection digest the node's verified completion pins; `None`
@@ -2822,13 +2821,6 @@ struct SealedCompletion {
 }
 
 fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
-    read_sealed_completion_with(app_root, completion_chain::MissingReceipt::Refuse)
-}
-
-fn read_sealed_completion_with(
-    app_root: &Path,
-    missing_receipt: completion_chain::MissingReceipt,
-) -> Result<Option<SealedCompletion>> {
     let path = init_completion_path(app_root);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -2915,7 +2907,6 @@ fn read_sealed_completion_with(
             &node_key,
             &lineage_lookup,
             COMPLETION_OPERATIONS,
-            missing_receipt,
         )?;
     }
 
