@@ -186,8 +186,26 @@ fn a_second_init_over_a_node_with_two_genesis_holders_succeeds() {
     assert_second_init_writes_no_genesis(app_root.path(), home.path(), &key_path, Some(&holder));
 }
 
+fn volume_key_path(app_root: &Path) -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path()
+}
+
+/// The authority log keeps what it held and gains only core's re-admission.
+fn assert_only_core_readmitted(app: &Path, log_before: &[String]) {
+    let log_after = log_lines(app);
+    assert!(
+        log_after.starts_with(log_before),
+        "init rewrote entries the log already held"
+    );
+    let added = &log_after[log_before.len()..];
+    assert!(!added.is_empty(), "re-admitting core is a logged act");
+    for line in added {
+        assert_eq!(entry_kind(line), "bundle_install", "{line}");
+    }
+}
+
 #[test]
-fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
+fn node_upgrade_over_a_supplied_key_node_is_refused_typed_and_a_hand_init_restores_core() {
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = supplied_key(held.path());
     let app_root = tempfile::tempdir().expect("app root");
@@ -200,63 +218,76 @@ fn node_upgrade_applies_over_a_node_set_up_with_an_operator_key() {
         .join("node/bundle-admissions/core.json");
     std::fs::remove_file(&record).expect("init admitted core");
     let bundles = common::workspace_root().join("bundles");
-    let plan = ryeos(
-        app,
-        home,
-        &[
+    let upgrade = |extra: &[&str]| {
+        let mut args = vec![
             "node",
             "upgrade",
             "--app-root",
             text(app),
             "--source",
             text(&bundles),
-            "--dry-run",
-        ],
-    );
-    let printed_plan = printed(&plan);
+        ];
+        args.extend_from_slice(extra);
+        ryeos(app, home, &args)
+    };
+    let printed_plan = printed(&upgrade(&["--dry-run"]));
     let digest = printed_plan
         .lines()
         .find_map(|line| line.strip_prefix("plan digest: "))
         .unwrap_or_else(|| panic!("the plan prints its digest: {printed_plan}"))
         .trim()
         .to_owned();
-    // The grants are what a re-admission must leave alone; admitting core is
-    // itself a logged act, so the log is not compared here.
-    let before = authority_files(app, &["node/auth"]);
-    let log_before = log_lines(app);
-    let applied = ryeos(
-        app,
-        home,
-        &[
-            "node",
-            "upgrade",
-            "--app-root",
-            text(app),
-            "--source",
-            text(&bundles),
-            "--replace-node-policy-generation",
-            "--replace-substrate-identity",
-            "--confirm",
-            &digest,
-        ],
-    );
-    assert!(applied.status.success(), "{}", printed(&applied));
-    assert!(record.exists(), "the upgrade's init admitted core again");
-    assert_eq!(
-        before,
-        authority_files(app, &["node/auth"]),
-        "the upgrade's init changed a grant"
-    );
-    // The log only grows, its genesis entries stay as written, and what the
-    // upgrade added is core's re-admission and nothing of genesis.
-    let log_after = log_lines(app);
+    let files_before = authority_files(app, &["node/authority-log", "node/auth"]);
+    let refused = upgrade(&[
+        "--replace-node-policy-generation",
+        "--replace-substrate-identity",
+        "--confirm",
+        &digest,
+    ]);
+    let shown = printed(&refused);
     assert!(
-        log_after.starts_with(&log_before),
-        "the upgrade's init rewrote entries the log already held"
+        !refused.status.success() && shown.contains("operator_key_required"),
+        "{shown}"
     );
-    let added = &log_after[log_before.len()..];
-    assert!(!added.is_empty(), "re-admitting core is a logged act");
-    for line in added {
-        assert_eq!(entry_kind(line), "bundle_install", "{line}");
-    }
+    assert!(
+        !volume_key_path(app).exists(),
+        "the refused init left a key on the volume"
+    );
+    assert_eq!(
+        files_before,
+        authority_files(app, &["node/authority-log", "node/auth"]),
+        "the refused init changed the authority log or a grant"
+    );
+    assert!(!record.exists(), "the refused init admitted nothing");
+    // The hand step restores core; the log keeps its genesis entries.
+    let log_before = log_lines(app);
+    let grants_before = authority_files(app, &["node/auth"]);
+    init_report(app, home, &key_path, None);
+    assert!(record.exists(), "the hand init admitted core again");
+    assert_only_core_readmitted(app, &log_before);
+    assert_eq!(grants_before, authority_files(app, &["node/auth"]));
+}
+
+#[test]
+fn a_key_stray_on_the_volume_is_refused_naming_both_fingerprints_until_it_is_removed() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = supplied_key(held.path());
+    let app_root = tempfile::tempdir().expect("app root");
+    let home = tempfile::tempdir().expect("home");
+    let (app, home) = (app_root.path(), home.path());
+    init_report(app, home, &key_path, None);
+    let stray_path = volume_key_path(app);
+    std::fs::create_dir_all(stray_path.parent().unwrap()).unwrap();
+    let stray = lillux::crypto::create_signing_key(&stray_path).expect("a stray key");
+    let stray_fp = ryeos_engine::trust::compute_fingerprint(&stray.public_key());
+    let refused = init(app, home, &key_path, None);
+    let shown = printed(&refused);
+    assert!(
+        !refused.status.success()
+            && shown.contains("operator_key_stray_on_volume")
+            && shown.contains(&stray_fp),
+        "{shown}"
+    );
+    std::fs::remove_file(&stray_path).unwrap();
+    init_report(app, home, &key_path, None);
 }

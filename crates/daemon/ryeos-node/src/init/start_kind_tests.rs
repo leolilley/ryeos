@@ -196,3 +196,66 @@ fn a_supplied_key_first_run_that_failed_midway_completes_when_run_again() {
     assert!(!report.user_key_fingerprint.is_empty());
     assert!(init_completion_path(&state).exists());
 }
+
+fn write_genesis(state: &Path, fingerprint: &str) {
+    let path = ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).operator_genesis_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        serde_json::json!({ "operator_fingerprint": fingerprint }).to_string(),
+    )
+    .unwrap();
+}
+
+fn volume_key(state: &Path) -> String {
+    let path = key_file(state);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let key = lillux::crypto::create_signing_key(&path).unwrap();
+    compute_fingerprint(&key.public_key())
+}
+
+#[test]
+fn a_keyless_init_over_a_node_whose_key_was_supplied_is_refused_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    write_genesis(root.path(), &"a".repeat(64));
+    let before = fs::read_dir(root.path().join(ryeos_engine::AI_DIR).join("node"))
+        .unwrap()
+        .count();
+    let error = require_operator_key_a_keyless_init_may_use(root.path(), &key_file(root.path()))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").starts_with("operator_key_required:"),
+        "{error:#}"
+    );
+    assert!(!key_file(root.path()).exists());
+    let after = fs::read_dir(root.path().join(ryeos_engine::AI_DIR).join("node"))
+        .unwrap()
+        .count();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn a_key_on_the_volume_that_is_not_the_genesis_is_refused_naming_both_fingerprints() {
+    let root = tempfile::tempdir().unwrap();
+    let stray = volume_key(root.path());
+    let recorded = "b".repeat(64);
+    write_genesis(root.path(), &recorded);
+    for error in [
+        require_operator_key_a_keyless_init_may_use(root.path(), &key_file(root.path()))
+            .unwrap_err(),
+        refuse_stray_volume_operator_key(root.path(), &key_file(root.path())).unwrap_err(),
+    ] {
+        let text = format!("{error:#}");
+        assert!(text.starts_with("operator_key_stray_on_volume:"), "{text}");
+        assert!(text.contains(&stray) && text.contains(&recorded), "{text}");
+    }
+}
+
+#[test]
+fn a_keyless_init_is_allowed_where_the_volume_key_is_the_genesis_or_there_is_no_genesis() {
+    let root = tempfile::tempdir().unwrap();
+    require_operator_key_a_keyless_init_may_use(root.path(), &key_file(root.path())).unwrap();
+    let own = volume_key(root.path());
+    write_genesis(root.path(), &own);
+    require_operator_key_a_keyless_init_may_use(root.path(), &key_file(root.path())).unwrap();
+}

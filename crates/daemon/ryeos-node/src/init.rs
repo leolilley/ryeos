@@ -1265,11 +1265,15 @@ fn run_init_under_lock_on_storage(
                         "operator_key_supplied_with_entropy: an entropy contribution seeds a key \
                          this init creates; a supplied operator key is used as it is"
                     );
+                    refuse_stray_volume_operator_key(&opts.app_root, &user_key_path)?;
                     require_no_other_volume_operator_key(&user_key_path, &supplied)?;
                     (supplied.key, false, None)
                 }
-                None => load_or_create_operator_key(&user_key_path, contribution)
-                    .with_context(|| format!("user key at {}", user_key_path.display()))?,
+                None => {
+                    require_operator_key_a_keyless_init_may_use(&opts.app_root, &user_key_path)?;
+                    load_or_create_operator_key(&user_key_path, contribution)
+                        .with_context(|| format!("user key at {}", user_key_path.display()))?
+                }
             };
             let user_fp = compute_fingerprint(&user_key.public_key());
             refuse_operator_key_equal_to_existing_node_key(&node_key_path, &user_fp)?;
@@ -3805,6 +3809,73 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     }
     let signing_key = lillux::crypto::create_signing_key(path)?;
     Ok((signing_key, true))
+}
+
+/// The fingerprint the node's operator genesis records, or `None` for a root
+/// that has none yet.
+fn recorded_operator_fingerprint(app_root: &Path) -> Result<Option<String>> {
+    let path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
+    let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
+        .with_context(|| format!("read {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse operator genesis {}", path.display()))?;
+    Ok(value
+        .get("operator_fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
+}
+
+/// Refuses a key on the node's volume that is not the operator genesis's: a
+/// run without `--operator-key` over a node whose key was supplied makes one
+/// there, and it would be read as the node's own. The refusal names both
+/// fingerprints and the file, and writes nothing.
+fn refuse_stray_volume_operator_key(app_root: &Path, key_path: &Path) -> Result<()> {
+    let Some(recorded) = recorded_operator_fingerprint(app_root)? else {
+        return Ok(());
+    };
+    match fs::symlink_metadata(key_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("inspect key {}", key_path.display())),
+        Ok(_) => {
+            let volume = lillux::crypto::load_signing_key(key_path)?;
+            let volume = compute_fingerprint(&volume.public_key());
+            ensure!(
+                volume == recorded,
+                "operator_key_stray_on_volume: the key at {} has fingerprint {volume}, but this \
+                 node's operator genesis names {recorded}; an init run without --operator-key \
+                 made it. After checking that its fingerprint is not the genesis's, remove that \
+                 file, then run init with --operator-key and --operator-custody",
+                key_path.display()
+            );
+            Ok(())
+        }
+    }
+}
+
+/// An init without `--operator-key` over a node that has an operator genesis
+/// may only use the key on the node's volume: one whose key was supplied at
+/// its first run has none there, and the run is refused before it writes
+/// anything.
+fn require_operator_key_a_keyless_init_may_use(app_root: &Path, key_path: &Path) -> Result<()> {
+    refuse_stray_volume_operator_key(app_root, key_path)?;
+    if recorded_operator_fingerprint(app_root)?.is_some() {
+        match fs::symlink_metadata(key_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
+                "operator_key_required: this node's operator key was supplied at its first run \
+                 and is not on its volume; run init with --operator-key <path> --operator-custody \
+                 <file|hardware_store>"
+            ),
+            Err(error) => {
+                return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// A supplied operator key may stand beside no other operator key on the
