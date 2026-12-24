@@ -263,6 +263,19 @@ pub fn plant_directive_on(
     provider_id: &str,
     model: &str,
 ) -> Result<PathBuf> {
+    plant_directive_saying(project, rel, fixture, provider_id, model, "Say anything.")
+}
+
+/// The same directive with its own prompt: a request the other prompts'
+/// recorded answers do not cover.
+pub fn plant_directive_saying(
+    project: &Path,
+    rel: &str,
+    fixture: &FastFixture,
+    provider_id: &str,
+    model: &str,
+    prompt: &str,
+) -> Result<PathBuf> {
     let path = project.join(format!(".ryeos/directives/{rel}.md"));
     std::fs::create_dir_all(path.parent().context("directive has no parent")?)?;
     let stem = Path::new(rel)
@@ -287,7 +300,7 @@ limits:
   spend_usd: "0.01"
 continuation: false
 ---
-Say anything.
+{prompt}
 "#
     );
     std::fs::write(
