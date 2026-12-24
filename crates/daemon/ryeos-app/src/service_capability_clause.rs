@@ -8,7 +8,9 @@
 //!   request_field: command_type      # a dotted path of named fields
 //!   applies: always                  # always | record_named
 //!   cases:
-//!     - {value: interrupt, adds: <capability>}
+//!     - {value: interrupt, adds: <capability>, must_be_named: false}
+//!     - {value: stop, adds: <capability>, must_be_named: true,
+//!        refusal_code: <code>}
 //!     - {value: cancel, adds: nothing}
 //!   other_value: refused             # refused | nothing | <capability>
 //!   absent: refused                  # refused | nothing | <capability>
@@ -22,6 +24,11 @@
 //! so a request that creates one needs the item's own capability only; it is
 //! declared only beside an owner that names one record and creates it when
 //! the request names none.
+//!
+//! A case that adds a capability states `must_be_named`: when true, only a
+//! grant entry that names the capability meets it, never a wildcard. It may
+//! also state `refusal_code`, the code a caller turned away for lack of that
+//! capability is answered with. `nothing` carries neither.
 //!
 //! Every field is required: nothing is defaulted, and a malformed clause is
 //! refused, typed.
@@ -38,9 +45,30 @@ pub enum Requires {
     /// The item's own capabilities only.
     Nothing,
     /// The item's own capabilities and this one.
-    Capability(String),
+    Capability(Added),
     /// The request is refused.
     Refused,
+}
+
+/// A capability a case adds, with how a grant must hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub capability: String,
+    /// Only an entry that names the capability meets it; a wildcard never does.
+    pub must_be_named: bool,
+    /// The code a caller without it is answered with, in place of the gate's own.
+    pub refusal_code: Option<String>,
+}
+
+impl Added {
+    /// An added capability with no further condition.
+    pub fn plain(capability: &str) -> Self {
+        Self {
+            capability: capability.to_owned(),
+            must_be_named: false,
+            refusal_code: None,
+        }
+    }
 }
 
 /// When the clause is read.
@@ -94,6 +122,18 @@ pub struct DeclaredBy {
 }
 
 impl CapabilityByValue {
+    /// Every capability a case of this clause declares must be named, with
+    /// the refusal code the case states.
+    pub fn named(&self) -> Vec<Added> {
+        self.cases
+            .iter()
+            .filter_map(|(_, requires)| match requires {
+                Requires::Capability(added) if added.must_be_named => Some(added.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// What a request whose value at `request_field` is `value` requires.
     pub fn requires(&self, value: Option<&Value>) -> &Requires {
         let Some(value) = value.filter(|value| !value.is_null()) else {
@@ -234,7 +274,7 @@ fn declared_by(value: Option<&Value>) -> Result<Option<DeclaredBy>, ClauseRefusa
         record_field,
     }))
 }
-const CASE_KEYS: &[&str] = &["value", "adds"];
+const CASE_KEYS: &[&str] = &["value", "adds", "must_be_named", "refusal_code"];
 
 fn capability(text: &str) -> Result<String, ClauseRefusal> {
     ryeos_runtime::authorizer::Capability::parse(text)
@@ -242,11 +282,14 @@ fn capability(text: &str) -> Result<String, ClauseRefusal> {
         .map_err(|_| ClauseRefusal::CapabilityInvalid(text.to_owned()))
 }
 
-/// A case's `adds`: `nothing` or a capability.
+/// A case's `adds`: `nothing` or a capability. A capability here carries no
+/// condition; [`case`] adds the case's own.
 fn adds(value: Option<&Value>) -> Result<Requires, ClauseRefusal> {
     match value {
         Some(Value::String(text)) if text == "nothing" => Ok(Requires::Nothing),
-        Some(Value::String(text)) => capability(text).map(Requires::Capability),
+        Some(Value::String(text)) => {
+            capability(text).map(|text| Requires::Capability(Added::plain(&text)))
+        }
         Some(_) => Err(ClauseRefusal::Invalid("`adds` must be a string".to_owned())),
         None => Err(ClauseRefusal::Invalid(
             "each case must declare `adds`".to_owned(),
@@ -287,7 +330,46 @@ fn case(value: &Value) -> Result<(CaseValue, Requires), ClauseRefusal> {
         Some(Value::Bool(flag)) => CaseValue::Flag(*flag),
         _ => return Err(ClauseRefusal::ValueInvalid),
     };
-    Ok((value, adds(map.get("adds"))?))
+    let requires = match adds(map.get("adds"))? {
+        Requires::Capability(mut added) => {
+            added.must_be_named = match map.get("must_be_named") {
+                Some(Value::Bool(flag)) => *flag,
+                _ => {
+                    return Err(ClauseRefusal::Invalid(
+                        "a case that adds a capability must declare `must_be_named` as a boolean"
+                            .to_owned(),
+                    ));
+                }
+            };
+            added.refusal_code = match map.get("refusal_code") {
+                None => None,
+                Some(Value::String(code))
+                    if !code.is_empty()
+                        && code
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte == b'_') =>
+                {
+                    Some(code.clone())
+                }
+                Some(_) => {
+                    return Err(ClauseRefusal::Invalid(
+                        "`refusal_code` must be a lower-case word".to_owned(),
+                    ));
+                }
+            };
+            Requires::Capability(added)
+        }
+        other => {
+            if map.contains_key("must_be_named") || map.contains_key("refusal_code") {
+                return Err(ClauseRefusal::Invalid(
+                    "a case that adds nothing carries no `must_be_named` or `refusal_code`"
+                        .to_owned(),
+                ));
+            }
+            other
+        }
+    };
+    Ok((value, requires))
 }
 
 /// The item's clause, or `None` when it declares none.

@@ -19,6 +19,7 @@ fn judge_grant(
     let terms = GateTerms {
         required_caps: needed.to_vec(),
         exact,
+        named: Vec::new(),
         requires_fresh_act: false,
     };
     super::judge_grant(
@@ -433,6 +434,7 @@ fn a_fresh_act_service_refuses_a_call_that_is_not_the_persons_own() {
     let terms = GateTerms {
         required_caps: vec![LIST.to_owned()],
         exact: false,
+        named: Vec::new(),
         requires_fresh_act: true,
     };
     let scopes = vec![LIST.to_owned()];
@@ -577,5 +579,54 @@ fn every_shipped_fresh_act_service_is_refused_without_the_fact_and_admitted_with
         assert_eq!(refused.http_status(), StatusCode::FORBIDDEN, "{path}");
         assert_eq!(refused.code(), FRESH_REQUEST_REQUIRED, "{path}");
         judge(true).unwrap_or_else(|error| panic!("{path}: the person's own call: {error}"));
+    }
+}
+
+#[test]
+fn a_capability_an_item_declares_must_be_named_is_refused_a_wildcard_with_the_items_code() {
+    use ryeos_app::service_capability_clause::Added;
+    const STOP: &str = "ryeos.execute.service.x/stop";
+    let entry = |capability: &str| GrantEntry {
+        capability: capability.to_owned(),
+        scope: Scope::Any,
+        resources: None,
+        conditions: Judged::Met,
+        source: EntrySource::Direct,
+    };
+    let held = |capabilities: &[&str]| CallerGrant {
+        identity: Some(pid('a')),
+        entries: capabilities.iter().map(|name| entry(name)).collect(),
+    };
+    let terms = GateTerms {
+        required_caps: vec![LIST.to_owned(), STOP.to_owned()],
+        exact: false,
+        named: vec![Added {
+            capability: STOP.to_owned(),
+            must_be_named: true,
+            refusal_code: Some("x_stop_required".to_owned()),
+        }],
+        requires_fresh_act: false,
+    };
+    let judge = |grant: &CallerGrant| {
+        super::judge_grant(
+            &Authorizer::new(),
+            Some(grant),
+            &grant.unnarrowed_names(),
+            SERVICE,
+            &terms,
+            true,
+            &Target::undeclared(),
+            None,
+        )
+    };
+    judge(&held(&[LIST, STOP])).expect("naming both meets the item");
+    for grant in [
+        held(&["*"]),
+        held(&[LIST, "ryeos.execute.service.x/*"]),
+        held(&[LIST]),
+    ] {
+        let refused = judge(&grant).unwrap_err();
+        assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(refused.code(), "x_stop_required", "{refused}");
     }
 }

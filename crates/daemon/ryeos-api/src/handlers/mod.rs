@@ -104,6 +104,7 @@ pub mod objects_has;
 pub mod objects_put;
 pub mod objects_stage_chunk;
 pub mod offline_operations;
+pub(crate) mod offline_stop_declaration;
 pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;

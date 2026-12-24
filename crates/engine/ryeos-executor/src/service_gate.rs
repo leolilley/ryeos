@@ -277,9 +277,9 @@ fn add_required(
     use ryeos_app::service_capability_clause::Requires;
     match clause.requires(value) {
         Requires::Nothing => {}
-        Requires::Capability(capability) => {
-            if !needed.contains(capability) {
-                needed.push(capability.clone());
+        Requires::Capability(added) => {
+            if !needed.contains(&added.capability) {
+                needed.push(added.capability.clone());
             }
         }
         Requires::Refused => {
@@ -408,6 +408,33 @@ fn judge_grant(
                     && matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
             {
                 DispatchError::NotFound
+            }
+            // A capability the item declares must be named, with a refusal
+            // code of its own, is answered with that code.
+            Refusal::Grant(ref grant)
+                if terms.named.iter().any(|added| {
+                    added.refusal_code.is_some() && grant.required == [added.capability.clone()]
+                }) =>
+            {
+                let added = terms
+                    .named
+                    .iter()
+                    .find(|added| grant.required == [added.capability.clone()])
+                    .expect("matched above");
+                let code = added.refusal_code.clone().unwrap_or_default();
+                DispatchError::StructuredService {
+                    status: 403,
+                    body: serde_json::json!({
+                        "code": code,
+                        "message": format!(
+                            "`{service_ref}` needs the exact capability `{}`: a grant that only \
+                             matches it by a wildcard does not hold it",
+                            added.capability
+                        ),
+                        "required_scope": added.capability,
+                    }),
+                    code,
+                }
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),
