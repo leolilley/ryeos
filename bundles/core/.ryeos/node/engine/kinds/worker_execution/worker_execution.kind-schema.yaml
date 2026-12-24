@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T19:35:10Z:cc74539bf6a2755a6186d566e075d202a063b7a05580cf8e6077b22c003101db:ed25519.I4+1CYY4PNBv4qhhBiO+AgkOeVBjqJOV6kVawBrnz43Z33J217F/0/q3v5QoBtHO46NNlOzY1RSlEUOnAozyBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T03:34:14Z:a06466be6a57a789f7eadbb4ca10eccac6224a30f70778e456fed3a04b6339e1:ed25519.rQguf1e/33X31dxxrHhz4vJ4WS6xEDv1tZGwaxbfFRoMsVf7Bz0aSRcitLVVLVl9EhJHOChUT9XBr05xTPcHAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:
@@ -61,6 +61,12 @@ composed_value_contract:
       contract:
         root_type: mapping
         required:
+          # The word of each route of the item's route set: the thread act a
+          # call of that route is (`followup`, `interrupt` or `none`), which a
+          # service item's capability clause maps to a capability. Its shape
+          # is checked at launch, and the session start refuses a map that
+          # does not cover the admitted profile's route set exactly.
+          route_acts: {type: single, prim: mapping}
           # How each act on a thread of this item is delivered, as signed
           # data sealed with the launch. `none` says the item takes no such
           # act; a missing field is refused here, never defaulted.
