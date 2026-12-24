@@ -855,4 +855,44 @@ mod catalog_rollback_tests {
             .collect();
         assert!(stray.is_empty(), "reads the active selection: {stray:?}");
     }
+
+    /// The completion file is written by the init flow (a root), the chain
+    /// publisher (every successor) and the transaction's rollback (the old
+    /// bytes). No other source file that names its path writes a file.
+    #[test]
+    fn nothing_else_writes_the_completion_file() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    if text.contains("init_completion_path")
+                        && (text.contains("atomic_write") || text.contains("fs::write"))
+                    {
+                        found.push(path.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        walk(&crates, &mut found);
+        let allowed = [
+            "ryeos-app/src/bundle_set_transaction.rs",
+            "ryeos-node/src/init.rs",
+            "ryeos-node/src/init/completion_chain.rs",
+            "ryeos-node/src/bundle_set_update_outcome.rs",
+            "ryeos-api/src/remote/bundle_set_update.rs",
+            "ryeos-node-runtime/src/act_applier/tests.rs",
+        ];
+        let stray: Vec<_> = found
+            .iter()
+            .filter(|path| !allowed.iter().any(|ok| path.contains(ok)))
+            .collect();
+        assert!(stray.is_empty(), "writes the completion file: {stray:?}");
+    }
 }

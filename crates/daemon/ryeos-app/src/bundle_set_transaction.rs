@@ -1226,30 +1226,10 @@ pub fn authorize_restore_old(journal: &BundleSetJournal) -> anyhow::Result<()> {
 /// only the journal action manifest; they must verify every materialized tree
 /// and registration digest before making it visible.
 /// Publishes the completion a bundle-set transaction rolls forward to. The
-/// node's chain owner is the one implementation that may publish a successor.
+/// node's chain owner is the one implementation: a successor is published
+/// through the chain, never written plainly.
 pub trait CompletionPublisher: Sync {
     fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()>;
-}
-
-/// The plain write of a root completion. It refuses a successor, so a
-/// successor head cannot be written without its chain.
-pub struct RootCompletionWriter;
-
-impl CompletionPublisher for RootCompletionWriter {
-    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-        let document: serde_json::Value = serde_json::from_slice(bytes)?;
-        let predecessor = document
-            .get("body")
-            .and_then(|body| body.get("previous_completion_digest"));
-        if predecessor.is_some_and(|value| !value.is_null()) {
-            bail!(
-                "completion_successor_needs_chain: a completion that names a predecessor is \
-                 published through the completion chain, never written plainly"
-            );
-        }
-        lillux::atomic_write_private(&init_completion_path(app_root), bytes)?;
-        Ok(())
-    }
 }
 
 pub trait BundleSetRecoveryExecutor {
@@ -1801,30 +1781,6 @@ mod tests {
             lillux::atomic_write_private(&init_completion_path(app_root), bytes)?;
             Ok(())
         }
-    }
-
-    #[test]
-    fn the_plain_writer_refuses_a_successor_and_writes_a_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let successor = br#"{"body":{"previous_completion_digest":"abc"}}"#;
-        let error = RootCompletionWriter
-            .publish_completion(dir.path(), successor)
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("completion_successor_needs_chain")
-        );
-        assert!(!init_completion_path(dir.path()).exists());
-        let root = br#"{"body":{"previous_completion_digest":null}}"#;
-        std::fs::create_dir_all(init_completion_path(dir.path()).parent().unwrap()).unwrap();
-        RootCompletionWriter
-            .publish_completion(dir.path(), root)
-            .unwrap();
-        assert_eq!(
-            std::fs::read(init_completion_path(dir.path())).unwrap(),
-            root
-        );
     }
 
     use super::*;
