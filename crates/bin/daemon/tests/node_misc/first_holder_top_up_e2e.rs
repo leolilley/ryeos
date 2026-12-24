@@ -174,8 +174,15 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
     );
     assert_ne!(grant_file(&app_root, &holder), before);
 
+    // The command is admitted now: it reaches its handler, which stops on
+    // this node never having started, not on the grant's missing capability.
     let reset = reset(&app_root, &home);
-    assert!(reset.status.success(), "{}", printed(&reset));
+    assert!(!printed(&reset).contains(SCOPE), "{}", printed(&reset));
+    assert!(
+        printed(&reset).contains("this node has never started"),
+        "{}",
+        printed(&reset)
+    );
     let again = report(&init(&app_root, &home, None));
     assert!(
         again.get("first_holder_scope_additions").is_none(),
