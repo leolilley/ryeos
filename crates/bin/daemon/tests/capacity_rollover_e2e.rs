@@ -68,10 +68,12 @@ fn reissue(
     operator: &Ed25519SigningKey,
     reason: &str,
 ) -> anyhow::Result<ryeos_node::native_capacity::ReissueReport> {
+    let judged =
+        ryeos_node::apply_authority::judge_key(app_root, operator, "node.capacity.reissue")?;
     reissue_capacity(ReissueRequest {
         app_root,
         state_lock: lock,
-        signer: ryeos_node::apply_authority::DocumentSigner::Key(operator),
+        signer: ryeos_node::apply_authority::DocumentSigner::Key(&judged),
         reason,
         command: COMMAND,
     })
@@ -101,10 +103,15 @@ fn a_torn_account_is_repaired_and_a_torn_anchor_is_renewed_from_the_account_reco
     assert_eq!(std::fs::read(directory.join("account")).unwrap(), torn);
 
     let repair = |reason: &str| {
+        let judged = ryeos_node::apply_authority::judge_key(
+            &app_root,
+            &operator,
+            "node.capacity.repair-account",
+        )?;
         repair_capacity_account(RepairRequest {
             app_root: &app_root,
             state_lock: &lock,
-            signer: ryeos_node::apply_authority::DocumentSigner::Key(&operator),
+            signer: ryeos_node::apply_authority::DocumentSigner::Key(&judged),
             reason,
             command: COMMAND,
         })
@@ -543,10 +550,12 @@ fn reanchor(
     lock: &StateLock,
     operator: &Ed25519SigningKey,
 ) -> anyhow::Result<ryeos_node::native_capacity::ReanchorReport> {
+    let judged =
+        ryeos_node::apply_authority::judge_key(app_root, operator, "node.capacity.reanchor")?;
     reanchor_capacity(ReanchorRequest {
         app_root,
         state_lock: lock,
-        signer: ryeos_node::apply_authority::DocumentSigner::Key(operator),
+        signer: ryeos_node::apply_authority::DocumentSigner::Key(&judged),
         reason: "e2e move to another filesystem",
         command: COMMAND,
     })

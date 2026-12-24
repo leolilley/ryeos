@@ -2805,6 +2805,7 @@ mod issuance_digest_tests {
                 issued_at: "2026-10-14T00:00:00Z".to_owned(),
                 authority: Authority::Key {
                     key_fingerprint: signer.to_owned(),
+                    grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
                 },
             };
             let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
@@ -2982,6 +2983,7 @@ mod issuance_digest_tests {
             issued_at: "2026-10-14T00:00:00Z".to_owned(),
             authority: Authority::Key {
                 key_fingerprint: fingerprint.clone(),
+                grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
             },
         };
         let sign = |body: &ReissuanceBody, key: &Ed25519SigningKey| {

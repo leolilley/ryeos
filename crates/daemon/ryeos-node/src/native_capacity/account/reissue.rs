@@ -1013,7 +1013,13 @@ mod controls {
 
         fn identity(&self) -> ReissueIdentity<'_> {
             ReissueIdentity {
-                signer: DocumentSigner::Key(&self.operator),
+                // A unit control makes no node, so the key is not judged; the
+                // leak keeps the judged key for the control's whole run.
+                signer: DocumentSigner::Key(Box::leak(Box::new(
+                    crate::apply_authority::JudgedKey::unjudged_for_tests(Box::leak(Box::new(
+                        Ed25519SigningKey::from_seed(&[7; 32]),
+                    ))),
+                ))),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
                     &self.operator.public_key(),
                 ),
@@ -1343,6 +1349,7 @@ mod controls {
             issued_at: lillux::time::iso8601_now(),
             authority: Authority::Key {
                 key_fingerprint: f.identity().operator_fingerprint,
+                grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
             },
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();

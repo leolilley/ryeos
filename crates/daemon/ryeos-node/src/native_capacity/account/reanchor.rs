@@ -1435,6 +1435,7 @@ mod controls {
                 anchored_at: "fixture".to_owned(),
                 authority: Authority::Key {
                     key_fingerprint: self.operator_fingerprint.clone(),
+                    grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
                 },
             }
         }
@@ -1880,7 +1881,9 @@ mod controls {
                 prior,
                 policy,
                 &AmendmentIdentity {
-                    signer: DocumentSigner::Key(&self.operator),
+                    signer: DocumentSigner::Key(
+                        &crate::apply_authority::JudgedKey::unjudged_for_tests(&self.operator),
+                    ),
                     operator_fingerprint: self.operator_fingerprint.clone(),
                     lineage: OperatorLineage::single(
                         &self.operator_fingerprint,

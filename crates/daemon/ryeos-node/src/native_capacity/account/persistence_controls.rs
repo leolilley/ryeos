@@ -560,6 +560,7 @@ fn operator_reissue_anchor_opens_only_with_its_present_verified_document() {
         issued_at: "2026-10-14T00:00:00Z".to_owned(),
         authority: Authority::Key {
             key_fingerprint: operator_fingerprint.clone(),
+            grant_digest: crate::apply_authority::TEST_GRANT_DIGEST.to_owned(),
         },
     };
     let document = signed_reissuance(&body, &operator);

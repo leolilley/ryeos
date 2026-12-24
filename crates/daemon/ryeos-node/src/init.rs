@@ -339,6 +339,17 @@ const COMPLETION_OPERATIONS: &[&str] = &[
     "node.operator.rotate",
     "node.limits.set",
 ];
+/// The offline operation whose scope a key must hold to sign an init
+/// completion in its own process: the completion seals the node's policy
+/// generation, the act `node.reset.policy-generation` performs when queued.
+pub(crate) const COMPLETION_OPERATION: &str = "node.reset.policy-generation";
+/// The offline operation whose scope a key must hold to sign a capacity
+/// policy amendment in its own process.
+pub(crate) const AMENDMENT_OPERATION: &str = "node.policy-apply";
+/// The offline operation whose scope a key must hold to sign the completion
+/// a stopped bundle-set update installs: the update replaces installed
+/// bundles, the act `node.bundle.replace` performs when queued.
+pub(crate) const BUNDLE_SET_COMPLETION_OPERATION: &str = "node.bundle.replace";
 const SUBSTRATE_IDENTITY_SCHEMA: &str = "ryeos/substrate-identity/v2";
 const INIT_COMPLETION_MAX_BYTES: u64 = 384 * 1024;
 const INIT_SEED_MAX_BYTES: u64 = ryeos_node_runtime::node_document::MAX_ITEM_BYTES;
@@ -649,6 +660,9 @@ pub struct ProspectiveInitCompletionInput {
     pub substrate_identity: Option<SubstrateIdentity>,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the signer's grant, judged for the operation the
+    /// completion records (see [`crate::apply_authority::judge_key`]).
+    pub grant_digest: String,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -1288,12 +1302,13 @@ fn run_init_under_lock_on_storage(
             )
         }
     };
-    let signer = match (&user_key, authority) {
-        (Some(key), InitAuthority::OperatorProcess) => {
-            crate::apply_authority::DocumentSigner::Key(key)
-        }
-        (_, InitAuthority::Request(signer) | InitAuthority::RequestAct(signer, _)) => signer,
-        (None, InitAuthority::OperatorProcess) => unreachable!("the operator key was loaded"),
+    // The request that authorizes this run, when it is not the operator's
+    // own process. In the operator's own process each document the run signs
+    // is judged against the key's grant for that document's operation, when
+    // it is made, and records the grant's digest.
+    let request_signer = match authority {
+        InitAuthority::OperatorProcess => None,
+        InitAuthority::Request(signer) | InitAuthority::RequestAct(signer, _) => Some(signer),
     };
 
     // ── 5. Node key ──
@@ -1942,6 +1957,16 @@ fn run_init_under_lock_on_storage(
     // published, as `policy-apply native_capacity` orders it; the completion
     // sealed below then binds the amended issuance.
     let capacity_amendment = if capacity_amendment_due {
+        let grant_digest;
+        let signer = match (request_signer, &user_key) {
+            (Some(signer), _) => signer,
+            (None, Some(key)) => {
+                grant_digest =
+                    crate::apply_authority::judge_key(&opts.app_root, key, AMENDMENT_OPERATION)?;
+                crate::apply_authority::DocumentSigner::Key(&grant_digest)
+            }
+            (None, None) => unreachable!("the operator key was loaded"),
+        };
         Some(
             crate::native_capacity::amend_capacity_policy(
                 crate::native_capacity::CapacityPolicyAmendmentRequest {
@@ -2086,6 +2111,18 @@ fn run_init_under_lock_on_storage(
             Some(OfflineLimitsReplacement { previous, new })
         }
         _ => None,
+    };
+    // Genesis is written above, so a first init's completion is judged
+    // against the genesis grant this run wrote.
+    let grant_digest;
+    let signer = match (request_signer, &user_key) {
+        (Some(signer), _) => signer,
+        (None, Some(key)) => {
+            grant_digest =
+                crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION)?;
+            crate::apply_authority::DocumentSigner::Key(&grant_digest)
+        }
+        (None, None) => unreachable!("the operator key was loaded"),
     };
     write_init_completion(
         &opts.app_root,
@@ -2429,6 +2466,7 @@ pub fn prepare_prospective_init_completion(
         offline_limits: input.offline_limits,
         authority: crate::apply_authority::Authority::Key {
             key_fingerprint: signer.fingerprint(),
+            grant_digest: input.grant_digest,
         },
         previous_completion_digest: None,
     };
@@ -2499,6 +2537,13 @@ pub fn prepare_bundle_set_init_completion(
     }
     let verified = verify_init_completion(app_root)?
         .context("prospective bundle completion requires original verified capacity issuance")?;
+    let grant_digest = crate::apply_authority::judge_key(
+        app_root,
+        &signer.signing_key,
+        BUNDLE_SET_COMPLETION_OPERATION,
+    )?
+    .grant_digest()
+    .to_owned();
     prepare_prospective_init_completion(
         signer,
         ProspectiveInitCompletionInput {
@@ -2509,6 +2554,7 @@ pub fn prepare_bundle_set_init_completion(
             substrate_identity: Some(load_verified_substrate_identity(app_root)?),
             capacity_account: verified.capacity_account,
             offline_limits: verified.offline_limits,
+            grant_digest,
         },
     )
 }
@@ -2556,8 +2602,8 @@ pub(crate) fn seal_current_init_completion_with_limits(
 ) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
-        (None, crate::apply_authority::DocumentSigner::Key(key)) => {
-            compute_fingerprint(&key.public_key())
+        (None, crate::apply_authority::DocumentSigner::Key(judged)) => {
+            compute_fingerprint(&judged.key().public_key())
         }
         (None, _) => ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?
             .fingerprint()
@@ -2740,10 +2786,11 @@ pub fn seal_test_fixture_init_completion(
             default_request_lifetime_secs: 60 * 60,
         },
     };
+    let judged = crate::apply_authority::judge_key(app_root, operator_key, COMPLETION_OPERATION)?;
     seal_current_init_completion_with_limits(
         app_root,
         Some(snapshot.generation_digest()),
-        crate::apply_authority::DocumentSigner::Key(operator_key),
+        crate::apply_authority::DocumentSigner::Key(&judged),
         None,
         Some(offline_limits),
     )
@@ -6518,7 +6565,9 @@ mod tests {
             crate::native_capacity::CapacityPolicyAmendmentRequest {
                 app_root: state,
                 state_lock: lock,
-                signer: crate::apply_authority::DocumentSigner::Key(&operator),
+                signer: crate::apply_authority::DocumentSigner::Key(
+                    &crate::apply_authority::JudgedKey::unjudged_for_tests(&operator),
+                ),
                 policy: &as_capacity_policy(&body),
                 reason: "operator applies native_capacity",
                 command: "test policy-apply native_capacity",
@@ -6537,7 +6586,9 @@ mod tests {
             state,
             update.generation().digest(),
             lock,
-            crate::apply_authority::DocumentSigner::Key(&operator),
+            crate::apply_authority::DocumentSigner::Key(
+                &crate::apply_authority::JudgedKey::unjudged_for_tests(&operator),
+            ),
         )
         .expect("reseal");
     }
