@@ -3593,7 +3593,7 @@ jobs:
       - name: Launch thread acts (real isolation)
         if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
         run: |
-          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 3 0
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 4 0
 
       - name: No suite skips on its own
         run: |
