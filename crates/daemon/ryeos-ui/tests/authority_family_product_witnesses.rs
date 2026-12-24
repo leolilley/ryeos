@@ -163,8 +163,12 @@ async fn cell(
 
 /// Whether the gate let the call through to its handler: not refused, and
 /// not answered as a record that does not exist.
+/// Whether a call got past the gate. A push-form offer from a local key is
+/// then refused by the handler itself, which asks for an authenticated origin
+/// site: that refusal is the handler's, not the gate's.
 fn reached(cell: &str) -> bool {
-    !cell.starts_with("refuse:") && cell != "stopped:not_found"
+    cell == "refuse:origin_site_required"
+        || (!cell.starts_with("refuse:") && cell != "stopped:not_found")
 }
 
 async fn check_the_family() {
