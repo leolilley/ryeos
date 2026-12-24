@@ -251,6 +251,9 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             ),
         )
     })?;
+    // The token's role is still within the node's token ceiling now: a token
+    // minted before the ceiling narrowed or the path closed admits nothing.
+    super::grant_terms::require_token_role_within_ceiling(&state, &role)?;
     // Who passes the grant on: a request-minted token's minting key, so the
     // grant is judged at use against what that key still holds; the node
     // itself for a token minted on disk.

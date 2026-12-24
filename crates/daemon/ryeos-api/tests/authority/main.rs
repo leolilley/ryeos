@@ -2,6 +2,7 @@
 
 mod act_before_refusal;
 mod admission;
+mod admission_ceiling;
 mod admission_minter_chain;
 mod command_admission;
 mod credential_profile_owner_identity;

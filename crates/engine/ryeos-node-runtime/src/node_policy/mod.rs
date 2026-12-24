@@ -388,6 +388,20 @@ pub fn shipped_caller_roles_record() -> Arc<dyn ErasedNodePolicy> {
     })
 }
 
+/// [`shipped_caller_roles_record`] on a node that admits keys by token, with
+/// `ceiling` the most a token's role may hold.
+pub fn caller_roles_record_with_token_ceiling(ceiling: &str) -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::caller_roles::CallerRolesPolicy {
+        schema: sections::caller_roles::CURRENT_SCHEMA,
+        no_key: "no-key".to_owned(),
+        unknown_key: sections::caller_roles::UnknownKeyRoles {
+            token: Some(ceiling.to_owned()),
+            listed: None,
+            open: None,
+        },
+    })
+}
+
 /// A `client_address` policy record that trusts no proxy: the socket peer is
 /// the address. Exact test snapshots include it wherever a request is
 /// dispatched.

@@ -17,7 +17,8 @@
 //! discards what a crash left between those steps.
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
-//! judged by the one check as a stopped-node read. The node's genesis is
+//! judged by the one check as a stopped-node read. A key's first contact is
+//! admitted by the running node under its signed open role. The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -60,6 +61,11 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// A key's first contact, admitted by the running node itself under the
+    /// role its signed `caller_roles.unknown_key.open` names. The caller has
+    /// judged that role, its capabilities and its bound against the live
+    /// policy and this log; nothing here has a signer to judge.
+    OpenContact,
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -259,6 +265,7 @@ impl Applier<'_> {
                     ActRefusal::Failed(anyhow!("the signer cannot be judged now: {detail}"))
                 }
             }),
+            Admission::OpenContact => Ok(()),
         }
     }
 
