@@ -45,7 +45,7 @@ impl std::fmt::Display for HostResourcesRefusal {
         match self {
             Self::MemberMissing { file } => write!(
                 f,
-                "{}: the node's policy has no `{SECTION_NAME}` member ({file}); it was initialised before host setup recorded its numbers. Nothing was recorded or provisioned: initialise the node again with `ryeos init`, then run host setup",
+                "{}: the node's policy has no `{SECTION_NAME}` member ({file}); it was initialised before host setup recorded its numbers. Nothing was recorded or provisioned: stop the node, run `ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm` (add `--keep-section <section>` for each section you changed yourself), then run host setup",
                 self.code()
             ),
             Self::ProvisionFailed {

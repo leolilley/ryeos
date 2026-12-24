@@ -120,7 +120,10 @@ fn a_node_initialised_before_the_member_is_refused_typed_and_nothing_is_provisio
         .downcast_ref::<HostResourcesRefusal>()
         .unwrap_or_else(|| panic!("{refused:#}"));
     assert_eq!(refusal.code(), "host_resources_member_missing");
-    assert!(format!("{refusal}").contains("ryeos init"), "{refusal}");
+    assert!(
+        format!("{refusal}").contains("ryeos node reset policy-generation"),
+        "{refusal}"
+    );
     assert!(!provisioned.get(), "nothing is provisioned");
     assert!(!member.exists(), "nothing is written");
 }
