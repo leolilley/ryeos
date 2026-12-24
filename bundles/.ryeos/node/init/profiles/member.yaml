@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T20:01:05Z:8812fc15b9db0deeb1d03b292f381cb3865e2ad1d0c375185d65449c77abe644:ed25519.nAk1KKtLgWpKei6aCuem69n3N0OU6DC4RaHk1G6YzTWiJ5t8X5OTAedu07lrYQ6FDD87VpiGj02p/2EV/4TDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:00:41Z:7e24816678b04373b74519a9c40c7e35ceca0babe5aaf2ea78e1274d84bb7443:ed25519.0hvSIczttr5HYIZZ+xnTVW62uWNBukhLeIeh60mLh/LFUnP3dKcZRpUbacKJ8cQoH2qPUbBH8vmOxvMh903dAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -219,7 +219,7 @@ policies:
         allowed_access: [deployment_visible]
       resources: []
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -229,6 +229,7 @@ policies:
     max_total_blob_bytes: 134217728
     max_response_bytes: 268435456
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
@@ -656,12 +657,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.tool.ryeos/core/fetch
       - ryeos.execute.tool.ryeos/core/verify
       - ryeos.execute.tool.ryeos/core/node/doctor

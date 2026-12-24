@@ -1111,6 +1111,47 @@ mod tests {
         );
     }
 
+    /// The shipped standard profile's ceiling lists the three thread acts
+    /// beside the services that carry them. A seat holds an act only when the
+    /// minting key's names hold it: the operator's `*` gives all three, a key
+    /// that holds the services alone gives none, and its seat is refused each
+    /// act at the gate.
+    #[test]
+    fn a_seat_holds_a_thread_act_only_when_its_minting_key_does() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../bundles/.ryeos/node/init/profiles/standard.yaml"),
+        )
+        .unwrap();
+        let profile: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+        let ceiling: Vec<String> = profile["policies"]["ui_browser_sessions"]["session_scopes"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect();
+        let policy = ceiling_policy(&ceiling.iter().map(String::as_str).collect::<Vec<_>>());
+        let acts = |caps: Vec<String>| -> Vec<String> {
+            caps.into_iter()
+                .filter(|cap| cap.starts_with("ryeos.act."))
+                .collect()
+        };
+        let mut all = acts(effective_session_caps(&scopes(&["*"]), &policy, None).unwrap());
+        all.sort();
+        assert_eq!(
+            all,
+            scopes(&[
+                "ryeos.act.thread.decline",
+                "ryeos.act.thread.followup",
+                "ryeos.act.thread.interrupt",
+            ])
+        );
+        assert!(
+            acts(effective_session_caps(&scopes(&["ryeos.execute.*"]), &policy, None).unwrap())
+                .is_empty()
+        );
+    }
+
     #[test]
     fn mint_request_can_only_narrow_below_the_ceiling() {
         let policy = ceiling_policy(&["ryeos.execute.service.ui/*"]);

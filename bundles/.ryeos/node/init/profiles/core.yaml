@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T20:01:05Z:ba2d76ce482f0e79b20c8900726cf5db74bc643741b1e3a35987258048a7fdc0:ed25519.YJ4q/1rcvR0L9N49HdAfVsn0uNBZLnj0rGx00mq4tyFL0nsP9IXeODdiRAmm5A3DR3ety3jhwN9hhVxesOOoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:00:41Z:b4abcbefbf9cbfc483c8d92a3a76f3a76cbc569a685dd1586197681cc63783c8:ed25519.PdAK8qELyD3PWIb2389za0aNI4AllKp02YJOZRob7+P3VmLA+Zc0uXGD52CPWmwyArseob/9yH8jGifhFpEkDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -175,7 +175,7 @@ policies:
     producer_resource_ceiling: null
     resource_authority: null
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -185,6 +185,7 @@ policies:
     max_total_blob_bytes: 134217728
     max_response_bytes: 268435456
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
@@ -610,12 +611,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.directive.*
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch
