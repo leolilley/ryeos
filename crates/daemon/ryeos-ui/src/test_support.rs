@@ -720,7 +720,15 @@ fn test_node_policy_with_pages(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
-                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
+                Arc::new(ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy {
+                    schema: ryeos_node_runtime::node_policy::sections::caller_roles::CURRENT_SCHEMA,
+                    no_key: "no-key-ui".to_owned(),
+                    unknown_key: ryeos_node_runtime::node_policy::sections::caller_roles::UnknownKeyRoles {
+                        token: None,
+                        listed: None,
+                        open: None,
+                    },
+                }),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 Arc::new(

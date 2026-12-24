@@ -2272,6 +2272,19 @@ fn plant_authorization_policy(fx: &Fixture) {
     .unwrap();
 }
 
+/// The signed `command_registration` policy member that admitting an
+/// installed bundle's command items reads: no claim rules, no source caps.
+fn plant_command_registration_policy(fx: &Fixture) {
+    plant_authorization_policy(fx);
+    let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    let body = "schema: 2\nclaim_rules: []\nsystem_source_caps: []\n";
+    std::fs::write(
+        directory.join("command_registration.yaml"),
+        lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
 fn apply_grant(fx: &Fixture, arguments: Value) -> ApplyReport {
     plant_authorization_policy(fx);
     fx.drop_request(&fx.sign(fx.body("node.authorize-client", arguments)));
@@ -2641,6 +2654,7 @@ fn remote_pin_and_bundle_replace_hand_their_verified_input_to_the_host() {
     replace
         .inputs
         .insert("archive".to_owned(), fx.drop_input(&archive));
+    plant_command_registration_policy(&fx);
     fx.drop_request(&fx.sign(replace));
     let report = apply_pending_offline_operations(fx.path(), &host).unwrap();
     assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
@@ -3236,6 +3250,8 @@ mod apply_staged {
         content: &[u8],
         record_hash: Option<&str>,
     ) -> String {
+        // Admitting an installed bundle reads the node's signed policy.
+        plant_command_registration_policy(fx);
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -3332,7 +3348,8 @@ mod apply_staged {
         assert_eq!(result["outcome"], "applied");
         assert_eq!(result["staged_digest"], digest);
         assert_eq!(result["stage_policy_generation"], "4".repeat(64));
-        assert_eq!(result["current_policy_generation"], "absent");
+        // The planted members are not a complete generation.
+        assert_eq!(result["current_policy_generation"], "unreadable");
         assert_eq!(result["stage_removed"], true);
         assert_eq!(result["converged"], false);
         assert!(result["note"].as_str().unwrap().contains("not_after"));
@@ -4222,7 +4239,10 @@ mod apply_staged {
                 .iter()
                 .map(|applied| applied.operation.as_str())
                 .collect::<Vec<_>>(),
-            ["node.allow-restart"]
+            ["node.allow-restart"],
+            "{:?} {:?}",
+            report.refused,
+            report.stopped
         );
         let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
         assert!(
