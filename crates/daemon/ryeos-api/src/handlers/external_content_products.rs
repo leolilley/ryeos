@@ -504,7 +504,7 @@ pub async fn compose(
     state: Arc<AppState>,
 ) -> Result<Value> {
     req.validate()?;
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     let qualification_project_context_resolver =
         super::qualification_project_context::resolver(state.as_ref());
     let preparation_request = req.clone();

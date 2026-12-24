@@ -12,8 +12,15 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedResultImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = super::require_every_owner(&context)?;
-    import_inner(state, request, None, operator, context.fingerprint)?
+    // The service gate judged the caller against the identity that owns the
+    // thread; the stage is requested by the thread's own stored key, never
+    // the caller's.
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let producer = super::products::producing_key_of_chain(&state, &request.chain_root_id)?;
+    let operator = crate::operator_authority::canonical_key_fingerprint(&producer)?;
+    import_inner(state, request, None, operator, producer)?
         .context("retained result selection is absent")
 }
 
@@ -453,17 +460,6 @@ mod tests {
 
     #[test]
     fn import_commands_bind_both_sources_through_the_generic_contract() {
-        let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ryeos/services/external-content/import.yaml"
-        )))
-        .unwrap();
-        let contract =
-            ryeos_runtime::command::InvocationInputContract::from_lightweight_schema_value(
-                &service["schema"],
-            )
-            .unwrap()
-            .unwrap();
         let cases = [
             (
                 include_str!(concat!(
@@ -477,7 +473,7 @@ mod tests {
                     "content".into(),
                     "1024".into(),
                 ],
-                "filesystem",
+                "import-filesystem",
             ),
             (
                 include_str!(concat!(
@@ -493,10 +489,27 @@ mod tests {
                     "content".into(),
                     "1024".into(),
                 ],
-                "retained_result",
+                "import-retained-result",
             ),
         ];
-        for (yaml, args, source) in cases {
+        for (yaml, args, service_name) in cases {
+            let service: serde_json::Value = serde_yaml::from_str(match service_name {
+                "import-filesystem" => include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../bundles/core/.ryeos/services/external-content/import-filesystem.yaml"
+                )),
+                _ => include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../bundles/core/.ryeos/services/external-content/import-retained-result.yaml"
+                )),
+            })
+            .unwrap();
+            let contract =
+                ryeos_runtime::command::InvocationInputContract::from_lightweight_schema_value(
+                    &service["schema"],
+                )
+                .unwrap()
+                .unwrap();
             let command: ryeos_runtime::command::CommandDef = serde_yaml::from_str(yaml).unwrap();
             for with_digest in [false, true] {
                 let mut argv = args.clone();
@@ -509,10 +522,13 @@ mod tests {
                     Some(&contract),
                 )
                 .unwrap();
-                assert_eq!(value["source"], source);
                 assert_eq!(value["maximum_bytes"], 1024);
                 assert_eq!(value.get("expected_file_sha256").is_some(), with_digest);
-                serde_json::from_value::<ImportRequest>(value).unwrap();
+                if service_name == "import-filesystem" {
+                    serde_json::from_value::<FilesystemImportRequest>(value).unwrap();
+                } else {
+                    serde_json::from_value::<RetainedResultImportRequest>(value).unwrap();
+                }
             }
         }
     }

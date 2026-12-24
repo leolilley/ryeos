@@ -1,5 +1,5 @@
-//! `identity.grants.list`: the operator lists every grant, any other verified
-//! key only the grants of keys with its own owner, and a caller with no
+//! `identity.grants.list`: a holder at scope any lists every grant, a holder at
+//! scope own only the grants of keys with its own owner, and a caller with no
 //! verified key is refused.
 
 use ryeos_api::test_support as test_state;
@@ -106,12 +106,12 @@ fn add_to_record_of(
     );
 }
 
-fn operator_context(state: &AppState) -> HandlerContext {
-    let operator =
+fn node_key_context(state: &AppState) -> HandlerContext {
+    let node_key =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     HandlerContext::new_with_authority(
-        operator.principal_id(),
+        node_key.principal_id(),
         vec![LIST_CAP.to_owned()],
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
@@ -119,7 +119,42 @@ fn operator_context(state: &AppState) -> HandlerContext {
     )
 }
 
-fn member_context(subject: &Ed25519SigningKey) -> HandlerContext {
+/// A key that holds the capability at scope own through its stored grant, as a
+/// member's key does: it reaches the grants of keys with its own owner.
+fn member_context(state: &AppState, subject: &Ed25519SigningKey) -> HandlerContext {
+    member_context_as(
+        state,
+        subject,
+        AuthorizedKeyPrincipalClass::LocalClient,
+        None,
+    )
+}
+
+/// [`member_context`] for a key that arrives as `class`, forwarded from `origin`.
+fn member_context_as(
+    state: &AppState,
+    subject: &Ed25519SigningKey,
+    class: AuthorizedKeyPrincipalClass,
+    origin: Option<String>,
+) -> HandlerContext {
+    let identity = ryeos_app::project_owner::owner_for(state, &typed(subject))
+        .expect("the member's owner")
+        .principal;
+    HandlerContext::new_with_authority(typed(subject), Vec::new(), true, Some(class), origin)
+        .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+            identity: Some(identity),
+            entries: vec![ryeos_runtime::grant_check::GrantEntry {
+                capability: LIST_CAP.to_owned(),
+                scope: ryeos_runtime::grant_check::Scope::Own,
+                resources: None,
+                conditions: ryeos_runtime::grant_check::Judged::Met,
+                source: ryeos_runtime::grant_check::EntrySource::Direct,
+            }],
+        }))
+}
+
+/// A key that holds the capability at scope any, whoever it is.
+fn holder_at_scope_any(subject: &Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         typed(subject),
         vec![LIST_CAP.to_owned()],
@@ -152,7 +187,7 @@ fn row<'a>(answer: &'a Value, subject: &Ed25519SigningKey) -> &'a Value {
 }
 
 #[tokio::test]
-async fn the_operator_lists_every_grant_including_a_revoked_one() {
+async fn the_node_holder_lists_every_grant_including_a_revoked_one() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (first, second, revoked) = (key(11), key(12), key(13));
     grant(&state, &first, "first");
@@ -168,7 +203,7 @@ async fn the_operator_lists_every_grant_including_a_revoked_one() {
     .unwrap();
     let state = Arc::new(state);
 
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     assert_eq!(answer["schema"], "ryeos.read.identity.grants.list/v1");
@@ -197,7 +232,7 @@ async fn a_member_lists_its_own_grant_and_its_records_added_keys_only() {
     add_to_record_of(&mut state, &member, &added);
     let state = Arc::new(state);
 
-    let answer = list(&state, member_context(&member), json!({}))
+    let answer = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     let mut expected = vec![typed(&member), typed(&added)];
@@ -207,13 +242,13 @@ async fn a_member_lists_its_own_grant_and_its_records_added_keys_only() {
     assert_eq!(row(&answer, &added)["label"], "added");
 
     // The added key speaks for the same owner, so it sees the same rows.
-    let from_added = list(&state, member_context(&added), json!({}))
+    let from_added = list(&state, member_context(&state, &added), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&from_added), expected);
 
     // The key in no record sees its own grant alone.
-    let alone = list(&state, member_context(&other), json!({}))
+    let alone = list(&state, member_context(&state, &other), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&alone), vec![typed(&other)]);
@@ -227,13 +262,13 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let before = list(&state, member_context(&member), json!({}))
+    let before = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(before["page"]["total"], 1);
 
     grant(&state, &second, "second");
-    let after = list(&state, member_context(&member), json!({}))
+    let after = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&after), vec![typed(&member)]);
@@ -245,10 +280,34 @@ async fn another_members_grant_never_appears_and_never_moves_the_count() {
     // The revision of what the first member may see did not move either.
     assert_eq!(after["revision"], before["revision"]);
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert!(fingerprints(&operator).contains(&typed(&second)));
+    assert!(fingerprints(&node_key).contains(&typed(&second)));
+}
+
+#[tokio::test]
+async fn a_key_that_holds_the_capability_at_scope_any_lists_every_grant() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (holder, second, third) = (key(41), key(42), key(43));
+    for (subject, label) in [(&holder, "holder"), (&second, "second"), (&third, "third")] {
+        grant(&state, subject, label);
+    }
+    let state = Arc::new(state);
+
+    // At scope any it reaches the grants of every owner.
+    let answer = list(&state, holder_at_scope_any(&holder), json!({}))
+        .await
+        .unwrap();
+    let listed = fingerprints(&answer);
+    for subject in [&holder, &second, &third] {
+        assert!(listed.contains(&typed(subject)), "{listed:?}");
+    }
+    // At scope own, the same key sees its own grant alone.
+    let own = list(&state, member_context(&state, &holder), json!({}))
+        .await
+        .unwrap();
+    assert_eq!(fingerprints(&own), vec![typed(&holder)]);
 }
 
 #[tokio::test]
@@ -258,7 +317,7 @@ async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() 
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let before = list(&state, member_context(&member), json!({}))
+    let before = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(before["page"]["total"], 1);
@@ -275,7 +334,7 @@ async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() 
     )
     .unwrap();
 
-    let after = list(&state, member_context(&member), json!({}))
+    let after = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(fingerprints(&after), vec![typed(&member)]);
@@ -286,27 +345,27 @@ async fn another_owners_revoked_grant_never_appears_and_never_moves_the_count() 
         "the revoked grant of another owner reached the member: {after}"
     );
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&operator, &second)["state"], "revoked");
+    assert_eq!(row(&node_key, &second)["state"], "revoked");
 }
 
 #[tokio::test]
-async fn a_remote_node_grant_is_listed_to_the_operator_only() {
+async fn a_remote_node_grant_is_listed_to_the_node_holder_only() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let (member, peer) = (key(41), key(42));
     grant(&state, &member, "member");
     remote_node_grant(&state, &peer, "peer");
     let state = Arc::new(state);
 
-    let operator = list(&state, operator_context(&state), json!({}))
+    let node_key = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&operator, &peer)["principal_class"], "remote_node");
-    assert_eq!(row(&operator, &peer)["label"], "peer");
+    assert_eq!(row(&node_key, &peer)["principal_class"], "remote_node");
+    assert_eq!(row(&node_key, &peer)["label"], "peer");
 
-    let member_answer = list(&state, member_context(&member), json!({}))
+    let member_answer = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert!(!fingerprints(&member_answer).contains(&typed(&peer)));
@@ -335,23 +394,23 @@ async fn a_row_names_the_roles_its_grant_holds() {
     grant(&state, &plain, "plain");
     let state = Arc::new(state);
 
-    let answer = list(&state, operator_context(&state), json!({}))
+    let answer = list(&state, node_key_context(&state), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&answer, &with_role)["roles"], json!(["reader"]));
     assert_eq!(row(&answer, &plain)["roles"], json!([]));
 
     // The holder reads its own roles too.
-    let own = list(&state, member_context(&with_role), json!({}))
+    let own = list(&state, member_context(&state, &with_role), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&own, &with_role)["roles"], json!(["reader"]));
 }
 
 #[tokio::test]
-async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_principal_tier() {
+async fn a_key_the_node_holders_record_adds_and_its_forwarded_remote_get_the_principal_tier() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let operator =
+    let node_key =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap()
             .signing_key()
@@ -359,7 +418,7 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
     let (added, member) = (key(66), key(67));
     grant(&state, &added, "added");
     grant(&state, &member, "member");
-    add_to_record_of(&mut state, &operator, &added);
+    add_to_record_of(&mut state, &node_key, &added);
     let state = Arc::new(state);
 
     let item: Value = serde_yaml::from_str(SERVICE_ITEM).unwrap();
@@ -383,21 +442,20 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
         }
     };
 
-    // The configured operator key still lists every grant, with who granted it.
-    let (class, everything) = answer_for(operator_context(&state)).await;
+    // The node's own key still lists every grant, with who granted it.
+    let (class, everything) = answer_for(node_key_context(&state)).await;
     assert!(class.is_operator());
     assert_eq!(row(&everything, &member)["issued"]["kind"], "passed_on");
     assert_eq!(row(&everything, &added)["issued"]["kind"], "passed_on");
 
-    let forwarded = HandlerContext::new_with_authority(
-        typed(&added),
-        vec![LIST_CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+    let forwarded = member_context_as(
+        &state,
+        &added,
+        AuthorizedKeyPrincipalClass::RemotePrincipal,
         Some(format!("site:{}", "c".repeat(64))),
     );
     for (who, ctx) in [
-        ("the added key", member_context(&added)),
+        ("the added key", member_context(&state, &added)),
         ("the added key forwarded as a remote principal", forwarded),
     ] {
         let (class, answer) = answer_for(ctx).await;
@@ -427,7 +485,7 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     grant(&state, &member, "member");
     let state = Arc::new(state);
 
-    let whole = list(&state, member_context(&member), json!({}))
+    let whole = list(&state, member_context(&state, &member), json!({}))
         .await
         .unwrap();
     assert_eq!(row(&whole, &member)["issued"]["kind"], "passed_on");
@@ -459,14 +517,14 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     }
     assert_eq!(shaped["page"]["total"], 1);
 
-    let operator = ryeos_node_runtime::disclosure::shape_result(
+    let full_tier = ryeos_node_runtime::disclosure::shape_result(
         DisclosureClass::Operator,
         Some(&declared),
         whole,
         declared.bounds(),
     )
     .unwrap();
-    assert_eq!(operator["rows"][0]["issued"]["kind"], "passed_on");
+    assert_eq!(full_tier["rows"][0]["issued"]["kind"], "passed_on");
 }
 
 #[tokio::test]
@@ -489,15 +547,15 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
     }
     let state = Arc::new(state);
 
-    let operator = || operator_context(&state);
-    let everything = list(&state, operator(), json!({})).await.unwrap();
+    let node_key = || node_key_context(&state);
+    let everything = list(&state, node_key(), json!({})).await.unwrap();
     let all = fingerprints(&everything);
     assert!(all.len() >= 3);
 
     let mut seen = Vec::new();
     let mut cursor = Value::Null;
     loop {
-        let page = list(&state, operator(), json!({"limit": 2, "cursor": cursor}))
+        let page = list(&state, node_key(), json!({"limit": 2, "cursor": cursor}))
             .await
             .unwrap();
         assert_eq!(page["page"]["total"], json!(all.len()));
@@ -510,7 +568,7 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
     assert_eq!(seen, all, "the pages together are the unpaged answer");
 
     for limit in [0, 201] {
-        let error = list(&state, operator(), json!({"limit": limit}))
+        let error = list(&state, node_key(), json!({"limit": limit}))
             .await
             .unwrap_err();
         assert!(
@@ -519,12 +577,12 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
         );
     }
 
-    // A cursor issued to the operator is not one a member can present.
-    let first = list(&state, operator(), json!({"limit": 1})).await.unwrap();
+    // A cursor issued to the node's own key is not one a member can present.
+    let first = list(&state, node_key(), json!({"limit": 1})).await.unwrap();
     let member = key(81);
     let error = list(
         &state,
-        member_context(&member),
+        member_context(&state, &member),
         json!({"cursor": first["page"]["next_cursor"]}),
     )
     .await
@@ -533,4 +591,130 @@ async fn rows_page_by_fingerprint_and_a_limit_out_of_range_is_refused() {
         format!("{error:?}").contains("grants_list_cursor_invalid"),
         "{error:?}"
     );
+}
+
+#[tokio::test]
+async fn a_row_states_the_notice_the_data_period_and_the_recorded_end() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let (plain, ending, unreadable) = (key(61), key(62), key(63));
+    grant(&state, &plain, "plain");
+    grant(&state, &ending, "ending");
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&ending),
+        Some(4_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "unreadable",
+        &["ryeos.execute.service.identity/grants/list".to_owned()],
+    );
+    content.roles = vec!["not-installed".to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&unreadable),
+        &encoded(&unreadable),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, node_key_context(&state), json!({}))
+        .await
+        .unwrap();
+
+    // A grant naming no role asks for no notice and no data period; none is
+    // recorded as an end.
+    let plain_row = row(&answer, &plain);
+    assert_eq!(plain_row["notice_before_end_days"], 0);
+    assert_eq!(plain_row["data_period_days"], 0);
+    assert_eq!(plain_row["ends_at"], json!(null));
+    assert_eq!(plain_row["data_kept_until"], json!(null));
+    // A recorded end is shown, and its data is kept until it plus the period.
+    let ending_row = row(&answer, &ending);
+    assert_eq!(ending_row["ends_at"], "2096-10-02T07:06:40Z");
+    assert_eq!(ending_row["data_kept_until"], "2096-10-02T07:06:40Z");
+    // A role that cannot be read leaves the terms unknown, never a guess.
+    let unreadable_row = row(&answer, &unreadable);
+    assert_eq!(unreadable_row["notice_before_end_days"], json!(null));
+    assert_eq!(unreadable_row["data_period_days"], json!(null));
+}
+
+#[tokio::test]
+async fn a_grant_past_its_end_still_lists_as_current_with_its_end_and_the_data_date() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let ended = key(65);
+    grant(&state, &ended, "ended");
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&ended),
+        Some(1_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, node_key_context(&state), json!({}))
+        .await
+        .unwrap();
+    // The row is present and its state stays `current` (a grant past its end
+    // holds only its leaver roles; the end and the data date say so).
+    let ended_row = row(&answer, &ended);
+    assert_eq!(ended_row["state"], "current");
+    assert_eq!(ended_row["ends_at"], "2001-09-09T01:46:40Z");
+    assert_eq!(ended_row["data_kept_until"], "2001-09-09T01:46:40Z");
+}
+
+#[tokio::test]
+async fn a_row_reads_the_notice_and_the_data_period_from_the_roles_now() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let directory = state.config.app_root.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&directory).unwrap();
+    let body = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 14\ndata_period_days: 30\nallow_short_notice_end: false\nleaver_role: none\n";
+    std::fs::write(
+        directory.join("member.yaml"),
+        lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
+    )
+    .unwrap();
+    let holder = key(64);
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "holder",
+        &["ryeos.execute.service.identity/grants/list".to_owned()],
+    );
+    content.roles = vec!["member".to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&holder),
+        &encoded(&holder),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&holder),
+        Some(4_000_000_000),
+        &ryeos_node_runtime::identity::AuthorizedBy::principal_request(&"9".repeat(64), None),
+        &state.identity,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let state = Arc::new(state);
+    let answer = list(&state, node_key_context(&state), json!({}))
+        .await
+        .unwrap();
+    let holder_row = row(&answer, &holder);
+    assert_eq!(holder_row["notice_before_end_days"], 14);
+    assert_eq!(holder_row["data_period_days"], 30);
+    assert_eq!(holder_row["ends_at"], "2096-10-02T07:06:40Z");
+    assert_eq!(holder_row["data_kept_until"], "2096-11-01T07:06:40Z");
 }
