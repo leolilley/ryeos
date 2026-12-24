@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T08:19:57Z:8f839e5394776781dac8ef5d4200499dd196c268cd11766f4cf0a5601202c23b:ed25519.KxJuFYP86rJgd9UikfgGA3dK8gGOOhmtWcS7vdU//6mvBFVHIq0eUaQ4kiAPHcr8+UCVrtD+C6EXFkJUApNZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:19:13Z:a49c5a3896f5ebfe9b96d8752668e1f5143f9e7a34fad84cdbdc9378526e41c5:ed25519.OWueirfyS5TfnU16FbSWTgiIJRI1jZdSaZ5aMpGoyQBiGgS5d/JdcqOTUXRivZ6ovLywfJmZuJBhdxLw5tTJBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -97,7 +97,7 @@ execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 config:
   command: /bin/sh
-  args: ['-c', 'sleep 120; echo launch-paths-slept']
+  args: ['-c', 'sleep 20; echo launch-paths-slept']
 YAML
 cat >"$project/.ryeos/tools/launchpaths/echo.yaml" <<'YAML'
 category: launchpaths
@@ -398,7 +398,7 @@ if [[ -n "$sleep_thread" ]]; then
     deadline=$((SECONDS + 30))
     while ((SECONDS < deadline)) && [[ "$(status_of launcher "$sleep_thread")" != running ]]; do sleep 1; done
     # The model's first answer (the tool call) has been served once the stub
-    # records the launch's first request; the tool then sleeps 120 s, far longer than the CLI calls between its start and the stop, so the node is stopped with it still running.
+    # records the launch's first request; the tool then sleeps 20 s.
     deadline=$((SECONDS + 30))
     while ((SECONDS < deadline)) && (($(wc -l <"$record") <= requests_before)); do sleep 1; done
     sleep 3
