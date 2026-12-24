@@ -1075,6 +1075,9 @@ fn plan_policy_apply(
     if section == ryeos_node_runtime::node_policy::sections::host_access::SECTION_NAME {
         check_host_access_signers(app_root, &trust_store, &body)?;
     }
+    if section == ryeos_node_runtime::node_policy::sections::caller_roles::SECTION_NAME {
+        crate::init::genesis::require_caller_roles_body_installed(app_root, &body)?;
+    }
     // Every member but this section's must be the file the authority log's
     // head records (the files on disk, before the log records any) and keep
     // its signature; this section's own file is replaced whole.
@@ -3451,6 +3454,65 @@ managed_activation:
     }
 
     #[test]
+    fn a_caller_roles_apply_naming_a_role_the_node_lacks_is_refused_with_nothing_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        crate::init::run_init(&crate::InitOptions {
+            app_root: state.clone(),
+            bind: None,
+            uds_path: None,
+            source_dir: workspace_root().join("bundles"),
+            trust_files: vec![workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml")],
+            node_profile: Some("core".to_owned()),
+            host_class: Some("local".to_owned()),
+            substrate_identity: Some(
+                crate::SubstrateIdentity::new(
+                    format!("sha256:{}", "1".repeat(64)),
+                    1,
+                    Some("core".to_owned()),
+                    Some("local".to_owned()),
+                )
+                .unwrap(),
+            ),
+            replace_node_policy_generation: false,
+            policy_carry: Default::default(),
+            replace_substrate_identity: false,
+            confirm_substrate_identity_replacement: false,
+            invalidate_bindings: Vec::new(),
+            skip_preflight: true,
+        })
+        .expect("initial generation");
+        let policies = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        let before = ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap();
+        let body = |no_key: &str| {
+            format!(
+                "schema: 1\nno_key: {no_key}\nunknown_key:\n  token: null\n  listed: null\n  open: null\n"
+            )
+            .into_bytes()
+        };
+        // The core profile installs no UI, so the UI's no-key role is one this
+        // node lacks, as is a role no bundle ships.
+        for missing in ["no-key-ui", "no-such-role"] {
+            let refusal = format!(
+                "{:#}",
+                prospective_policy_apply_digest(&state, "caller_roles", &body(missing))
+                    .unwrap_err()
+            );
+            assert!(
+                refusal.contains("caller_role_unknown") && refusal.contains(missing),
+                "{refusal}"
+            );
+        }
+        prospective_policy_apply_digest(&state, "caller_roles", &body("no-key"))
+            .expect("a role the node installs is accepted");
+        assert_eq!(
+            ryeos_node_runtime::act_applier::tree_digest(&policies).unwrap(),
+            before,
+            "nothing is written"
+        );
+    }
+
+    #[test]
     fn a_policy_apply_rerun_after_a_crash_reproduces_the_pinned_generation() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
@@ -3464,7 +3526,9 @@ managed_activation:
             host_class: Some("local".to_owned()),
             substrate_identity: Some(
                 crate::SubstrateIdentity::new(
-                    format!("sha256:{}", "1".repeat(64)),
+                    lillux::Sha256Digest::from_bare_hex(&"1".repeat(64))
+                        .unwrap()
+                        .to_string(),
                     1,
                     Some("standard".to_owned()),
                     Some("local".to_owned()),

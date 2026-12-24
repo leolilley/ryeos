@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:42Z:496df48df30e82df84fdbec21e38726b930333fcaad24b807b7c3be6056f8626:ed25519.3luoYTteT9ow3MMy50CrhOR9oG/hDgMDAoDSvz/t4m5gf3YqkZY17w5f6PvsSboT1I6PAPwfeoqW9hwMUieBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:3b03d5b6b1e0d84036e7f80186c47c1fb06f3a8fbe867bb3d54813ae471809f3:ed25519.d7a0Di20D3ldKQhZdIp0uACvEsRFbWMQquzzrvfRpn7bhp4WYgCfGzuFG7rfAdDiG5z8hOVLT8G19lEP9XvMCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.install
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: true
 availability: stopped_node
 required_caps: ["ryeos.execute.service.bundle/install"]
 schema:

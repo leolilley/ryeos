@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:36:17Z:dba121dbe7bc20cb0558f0ced02d7c4ec44ed5070279275c88cd74652565a66b:ed25519.cUbUMFlmn+Te4EiBPdCebCfD1NX2YUYz2aQQ/ecjlpiRLONt23WaBZOjIONoFv2SzIQwEhzjVeLEBrvDucJfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:52Z:02a93fde8444cef8ab7ddbfb66e0e55691f8d611ad4d1c5c8ee875bb178d2d40:ed25519.hhAxPGTaKMqiBXOeUzxi7DojmolwpWpp/QTWul1kL3BGN3VqDpFDGa+4eGMnJ0drjj/temewTSFEEocmSK32Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "wait"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: command_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.commands/wait"]
 schema:
   command_id: integer

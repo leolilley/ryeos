@@ -997,6 +997,7 @@ mod tests {
             source_file: std::path::PathBuf::from("/test/ui_launch.yaml"),
             authority: None,
             public: false,
+            required_caps: Vec::new(),
         }
     }
 

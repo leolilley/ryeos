@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:08Z:5fe62b3fd5691109889953678a5aedb429f00cfeab121fed7d4c39d840a320d7:ed25519.OJ8Lh/GQxKyN8Orlxo2Jfzfr3k13hqLTVV+sZW8bPuZHnl77U2GyST4bP7IYRg/9u0dMekhVW3vtQQ7AIRiXBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:06:03Z:b1f62c8b2edcb3ecc6270ee0aba95d1177e4b056f7eff0d3ea9ab57977a60f2b:ed25519.3300hGrDexXz7N/jGWNZ016zrwDBFVBeS6lAxtKmJI5sOIpO0DrhNA5Xgo7V/pNMTF30wSJVU/faQkvS9kEaCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: sessions-list
 version: "1.0.0"
@@ -7,6 +7,7 @@ endpoint: ui.sessions.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 availability: daemon_only
 required_caps:
   - ryeos.execute.service.ui/sessions/list

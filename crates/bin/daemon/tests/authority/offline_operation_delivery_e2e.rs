@@ -25,6 +25,15 @@ const OPERATION: &str = "node.allow-restart";
 /// A signed GET to an authenticated route of the daemon.
 async fn get(daemon: &DaemonHarness, path: &str) -> anyhow::Result<(reqwest::StatusCode, Value)> {
     let user_key = daemon.user_key.as_ref().expect("fast fixture operator key");
+    get_as(daemon, user_key, path).await
+}
+
+/// A signed GET made as `user_key`.
+async fn get_as(
+    daemon: &DaemonHarness,
+    user_key: &Ed25519SigningKey,
+    path: &str,
+) -> anyhow::Result<(reqwest::StatusCode, Value)> {
     let node_key = daemon.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new().get(format!("http://{}{path}", daemon.bind));
     for (name, value) in
@@ -42,7 +51,7 @@ async fn signed_delivery(
     daemon: &DaemonHarness,
     key: &Ed25519SigningKey,
 ) -> anyhow::Result<Delivery> {
-    let (status, report) = get(daemon, "/offline-operations/facts").await?;
+    let (status, report) = get_as(daemon, key, "/offline-operations/facts").await?;
     anyhow::ensure!(
         status.is_success(),
         "facts route answered {status}: {report}"
@@ -106,6 +115,13 @@ async fn a_request_submitted_with_stop_is_applied_when_the_node_starts_again() -
 {
     let (mut daemon, _fixture) = DaemonHarness::start_fast().await?;
     let key = daemon.user_key.clone().expect("fast fixture operator key");
+    // The operator stops by the name its grant carries, not by its wildcard.
+    assert!(
+        common::fast_fixture::operator_first_holder_capabilities()
+            .iter()
+            .any(|capability| capability.name == STOP_CAPABILITY),
+        "the operator's grant names the stop"
+    );
     let delivery = signed_delivery(&daemon, &key).await?;
     let request_digest = delivery.request.digest()?;
 
@@ -148,6 +164,110 @@ async fn a_request_submitted_with_stop_is_applied_when_the_node_starts_again() -
     assert_eq!(receipts[0]["request_digest"], request_digest);
     assert_eq!(receipts[0]["operation"], OPERATION);
     Ok(())
+}
+
+/// A signed POST of `body` made as `key`.
+async fn post_as(
+    daemon: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    path: &str,
+    body: Value,
+) -> anyhow::Result<(reqwest::StatusCode, Value)> {
+    let node_key = daemon.node_key.as_ref().expect("fast fixture node key");
+    let bytes = serde_json::to_vec(&body)?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{path}", daemon.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in common::build_signed_headers_for_bytes(key, node_key, "POST", path, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
+}
+
+const STOP_CAPABILITY: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
+
+/// The queue scopes a key needs to submit a request, with no stop.
+const QUEUE_SCOPES: [&str; 4] = [
+    "ryeos.execute.service.offline-operations/submit",
+    "ryeos.execute.service.offline-operations/facts",
+    "ryeos.execute.service.offline-operations/status",
+    "ryeos.offline.node.allow-restart",
+];
+
+/// A key holding `capabilities` is refused `stop: now` with
+/// `offline_stop_scope_required`, nothing is queued and the node keeps
+/// serving; the same key queues the request without a stop.
+async fn assert_a_stop_is_refused_and_nothing_is_queued(
+    seed: u8,
+    capabilities: Vec<ryeos_node_runtime::grant_body::GrantCapability>,
+) -> anyhow::Result<()> {
+    let key = Ed25519SigningKey::from_seed(&[seed; 32]);
+    let grant_to = key.clone();
+    let plant = move |state: &std::path::Path,
+                      _user: &std::path::Path,
+                      fixture: &common::fast_fixture::FastFixture|
+          -> anyhow::Result<()> {
+        common::fast_fixture::write_authorized_key_with_capabilities(
+            state,
+            &grant_to,
+            &fixture.node,
+            &capabilities,
+        )
+    };
+    let (daemon, _fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
+    let delivery = signed_delivery(&daemon, &key).await?;
+
+    let (status, reply) =
+        post_as(&daemon, &key, "/offline-operations", body(&delivery, true)).await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
+    assert_eq!(reply["code"], "offline_stop_scope_required", "{reply}");
+    // The answer carries the code alone: it does not name the scope it wanted.
+    assert!(reply.get("required_scope").is_none(), "{reply}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (status, report) = get_as(&daemon, &key, "/offline-operations").await?;
+    assert!(status.is_success(), "the node stopped without the scope");
+    assert!(report["queued"].as_array().expect("queued").is_empty());
+
+    // Queueing without a stop is still allowed to the same key.
+    let (status, reply) =
+        post_as(&daemon, &key, "/offline-operations", body(&delivery, false)).await?;
+    assert!(status.is_success(), "{status}: {reply}");
+    assert_eq!(reply["stop"], "not_requested");
+    Ok(())
+}
+
+fn named(scopes: &[&str]) -> Vec<ryeos_node_runtime::grant_body::GrantCapability> {
+    scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
+        .collect()
+}
+
+/// A key that may queue an offline operation but holds no stop scope.
+/// The holder of the stop scope stopping the node, and the restart applying
+/// what was queued, is the test above.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_only_key_is_refused_a_stop_and_nothing_is_queued() -> anyhow::Result<()> {
+    assert_a_stop_is_refused_and_nothing_is_queued(191, named(&QUEUE_SCOPES)).await
+}
+
+/// A wildcard never carries the stop: a key whose grant holds `*` beside
+/// the queue scopes, and does not name the stop, is refused the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wildcard_key_that_does_not_name_the_stop_is_refused_it() -> anyhow::Result<()> {
+    let mut capabilities = named(&["*"]);
+    capabilities.extend(named(&QUEUE_SCOPES));
+    assert!(
+        capabilities
+            .iter()
+            .all(|capability| capability.name != STOP_CAPABILITY),
+        "the grant under test does not name the stop"
+    );
+    assert_a_stop_is_refused_and_nothing_is_queued(192, capabilities).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
