@@ -138,3 +138,34 @@ fn the_shipped_submit_item_declares_the_stop_must_be_named_with_its_refusal_code
         Some("offline_stop_scope_required")
     );
 }
+
+#[test]
+fn every_shipped_service_item_with_a_capability_clause_parses_it() {
+    let mut checked = 0;
+    let mut stack = vec![root().join("bundles")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "yaml")
+                && path.to_string_lossy().contains("/.ryeos/services/")
+            {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if !text.contains("\ncapability_by_value:") {
+                    continue;
+                }
+                let item: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+                let fields: std::collections::HashMap<String, serde_json::Value> =
+                    serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+                ryeos_app::service_capability_clause::extract_capability_by_value(&fields)
+                    .unwrap_or_else(|refusal| panic!("{}: {refusal}", path.display()));
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        checked >= 6,
+        "only {checked} shipped items declare the clause"
+    );
+}
