@@ -114,8 +114,8 @@ impl Node {
 }
 
 #[test]
-fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_the_operator_signature()
- {
+fn a_record_signed_by_an_active_owner_key_is_countersigned_and_served_without_the_owner_signature()
+{
     let node = Node::new();
     let stored = node.publish(node.record('1', NOW + DAY)).unwrap();
     let served = stored.served().unwrap();
@@ -123,7 +123,7 @@ fn a_record_signed_by_the_active_operator_is_countersigned_and_served_without_th
     let text = serde_json::to_string(&served).unwrap();
     assert!(!text.contains(&stored.owner_signature), "{text}");
     assert!(!text.contains(&fp(&node.owner_key)), "{text}");
-    // The countersignature binds the operator signature digest.
+    // The countersignature binds the owner signature digest.
     let mut swapped = served.clone();
     swapped.owner_signature_digest = owner_signature_digest("another");
     assert_eq!(
@@ -193,7 +193,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
 }
 
 #[test]
-fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_one_text() {
+fn an_owner_signature_in_another_base64_form_is_refused_so_one_signature_has_one_text() {
     use base64::Engine as _;
     let node = Node::new();
     let record = node.record('3', NOW + DAY);

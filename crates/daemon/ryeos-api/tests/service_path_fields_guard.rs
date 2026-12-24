@@ -116,7 +116,8 @@ const MARKED_BY_SERVICE: &[(&str, &str, &str)] = &[(
     "source",
     "a /published/<id> link or <bundle>@<version>: Request::form splits them, then \
      parse_target admits a link (https, or http to loopback) or the registry index resolves a \
-     name; it is never a path, and the service is operator_only",
+     name; it is never a path. The item declares owner: none, so the gate admits only scope \
+     any, and a loopback, private or metadata address needs the `pull.internal` capability",
 )];
 
 fn is_marked_in(service: &str, field: &str) -> bool {
@@ -258,13 +259,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     ("bundle/profile-sign", "key", Class::LocalOnly, "", ""),
     ("bundle/publish", "owner", Class::LocalOnly, "", ""),
     ("bundle/publish", "registry_root", Class::LocalOnly, "", ""),
-    (
-        "bundle/pull",
-        "source",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
-        "operator_caller(",
-    ),
+    ("bundle/pull", "source", Class::ScopeAnyOnly, "", ""),
     (
         "bundle/verify",
         "registry_root",

@@ -298,7 +298,16 @@ impl<'a> BundleBootstrapLoader<'a> {
         // key, a publisher's included, is refused.
         let node_fingerprint = crate::identity::node_identity_fingerprint(self.app_root)?;
         for path in files {
-            let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)?;
+            let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)
+                .map_err(|error| {
+                    let text = format!("{error:#}");
+                    match ryeos_engine::trust::old_form_advice("signature_malformed")
+                        .filter(|_| text.contains("signature_malformed"))
+                    {
+                        Some(advice) => anyhow::anyhow!("{text}: {advice}"),
+                        None => error,
+                    }
+                })?;
             ryeos_engine::trust::require_document_signer(
                 verified.path(),
                 verified.signer_fingerprint(),
@@ -787,6 +796,19 @@ mod tests {
         let loaded = node.loader().load_bundle_section().unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "core");
+    }
+
+    #[test]
+    fn a_registration_signed_in_the_form_used_before_the_envelope_names_the_set_up_again_step() {
+        let node = Node::new();
+        node.register("core");
+        let path = node.registrations().join("core.yaml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains(":ed25519."), "{raw}");
+        std::fs::write(&path, raw.replacen(":ed25519.", ":", 1)).unwrap();
+        let text = format!("{:#}", node.loader().load_registrations().unwrap_err());
+        assert!(text.contains("signature_malformed"), "{text}");
+        assert!(text.contains("set the node up again"), "{text}");
     }
 
     #[test]
