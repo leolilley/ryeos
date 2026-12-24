@@ -38,7 +38,7 @@ pub fn accept_imported_product(
     pinned_origin_key: &lillux::crypto::PublicKey,
     maximum_bytes: u64,
 ) -> anyhow::Result<(ryeos_state::AdmissionResult, VerifiedProductWitness)> {
-    crate::operator_authority::require_local_configured_operator(state, context)?;
+    context.require_verified()?;
     accept_product_for_owner(
         state,
         &context.fingerprint,

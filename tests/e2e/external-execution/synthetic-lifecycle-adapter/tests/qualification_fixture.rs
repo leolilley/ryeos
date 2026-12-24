@@ -43,7 +43,7 @@ use ryeos_app::operator_external_content::candidate_program::{
     check_remote_testimony,
 };
 use ryeos_app::operator_external_content::qualification_testimony::{
-    ContentExportSelection, RemoteContentTestimonyRefusal, accept_testimony_for_owner,
+    ContentExportSelection, RemoteContentTestimonyRefusal, accept_testimony,
     finish_testimony_export, prepare_content_testimony_blocking,
 };
 use ryeos_state::external_content::qualification_subject::ContentQualificationSubject;
@@ -398,14 +398,9 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
                 };
                 let attestation_hash = qualification.attestation_hash.clone();
                 tokio::task::spawn_blocking(move || {
-                    let public =
-                        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                            &state.config.app_root,
-                        )?;
                     let prepared = prepare_content_testimony_blocking(
                         &state,
                         &operator_context(&state),
-                        &public,
                         &selection,
                         &attestation_hash,
                         ACCEPTANCE_POLICY_REF,
@@ -417,7 +412,7 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
                             .sign(&prepared.unsigned.signing_bytes()?)
                             .as_bytes(),
                     )?;
-                    finish_testimony_export(&state, &public, prepared, &signed)
+                    finish_testimony_export(&state, prepared, &signed)
                 })
                 .await
                 .unwrap()
@@ -557,9 +552,8 @@ fn run_receiver(
                 let state = Arc::clone(&state);
                 let origin = Arc::clone(&origin);
                 tokio::task::spawn_blocking(move || {
-                    accept_testimony_for_owner(
+                    accept_testimony(
                         &state,
-                        &origin.operator_principal,
                         &origin.node_key,
                         origin.testimony.clone(),
                         &lillux::time::iso8601_now(),

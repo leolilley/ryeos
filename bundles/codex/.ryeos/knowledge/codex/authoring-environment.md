@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:30Z:05cff40c77424d1d06397679375ebb0e83208a01c87d323caa374f763c732ff7:ed25519.HfA0/mgEwdC5/FsTer/OAtxBS0GqtIY/Do0a9uib60EGj6AjlMIIFXizZoM6JNyKhs+tH88E+YlJ6pvYpCHtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T10:47:39Z:9c38fe2e8646a02af0a36bda285d193c09971cc5c9ea051afaa2e9be4d3103f2:ed25519.PLza8fwE0rRL8DT4t0k9+PLfZ4WdXz5h+jZqw+DSpXQGz6AuB88yljNkJNBd3MRmrSQI1uVvyxBuq8h0tJ3PDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [hosted-execution, environments, authoring, external-content]
@@ -131,12 +131,13 @@ generation; with the current bind command select its path using global
 `--project`, not a positional `project_path` slot:
 
 ```text
-ryeos --project <project-root> external-content bind \
+ryeos --project <project-root> external-content bind-selected \
   <staging-id> <request-digest> <manifest-hash> \
-  config:project/environments/development pinned_project <snapshot-hash>
+  config:project/environments/development pinned_project <snapshot-hash> \
+  --product-selections <json> --product-owner-principal <fp:hash>
 ```
 
-Installed consumers use `--no-project` and the `installed_bundle` scope. Import and
+Installed consumers use `external-content bind`, which takes no project and no scope. Import and
 bind remain separate authority operations. Ordinary named-root filesystem
 import remains available; retained-result import does not replace it.
 

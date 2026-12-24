@@ -58,7 +58,7 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
     req.validate()?;
     let policy = state
         .node_policy

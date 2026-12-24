@@ -2144,6 +2144,7 @@ fn require_current_runtime_content_qualification(
                 crate::operator_external_content::content_qualification::load_current_qualified_content(
                     state,
                     &context,
+                    &selected.owner_principal,
                     &selected.activation_ref,
                     &selected.coordinate_id,
                     &selected.attestation_hash,

@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-23T08:05:54Z:d2f2e8efa3bf7a38bd7a25e3e192bd54876dd5b172b5000ee7a64bf46e9a8d03:ed25519.yP+fO0xmo/nRrqdG4cwZ9UUMO1aWQLaq3FgMS68VfwIvn1Wk0TgUvPIymFfLrTlRZ6xGrCbguIrg+tXqFvd7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:28Z:b31d16ea1f96fddb96a30a864c5cf7f5f483e0ea0a4b0f52a04d762e35658697:ed25519.LnG4E0q6uzg+YhIt0mz7oyvE8qjIy9mtJ459OKJm6ZT4+pP1gM02lT8YeW2DXvWEqaPjc/M/5As81RRmhwdXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.receive-product
 owner:
-  none: true
+  record_kind: product_witness
+  request_field: witness_hash
+  when_record_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/receive-product"]
@@ -12,5 +15,5 @@ schema:
   origin_admission_hash: string
   maximum_bytes: integer
 description: Receive an exact same-operator product from a pinned node remote and publish local acceptance without transferring consumer or qualification authority
-# Operator-only: the handler requires the admitted (or local configured) operator.
+# Judged at the owner of the named product witness; a witness this node does not hold yet is the caller's own to receive.
 disclosure: {}

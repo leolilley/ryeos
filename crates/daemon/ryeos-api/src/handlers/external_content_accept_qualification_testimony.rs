@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::typed_refusal;
-use ryeos_app::operator_external_content::qualification_testimony::accept_testimony_for_owner;
+use ryeos_app::operator_external_content::qualification_testimony::accept_testimony;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::Attestation;
@@ -50,12 +50,14 @@ impl Request {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // The testimony names its owner, and the gate judged this call at that
+    // owner. The origin is authenticated here; the owner's own signature over
+    // the testimony is verified before anything is written.
     let authority = authenticate_push_origin(&state, &ctx)?;
     let testimony = req.attestation()?;
     tokio::task::spawn_blocking(move || {
-        let accepted = accept_testimony_for_owner(
+        let accepted = accept_testimony(
             &state,
-            &authority.owner_principal,
             &authority.origin_key,
             testimony,
             &lillux::time::iso8601_now(),

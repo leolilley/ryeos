@@ -332,8 +332,8 @@ probes:
   setup: 'cases: the signer of a node.allow-restart request, applied; admit is the request applied'
   today:
     local_client: refuse:origin_mismatch
-    local_operator: admit
     local_key_naming_an_origin_site: refuse:origin_mismatch
+    local_operator: admit
     remote_node: refuse:signer_class_not_permitted
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -341,8 +341,8 @@ probes:
     unknown_key: refuse:unknown_signer
   after:
     local_client: admit
-    local_operator: admit
     local_key_naming_an_origin_site: refuse:origin_mismatch
+    local_operator: admit
     remote_node: admit
     remote_principal_exact_scope: admit
     remote_principal_other_grant: refuse:grant_changed
@@ -562,47 +562,23 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_bind.rs
-  function: prepare_consumer
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_export_qualification_testimony.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_product_offer.rs
-  function: authenticate_push_origin
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_product_push.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_product_receive.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_products.rs
-  function: compose
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_content_products.rs
   function: produce_runtime_snapshot
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
+  function: bindings
+  term: require_local_configured_operator(
+  calls: 1
+  callee: operator_authority::require_local_configured_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
+  function: rebind
+  term: require_local_configured_operator(
+  calls: 1
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_execution_settle_unknown_allocation.rs
   function: <item>
@@ -719,42 +695,6 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_prepared_resolution
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_project_product
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_selected_literal_resolution
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: bind_selected_product_resolution
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: import_filesystem
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
   function: release
   term: require_local_configured_operator(
   calls: 1
@@ -772,30 +712,6 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/candidate_program.rs
-  function: admit
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/candidate_program.rs
-  function: check_remote_testimony
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/consumer_qualification_context.rs
-  function: derive
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/consumer_qualification_context.rs
-  function: derive_any
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/content_qualification.rs
   function: prepare_after_reservation
   term: require_admitted_operator(
@@ -808,32 +724,8 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/content_qualification.rs
-  function: prepare_source
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_build.rs
   function: current_operator_context
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_composition.rs
-  function: compose_selected_products
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_composition.rs
-  function: select_products_verified
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_program.rs
-  function: admit
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -898,20 +790,8 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_receipt.rs
-  function: accept_imported_product
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
   function: capture_batch_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_product.rs
-  function: import_with_verified
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
