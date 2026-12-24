@@ -7,8 +7,9 @@
 //! except the one node-policy number that caps the bytes served in a day.
 //!
 //! A read walks these checks in order: the publication exists, is not retired,
-//! has not passed `not_after`, and its recorded operator key is still an
-//! active operator; then, for a blob, the requested hash is looked up in the
+//! has not passed `not_after`, and its recorded signing key still acts for the
+//! identity that owns what it covers (a frozen export's freezer, a run's
+//! stored owner); then, for a blob, the requested hash is looked up in the
 //! closure derived in memory from the frozen manifest. A hash outside the
 //! closure is refused with `object_not_in_scope`, the same answer whatever
 //! the hash is and whether or not the store holds it, before any read of that
@@ -366,8 +367,8 @@ impl Refused {
                     .with(json!({ "retired_at": retired_at, "reason": reason.as_str() }))
             }
             PublicationRefusal::Expired => Self::new(StatusCode::GONE, "publication_expired"),
-            PublicationRefusal::SignerNotOperator => {
-                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_operator")
+            PublicationRefusal::SignerNotOwner | PublicationRefusal::SignerKeyNotActive => {
+                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_owner")
             }
             other => Self::unavailable(other),
         }
@@ -427,7 +428,47 @@ fn reserve(app: &AppState, bytes: u64) -> Result<(), Refused> {
     }
 }
 
-/// The live publication `id`, whose operator key is still active.
+/// The owners of what the node's publications cover, as the verifier reads
+/// them: a frozen export's freezing identity, and a recorded run's stored
+/// owner. The signer's role is never read.
+pub(crate) struct NodeRootOwners<'a>(pub &'a AppState);
+
+impl ryeos_engine::trust::RootOwners for NodeRootOwners<'_> {
+    fn owner_of(
+        &self,
+        root: &ryeos_engine::trust::PublicationRoot,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, PublicationRefusal> {
+        use ryeos_engine::trust::PublicationRoot;
+        let app = self.0;
+        match root {
+            PublicationRoot::BundleExport { .. } => ryeos_engine::trust::FrozenExportOwners {
+                app_root: &app.config.app_root,
+                node_key: app.identity.signing_key().public_key(),
+            }
+            .owner_of(root),
+            PublicationRoot::RecordedRun { chain_root_id, .. } => {
+                // The owner is the one stamped on the run's chain root; the
+                // head digest is signed with the record and is checked
+                // against the chain once runs are frozen.
+                let view = app
+                    .threads
+                    .get_thread_view(chain_root_id)
+                    .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?
+                    .filter(|view| &view.thread.chain_root_id == chain_root_id)
+                    .ok_or(PublicationRefusal::RootUnknown)?;
+                ryeos_app::record_owner::stamped_owner(
+                    app,
+                    &view.thread.chain_root_id,
+                    &view.thread.thread_id,
+                )
+                .map_err(|error| PublicationRefusal::Store(format!("{error:#}")))?
+                .ok_or(PublicationRefusal::RootUnowned)
+            }
+        }
+    }
+}
+
+/// The live publication `id`, whose signing key still acts for its owner.
 fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
     let node_key = app.identity.signing_key().public_key();
     let state =
@@ -437,7 +478,7 @@ fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
         .map_err(Refused::from_refusal)?
         .clone();
     stored
-        .check_operator(&app.engine.trust_store)
+        .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
         .map_err(Refused::from_refusal)?;
     Ok(stored)
 }
@@ -451,7 +492,9 @@ fn list(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if matches!(state.status(now), PublicationStatus::Live(_))
-            && stored.check_operator(&app.engine.trust_store).is_ok()
+            && stored
+                .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
+                .is_ok()
         {
             live.push(json!({
                 "id": stored.record.id,
@@ -590,11 +633,17 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if !matches!(state.status(now), PublicationStatus::Live(_))
-            || stored.check_operator(&app.engine.trust_store).is_err()
+            || stored
+                .check_signed(&app.engine.trust_store, &NodeRootOwners(app))
+                .is_err()
         {
             continue;
         }
-        let loaded = match load_manifest(app, &stored.record.root.manifest_hash) {
+        let Some(manifest_hash) = stored.record.root.bundle_export_manifest_hash() else {
+            // A run publication is verified and stored, not indexed as a bundle.
+            continue;
+        };
+        let loaded = match load_manifest(app, manifest_hash) {
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its manifest is unreadable");
@@ -652,8 +701,12 @@ fn index(app: &AppState) -> Result<Served, Refused> {
 
 fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .root
+        .bundle_export_manifest_hash()
+        .ok_or_else(Refused::out_of_scope)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     let served = stored.served().map_err(Refused::from_refusal)?;
     let mut body = serde_json::to_value(&served).map_err(Refused::unavailable)?;
     body["manifest"] = serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
@@ -664,8 +717,12 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
 
 fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
     let stored = load_live(app, id)?;
-    let loaded =
-        load_manifest(app, &stored.record.root.manifest_hash).map_err(Refused::from_refusal)?;
+    let manifest_hash = stored
+        .record
+        .root
+        .bundle_export_manifest_hash()
+        .ok_or_else(Refused::out_of_scope)?;
+    let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
     if !is_publication_hash(hash) || !loaded.closure.contains(hash) {

@@ -41,6 +41,7 @@ pub mod commands_submit;
 pub mod commands_wait;
 pub mod credential_profiles;
 pub mod dedicated_sessions;
+pub mod end_grant;
 pub mod endorsements;
 pub mod events_chain_replay;
 pub mod events_replay;
@@ -106,6 +107,7 @@ pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
+pub mod project_restore;
 pub mod project_snapshot_status;
 pub mod project_status;
 pub mod publication;
@@ -278,6 +280,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
+    project_restore::DESCRIPTOR,
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
@@ -443,6 +446,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     authorize_key::DESCRIPTOR,
     authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
+    end_grant::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,
     self_enrol::DESCRIPTOR,
