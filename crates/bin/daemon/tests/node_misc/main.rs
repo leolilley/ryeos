@@ -20,6 +20,7 @@ mod event_storage_policy_e2e;
 mod external_status_e2e;
 mod f4_reporter_revisions;
 mod fast_fixture_smoke;
+mod first_holder_top_up_e2e;
 mod fleet_operator_key_e2e;
 mod idle_outbound_e2e;
 mod init_card_pty_e2e;

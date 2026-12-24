@@ -17,20 +17,9 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-struct SetUp {
-    _dir: tempfile::TempDir,
-    root: std::path::PathBuf,
-    node_key: Ed25519SigningKey,
-    node: NodeIdentity,
-    holder_key: Ed25519SigningKey,
-    holder: String,
-}
-
-fn set_up() -> SetUp {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("state");
-    let opts = super::super::InitOptions {
-        app_root: root.clone(),
+fn set_up_options(root: &std::path::Path) -> super::super::InitOptions {
+    super::super::InitOptions {
+        app_root: root.to_path_buf(),
         bind: None,
         uds_path: None,
         source_dir: workspace_root().join("bundles"),
@@ -52,7 +41,22 @@ fn set_up() -> SetUp {
         confirm_substrate_identity_replacement: false,
         invalidate_bindings: Vec::new(),
         skip_preflight: true,
-    };
+    }
+}
+
+struct SetUp {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    node_key: Ed25519SigningKey,
+    node: NodeIdentity,
+    holder_key: Ed25519SigningKey,
+    holder: String,
+}
+
+fn set_up() -> SetUp {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let opts = set_up_options(&root);
     let report = super::super::run_init(&opts).expect("init");
     let node_key =
         lillux::crypto::load_signing_key(&root.join(".ryeos/node/identity/private_key.pem"))
@@ -372,5 +376,22 @@ fn a_bare_run_shows_the_list_and_its_digest_and_writes_nothing() {
         Some(shown.confirmation),
         node.plan().map(|plan| plan.confirmation)
     );
+    assert_eq!(node.file_digest(&node.holder), file);
+}
+
+#[test]
+fn an_init_over_a_running_node_is_refused_and_adds_nothing() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let file = node.file_digest(&node.holder);
+    let running = node.lock();
+    let mut opts = set_up_options(&node.root);
+    opts.skip_preflight = true;
+    let refused = super::super::run_init(&opts).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("node_running_trust_change"),
+        "{refused:#}"
+    );
+    drop(running);
     assert_eq!(node.file_digest(&node.holder), file);
 }

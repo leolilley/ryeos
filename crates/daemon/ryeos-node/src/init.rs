@@ -866,7 +866,10 @@ fn run_init_on_storage(
     let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&opts.app_root),
     )
-    .context("acquire stopped-node authority for initialization")?;
+    .context(
+        "node_running_trust_change: the node is running and holds its state lock, so an \
+         initialization cannot change it; stop the node first",
+    )?;
     run_init_journaled(
         opts,
         InitAuthority::OperatorProcess,

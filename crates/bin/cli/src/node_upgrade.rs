@@ -140,6 +140,12 @@ pub struct Facts {
     /// The node-stored records whose schema this build refuses, or why a
     /// store could not be read well enough to tell.
     pub stored_records: Observed<Vec<StoredRecordFinding>>,
+    /// The capabilities of the operation table the first holder's grant lacks,
+    /// with the digest `ryeos init` accepts to add them; none when it lacks
+    /// nothing or the node's own identity and grants cannot be read here.
+    pub first_holder_additions: Option<crate::node_upgrade_first_holder::FirstHolderAdditions>,
+    /// The digest the operator passed to confirm that list.
+    pub first_holder_scope_confirmation: Option<String>,
 }
 
 /// One node-stored record this build refuses for its schema. Nothing in the
@@ -988,6 +994,33 @@ pub fn build_plan(facts: &Facts) -> Plan {
             });
         }
     }
+    if let Some(additions) = &facts.first_holder_additions {
+        init_reasons.push(format!(
+            "the first holder's grant lacks {} capabilit{} of the operation table",
+            additions.scopes.len(),
+            if additions.scopes.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        ));
+        match facts.first_holder_scope_confirmation.as_deref() {
+            Some(given) if given == additions.confirmation => {}
+            Some(_) => blockers.push(Blocker {
+                kind: "upgrade_scope_confirmation_mismatch",
+                detail: format!(
+                    "--confirm-first-holder-scope-additions is not the digest of the list the first holder's grant lacks; the digest to confirm is {}",
+                    additions.confirmation
+                ),
+            }),
+            None => findings.push(format!(
+                "the first holder's grant lacks: {}; this upgrade adds none of them. To add them, signed with the first holder's key, run `ryeos node upgrade --confirm-first-holder-scope-additions {}`, or `ryeos init --confirm-first-holder-scope-additions {}`",
+                additions.scopes.join(", "),
+                additions.confirmation,
+                additions.confirmation
+            )),
+        }
+    }
     if !init_reasons.is_empty() || replace_policy || replace_substrate {
         let mut argv: Vec<String> = ["ryeos", "init"].iter().map(|p| (*p).to_owned()).collect();
         add_flag(&mut argv, "--non-interactive", None);
@@ -1024,6 +1057,17 @@ pub fn build_plan(facts: &Facts) -> Plan {
                 argv.push("--reset-section".to_owned());
                 argv.push(section.clone());
             }
+        }
+        if let (Some(additions), Some(given)) = (
+            &facts.first_holder_additions,
+            &facts.first_holder_scope_confirmation,
+        ) && *given == additions.confirmation
+        {
+            add_flag(
+                &mut argv,
+                "--confirm-first-holder-scope-additions",
+                Some(given),
+            );
         }
         if replace_substrate && let Ok(new) = &facts.new_substrate_digest {
             add_flag(&mut argv, "--substrate-image-digest", Some(new));
@@ -3031,6 +3075,8 @@ async fn observe(
         current_epoch: ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch(),
         restart_inhibited: detect_restart_inhibited(&app_root),
         stored_records: detect_stored_records(&app_root),
+        first_holder_additions: crate::node_upgrade_first_holder::detect(&app_root),
+        first_holder_scope_confirmation: None,
         app_root,
         source,
         source_explicit,
@@ -3294,6 +3340,12 @@ struct NodeUpgradeArgs {
     /// it (repeatable), as `ryeos init --reset-section` takes it.
     #[arg(long = "reset-section", action = clap::ArgAction::Append, value_name = "SECTION")]
     reset_section: Vec<String>,
+
+    /// The digest of the capabilities this plan shows the first holder's
+    /// grant lacks. The plan's init adds them, signed with the first holder's
+    /// key, only with it; an unattended upgrade adds none.
+    #[arg(long, value_name = "DIGEST")]
+    confirm_first_holder_scope_additions: Option<String>,
 
     /// Emit the plan as JSON.
     #[arg(long)]
@@ -3849,7 +3901,7 @@ pub async fn run_node_upgrade_command(
         keep: args.keep_section.iter().cloned().collect(),
         reset: args.reset_section.iter().cloned().collect(),
     };
-    let facts = observe(
+    let mut facts = observe(
         &env,
         source,
         args.source.is_some(),
@@ -3858,6 +3910,7 @@ pub async fn run_node_upgrade_command(
         section_choices,
     )
     .await?;
+    facts.first_holder_scope_confirmation = args.confirm_first_holder_scope_additions.clone();
     let plan = build_plan(&facts);
     let digest = if plan.is_empty() {
         None
@@ -3948,7 +4001,65 @@ mod tests {
             current_epoch: 7,
             restart_inhibited: false,
             stored_records: Ok(Vec::new()),
+            first_holder_additions: None,
+            first_holder_scope_confirmation: None,
         }
+    }
+
+    fn lacking() -> Facts {
+        Facts {
+            first_holder_additions: Some(crate::node_upgrade_first_holder::FirstHolderAdditions {
+                scopes: vec!["ryeos.offline.node.example".to_owned()],
+                confirmation: "d".repeat(64),
+            }),
+            ..settled()
+        }
+    }
+
+    fn the_init(plan: &Plan) -> Vec<String> {
+        plan.steps
+            .iter()
+            .find(|step| step.kind == "init")
+            .expect("an init step")
+            .argv
+            .clone()
+    }
+
+    #[test]
+    fn an_upgrade_without_the_digest_plans_the_init_without_the_addition_and_names_the_command() {
+        let plan = build_plan(&lacking());
+        assert!(plan.blockers.is_empty());
+        assert!(
+            !the_init(&plan)
+                .iter()
+                .any(|arg| arg == "--confirm-first-holder-scope-additions")
+        );
+        let finding = plan
+            .findings
+            .iter()
+            .find(|finding| finding.contains("the first holder's grant lacks"))
+            .expect("a finding");
+        assert!(finding.contains(&"d".repeat(64)), "{finding}");
+        assert!(finding.contains("ryeos.offline.node.example"), "{finding}");
+    }
+
+    #[test]
+    fn an_upgrade_with_the_matching_digest_passes_it_to_the_init_and_another_digest_blocks() {
+        let mut facts = lacking();
+        facts.first_holder_scope_confirmation = Some("d".repeat(64));
+        let argv = the_init(&build_plan(&facts));
+        let at = argv
+            .iter()
+            .position(|arg| arg == "--confirm-first-holder-scope-additions")
+            .expect("the flag");
+        assert_eq!(argv[at + 1], "d".repeat(64));
+        facts.first_holder_scope_confirmation = Some("e".repeat(64));
+        let plan = build_plan(&facts);
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|blocker| blocker.kind == "upgrade_scope_confirmation_mismatch")
+        );
     }
 
     fn identity_fact(name: &str, installed: &str, source: &str) -> BundleIdentityFact {
