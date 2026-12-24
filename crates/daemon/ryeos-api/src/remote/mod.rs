@@ -13,6 +13,7 @@ pub mod descriptor;
 pub mod descriptor_fetch;
 pub mod forward;
 pub mod import;
+pub(crate) mod move_job;
 pub mod product_push;
 pub mod pull;
 pub mod push;
