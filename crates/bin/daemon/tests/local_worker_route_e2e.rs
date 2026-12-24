@@ -17,9 +17,12 @@ use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
 use common::local_worker_route;
 
-/// Start a node with the fixture route and plant the directive in a project
+const ROUTE_A: &str = "directive:test/local_route";
+const ROUTE_B: &str = "directive:test/local_route_b";
+
+/// Start a node with the fixture routes and plant the directive in a project
 /// the node account can read.
-async fn start_with_route() -> (DaemonHarness, tempfile::TempDir) {
+async fn start_with_route() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         local_worker_route::plant(state_path, fixture, &local_worker_route::worker_binary()?)
     };
@@ -35,21 +38,25 @@ async fn start_with_route() -> (DaemonHarness, tempfile::TempDir) {
     let project = common::process_scopes::tempdir().expect("project tempdir");
     local_worker_route::plant_directive(project.path(), "test/local_route", &fixture)
         .expect("plant directive");
+    local_worker_route::plant_directive_on(
+        project.path(),
+        "test/local_route_b",
+        &fixture,
+        local_worker_route::PROVIDER_ID_B,
+        local_worker_route::MODEL_B,
+    )
+    .expect("plant the second route's directive");
     common::process_scopes::hand_over(project.path())
         .expect("hand the project to the node account");
-    (h, project)
+    (h, fixture, project)
 }
 
-/// Run the planted directive once and return the answer text; a run that does
+/// Run a planted directive once and return the answer text; a run that does
 /// not succeed panics with what the node knows about it.
-async fn run_directive(h: &mut DaemonHarness, project: &Path) -> String {
+async fn run_directive(h: &mut DaemonHarness, project: &Path, item: &str) -> String {
     let (status, body) = tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        h.post_execute(
-            "directive:test/local_route",
-            project.to_str().unwrap(),
-            serde_json::json!({}),
-        ),
+        h.post_execute(item, project.to_str().unwrap(), serde_json::json!({})),
     )
     .await
     .expect("the directive run answers within 60s")
@@ -109,8 +116,8 @@ async fn provider_observations(h: &DaemonHarness) -> Vec<(String, String, Option
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
-    let (mut h, project) = start_with_route().await;
-    run_directive(&mut h, project.path()).await;
+    let (mut h, _fixture, project) = start_with_route().await;
+    run_directive(&mut h, project.path(), ROUTE_A).await;
     let hashes: std::collections::BTreeSet<String> = provider_observations(&h)
         .await
         .into_iter()
@@ -135,9 +142,9 @@ async fn a_directive_through_the_local_worker_route_records_a_provider_call() {
 /// mean the worker was not asked again.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
-    let (mut h, project) = start_with_route().await;
-    let first = run_directive(&mut h, project.path()).await;
-    let second = run_directive(&mut h, project.path()).await;
+    let (mut h, _fixture, project) = start_with_route().await;
+    let first = run_directive(&mut h, project.path(), ROUTE_A).await;
+    let second = run_directive(&mut h, project.path(), ROUTE_A).await;
     assert_eq!(
         second, first,
         "the replayed answer carries the recorded bytes"
@@ -157,6 +164,39 @@ async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
             .iter()
             .any(|(_, _, source)| source.as_deref() == Some("replay")),
         "the second run's observation is a replay: {observations:?}"
+    );
+    h.stop_gracefully().await.expect("stop the node");
+}
+
+/// A second signed route, another provider record naming another model and
+/// another worker item, is recorded and replayed the same way: its records
+/// are its own, and nothing engine-side knows either route by name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_route_with_another_model_and_worker_records_and_replays_its_own_call() {
+    let (mut h, _fixture, project) = start_with_route().await;
+    let first_a = run_directive(&mut h, project.path(), ROUTE_A).await;
+    let first_b = run_directive(&mut h, project.path(), ROUTE_B).await;
+    let second_b = run_directive(&mut h, project.path(), ROUTE_B).await;
+    assert_eq!(second_b, first_b, "the second route replays its own bytes");
+    assert_ne!(
+        first_b, first_a,
+        "the routes are answered by different workers"
+    );
+    let observations = provider_observations(&h).await;
+    let hashes: std::collections::BTreeSet<&str> = observations
+        .iter()
+        .map(|(_, hash, _)| hash.as_str())
+        .collect();
+    assert_eq!(
+        hashes.len(),
+        2,
+        "one record for each route, not one shared record: {observations:?}"
+    );
+    assert!(
+        observations
+            .iter()
+            .any(|(_, _, source)| source.as_deref() == Some("replay")),
+        "the second route's repeat is a replay: {observations:?}"
     );
     h.stop_gracefully().await.expect("stop the node");
 }

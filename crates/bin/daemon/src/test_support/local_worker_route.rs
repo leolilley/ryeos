@@ -25,7 +25,36 @@ pub const BUNDLE: &str = "local-worker-route-fixture";
 pub const PROVIDER_ID: &str = "local-route-fixture";
 /// What every answer of the worker starts with.
 pub const ANSWER_PREFIX: &str = "local route fixture answer";
-const WORKER_REF: &str = "worker:local-worker-route-fixture/route";
+/// The provider id of the second route: another model and another worker item.
+pub const PROVIDER_ID_B: &str = "local-route-fixture-b";
+/// The `model.name` a directive names for each route.
+pub const MODEL_A: &str = "fixture";
+pub const MODEL_B: &str = "fixture-b";
+
+/// One signed route: a provider record and the worker item it names. The two
+/// routes share the static executable and nothing signed: each has its own
+/// worker item (its own source tree and digest), provider record and model.
+struct Route {
+    provider_id: &'static str,
+    worker: &'static str,
+    source_dir: &'static str,
+    source_text: &'static [u8],
+}
+
+const ROUTES: [Route; 2] = [
+    Route {
+        provider_id: PROVIDER_ID,
+        worker: "route",
+        source_dir: "portable",
+        source_text: b"fixture=true\n",
+    },
+    Route {
+        provider_id: PROVIDER_ID_B,
+        worker: "route-b",
+        source_dir: "portable-b",
+        source_text: b"fixture=true\nroute=b\n",
+    },
+];
 
 fn source_directory_digest(files: &BTreeMap<String, Vec<u8>>) -> Result<String> {
     let entries = files
@@ -86,8 +115,19 @@ pub fn plant(state_path: &Path, fixture: &FastFixture, worker_binary: &Path) -> 
             .with_context(|| format!("read worker executable {}", worker_binary.display()))?,
         &fixture.publisher,
     )?;
-    let source = BTreeMap::from([("baseline.conf".to_owned(), b"fixture=true\n".to_vec())]);
-    let source_root = bundle_root.join(".ryeos/workers/local-worker-route-fixture/lib/portable");
+    for route in &ROUTES {
+        plant_route(&bundle_root, fixture, route)?;
+    }
+    fast_fixture::register_fixture_bundle(state_path, BUNDLE, &bundle_root, fixture)
+}
+
+/// Plant one route's worker item and provider record under `bundle_root`.
+fn plant_route(bundle_root: &Path, fixture: &FastFixture, route: &Route) -> Result<()> {
+    let worker = route.worker;
+    let source = BTreeMap::from([("baseline.conf".to_owned(), route.source_text.to_vec())]);
+    let source_root = bundle_root
+        .join(".ryeos/workers/local-worker-route-fixture/lib")
+        .join(route.source_dir);
     for (path, bytes) in &source {
         let destination = source_root.join(path);
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
@@ -105,7 +145,7 @@ supported_target:
   arch: x86_64
   resources: []
 source:
-  root: "lib/portable"
+  root: "lib/{}"
   entry: "baseline.conf"
   digest: "{}"
 external_content: []
@@ -118,10 +158,14 @@ config:
     LC_ALL: "C"
   timeout_secs: 0
 "#,
+        route.source_dir,
         source_directory_digest(&source)?,
     );
     write_signed(
-        &bundle_root.join(".ryeos/workers/local-worker-route-fixture/route.yaml"),
+        &bundle_root.join(format!(
+            ".ryeos/workers/local-worker-route-fixture/{}.yaml",
+            route.worker
+        )),
         &worker_body,
         fixture,
     )?;
@@ -132,7 +176,7 @@ family: chat_completions
 capabilities: {{seed: true, temperature: true}}
 transport:
   kind: admitted_local_worker
-  execute: {WORKER_REF}
+  execute: worker:{BUNDLE}/{worker}
   effect_class_ceiling: recorded
 auth: {{}}
 schemas:
@@ -195,17 +239,29 @@ pricing:
     );
     write_signed(
         &bundle_root.join(format!(
-            ".ryeos/config/ryeos-runtime/model-providers/{PROVIDER_ID}.yaml"
+            ".ryeos/config/ryeos-runtime/model-providers/{}.yaml",
+            route.provider_id
         )),
         &provider_body,
         fixture,
     )?;
-    fast_fixture::register_fixture_bundle(state_path, BUNDLE, &bundle_root, fixture)
+    Ok(())
 }
 
 /// Plant a directive at `<project>/.ryeos/directives/<rel>.md` that names the
 /// fixture route and asks for one turn.
 pub fn plant_directive(project: &Path, rel: &str, fixture: &FastFixture) -> Result<PathBuf> {
+    plant_directive_on(project, rel, fixture, PROVIDER_ID, MODEL_A)
+}
+
+/// The same directive on another route: it names that route's provider id and model.
+pub fn plant_directive_on(
+    project: &Path,
+    rel: &str,
+    fixture: &FastFixture,
+    provider_id: &str,
+    model: &str,
+) -> Result<PathBuf> {
     let path = project.join(format!(".ryeos/directives/{rel}.md"));
     std::fs::create_dir_all(path.parent().context("directive has no parent")?)?;
     let stem = Path::new(rel)
@@ -218,8 +274,8 @@ name: {stem}
 category: ""
 description: "Runs one turn through the local worker route fixture."
 model:
-  provider: {PROVIDER_ID}
-  name: fixture
+  provider: {provider_id}
+  name: {model}
   context_window: 2048
   reasoning:
     mode: disabled
