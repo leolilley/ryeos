@@ -406,6 +406,15 @@ async fn only_the_operators_own_seat_registers_a_project_over_http() -> anyhow::
     .await?;
     let operator = format!("fp:{}", fixture.user_fp());
     let folder = tempfile::TempDir::new()?;
+    // The UI adds only a folder the node already registers.
+    std::fs::create_dir_all(folder.path().join(".ryeos"))?;
+    std::fs::write(
+        folder
+            .path()
+            .join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        "name: seat-register\n",
+    )?;
+    harness.register_checkout_for_key(&fixture.user, folder.path(), "seat-register")?;
 
     let (status, answer) = node_register(&harness, Some(operator), folder.path()).await?;
     assert!(

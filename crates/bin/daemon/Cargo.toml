@@ -206,6 +206,10 @@ path = "tests/handoff_crash_recovery_e2e.rs"
 
 # feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
+name = "local_worker_route_e2e"
+path = "tests/local_worker_route_e2e.rs"
+
+[[test]]
 name = "launch_trust_scheduler_e2e"
 path = "tests/launch_trust_scheduler_e2e.rs"
 

@@ -285,6 +285,20 @@ fn selected_effect_authorization(
     Ok(Some(authorization))
 }
 
+/// The caller an inline callback's child is admitted as: the calling thread's
+/// acting principal, lending exactly the capabilities the callback may dispatch
+/// with. Root admission judges the child's declared capabilities against these
+/// scopes, so a child never holds authority its calling thread lacks.
+fn callback_caller(
+    acting_principal: &str,
+    dispatch_caps: &[String],
+) -> ryeos_engine::contracts::EffectivePrincipal {
+    ryeos_engine::contracts::EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
+        fingerprint: acting_principal.to_owned(),
+        scopes: dispatch_caps.to_vec(),
+    })
+}
+
 fn callback_execution_context(
     params: &DispatchActionParams,
     state: &AppState,
@@ -298,7 +312,7 @@ fn callback_execution_context(
     crate::executor::ExecutionContext,
     Option<ryeos_app::handler_context::HandlerContext>,
 )> {
-    use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, ProjectContext};
+    use ryeos_engine::contracts::{PlanContext, ProjectContext};
 
     let callback_subject_authority = child_provenance.subject_resolution_authority();
     let callback_project_context = if matches!(
@@ -332,10 +346,7 @@ fn callback_execution_context(
         // checkout is temporary, so a project-scoped signer is matched on the
         // logical project, as for every direct launch.
         logical_project: child_provenance.signer_project(),
-        requested_by: EffectivePrincipal::Local(ryeos_engine::contracts::Principal {
-            fingerprint: thread_auth.acting_principal.clone(),
-            scopes: dispatch_caps.to_vec(),
-        }),
+        requested_by: callback_caller(&thread_auth.acting_principal, dispatch_caps),
         project_context: callback_project_context,
         subject_resolution_authority: callback_subject_authority,
         current_site_id: current_site_id.to_string(),
@@ -1565,7 +1576,10 @@ fn validate_hook_identity_authority(
 /// the requested item ref. Uses the unified `Authorizer` for wildcard
 /// and implication expansion. An empty cap-set is deny-all — the
 /// trust-boundary default for tokens minted without a composition step.
-fn enforce_callback_caps(
+/// The one check that a thread holds the execute capability of an item it
+/// calls, shared by an inline callback and a follow child's admission, so both
+/// refuse with the same typed `missing_cap` naming the capability.
+pub(crate) fn enforce_callback_caps(
     item_id: &str,
     effective_caps: &[String],
     authorizer: &ryeos_runtime::authorizer::Authorizer,
@@ -1600,6 +1614,39 @@ fn enforce_callback_caps(
         return Err(crate::dispatch_error::DispatchError::MissingCap { required });
     }
     Ok(())
+}
+
+/// Judge a ref binding a follow child names, by the same check as
+/// [`enforce_callback_caps`] when its kind has an execution projection. A
+/// binding of a kind with none (a config an `environment` binding names) is
+/// not executed; the runtime's signed ref-binding ceiling (kind, space, trust)
+/// admits it at launch, as it does for an inline call, which never judges
+/// bindings by execute authority.
+pub(crate) fn enforce_binding_caps(
+    binding_ref: &str,
+    effective_caps: &[String],
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+    let canonical =
+        ryeos_engine::canonical_ref::CanonicalRef::parse(binding_ref).map_err(|error| {
+            crate::dispatch_error::DispatchError::InvalidRef(
+                binding_ref.to_string(),
+                error.to_string(),
+            )
+        })?;
+    // A kind the registry does not know cannot be classified, so it is refused
+    // rather than admitted; only a known kind with no projection is skipped.
+    let schema = kinds.get(&canonical.kind).ok_or_else(|| {
+        crate::dispatch_error::DispatchError::SchemaMisconfigured {
+            kind: canonical.kind.clone(),
+            detail: "kind is not in the kind registry".to_owned(),
+        }
+    })?;
+    if schema.inventory_policy.admission.is_none() {
+        return Ok(());
+    }
+    enforce_callback_caps(binding_ref, effective_caps, authorizer, kinds)
 }
 
 /// V5.4 P2.3 — callback dispatch unification.
@@ -3081,6 +3128,23 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn an_inline_child_is_admitted_against_the_callbacks_own_capabilities() {
+        let dispatch_caps = vec![
+            "ryeos.execute.tool.echo".to_owned(),
+            "ryeos.read.project.live".to_owned(),
+        ];
+        let caller = callback_caller("fp:parent", &dispatch_caps);
+        assert_eq!(
+            crate::execution::launch::principal_caller_scopes(&caller),
+            dispatch_caps.as_slice(),
+            "root admission of an inline child sees the callback's capabilities and no others"
+        );
+        // A thread with no capabilities lends none: nothing is added to them.
+        let none = callback_caller("fp:parent", &[]);
+        assert!(crate::execution::launch::principal_caller_scopes(&none).is_empty());
+    }
+
+    #[test]
     fn workload_grant_binds_owner_not_downgraded_child_publication() {
         use ryeos_state::objects::{
             EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
@@ -3191,6 +3255,53 @@ pub(crate) mod tests {
     ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
         enforce_callback_caps(item_id, effective_caps, authorizer, &kinds)
+    }
+
+    fn enforce_test_binding_caps(
+        item_id: &str,
+        effective_caps: &[String],
+        authorizer: &ryeos_runtime::authorizer::Authorizer,
+    ) -> std::result::Result<(), crate::dispatch_error::DispatchError> {
+        let kinds = ryeos_engine::test_support::load_live_kind_registry();
+        enforce_binding_caps(item_id, effective_caps, authorizer, &kinds)
+    }
+
+    #[test]
+    fn a_binding_of_a_kind_with_no_execute_projection_is_left_to_the_runtime_ceiling() {
+        // A worker execution's `environment` binding names a config; the
+        // follow does not judge it by execute authority, even for a parent
+        // that holds no execute grant at all.
+        let auth = test_auth();
+        let none: Vec<String> = Vec::new();
+        enforce_test_binding_caps("config:example/environment", &none, &auth)
+            .expect("a config binding is admitted by the runtime's ceiling, not by execute");
+    }
+
+    #[test]
+    fn a_binding_of_a_kind_the_registry_does_not_know_is_refused_typed() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.*".to_owned()];
+        match enforce_test_binding_caps("nosuchkind:example/x", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::SchemaMisconfigured { kind, .. }) => {
+                assert_eq!(kind, "nosuchkind");
+            }
+            other => panic!("expected a typed schema_misconfigured refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_binding_of_an_executable_kind_the_parent_cannot_execute_is_refused_missing_cap() {
+        let auth = test_auth();
+        let caps = vec!["ryeos.execute.tool.other".to_owned()];
+        match enforce_test_binding_caps("tool:example/bound", &caps, &auth) {
+            Err(crate::dispatch_error::DispatchError::MissingCap { required }) => {
+                assert_eq!(required, "ryeos.execute.tool.example/bound");
+            }
+            other => panic!("expected missing_cap, got {other:?}"),
+        }
+        let covering = vec!["ryeos.execute.tool.*".to_owned()];
+        enforce_test_binding_caps("tool:example/bound", &covering, &auth)
+            .expect("a covered executable binding is admitted");
     }
 
     #[test]
