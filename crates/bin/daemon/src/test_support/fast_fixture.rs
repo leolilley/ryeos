@@ -684,6 +684,49 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Give a node that has not sealed its completion the authority-log entries a
+/// real first run leaves: the node's own grant and the operator's, each logged
+/// by the function `ryeos init` logs its genesis grants with. Call it before
+/// [`seal_initialized_state`]; that step then finds the operator's grant
+/// already written and leaves it alone.
+pub fn log_genesis_for_operator(state_path: &Path) -> Result<()> {
+    let operator = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+            .operator_signing_key_path(),
+    )
+    .context("load the fixture operator key")?;
+    let node = lillux::crypto::load_signing_key(
+        &state_path
+            .join(AI_DIR)
+            .join("node/identity/private_key.pem"),
+    )
+    .context("load the fixture node key")?;
+    write_authorized_key_with_capabilities(
+        state_path,
+        &operator,
+        &node,
+        &operator_first_holder_capabilities(),
+    )
+    .context("write the fixture operator's grant")?;
+    write_authorized_key_with_capabilities(state_path, &node, &node, &[])
+        .context("write the fixture node's own grant")?;
+    let fingerprint =
+        |key: &Ed25519SigningKey| lillux::signature::compute_fingerprint(&key.public_key());
+    let (node_fp, operator_fp) = (fingerprint(&node), fingerprint(&operator));
+    let (node_id, operator_id) = (solo_identity(&node_fp)?, solo_identity(&operator_fp)?);
+    ryeos_node::init::genesis::log_fixture_genesis(
+        state_path,
+        &node,
+        (&node_id, &node_fp),
+        (&operator_id, &operator_fp),
+        &ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 90 * 86_400,
+            envelope_retention_secs: 400 * 86_400,
+            max_bytes: 1 << 30,
+        },
+    )
+}
+
 /// Write a `kind: node` bundle record registering the core
 /// bundle that lives at `state_path` itself (the daemon harness copies
 /// `bundles/core` into the test tempdir and uses that as

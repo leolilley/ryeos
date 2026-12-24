@@ -219,6 +219,31 @@ fn stage(
     .expect("stage the set");
 }
 
+/// The operator's grant has the genesis entry a real first run logs for it.
+fn assert_genesis_entry(b: &DaemonHarness) {
+    let key = b.user_key.clone().expect("operator key");
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
+    let grant = std::fs::read(
+        b.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/auth/authorized_keys")
+            .join(format!("{fingerprint}.toml")),
+    )
+    .expect("the operator's grant file");
+    let digest = lillux::cas::sha256_hex(&grant);
+    let node = node_identity(&b.state_path).signing_key().public_key();
+    let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(&b.state_path, &node)
+        .expect("the authority log");
+    assert!(
+        log.entries().iter().any(|entry| {
+            entry.envelope.kind == ryeos_node_runtime::act_applier::GENESIS_GRANT_KIND
+                && entry.body.as_ref().and_then(|body| body.after.as_deref())
+                    == Some(digest.as_str())
+        }),
+        "the log holds the operator's genesis grant before the update"
+    );
+}
+
 /// What a person does to learn the set an update builds: ask with a digest
 /// that cannot match, and read the one the refusal names. The node is stopped.
 fn built_set_digest(b: &DaemonHarness, published: &PublishedSet) -> String {
@@ -301,9 +326,11 @@ fn assert_applied(b: &DaemonHarness, version: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_and_boots_twice_more()
 {
-    let (mut b, fixture) = DaemonHarness::start_fast_core_only_with(|_, _, _| Ok(()))
-        .await
-        .expect("start the node");
+    let (mut b, fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await
+    .expect("start the node");
     let scratch = tempfile::tempdir().expect("scratch");
     b.stop_gracefully().await.expect("stop to publish");
     let one = publish(
@@ -312,6 +339,7 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
         0,
         None,
     );
+    assert_genesis_entry(&b);
     let first = update(&mut b, &one).await;
     assert_applied(&b, "1.0.0");
     for _ in 0..2 {
