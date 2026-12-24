@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:52Z:919398accbb4734be97fd0997b9c80d2032a2d3192bd2a2962de70399b0db0a3:ed25519.ZYN1aF3dsR5mdaZS4uNFgEdklDYNn7W/KThVMSUAmB4vglOkODIhRbRJx5IA9sUeGZ72dfAelzyf+tWF1TbxDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:49:21Z:53129f47500c0843400c66f267dbfc2f3be1c190e885c84f53e9e999fdde25be:ed25519.58nYob9EjRaU8PT8JZBGwN09yiPcbq8CKTlzd915YCtyKBwsb4fLQEwmqYbNc4wgm6Ksni5B169y2CAhS8ouBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
 owner:
@@ -6,6 +6,17 @@ owner:
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle/pull"]
+# Fetching from a loopback, private or metadata address is its own
+# capability: the gate asks for it only when the request sets
+# allow_internal: true.
+capability_by_value:
+  request_field: allow_internal
+  applies: always
+  cases:
+    - {value: true, adds: ryeos.execute.service.bundle/pull.internal}
+    - {value: false, adds: nothing}
+  other_value: refused
+  absent: nothing
 schema:
   source: string
   node: string?
@@ -14,5 +25,57 @@ schema:
   allow_internal: boolean?
   replace: boolean?
   allow_rollback: boolean?
-description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust. With replace: true, a pull by name is an update of the publication-lane bundle this node already holds under that name: before any payload is fetched the update rules judge it against the installed bundle's lane marker (same publisher key and serving node, an index no older, one version one record, a version above the installed one unless allow_rollback: true), and an update that would leave another installed bundle's requirements unmet is refused. A target that is the installed record answers already_current and stages nothing. The stage replaces nothing by itself: it takes effect through a signed apply-plan stage with replace at the next start. A natively installed or absent name with replace is refused. allow_rollback needs replace."
-disclosure: {}
+description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. Any holder of the pull capability may pull: the publisher must already be trusted on this node, and the pull never adds trust and installs nothing. allow_internal: true, which lets the node fetch from a loopback, private or metadata address, needs ryeos.execute.service.bundle/pull.internal as well. With replace: true, a pull by name is an update of the publication-lane bundle this node already holds under that name: before any payload is fetched the update rules judge it against the installed bundle's lane marker (same publisher key and serving node, an index no older, one version one record, a version above the installed one unless allow_rollback: true), and an update that would leave another installed bundle's requirements unmet is refused. A target that is the installed record answers already_current and stages nothing. The stage replaces nothing by itself: it takes effect through a signed apply-plan stage with replace at the next start. A natively installed or absent name with replace is refused. allow_rollback needs replace."
+# Any holder may pull, so a holder reads the answer of their own pull:
+# what was staged and from which pins. The receipt text, the declared
+# requirements and the predicted lifts stay with the full answer.
+disclosure:
+  principal:
+    - "/bundle_name"
+    - "/status"
+    - "/installed"
+    - "/tree_digest"
+    - "/files_staged"
+    - "/total_bytes"
+    - "/already_staged"
+    - "/publication_id"
+    - "/record_hash"
+    - "/node_fingerprint"
+    - "/registry"
+    - "/index_sequence"
+    - "/index_entry_id"
+    - "/update/replaces"
+    - "/update/from_version"
+    - "/update/to_version"
+    - "/update/allow_rollback"
+    - "/update/bundle_name"
+    - "/update/status"
+    - "/update/staged"
+    - "/update/version"
+    - "/update/record_hash"
+    - "/staged"
+    - "/version"
+    - "/plan/*/name"
+    - "/plan/*/version"
+    - "/plan/*/record_hash"
+    - "/plan/*/publication_id"
+    - "/met_by_installed/*/name"
+    - "/met_by_installed/*/requires"
+    - "/met_by_installed/*/installed_version"
+    - "/stages/*/bundle_name"
+    - "/stages/*/status"
+    - "/stages/*/installed"
+    - "/stages/*/tree_digest"
+    - "/stages/*/files_staged"
+    - "/stages/*/total_bytes"
+    - "/stages/*/already_staged"
+    - "/stages/*/publication_id"
+    - "/stages/*/record_hash"
+    - "/stages/*/node_fingerprint"
+    - "/stages/*/registry"
+    - "/stages/*/index_sequence"
+    - "/stages/*/index_entry_id"
+    - "/stages/*/update/replaces"
+    - "/stages/*/update/from_version"
+    - "/stages/*/update/to_version"
+    - "/stages/*/update/allow_rollback"

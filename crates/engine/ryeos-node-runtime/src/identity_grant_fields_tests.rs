@@ -435,3 +435,16 @@ fn a_genesis_grant_is_refused_once_its_key_acts_for_another_identity() {
     )
     .expect("only a genesis grant is tied to the identity it names");
 }
+
+#[test]
+fn a_grant_signed_in_the_form_used_before_the_envelope_names_the_set_up_again_step() {
+    let fx = fixture();
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
+    let path = fx.auth_dir.join(format!("{}.toml", fx.fingerprint));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.contains(":ed25519."), "{raw}");
+    std::fs::write(&path, raw.replacen(":ed25519.", ":", 1)).unwrap();
+    let text = format!("{:#}", fx.load().unwrap_err());
+    assert!(text.contains("signature_malformed"), "{text}");
+    assert!(text.contains("set the node up again"), "{text}");
+}
