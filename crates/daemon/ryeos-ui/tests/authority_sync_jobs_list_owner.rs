@@ -166,7 +166,7 @@ async fn run() {
     // node recorded under that identity.
     let (status, body) = ask(&node, &node.own, json!({"project": node.project})).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(job_ids(&body), [node.job_id.clone()], "{body}");
+    assert_eq!(job_ids(&body), std::slice::from_ref(&node.job_id), "{body}");
 
     // The failure's code is disclosed to the owner; its text, which can carry a
     // path, is not, while the operator reads the whole job.
@@ -193,7 +193,7 @@ async fn run() {
     // A holder at scope any reads the same moves, and a node-wide call.
     let (status, body) = ask(&node, &node.any, json!({"project": node.project})).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(job_ids(&body), [node.job_id.clone()], "{body}");
+    assert_eq!(job_ids(&body), std::slice::from_ref(&node.job_id), "{body}");
     let (status, body) = ask(&node, &node.any, json!({})).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
