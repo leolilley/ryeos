@@ -2781,19 +2781,8 @@ pub fn seal_test_fixture_init_completion(
 /// The active-selection digest the completion on disk records, read without
 /// judging the completion, as a reseal carries it forward.
 fn carried_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
-    // A reseal can end a chain whose links the node no longer holds receipts
-    // for, so the head is parsed, not judged: the new completion is signed
-    // afresh and judged at the next start.
-    let path = init_completion_path(app_root);
-    let Some(bytes) =
-        lillux::read_optional_regular_file_bounded_no_follow(&path, INIT_COMPLETION_MAX_BYTES)?
-    else {
-        return Ok(None);
-    };
-    refuse_old_completion(&bytes)?;
-    let document: InitCompletionDocument = serde_json::from_slice(&bytes)
-        .with_context(|| format!("parse init completion {}", path.display()))?;
-    Ok(document.body.active_selection_digest)
+    Ok(read_sealed_completion(app_root)?
+        .and_then(|sealed| sealed.document.body.active_selection_digest))
 }
 
 /// The active-selection digest the node's verified completion pins; `None`
