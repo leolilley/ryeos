@@ -30,7 +30,6 @@ use ryeos_node::offline_operation::apply::apply_pending_offline_operations;
 use ryeos_node::offline_operation::bundle_set_update_op::BundleSetUpdateArguments;
 use ryeos_node::offline_operation::host::{BundleSetUpdatePrepare, ImageSeed, OfflineHost};
 use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
-use serde_json::Value;
 
 const OPERATION: &str = "node.bundle-set.update";
 const NAMESPACE: &str = "official";
@@ -142,28 +141,18 @@ fn arguments(coordinate: &ResolvedSetCoordinate, expected: &str) -> BundleSetUpd
     }
 }
 
-async fn get_signed(b: &DaemonHarness, path: &str) -> Value {
-    let user_key = b.user_key.as_ref().expect("fast fixture operator key");
-    let node_key = b.node_key.as_ref().expect("fast fixture node key");
-    let mut request = reqwest::Client::new().get(format!("http://{}{path}", b.bind));
-    for (name, value) in
-        common::build_signed_headers_for_bytes(user_key, node_key, "GET", path, b"")
-    {
-        request = request.header(name, value);
-    }
-    let response = request.send().await.expect("get");
-    assert!(
-        response.status().is_success(),
-        "{path}: {}",
-        response.status()
-    );
-    response.json().await.expect("json")
-}
-
-/// Sign the update against the running node's present facts and queue it on
-/// the operator socket. Returns the request digest.
-async fn queue_update(b: &DaemonHarness, arguments: &BundleSetUpdateArguments) -> String {
-    let report = get_signed(b, "/offline-operations/facts").await;
+/// Sign the update against the stopped node's present facts and queue it as
+/// the node's own operator does with the node stopped. Returns the request
+/// digest. The set is staged separately, in this process.
+fn queue_update(
+    app_root: &Path,
+    key: &lillux::crypto::Ed25519SigningKey,
+    arguments: &BundleSetUpdateArguments,
+) -> String {
+    let signer = ryeos_engine::trust::compute_fingerprint(&key.public_key());
+    let report =
+        ryeos_node::offline_operation::deliver::local_facts_report(app_root, Some(&signer))
+            .expect("the node's facts");
     let facts = report["facts"].as_object().expect("facts object");
     let spec = ryeos_node::offline_operation::table::lookup(OPERATION).expect("operation");
     let pins = ryeos_node::offline_operation::facts::MANDATORY_FACTS
@@ -176,7 +165,6 @@ async fn queue_update(b: &DaemonHarness, arguments: &BundleSetUpdateArguments) -
             )
         })
         .collect();
-    let key = b.user_key.clone().expect("operator key");
     let delivery: Delivery = sign_request_now(
         SignDraft {
             node_fingerprint: report["node_fingerprint"]
@@ -191,25 +179,19 @@ async fn queue_update(b: &DaemonHarness, arguments: &BundleSetUpdateArguments) -
             limits: ryeos_node::offline_operation::limits::from_report(&report)
                 .expect("the node records offline limits"),
             lifetime_minutes: None,
-            grant: ryeos_node::offline_operation::sign::signer_authority(
-                &report,
-                report["signer"]["fingerprint"].as_str().expect("signer"),
-            )
-            .expect("the signing key holds a grant on the node"),
+            grant: ryeos_node::offline_operation::sign::signer_authority(&report, &signer)
+                .expect("the signing key holds a grant on the node"),
         },
-        &key,
+        key,
     )
     .expect("sign the request");
-    let digest = delivery.request.digest().expect("request digest");
-    let (status, reply) = b
-        .post_json_on_operator_socket(
-            "/offline-operations",
-            serde_json::to_value(&delivery).expect("delivery json"),
-        )
-        .await
-        .expect("post the request");
-    assert!(status.is_success(), "{status}: {reply}");
-    digest
+    ryeos_node::offline_operation::deliver::accept_local(
+        app_root,
+        &delivery.request,
+        &Default::default(),
+    )
+    .expect("queue the request");
+    delivery.request.digest().expect("request digest")
 }
 
 fn node_identity(app_root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
@@ -238,33 +220,32 @@ fn stage(
 }
 
 /// What a person does to learn the set an update builds: ask with a digest
-/// that cannot match, and read the one the refusal names.
-async fn built_set_digest(b: &mut DaemonHarness, published: &PublishedSet) -> String {
+/// that cannot match, and read the one the refusal names. The node is stopped.
+fn built_set_digest(b: &DaemonHarness, published: &PublishedSet) -> String {
     let coordinate = &published.coordinate;
     let probe = arguments(coordinate, &"0".repeat(64));
-    let digest = queue_update(b, &probe).await;
-    b.stop_gracefully().await.expect("stop the node");
+    let key = b.user_key.clone().expect("operator key");
+    let digest = queue_update(&b.state_path, &key, &probe);
     stage(&b.state_path, &digest, &probe, coordinate);
     let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
     let refusal = report.refused.first().expect("the probe is refused");
     let detail = format!("{refusal:?}");
-    let built = detail
+    detail
         .split("builds installed set ")
         .nth(1)
         .and_then(|rest| rest.get(..64))
         .unwrap_or_else(|| panic!("the refusal names the built set: {detail}"))
-        .to_owned();
-    b.respawn_with(|_| {}).await.expect("the node boots again");
-    built
+        .to_owned()
 }
 
 /// Run one update through the stage, the prepare and the receipt in this
 /// process, stopped before the effect; then let the real daemon finish it.
+/// The node is stopped on entry and running on return.
 async fn update(b: &mut DaemonHarness, published: &PublishedSet) -> String {
-    let built = built_set_digest(b, published).await;
+    let built = built_set_digest(b, published);
     let args = arguments(&published.coordinate, &built);
-    let digest = queue_update(b, &args).await;
-    b.stop_gracefully().await.expect("stop the node");
+    let key = b.user_key.clone().expect("operator key");
+    let digest = queue_update(&b.state_path, &key, &args);
     stage(&b.state_path, &digest, &args, &published.coordinate);
     ryeos_node::offline_operation::test_stop::stop_before_next_effect();
     let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
@@ -350,7 +331,6 @@ async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_an
         1,
         Some(one.coordinate.catalog_publication_attestation_hash.clone()),
     );
-    b.respawn_with(|_| {}).await.expect("start again");
     update(&mut b, &two).await;
     assert_applied(&b, "1.1.0");
 }
