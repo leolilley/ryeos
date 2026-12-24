@@ -1,9 +1,9 @@
-# ryeos:signed:2026-12-23T01:50:21Z:a71b34e95c159697cb9ab063af7136f76131733f555490ff641e6326a8620458:ed25519.jysDdANLewrR217JkyPNgckfYTZLKeCDbcGSBOoYhTodT8W0djljokUyg2+kj6+X5ywoXT/V4+fM19jIxv4EBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T01:35:38Z:b2a5ac5f4733d375983171bfdb80455c45f5d853b59ea078af3bcf9fe05b6402:ed25519.e1RVrrM3cU0OPLTwPadocZfgWzcE4e7RDxxqaQEEHVSvZUrq7OuxH4fEuW3QxlCb46J7Oa7pkAHKbb5f25QaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-offer
 owner:
-  record_kind: upload_stage
-  request_field: staging_id
+  record_kind: product_witness
+  request_field: witness_hash
   when_record_absent: creates
 non_owner_refusal: not_found
 issues_authority: false
