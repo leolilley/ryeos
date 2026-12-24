@@ -93,6 +93,7 @@ struct Shape {
     operator: Option<Ed25519SigningKey>,
     authority_alone: bool,
     previous: Option<String>,
+    selection: Option<String>,
 }
 
 impl Shape {
@@ -105,6 +106,7 @@ impl Shape {
             operator: None,
             authority_alone: false,
             previous: None,
+            selection: None,
         }
     }
 }
@@ -158,7 +160,10 @@ fn successor(
     } else {
         json!({ "signed_by": "node_under_request", "request_digest": request.digest().unwrap() })
     };
-    let body = body(regs, Some(&previous), authority, &shape.policy);
+    let mut body = body(regs, Some(&previous), authority, &shape.policy);
+    if let Some(selection) = &shape.selection {
+        body["active_selection_digest"] = json!(selection);
+    }
     let signature = encode_signature(&k.node, &canonical(&body));
     let document = if shape.authority_alone {
         json!({ "body": body, "signature": signature })
@@ -744,6 +749,7 @@ fn a_tagged_digest_reads_back_to_its_hex_in_one_place() {
 /// What a test varies in an update successor.
 struct Update {
     drop_proof: bool,
+    drop_selection: bool,
     drop_digest: bool,
     wrong_digest: bool,
     node_signer: Option<Ed25519SigningKey>,
@@ -755,6 +761,7 @@ impl Update {
     fn good() -> Self {
         Self {
             drop_proof: false,
+            drop_selection: false,
             drop_digest: false,
             wrong_digest: false,
             node_signer: None,
@@ -831,6 +838,10 @@ fn update_successor(
         serde_json::to_value(&authority).unwrap(),
         &hex('p'),
     );
+    let mut body = body;
+    if !shape.drop_selection {
+        body["active_selection_digest"] = json!(hex('f'));
+    }
     let signer = shape.node_signer.as_ref().unwrap_or(&k.node);
     let signature = encode_signature(signer, &canonical(&body));
     let mut document = json!({ "body": body, "request": request, "signature": signature });
@@ -1023,3 +1034,6 @@ fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fi
 const GOLDEN_ROOT: &str = "eda8bfa9067c4d194adf8409541723a4701fb346b0b11a2c04e9e74cca606ea6";
 const GOLDEN_APPLY_STAGED: &str =
     "e655276f0d755daaa144feaa77b2516c2b058ad8b69187bbee9aae00123e3b70";
+
+mod pin;
+mod publish;

@@ -597,6 +597,11 @@ pub struct StoppedBundleSetApplyRequest {
 /// pinned operator public trust.
 pub trait StoppedBundleSetApplyAuthority {
     fn admit_complete_set(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
+    /// Make `bytes`, the new completion this apply was prepared with, the
+    /// node's head. A successor completion, one that names a predecessor, is
+    /// published through the node's completion chain; only a root completion
+    /// may be written plainly.
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()>;
     fn stage_active_selection(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
     fn verify_new_completion(
         &self,
@@ -644,7 +649,10 @@ pub fn apply_stopped_bundle_set(
 
     journal.advance(BundleSetPhase::CompletionPublicationStarted)?;
     store_journal(app_root, &journal)?;
-    write_completion(app_root, &journal.new_completion_bytes_base64)?;
+    authority.publish_completion(
+        app_root,
+        &base64::engine::general_purpose::STANDARD.decode(&journal.new_completion_bytes_base64)?,
+    )?;
     authority.verify_new_completion(app_root, &journal)?;
     authority.commit_active_selection(&journal)?;
     journal.advance(BundleSetPhase::Complete)?;
@@ -1217,6 +1225,33 @@ pub fn authorize_restore_old(journal: &BundleSetJournal) -> anyhow::Result<()> {
 /// Exact filesystem owner used by startup recovery. Implementations consume
 /// only the journal action manifest; they must verify every materialized tree
 /// and registration digest before making it visible.
+/// Publishes the completion a bundle-set transaction rolls forward to. The
+/// node's chain owner is the one implementation that may publish a successor.
+pub trait CompletionPublisher: Sync {
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()>;
+}
+
+/// The plain write of a root completion. It refuses a successor, so a
+/// successor head cannot be written without its chain.
+pub struct RootCompletionWriter;
+
+impl CompletionPublisher for RootCompletionWriter {
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+        let document: serde_json::Value = serde_json::from_slice(bytes)?;
+        let predecessor = document
+            .get("body")
+            .and_then(|body| body.get("previous_completion_digest"));
+        if predecessor.is_some_and(|value| !value.is_null()) {
+            bail!(
+                "completion_successor_needs_chain: a completion that names a predecessor is \
+                 published through the completion chain, never written plainly"
+            );
+        }
+        lillux::atomic_write_private(&init_completion_path(app_root), bytes)?;
+        Ok(())
+    }
+}
+
 pub trait BundleSetRecoveryExecutor {
     fn restore_exact_old(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
     fn complete_exact_new(&self, journal: &BundleSetJournal) -> anyhow::Result<()>;
@@ -1233,25 +1268,29 @@ pub trait BundleSetRecoveryExecutor {
 /// Exact-new completion is already fenced by the byte hash of the signed whole-
 /// init completion; ordinary bootstrap verification immediately revalidates its
 /// registrations and policy generation after this journal is consumed.
-#[derive(Debug, Clone)]
-pub struct BootstrapBundleSetRecoveryExecutor {
+#[derive(Clone)]
+pub struct BootstrapBundleSetRecoveryExecutor<'a> {
     app_root: PathBuf,
+    publisher: &'a dyn CompletionPublisher,
 }
 
-impl BootstrapBundleSetRecoveryExecutor {
-    pub fn new(app_root: &Path) -> Self {
+impl<'a> BootstrapBundleSetRecoveryExecutor<'a> {
+    pub fn new(app_root: &Path, publisher: &'a dyn CompletionPublisher) -> Self {
         Self {
             app_root: app_root.to_owned(),
+            publisher,
         }
     }
 }
 
-impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
+impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor<'_> {
     fn restore_exact_old(&self, journal: &BundleSetJournal) -> anyhow::Result<()> {
         for action in journal.actions.iter().rev() {
             restore_old_action(&self.app_root, action, &journal.transaction_id)?;
         }
         ActiveBundleSelectionStore::new(&self.app_root).restore_old(journal)?;
+        // The old head is already in its chain, or is a root: it is put back
+        // as it was, and a successor link beyond it is set aside at boot.
         write_completion(&self.app_root, &journal.old_completion_bytes_base64)?;
         Ok(())
     }
@@ -1260,7 +1299,11 @@ impl BundleSetRecoveryExecutor for BootstrapBundleSetRecoveryExecutor {
         for action in &journal.actions {
             complete_new_action(&self.app_root, action, &journal.transaction_id)?;
         }
-        write_completion(&self.app_root, &journal.new_completion_bytes_base64)?;
+        self.publisher.publish_completion(
+            &self.app_root,
+            &base64::engine::general_purpose::STANDARD
+                .decode(&journal.new_completion_bytes_base64)?,
+        )?;
         ActiveBundleSelectionStore::new(&self.app_root).commit_new(journal)?;
         Ok(())
     }
@@ -1702,6 +1745,7 @@ pub enum OwnRecovery {
 pub fn recover_own_transaction(
     app_root: &Path,
     new_completion_hash: &str,
+    publisher: &dyn CompletionPublisher,
 ) -> anyhow::Result<OwnRecovery> {
     let Some(journal) = load_journal(app_root)? else {
         return Ok(OwnRecovery::NothingOfThisTransaction);
@@ -1716,7 +1760,7 @@ pub fn recover_own_transaction(
         match recover_with(
             app_root,
             &lock,
-            &BootstrapBundleSetRecoveryExecutor::new(app_root),
+            &BootstrapBundleSetRecoveryExecutor::new(app_root, publisher),
             false,
         )? {
             Some(RecoveryDecision::CompleteExactNew) => OwnRecovery::CompletedNew,
@@ -1749,6 +1793,40 @@ where
 
 #[cfg(test)]
 mod tests {
+    /// Fixture completions here are opaque bytes, so they are written as they are.
+    struct PlainPublisher;
+
+    impl CompletionPublisher for PlainPublisher {
+        fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+            lillux::atomic_write_private(&init_completion_path(app_root), bytes)?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_plain_writer_refuses_a_successor_and_writes_a_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let successor = br#"{"body":{"previous_completion_digest":"abc"}}"#;
+        let error = RootCompletionWriter
+            .publish_completion(dir.path(), successor)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("completion_successor_needs_chain")
+        );
+        assert!(!init_completion_path(dir.path()).exists());
+        let root = br#"{"body":{"previous_completion_digest":null}}"#;
+        std::fs::create_dir_all(init_completion_path(dir.path()).parent().unwrap()).unwrap();
+        RootCompletionWriter
+            .publish_completion(dir.path(), root)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(init_completion_path(dir.path())).unwrap(),
+            root
+        );
+    }
+
     use super::*;
 
     fn hash(byte: char) -> String {
@@ -2391,6 +2469,10 @@ mod tests {
             self.store.stage(journal)
         }
 
+        fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+            PlainPublisher.publish_completion(app_root, bytes)
+        }
+
         fn verify_new_completion(
             &self,
             _app_root: &Path,
@@ -2550,9 +2632,12 @@ mod tests {
                 );
             }
 
-            let recovered =
-                recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                    .unwrap();
+            let recovered = recover_for_bootstrap(
+                app,
+                &lock,
+                &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+            )
+            .unwrap();
             assert_eq!(
                 recovered,
                 Some(decision),
@@ -2588,7 +2673,8 @@ mod tests {
             apply(&set, &lock, Some("verify"));
         }
         assert_eq!(
-            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
             OwnRecovery::CompletedNew
         );
         assert_new_generation(&set);
@@ -2604,7 +2690,8 @@ mod tests {
         let (journal, _sources) = prepare_journal_layout(app, set.request.clone()).unwrap();
         store_journal(app, &journal).unwrap();
         assert_eq!(
-            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
             OwnRecovery::RestoredOld
         );
         assert_old_generation(&set);
@@ -2627,7 +2714,8 @@ mod tests {
             apply(&set, &lock, Some("stage"));
         }
         assert_eq!(
-            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
             OwnRecovery::RestoredOld
         );
         assert_old_generation(&set);
@@ -2645,7 +2733,8 @@ mod tests {
         let set = stopped_set();
         let app = set.root.path();
         assert_eq!(
-            recover_own_transaction(app, &set.request.new_completion_hash).unwrap(),
+            recover_own_transaction(app, &set.request.new_completion_hash, &PlainPublisher)
+                .unwrap(),
             OwnRecovery::NothingOfThisTransaction
         );
         {
@@ -2653,7 +2742,7 @@ mod tests {
             apply(&set, &lock, Some("stage"));
         }
         assert_eq!(
-            recover_own_transaction(app, &"0".repeat(64)).unwrap(),
+            recover_own_transaction(app, &"0".repeat(64), &PlainPublisher).unwrap(),
             OwnRecovery::NothingOfThisTransaction
         );
         assert!(load_journal(app).unwrap().is_some());
@@ -2670,9 +2759,12 @@ mod tests {
         store_journal(app, &journal).unwrap();
         assert!(set.sources.iter().all(|source| source.exists()));
 
-        let recovered =
-            recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                .unwrap();
+        let recovered = recover_for_bootstrap(
+            app,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+        )
+        .unwrap();
         assert_eq!(recovered, Some(RecoveryDecision::RestoreExactOld));
         assert_old_generation(&set);
         assert_transaction_consumed(&set);
@@ -2692,9 +2784,12 @@ mod tests {
         assert!(prepared_sources_root(app, &journal.transaction_id).is_dir());
         std::fs::remove_dir_all(prepared_sources_root(app, &journal.transaction_id)).unwrap();
 
-        let recovered =
-            recover_for_bootstrap(app, &lock, &BootstrapBundleSetRecoveryExecutor::new(app))
-                .unwrap();
+        let recovered = recover_for_bootstrap(
+            app,
+            &lock,
+            &BootstrapBundleSetRecoveryExecutor::new(app, &PlainPublisher),
+        )
+        .unwrap();
         assert_eq!(recovered, Some(RecoveryDecision::CompleteExactNew));
         consume_journal(app).unwrap();
         assert_new_generation(&set);

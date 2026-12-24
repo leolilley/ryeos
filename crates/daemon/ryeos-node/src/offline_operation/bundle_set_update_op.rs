@@ -546,6 +546,7 @@ pub(super) fn bundle_set_update_effect(ctx: &HandlerContext<'_>) -> Result<Value
         ryeos_app::bundle_set_transaction::recover_own_transaction(
             ctx.app_root,
             &record.apply.new_completion_hash,
+            &crate::init::ChainCompletionPublisher,
         )?;
     }
     let completion_path = ryeos_app::bundle_set_transaction::init_completion_path(ctx.app_root);

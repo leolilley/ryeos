@@ -308,7 +308,7 @@ fn judge_link(
         ));
     };
     match (&entry.check, link.selection.is_some()) {
-        (SuccessorCheck::OperatorSigned(_), _) if link.selection != pred.selection => {
+        (SuccessorCheck::KeySigned(_), _) if link.selection != pred.selection => {
             return Err(ChainRefusal::new(
                 "completion_successor_changed_field",
                 "only a bundle-set update changes the active-selection digest the completion pins",
@@ -323,7 +323,7 @@ fn judge_link(
         _ => {}
     }
     match entry.check {
-        SuccessorCheck::OperatorSigned(check) => {
+        SuccessorCheck::KeySigned(check) => {
             refuse_proof_fields(link)?;
             check(pred, link, request, verifier)
         }
@@ -408,7 +408,7 @@ fn proof_refusal(refusal: &ProofRefusal) -> ChainRefusal {
 enum SuccessorCheck {
     /// The operator's own first key signed the request. Kept as it was until
     /// the removal piece.
-    OperatorSigned(
+    KeySigned(
         fn(&Link, &Link, &SignedRequest, &Verifier<'_>) -> std::result::Result<(), ChainRefusal>,
     ),
     /// An applied request stands behind the successor: its receipt names this
@@ -434,7 +434,7 @@ struct Successor {
 const SUCCESSORS: &[Successor] = &[
     Successor {
         operation: SUCCESSOR_OPERATION,
-        check: SuccessorCheck::OperatorSigned(judge_apply_staged),
+        check: SuccessorCheck::KeySigned(judge_apply_staged),
     },
     Successor {
         operation: applied_update::UPDATE_OPERATION,
@@ -810,14 +810,24 @@ pub(super) fn write_successor(
             highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
         }
     }
-    let sequence = match highest {
-        Some(held) => held + 1,
-        None => {
-            write_link_file(&directory, 0, pinned)?;
-            1
-        }
-    };
-    write_link_file(&directory, sequence, successor)?;
+    // A link a crashed publication already wrote stays; only the head is
+    // missing.
+    let present = std::fs::read_dir(&directory)?.any(|entry| {
+        entry.is_ok_and(|entry| {
+            parse_link_file_name(&entry.file_name().to_string_lossy())
+                .is_some_and(|(_, digest)| digest == successor.digest)
+        })
+    });
+    if !present {
+        let sequence = match highest {
+            Some(held) => held + 1,
+            None => {
+                write_link_file(&directory, 0, pinned)?;
+                1
+            }
+        };
+        write_link_file(&directory, sequence, successor)?;
+    }
     lillux::atomic_write(head_path, &successor.bytes)
         .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
 }
@@ -1037,6 +1047,49 @@ pub fn write_test_fixture_update_successor(
     )?;
     let successor = Link::parse(prospective.bytes)?;
     write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
+/// Publish the new completion a bundle-set update was prepared with, as the
+/// node's head. A successor goes through the chain: its link file is written
+/// first, then the head, and a head that already is these bytes, or a link a
+/// crash left, makes the retry finish what is missing. A root completion ends
+/// the chain before it and is written as the head. The bytes come from the
+/// apply's own prepared and sealed record; the chain is judged at every start.
+pub(crate) fn publish_completion(app_root: &Path, bytes: &[u8]) -> Result<()> {
+    publish_at(&super::init_completion_path(app_root), bytes)
+}
+
+fn publish_at(head_path: &Path, bytes: &[u8]) -> Result<()> {
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let candidate = Link::parse(bytes.to_vec())?;
+    lillux::with_exclusive_file_lock(head_path, || {
+        let current = lillux::read_optional_regular_file_bounded_no_follow(
+            head_path,
+            super::INIT_COMPLETION_MAX_BYTES,
+        )?;
+        if current.as_deref() == Some(bytes) {
+            return Ok(());
+        }
+        if candidate.is_root() {
+            end_chain(onboarding)?;
+            return lillux::atomic_write(head_path, bytes).map_err(|error| {
+                anyhow::anyhow!("write init completion {}: {error}", head_path.display())
+            });
+        }
+        let current = current.context("a successor completion needs a head to succeed")?;
+        write_successor(onboarding, head_path, &Link::parse(current)?, &candidate)
+    })
+}
+
+/// The one publisher of a bundle-set update's completion on a node.
+pub struct ChainCompletionPublisher;
+
+impl ryeos_app::bundle_set_transaction::CompletionPublisher for ChainCompletionPublisher {
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> Result<()> {
+        publish_completion(app_root, bytes)
+    }
 }
 
 #[cfg(test)]

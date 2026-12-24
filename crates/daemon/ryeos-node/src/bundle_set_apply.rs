@@ -43,6 +43,17 @@ where
         self.selections.stage(journal)
     }
 
+    fn publish_completion(&self, app_root: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+        if app_root != self.app_root {
+            bail!("bundle-set authority was composed for a different app root");
+        }
+        ryeos_app::bundle_set_transaction::CompletionPublisher::publish_completion(
+            &crate::init::ChainCompletionPublisher,
+            app_root,
+            bytes,
+        )
+    }
+
     fn verify_new_completion(
         &self,
         app_root: &Path,

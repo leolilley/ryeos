@@ -73,6 +73,7 @@ mod rollback;
 pub mod update_completion;
 pub mod update_proof;
 
+pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
 pub use completion_chain::{write_test_fixture_successor, write_test_fixture_update_successor};
 pub use profile_defaults::{

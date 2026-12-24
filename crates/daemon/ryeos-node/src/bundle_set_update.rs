@@ -846,7 +846,7 @@ mod catalog_rollback_tests {
             "ryeos-app/src/bundle_set_transaction.rs",
             "ryeos-node/src/bundle_set_apply.rs",
             "ryeos-node/src/bundle_set_update.rs",
-            "bin/daemon/src/test_support/",
+            "bin/daemon/src/test_support/respawn_retry.rs",
             "bin/daemon/tests/bundle_runtime/update_chain_e2e.rs",
         ];
         let stray: Vec<_> = found
