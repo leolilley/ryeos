@@ -7873,7 +7873,7 @@ mod tests {
         )
         .unwrap();
 
-        let prepared = prepare_rotation_stating(
+        let prepared = crate::key_rotation::prepare_rotation_stating(
             &state,
             crate::key_rotation::RotatedKey::Operator,
             Some(ryeos_engine::trust::KeyCustody::File),
