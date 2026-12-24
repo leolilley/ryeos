@@ -256,23 +256,33 @@ fn stage_offer(
         .acquire_with_timeout(ryeos_app::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("cannot acquire product offer write permit: {error:#}"))?;
     let recovery = pinned.require_recovery()?;
-    // A continuation is judged at the stage's owner at the gate and runs
-    // under the key that holds it; a new stage is the acting key's.
+    // A continuation runs under the key that holds the stage; a new stage is
+    // the acting key's.
     let holder = match req.staging_id.as_deref() {
         Some(staging_id) => {
             let holder = recovery
                 .durable_cas_upload_owner(staging_id)?
                 .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?;
-            // The call was judged at the product witness's owner, or at the
-            // acting key when the witness is not stored yet; a stage held by
-            // anyone else is not this call's to continue.
-            let judged_at = ryeos_app::operator_external_content::product_witness_key(
+            // The call was judged at the identity the product witness's owner
+            // key acts for, or at the acting key's own identity when the
+            // witness is not stored yet; a stage held by any other identity
+            // is not this call's to continue. Keys are compared by the
+            // identity they act for, so a second or rotated key of the
+            // holder's identity continues the holder's stage.
+            let judged_key = ryeos_app::operator_external_content::product_witness_key(
                 state,
                 &req.witness_hash,
             )?
             .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
             .unwrap_or_else(|| authority.stage_owner.clone());
-            if holder != judged_at {
+            let identity_of = |key: &str| {
+                ryeos_app::handler_context::acting_identity_of_key(
+                    &state.engine.trust_store,
+                    &format!("fp:{key}"),
+                )
+                .map_err(|error| anyhow::anyhow!(error))
+            };
+            if identity_of(&holder)? != identity_of(&judged_key)? {
                 return Err(
                     typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
                 );

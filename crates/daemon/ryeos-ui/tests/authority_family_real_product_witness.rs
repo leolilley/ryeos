@@ -6,7 +6,9 @@
 //! does not hold, in code and body; a scope-any caller of that identity is
 //! admitted; A's own key is admitted. A scope-any key of another identity that
 //! accepts A's stage leaves the accepted product, its witness owner and the
-//! stage with A.
+//! stage with A. An offer that names another identity's stage is refused as
+//! for a stage that does not exist, whether its own witness is stored or not,
+//! and leaves the stage as it was.
 
 use std::sync::Arc;
 
@@ -28,6 +30,8 @@ use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_
 const IMPORT: &str = "external-content/import-retained-product";
 const ROOT: &str = "T-00000000-0000-0000-0000-000000000001";
 const TERMINAL: &str = "T-00000000-0000-0000-0000-000000000002";
+const ROOT_B: &str = "T-00000000-0000-0000-0000-000000000003";
+const TERMINAL_B: &str = "T-00000000-0000-0000-0000-000000000004";
 const ORIGIN: &str = "site:real-witness-origin";
 
 /// Stack for the test's calls: a debug build's handler futures overflow the
@@ -277,13 +281,17 @@ async fn check_the_accept() {
     .unwrap();
     let acceptance = accepted["acceptance_hash"].as_str().unwrap().to_owned();
 
-    // The product and the stage are still A's, and the stage's settlement is
-    // the acceptance.
+    // The product, the stage and the settlement's owner are all A's: a later
+    // call that names the acceptance's stage is judged at this owner.
     assert_eq!(accepted["witness_hash"], witness.witness_hash.as_str());
     assert_eq!(accepted["manifest_hash"], witness.manifest_hash.as_str());
     assert_eq!(
         owner_of(&witness.witness_hash),
         Some(format!("fp:{holder}"))
+    );
+    assert_eq!(
+        ryeos_app::operator_external_content::upload_stage_key(&state, &staging_id).unwrap(),
+        Some(holder.clone()),
     );
     let pinned = state.state_store.pinned_state_authority().unwrap();
     assert_eq!(
@@ -316,6 +324,207 @@ fn a_scope_any_key_of_another_identity_accepts_a_stage_for_the_identity_that_hol
                 .build()
                 .unwrap()
                 .block_on(check_the_accept())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// The origin admission record of `witness_hash`, signed by this node, whose
+/// key `pin_origin` made the origin's.
+fn offered_admission(state: &AppState, witness_hash: &str) -> (String, Value) {
+    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
+    let attestation = ryeos_state::Attestation::unsigned(
+        witness_hash.to_owned(),
+        "accepted".to_owned(),
+        ryeos_state::admission::LOCAL_ADMISSION_POLICY.to_owned(),
+        "2026-10-22T00:00:00Z".to_owned(),
+        None,
+        json!({}),
+    )
+    .sign(&signer)
+    .unwrap();
+    let value = attestation.to_value();
+    let hash = lillux::sha256_hex(lillux::canonical_json(&value).unwrap().as_bytes());
+    let record = json!({
+        "attestation_hash": hash,
+        "subject_hash": witness_hash,
+        "policy": ryeos_state::admission::LOCAL_ADMISSION_POLICY,
+        "claim": "accepted",
+        "issuer": format!("fp:{}", lillux::crypto::fingerprint(state.identity.verifying_key())),
+        "issued_at": "2026-10-22T00:00:00Z",
+        "expires_at": null,
+        "head_ref_path": null,
+        "indexed_at": "2026-10-22T00:00:01Z",
+        "state": "accepted",
+        "attestation": value,
+    });
+    (hash, record)
+}
+
+/// A stage held by `holder` for `witness_hash` offered with `admission`, as
+/// the offer handler's own contract names it.
+fn begin_stage(state: &AppState, holder: &str, witness_hash: &str, admission: &str) -> String {
+    let digest = lillux::sha256_hex(
+        lillux::canonical_json(&json!({
+            "kind": "product-push",
+            "witness_hash": witness_hash,
+            "origin_admission_hash": admission,
+            "owner_principal": holder,
+        }))
+        .unwrap()
+        .as_bytes(),
+    );
+    let authority = state.state_store.pinned_state_authority().unwrap();
+    let guard = authority.acquire_shared_guard().unwrap();
+    let publication =
+        ryeos_state::DurableCasPublicationKey::external_content_import(&digest).unwrap();
+    authority
+        .require_recovery()
+        .unwrap()
+        .begin_durable_cas_upload_admitted(&guard, holder, "product-offer", &publication, None)
+        .unwrap()
+        .staging_id()
+        .to_owned()
+}
+
+async fn offer(
+    state: &Arc<AppState>,
+    by: &Ed25519SigningKey,
+    witness_hash: &str,
+    staging_id: &str,
+) -> anyhow::Result<Value> {
+    use ryeos_api::handlers::external_content_product_offer::{Request, handle};
+    let (admission, record) = offered_admission(state, witness_hash);
+    let caller = HandlerContext::new_with_authority(
+        format!("fp:{}", fingerprint(by)),
+        Vec::new(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some(ORIGIN.to_owned()),
+    );
+    handle(
+        Request {
+            witness_hash: witness_hash.to_owned(),
+            origin_admission_hash: admission,
+            maximum_bytes: 4096,
+            origin_admission: record,
+            objects: Vec::new(),
+            staging_id: Some(staging_id.to_owned()),
+        },
+        caller,
+        Arc::clone(state),
+    )
+    .await
+}
+
+fn assert_absent_stage(refused: &anyhow::Error) {
+    let text = format!("{refused:#}");
+    assert!(text.contains("no such upload stage"), "{text}");
+}
+
+async fn check_the_offer() {
+    let Planted {
+        _tmp,
+        _owner,
+        mut state,
+        ..
+    } = planted_node();
+    let (a, a2, b) = (key(0xe1), key(0xe2), key(0xe3));
+    let (holder, other) = (fingerprint(&a), fingerprint(&b));
+    // A's second key acts for A's identity; B is its own identity.
+    let engine = Arc::make_mut(&mut state.engine);
+    engine.trust_store = engine
+        .trust_store
+        .clone()
+        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(&a, &[&a2]))
+        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(&b, &[]));
+    let witness_a = plant_product_witness(&state, &format!("fp:{holder}"), ROOT, TERMINAL);
+    let witness_b = plant_product_witness(&state, &format!("fp:{other}"), ROOT_B, TERMINAL_B);
+    assert_ne!(witness_a.witness_hash, witness_b.witness_hash);
+    pin_origin(&state);
+    let state = Arc::new(state);
+    let (admission_a, _) = offered_admission(&state, &witness_a.witness_hash);
+    let unstored = "c".repeat(64);
+
+    // A holds a stage for its own witness. B, naming it with B's own stored
+    // witness and with one the node does not hold, reaches nothing.
+    let staging_id = begin_stage(&state, &holder, &witness_a.witness_hash, &admission_a);
+    for witness_hash in [witness_b.witness_hash.clone(), unstored.clone()] {
+        let refused = offer(&state, &b, &witness_hash, &staging_id)
+            .await
+            .expect_err("another identity's stage is not B's to continue");
+        assert_absent_stage(&refused);
+    }
+
+    // B holds a stage begun when the witness was not stored; the witness is
+    // A's now, so B's continuation is refused as for a stage that does not
+    // exist and discloses nothing of A's. The stage stays B's to clear: the
+    // retirement of unused stages reaches it.
+    let stranded = begin_stage(&state, &other, &witness_a.witness_hash, &admission_a);
+    let refused = offer(&state, &b, &witness_a.witness_hash, &stranded)
+        .await
+        .expect_err("a witness stored for another identity strands the stage");
+    assert_absent_stage(&refused);
+    assert!(!format!("{refused:#}").contains(&holder));
+
+    // The stage is A's, open and unsettled, and A's second key, which acts
+    // for A's identity, continues it.
+    let pinned = state.state_store.pinned_state_authority().unwrap();
+    assert_eq!(
+        pinned
+            .require_recovery()
+            .unwrap()
+            .durable_cas_upload_owner(&staging_id)
+            .unwrap(),
+        Some(holder.clone()),
+    );
+    let continued = offer(&state, &a2, &witness_a.witness_hash, &staging_id)
+        .await
+        .expect("a second key of the holder's identity continues its stage");
+    assert_eq!(continued["staging_id"], staging_id.as_str());
+    let guard = pinned.acquire_shared_guard().unwrap();
+    let stage = pinned
+        .require_recovery()
+        .unwrap()
+        .open_durable_cas_upload_admitted(&guard, &staging_id, &holder)
+        .unwrap();
+    assert_eq!(stage.admitted_target_hash(), None);
+    drop((stage, guard));
+
+    // Retiring unused stages reaches B's stranded stage.
+    let guard = pinned.acquire_exclusive_guard(true).unwrap();
+    let retired = pinned
+        .require_recovery()
+        .unwrap()
+        .retire_durable_cas_uploads_created_before("2999-01-01T00:00:00Z", &guard)
+        .unwrap();
+    assert!(retired >= 1);
+    drop(guard);
+    assert_eq!(
+        pinned
+            .require_recovery()
+            .unwrap()
+            .durable_cas_upload_owner(&stranded)
+            .unwrap(),
+        None,
+    );
+}
+
+#[test]
+fn an_offer_that_names_another_identitys_stage_reaches_nothing_whatever_witness_it_carries() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_the_offer())
         })
         .unwrap()
         .join();
