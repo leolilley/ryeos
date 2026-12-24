@@ -1959,7 +1959,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "grant_issue".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: Some(subject_identity),
             act: json!({
@@ -3098,7 +3098,7 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
         }
         let receipt = &withdrawal.receipt;
         acts.push(ryeos_node_runtime::act_applier::Act {
-            kind: "grant_withdraw".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_WITHDRAW_KIND.to_owned(),
             actor: actor.clone(),
             subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
             act: json!({

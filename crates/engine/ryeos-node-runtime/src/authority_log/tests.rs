@@ -548,3 +548,224 @@ fn a_recorded_position_holds_with_its_body_with_only_its_envelope_and_behind_a_c
         Err(PositionRefusal::PastHead)
     );
 }
+
+fn digest(n: u64) -> String {
+    format!("{n:064x}")
+}
+
+/// A grant act on `key` held by identity `subject`; no `after` ends the grant.
+fn grant_act(key: &str, subject: u8, after: Option<u64>) -> Body {
+    Body {
+        actor: identity(1),
+        subject: Some(identity(subject)),
+        act: serde_json::json!({"issue": "offline", "key": key}),
+        before: None,
+        after: after.map(digest),
+    }
+}
+
+fn append(node: &Node, log: &mut AuthorityLog, now: u64, kind: &str, body: Body) {
+    log.append(&node.lock, &node.key, &RETENTION, now, kind, body)
+        .unwrap();
+}
+
+fn trim_at(node: &Node, log: &mut AuthorityLog, body: u64, envelope: u64, now: u64) {
+    log.trim(
+        &node.lock,
+        &node.key,
+        &identity(0),
+        retention(body, envelope, 1 << 30),
+        now,
+    )
+    .unwrap();
+}
+
+fn found(log: &AuthorityLog, n: u64) -> Option<(u64, String)> {
+    log.grant_position(&digest(n)).unwrap()
+}
+
+#[test]
+fn a_grant_in_force_is_found_after_its_body_and_then_its_envelope_are_trimmed() {
+    use super::position::PositionRefusal;
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(&node, &mut log, 20, "policy_change", act(1, None, 90));
+    let before = found(&log, 1).expect("found live");
+    // The body window passes: the grant entry's body stays.
+    trim_at(&node, &mut log, 100, 100_000, 5_000);
+    assert!(log.entries()[0].body.is_some());
+    assert_eq!(log.entries()[1].read_body(|_| true), BodyRead::NotRetained);
+    assert_eq!(found(&log, 1), Some(before.clone()));
+    // The envelope window passes: the entry is gone, the checkpoint names it.
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    assert!(
+        log.entries()
+            .iter()
+            .all(|entry| entry.envelope.seq != before.0)
+    );
+    assert_eq!(found(&log, 1), Some(before.clone()));
+    log.position_holds(before.0, &before.1, &digest(1)).unwrap();
+    // The retained hash and digest are judged, not only the coverage.
+    assert_eq!(
+        log.position_holds(before.0, &"e".repeat(64), &digest(1)),
+        Err(PositionRefusal::EnvelopeDiffers)
+    );
+    assert_eq!(
+        log.position_holds(before.0, &before.1, &digest(2)),
+        Err(PositionRefusal::GrantDiffers)
+    );
+    // A digest the log never held is still not found.
+    assert_eq!(found(&log, 99), None);
+}
+
+#[test]
+fn a_holder_from_genesis_survives_three_trims_across_two_envelope_windows() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    let first = found(&log, 1).unwrap();
+    for (round, now) in [3_000_u64, 6_000, 9_000].into_iter().enumerate() {
+        append(
+            &node,
+            &mut log,
+            now - 500,
+            "policy_change",
+            act(1, None, 50 + round as u64),
+        );
+        trim_at(&node, &mut log, 100, 1_000, now);
+        assert_eq!(found(&log, 1), Some(first.clone()), "after trim {round}");
+    }
+    // The earlier checkpoints are dropped; only the newest carries it.
+    let checkpoints = log
+        .entries()
+        .iter()
+        .filter(|entry| entry.envelope.kind == CHECKPOINT_KIND)
+        .count();
+    assert_eq!(checkpoints, 1);
+}
+
+#[test]
+fn a_superseded_digest_is_not_found_once_trimmed_and_the_new_one_is() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:a", 2, Some(2)),
+    );
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
+
+#[test]
+fn two_keys_of_one_identity_and_a_role_act_each_stay_findable() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:b", 2, Some(2)),
+    );
+    // A role act on the same identity carries an `after` of its own.
+    append(&node, &mut log, 30, "role_change", act(1, Some(2), 3));
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert!(found(&log, 1).is_some() && found(&log, 2).is_some());
+    assert_eq!(found(&log, 3), None);
+}
+
+#[test]
+fn an_ended_grant_keeps_nothing() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        "grant_issue",
+        grant_act("fp:b", 2, Some(2)),
+    );
+    append(
+        &node,
+        &mut log,
+        30,
+        "grant_withdraw",
+        grant_act("fp:a", 2, None),
+    );
+    trim_at(&node, &mut log, 100, 1_000, 5_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+    let checkpoint = super::store::newest_checkpoint(log.entries()).expect("a checkpoint");
+    assert_eq!(checkpoint.retained.len(), 1);
+    assert_eq!(checkpoint.retained[0].key, "fp:b");
+}
+
+#[test]
+fn a_checkpoint_in_an_old_form_is_refused_with_a_typed_code() {
+    let node = node();
+    let mut log = node.open(10);
+    append(&node, &mut log, 10, "policy_change", act(1, None, 1));
+    append(
+        &node,
+        &mut log,
+        20,
+        CHECKPOINT_KIND,
+        Body {
+            actor: identity(0),
+            subject: None,
+            act: serde_json::json!({
+                "trimmed_through": 0, "trimmed_hash": GENESIS_PREV, "trimmed_count": 0,
+                "trimmed_from_time": 0, "trimmed_to_time": 0, "envelope_window_secs": 1
+            }),
+            before: None,
+            after: None,
+        },
+    );
+    drop(log);
+    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 30)
+        .map(|_| ())
+        .unwrap_err();
+    match error.downcast_ref::<LogError>() {
+        Some(LogError::CheckpointOldForm { .. }) => {}
+        other => panic!("expected the old-form code, got {other:?}"),
+    }
+}

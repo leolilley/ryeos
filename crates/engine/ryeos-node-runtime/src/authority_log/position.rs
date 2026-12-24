@@ -77,6 +77,18 @@ impl AuthorityLog {
                 _ => Ok(()),
             };
         }
+        // A grant the newest checkpoint retained is judged against what it kept.
+        if let Some(item) = super::store::newest_checkpoint(self.entries())
+            .and_then(|checkpoint| checkpoint.retained.into_iter().find(|item| item.seq == seq))
+        {
+            if item.envelope_hash != envelope_hash {
+                return Err(PositionRefusal::EnvelopeDiffers);
+            }
+            if item.after != grant_digest {
+                return Err(PositionRefusal::GrantDiffers);
+            }
+            return Ok(());
+        }
         let covered = self
             .entries()
             .iter()
@@ -90,5 +102,27 @@ impl AuthorityLog {
         } else {
             Err(PositionRefusal::NotCovered)
         }
+    }
+
+    /// Where the log holds the grant whose file digest is `grant_digest`: the
+    /// newest live entry that issued it, else the entry the newest checkpoint
+    /// retained for it. Found without reading any body once the body is gone.
+    pub fn grant_position(&self, grant_digest: &str) -> anyhow::Result<Option<(u64, String)>> {
+        if let Some(entry) = self.entries().iter().rev().find(|entry| {
+            entry
+                .body
+                .as_ref()
+                .is_some_and(|body| body.after.as_deref() == Some(grant_digest))
+        }) {
+            return Ok(Some((entry.envelope.seq, entry.envelope.hash()?)));
+        }
+        Ok(super::store::newest_checkpoint(self.entries())
+            .and_then(|checkpoint| {
+                checkpoint
+                    .retained
+                    .into_iter()
+                    .find(|item| item.after == grant_digest)
+            })
+            .map(|item| (item.seq, item.envelope_hash)))
     }
 }

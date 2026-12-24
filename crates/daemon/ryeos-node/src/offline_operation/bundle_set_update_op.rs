@@ -205,8 +205,8 @@ fn clean(app_root: &std::path::Path, request_digest: &str) -> Result<()> {
     bundle_set_update_prepared::remove(app_root, request_digest)
 }
 
-/// Where in the authority log the signer's grant digest stands: the newest
-/// entry whose `after` is that digest.
+/// Where in the authority log the signer's grant digest stands, found from
+/// the live entries or, once they are trimmed, from the checkpoint.
 fn grant_position(
     app_root: &std::path::Path,
     node_key: &lillux::crypto::PublicKey,
@@ -214,25 +214,9 @@ fn grant_position(
 ) -> Result<Option<GrantPosition>> {
     let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, node_key)
         .context("read the authority log")?;
-    let found = log
-        .entries()
-        .iter()
-        .rev()
-        .find(|entry| {
-            entry
-                .body
-                .as_ref()
-                .is_some_and(|body| body.after.as_deref() == Some(grant_digest))
-        })
-        .map(|entry| entry.envelope.clone());
-    found
-        .map(|envelope| {
-            Ok(GrantPosition {
-                seq: envelope.seq,
-                envelope_hash: envelope.hash()?,
-            })
-        })
-        .transpose()
+    Ok(log
+        .grant_position(grant_digest)?
+        .map(|(seq, envelope_hash)| GrantPosition { seq, envelope_hash }))
 }
 
 fn require_grant_digest(body: &super::contract::RequestBody) -> Result<&str> {
