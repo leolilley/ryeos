@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-24T00:03:35Z:edd8dce76ed84d801838147279715012a3840d2c08df9ac0b9ac9ff75b5da5d0:ed25519.dxzPceYv6iHEmXXB89hADveQLE6PF0jQEQzFItmP0i7oXhOubaTVNGecnVSIs6u/LKQ0cj6EL9Ou/A0Ex4daAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T00:09:03Z:6f84b3fc032e9282fe6b6534189da6511c0e29a1709ce016c0f1090f2f4e7f85:ed25519.yAVyiaYhiRcbuLnVt74QMBI9sWuiCJxdAkn1vswrOgfdrmLUt+8quCTL+EOnZAynTEHlC2XEm3VHkQoGZYcoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: opencode
 tags: [opencode, hosted-worker, activation, runbook]
@@ -52,15 +52,16 @@ flow of the Codex bundle README; only the opencode-specific facts live here.
   mechanism: a worker environment may name a `delivered_secret`, read at
   session start under the root's sealed environment authority and installed
   only in the workload's environment, with only the name retained in durable
-  testimony. OpenCode's shipped environment now names two such secrets,
-  `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` (the same names the
-  claude-code environments deliver; the entry is one line to change for
-  another provider). It names them and nothing else: no key is stored in
-  the bundle, and a live session still needs a slot-backed credential
-  profile activated with those names by the node's owner, which is not
-  shipped. The owner has to provide both `ANTHROPIC_API_KEY` and
-  `ANTHROPIC_BASE_URL`: a session that is missing either is refused
-  `session_secret_missing` before it starts.
+  testimony. OpenCode's shipped environment now names one such secret,
+  `ANTHROPIC_API_KEY` (the same name the claude-code environments
+  deliver; the entry is one line to change for another provider). It names
+  it and nothing else: no key is stored in the bundle, and a live session
+  still needs a slot-backed credential profile activated with that name by
+  the node's owner, which is not shipped. A session whose owner has not
+  provided it is refused `session_secret_missing` before it starts. No
+  gateway address is delivered: nothing here shows that OpenCode reads one
+  from the environment, so one is added only through a route OpenCode is
+  shown to honour.
 - Account facts are not projected: `credential_subject` is null because
   API-key providers expose no account identity through the server API.
 - Session state lives in the credential-bearing unified `opencode.db`;

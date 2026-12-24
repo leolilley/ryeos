@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T03:22:55Z:7fc9a894a966a3dbf87bb4431226905820363b089877e0beaf1b62a2e0e0bb2f:ed25519.vag0q+8ZjVffWml58pNCLHw6tSZQzy9MA27HAjcvCmjKdDiUdoSth1J/nnL3KIlFo/h+81VWlfuI2XKq4xgqAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T00:09:03Z:71e25055f39648eac730b53d243da2c471c7d8931876b1334e3fc1ea4a328e86:ed25519.fD0HSuZ3vpdNLyq5fWzn3nkINkqBKmDQK/dgOic9EAxb8CgDEiLXcSikvnRSvUO9KDnQZpJHr5tqqZoGuoK8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: opencode/environments
 schema: ryeos.worker_environment.v7
 external_product_slots: []
@@ -6,15 +6,12 @@ worker_ref: worker:opencode/hosted
 external_content: []
 configuration:
   executable_search: []
-  # The model key and the gateway address are host-provided values. Only their
-  # names are retained anywhere; the daemon reads the values at session start.
+  # The model key is a host-provided value. Only its name is retained
+  # anywhere; the daemon reads the value at session start.
   process_environment:
     ANTHROPIC_API_KEY:
       kind: delivered_secret
       name: ANTHROPIC_API_KEY
-    ANTHROPIC_BASE_URL:
-      kind: delivered_secret
-      name: ANTHROPIC_BASE_URL
     OPENCODE_CONFIG_CONTENT:
       kind: literal
       value: '{"autoupdate":false,"share":"disabled","mcp":{},"default_agent":"build","permission":{"edit":"allow","bash":"allow","webfetch":"ask"}}'
