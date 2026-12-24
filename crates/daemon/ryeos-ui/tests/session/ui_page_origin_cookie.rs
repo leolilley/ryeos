@@ -28,16 +28,24 @@ fn raw(route: &str) -> RawRouteSpec {
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// The node's services: the API's and the UI's, held for the process.
+fn service_descriptors() -> &'static [ryeos_api::registry::ServiceDescriptor] {
+    static DESCRIPTORS: std::sync::OnceLock<Vec<ryeos_api::registry::ServiceDescriptor>> =
+        std::sync::OnceLock::new();
+    DESCRIPTORS
+        .get_or_init(|| {
+            ryeos_api::handlers::ALL
+                .iter()
+                .chain(ryeos_ui::handlers::ALL.iter())
+                .copied()
+                .collect()
+        })
+        .as_slice()
+}
+
 fn router(state: ryeos_app::state::AppState) -> ApiState {
     let ui = ryeos_ui::state::get_ui_state(&state).expect("UI state");
-    let descriptors: &'static [ryeos_api::registry::ServiceDescriptor] = Box::leak(
-        ryeos_api::handlers::ALL
-            .iter()
-            .chain(ryeos_ui::handlers::ALL.iter())
-            .copied()
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-    );
+    let descriptors = service_descriptors();
     let mut modes = ryeos_api::routes::response_modes::ResponseModeRegistry::with_api_builtins_from(
         descriptors,
         Arc::new(state.engine.kinds.clone()),
