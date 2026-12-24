@@ -42,7 +42,14 @@ fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_stor
     assert_eq!(stop.conditions, wildcard.conditions);
     assert!(!stop.pass_on, "a full-role holder cannot hand the stop on");
     assert!(!role.expiry_required);
-    assert!(role.limits.is_empty());
+    assert_eq!(
+        role.limits,
+        std::collections::BTreeMap::from([(
+            ryeos_node_runtime::remote_delegation::DELEGATION_LIFETIME_LIMIT.to_owned(),
+            2_592_000u64
+        )]),
+        "the longest delegation a full-role holder may sign is the role's data"
+    );
 }
 
 #[test]
@@ -230,5 +237,39 @@ fn the_shipped_full_role_names_the_leaver_role_that_holds_only_the_log_read() {
     for name in ["node-own", "mcp-server"] {
         let role = Role::read_live(&state.engine, name, fingerprint).unwrap();
         assert_eq!(role.leaver_role, ryeos_node_runtime::role::LeaverRole::None);
+    }
+}
+
+/// The internal-address pull capability is held by `full` through its
+/// wildcard and by no other shipped role, by name or by a pattern. Every role
+/// file the core bundle ships is read, so a new role is checked too.
+#[test]
+fn the_internal_address_pull_belongs_to_the_full_role_and_to_no_other_shipped_role() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store_owner, state) = test_state::build_test_state_with_bundles();
+    let internal = "ryeos.execute.service.bundle/pull.internal";
+    let roles_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/core/.ryeos/node/roles");
+    let mut names: Vec<String> = std::fs::read_dir(&roles_dir)
+        .expect("the shipped roles folder")
+        .map(|entry| entry.expect("a role file").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert!(names.contains(&"full".to_owned()), "{names:?}");
+    for name in &names {
+        let role = Role::read_live(&state.engine, name, state.identity.fingerprint())
+            .unwrap_or_else(|error| panic!("the shipped {name} role loads: {error:#}"));
+        for capability in &role.capabilities {
+            if !ryeos_runtime::authorizer::cap_matches(&capability.name, internal) {
+                continue;
+            }
+            assert!(
+                name == "full" && capability.name == "*",
+                "{name} grants {internal} through {}",
+                capability.name
+            );
+        }
     }
 }

@@ -403,7 +403,7 @@ mod tests {
 
     fn provider() -> ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {
                 "kind": "remote_http",
                 "base_url": "https://example.invalid"

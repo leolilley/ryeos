@@ -71,6 +71,11 @@ impl Role {
             role: name.to_owned(),
             error,
         })?;
+        role.refuse_undeclared_limits()
+            .map_err(|error| RoleRefusal::Field {
+                role: name.to_owned(),
+                error,
+            })?;
         // A named leaver role must exist and must not name one of its own, so
         // leaver roles never chain.
         if let crate::role::LeaverRole::Named(leaver) = &role.leaver_role {

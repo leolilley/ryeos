@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T18:32:03Z:a8f3360b2450012579884573ad1c06f7142b9af63816dd1a5b3160f56c592471:ed25519.lWFq5vn4cB5Qq6+WIu3Dal2rvnD2e2yNy+tS+l2zjYbgQqbC9CcUQbWANPQVN8xBfhmpz43kwvosl9CfBrsMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:50:16Z:116695630a6c43ac44c9f4b6a02b370e1bbcc8255f4aa63f870393560fa9447d:ed25519.GFdlr3jDVgPU2Xy0UF92Ai6rO89H/1Ezd1Wmqq8qGSqngrWwdOFNj4IxOiOVOsE97/NAPU9piD08h/ws6gRZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -185,12 +185,15 @@ print(json.dumps({
     on "$root1" execute service:remote/pull --no-project --no-stream --input "$input"
 }
 
-on_ok "$root1" stop
+# `stop` and `start` are command items of the installed package, which the
+# binary finds beside its own directory: node 1's installed copy (the one
+# node-up laid out) runs them, not the bare build binary.
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok "$root1" stop
 # A refusal of the development-signed bundle ends the proof as a failure: the
 # root cannot be declared without it, so nothing below would mean anything.
 on "$root1" bundle install "$bundle" "$bdir"
 ((rc == 0)) || die "node 1 refused to install $bundle (exit $rc), so the root is not declared: $(tail -c 1500 "$work/err")"
-on_ok "$root1" start
+ryeos="${NODE_PROOF_RYEOS_BIN:-$ryeos}" on_ok "$root1" start
 wait_ready "$root1"
 note "node 1 installed $bundle, whose sync table root is $root_dir"
 
