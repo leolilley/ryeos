@@ -6675,6 +6675,10 @@ pub async fn run_and_wait(
     guard.track_launch_owner(wait_launch_owner.clone());
 
     verify_fresh_root_admission(&params).context("revalidate exact admitted waiting root")?;
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::PreThread) {
+        return Err(anyhow::anyhow!(text).context(RunStep("admit")));
+    }
     // Prepare only the project facts selected at admission. Live authority
     // remains direct; pinned authority binds its admitted CAS generation.
     let PreparedCasContext {

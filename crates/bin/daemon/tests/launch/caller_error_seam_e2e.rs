@@ -240,3 +240,39 @@ async fn a_pre_runtime_fault_stores_a_code_and_a_step_and_no_cause() {
         .expect("a diagnostics reason");
     assert!(reason.contains("x98-planted-seam-cause"), "{reason}");
 }
+
+/// What the stored failure-reason table holds after a waited run fails once
+/// its thread id is fixed and before its thread row is published. The node is
+/// stopped first so its runtime store can be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_failing_before_its_thread_row_leaves_its_reason_in_the_stored_record() {
+    let (mut h, project) = start_with_fault("pre_thread").await;
+    let (status, answer) = run(&h, project.path()).await;
+    assert!(!status.is_success(), "pre_thread: {status} {answer}");
+    eprintln!("x163-step0 answer: {answer}");
+    h.stop_gracefully().await.expect("stop the node");
+    let (reasons, thread_rows) = ryeos_app::test_support::read_existing_runtime(
+        &h.state_path.join(".ryeos/state/runtime.sqlite3"),
+        |connection| {
+            let mut statement = connection
+                .prepare("SELECT thread_id, failure_diagnostics FROM thread_failure_reason")?;
+            let reasons = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let thread_rows: i64 =
+                connection
+                    .query_row("SELECT COUNT(*) FROM thread_runtime", [], |row| row.get(0))?;
+            Ok((reasons, thread_rows))
+        },
+    )
+    .expect("read the runtime store");
+    eprintln!("x163-step0 stored: {reasons:?} runtime rows: {thread_rows}");
+    assert!(
+        reasons
+            .iter()
+            .any(|(_, text)| text.contains("x98-planted-seam-cause")),
+        "no stored reason carries the cause: {reasons:?}"
+    );
+}
