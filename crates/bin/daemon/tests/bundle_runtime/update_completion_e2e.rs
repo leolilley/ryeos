@@ -262,20 +262,60 @@ fn a_reseal_over_a_genuine_update_chain_carries_the_head_pin_exactly() {
     assert_eq!(root["body"]["active_selection_digest"], pin);
 }
 
+/// Rewrite the head's pin and, when `with_link`, the chain's copy of the head
+/// to match, so that only the node's signature over the body can refuse it.
+fn edit_head_pin(node: &Node, with_link: bool) -> Vec<u8> {
+    let old = std::fs::read(head_path(node)).unwrap();
+    let mut head: serde_json::Value = serde_json::from_slice(&old).unwrap();
+    head["body"]["active_selection_digest"] = json!("1".repeat(64));
+    let edited = serde_json::to_vec_pretty(&head).unwrap();
+    std::fs::write(head_path(node), &edited).unwrap();
+    if with_link {
+        let directory = node
+            .app_root
+            .join(".ryeos/config/onboarding/completion-chain");
+        for entry in std::fs::read_dir(&directory).unwrap().flatten() {
+            if std::fs::read(entry.path()).unwrap() == old {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let sequence = name.split('-').next().unwrap().to_owned();
+                std::fs::remove_file(entry.path()).unwrap();
+                std::fs::write(
+                    directory.join(format!("{sequence}-{}.json", lillux::sha256_hex(&edited))),
+                    &edited,
+                )
+                .unwrap();
+            }
+        }
+    }
+    edited
+}
+
 #[test]
-fn a_reseal_over_a_head_whose_pin_was_edited_is_refused_and_writes_no_root() {
+fn a_reseal_over_a_head_whose_pin_was_edited_is_refused_by_the_chain_and_writes_no_root() {
     let node = sealed_node();
     let position = record_grant(&node);
     let set = "b".repeat(64);
     apply_update(&node, &set, &set, GRANT, position);
-    let mut head: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(head_path(&node)).unwrap()).unwrap();
-    head["body"]["active_selection_digest"] = json!("1".repeat(64));
-    let edited = serde_json::to_vec_pretty(&head).unwrap();
-    std::fs::write(head_path(&node), &edited).unwrap();
+    let edited = edit_head_pin(&node, false);
     let error = common::fast_fixture::seal_initialized_state(&node.app_root)
         .expect_err("a head with an edited pin is not resealed");
-    assert!(!format!("{error:#}").is_empty());
+    assert!(
+        format!("{error:#}").contains("completion_chain_head_mismatch"),
+        "{error:#}"
+    );
+    assert_eq!(std::fs::read(head_path(&node)).unwrap(), edited);
+}
+
+#[test]
+fn a_reseal_over_an_edited_pin_in_a_consistent_chain_is_refused_by_the_signature() {
+    let node = sealed_node();
+    let position = record_grant(&node);
+    let set = "b".repeat(64);
+    apply_update(&node, &set, &set, GRANT, position);
+    let edited = edit_head_pin(&node, true);
+    let error = common::fast_fixture::seal_initialized_state(&node.app_root)
+        .expect_err("a head with an edited pin is not resealed");
+    assert!(format!("{error:#}").contains("SIGCODE"), "{error:#}");
     assert_eq!(std::fs::read(head_path(&node)).unwrap(), edited);
     assert_eq!(head_pin(&node), json!("1".repeat(64)));
 }
