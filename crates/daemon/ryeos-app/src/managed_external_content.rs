@@ -1142,6 +1142,7 @@ mod tests {
             .nth(3)
             .expect("ryeos-app lives below the repository root");
         let policy_table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         for worker_profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
             let activation_path = repository
                 .join("bundles/local-inference/.ryeos/config/ryeos-runtime")

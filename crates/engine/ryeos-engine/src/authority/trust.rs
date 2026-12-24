@@ -35,6 +35,8 @@ mod holdings;
 mod key_custody;
 mod keys;
 mod known_public;
+mod node_signature;
+pub use node_signature::old_form_advice;
 mod ownership;
 mod principal_inception;
 mod principal_pin;
@@ -1498,7 +1500,7 @@ pub fn verify_node_signed_document(
     ) {
         return Err(EngineError::SignatureVerificationFailed {
             canonical_ref: String::new(),
-            reason: "Ed25519 signature verification failed".into(),
+            reason: node_signature::node_signature_refusal(header, node_key),
         });
     }
     Ok(())
