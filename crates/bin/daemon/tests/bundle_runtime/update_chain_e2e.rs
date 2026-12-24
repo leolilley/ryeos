@@ -73,20 +73,13 @@ impl OfflineHost for TestHost {
         &self,
         request: BundleSetUpdatePrepare<'_>,
     ) -> anyhow::Result<ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest> {
-        let prepared = ryeos_api::remote::test_publication::prepare_under_test_publisher(
+        ryeos_api::remote::test_publication::prepare_under_test_publisher(
             request,
             &publisher(),
             binding(),
-        );
-        if let Err(error) = &prepared {
-            *LAST_REFUSAL.lock().expect("refusal slot") = format!("{error:#}");
-        }
-        prepared
+        )
     }
 }
-
-/// What the last refused prepare said, since a report keeps only its code.
-static LAST_REFUSAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// A bundle whose signed manifest the node loads, at `version`.
 fn extra_tree(root: &Path, fixture: &FastFixture, version: &str) -> std::path::PathBuf {
@@ -240,7 +233,9 @@ fn built_set_digest(b: &DaemonHarness, published: &PublishedSet) -> String {
         .first()
         .unwrap_or_else(|| panic!("the probe is refused: {:?}", report.log_lines()));
     let _ = refusal;
-    let detail = LAST_REFUSAL.lock().expect("refusal slot").clone();
+    let detail = ryeos_node::offline_operation::test_stop::refusal_details(&b.state_path)
+        .expect("refusals")
+        .join(" | ");
     detail
         .split("builds installed set ")
         .nth(1)

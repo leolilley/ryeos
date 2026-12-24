@@ -14,3 +14,13 @@ pub fn stop_before_next_effect() {
 pub(super) fn take() -> bool {
     STOP_BEFORE_EFFECT.swap(false, Ordering::SeqCst)
 }
+
+/// What each recorded refusal of the node at `app_root` said, for a test that
+/// needs the detail an apply report leaves out.
+pub fn refusal_details(app_root: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    Ok(super::store::Store::for_app_root(app_root)
+        .refusals()?
+        .into_iter()
+        .map(|refusal| refusal.body.detail)
+        .collect())
+}
