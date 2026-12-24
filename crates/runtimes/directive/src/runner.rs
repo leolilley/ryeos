@@ -9676,6 +9676,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9776,6 +9777,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9845,6 +9847,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9913,6 +9916,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9996,6 +10000,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10184,6 +10189,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10265,6 +10271,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10350,6 +10357,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10426,6 +10434,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10501,7 +10510,7 @@ mod tests {
 
     fn provider_with_rejections(rows: &str) -> ProviderConfig {
         serde_yaml::from_str(&format!(
-            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
+            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\nreviewed: unreviewed\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
         ))
         .expect("provider config")
     }
@@ -11687,6 +11696,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -13200,7 +13210,7 @@ mod frame_refusal_tests {
             schemas["frame_stability"] = json!({"refuse_change_of": refuse});
         }
         serde_json::from_value(json!({
-            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true}, "reviewed": "unreviewed",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": schemas,
             "pricing": {"explicitly_free": true},

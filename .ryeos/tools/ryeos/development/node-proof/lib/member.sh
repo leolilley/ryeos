@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T07:05:19Z:a5129f5117a46c1034fe23de2ad4070f8778b550ad5d69c0c97201e15b734dec:ed25519.yKHIAiJqk8nebBoJRVOWrGC9CxKjYuwmetr5paJiBBmLnYID8AVRKIPQ/KwSdVqWPT/3AJs8mAiqQReM5xo7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T08:51:49Z:693bdda71393e7bb046c3ba5fa987b49de80121a8baa7f48478a8e6ac4747153:ed25519.Sz1/+2F77Ob6oJk/G4nQRLw3zpyBPmUmt39+tBE5ay7YMCp8pa/0jgG2+uLcJqdo4r61/BP2wqQRFNhLzwqpDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -80,17 +80,26 @@ PY
     { mkdir -p "$roles" 2>/dev/null && cp "$work/member.yaml" "$roles/member.yaml" 2>/dev/null; } \
         || { sudo -n mkdir -p "$roles" && sudo -n cp "$work/member.yaml" "$roles/member.yaml"; }
     # The log does not record this file yet: the next start of this node needs it signed.
-    : >"$work/member-role-unlogged"
+    : >"$(member_role_marker)"
+}
+
+# member_role_marker: the file that says the member role of the node at
+# $app_root is not in its authority log yet. One per app root, so a node that
+# was never written to is never asked to sign a role file it does not have.
+member_role_marker() {
+    printf '%s/member-role-unlogged.%s' "$work" "$(printf '%s' "$app_root" | sha256sum | cut -c1-16)"
 }
 
 # log_member_role: on a stopped node, put the operator's edit line on the role
 # file member_role wrote, so the next start takes it as one logged act. Does
 # nothing when no member_role call since the last start is waiting.
 log_member_role() {
-    [[ -f "$work/member-role-unlogged" ]] || return 0
+    local marker
+    marker="$(member_role_marker)"
+    [[ -f "$marker" ]] || return 0
     if timeout 120 "$ryeos" node sign-edit "$app_root/.ryeos/node/roles/member.yaml" \
         --app-root "$app_root" --json </dev/null >"$work/sign-edit.json" 2>&1; then
-        rm -f "$work/member-role-unlogged"
+        rm -f "$marker"
     else
         note "FAIL sign-edit of the member role: $(tail -c 400 "$work/sign-edit.json")"
         return 1
