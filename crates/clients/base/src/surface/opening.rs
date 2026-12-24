@@ -49,9 +49,9 @@ impl ComposedSurfaceSelection {
                         && !value.chars().any(char::is_control)
                 })
                 && origin.project.as_ref().is_none_or(|project| {
-                    !project.local_id.is_empty()
-                        && project.local_id.len() <= MAX_PROJECT_LOCAL_ID_BYTES
-                        && project.local_id.bytes().all(|byte| {
+                    !project.project_key.is_empty()
+                        && project.project_key.len() <= MAX_PROJECT_KEY_BYTES
+                        && project.project_key.bytes().all(|byte| {
                             byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':')
                         })
                 })
@@ -165,7 +165,7 @@ impl SurfaceOpenTarget {
         if fields.keys().any(|field| {
             !matches!(
                 field.as_str(),
-                "selection" | "placement" | "creation_request_id" | "local_id"
+                "selection" | "placement" | "creation_request_id" | "project_key"
             )
         }) {
             return Err("unknown Surface opening parameter".into());
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn resolved_wrapper_is_closed_and_import_uses_exact_binding_validator() {
         let mut params = serde_json::to_value(request()).unwrap();
-        params["local_id"] = json!("registered-project");
+        params["project_key"] = json!("registered-project");
         assert!(SurfaceOpenRequest::from_resolved_params(&params).is_ok());
         params["ambient_authority"] = json!(true);
         assert!(SurfaceOpenRequest::from_resolved_params(&params).is_err());

@@ -7841,7 +7841,7 @@ rows:
   differs: true
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered project_key the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/projects/list
   gap: none
@@ -7898,7 +7898,7 @@ rows:
   differs: true
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered project_key the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/config/get
   gap: none
@@ -8497,7 +8497,7 @@ rows:
   differs: true
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered project_key the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/projects/list
   gap: none
@@ -8554,7 +8554,7 @@ rows:
   differs: true
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered project_key the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/recent/list
   gap: none
@@ -8611,7 +8611,7 @@ rows:
   differs: true
   why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered project_key the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/remotes/list
   gap: none

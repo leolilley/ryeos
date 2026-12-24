@@ -134,7 +134,13 @@ pub(super) fn verify_bundle_publisher_before_setup(
     let project_roots: Vec<PathBuf> =
         ryeos_node::project_registry::load_registrations(app_root, &node_key)?
             .into_iter()
-            .flat_map(|loaded| loaded.registration.paths)
+            .flat_map(|loaded| {
+                loaded
+                    .registration
+                    .checkouts
+                    .into_iter()
+                    .map(|checkout| checkout.path)
+            })
             .collect();
     require_publisher_paths_outside_projects(declaration, &project_roots)?;
     ryeos_app::bundle_publication::standalone_publisher::open_private_secret_file(

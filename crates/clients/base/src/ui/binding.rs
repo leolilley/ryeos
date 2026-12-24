@@ -321,7 +321,7 @@ pub fn origin_matches_descriptor(
         && match (&origin.project, &descriptor.subject) {
             (None, UiBindingSubject::Projectless) => true,
             (Some(project), UiBindingSubject::RegisteredProject { local_id }) => {
-                &project.local_id == local_id
+                &project.project_key == local_id
             }
             _ => false,
         }
@@ -378,12 +378,7 @@ impl UiSavedSurfaceComposition {
                         && !reference.chars().any(char::is_control)
                 })
                 && origin.project.as_ref().is_none_or(|project| {
-                    !project.local_id.is_empty()
-                        && project.local_id.len()
-                            <= crate::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES
-                        && project.local_id.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':')
-                        })
+                    crate::surface::view_sets::valid_project_key(&project.project_key)
                 })
         };
         match (&self.provenance, &self.body) {
@@ -820,7 +815,7 @@ impl UiBindingAttachment {
             UiBindingSubject::RegisteredProject { local_id }
                 if has_project
                     && !local_id.is_empty()
-                    && local_id.len() <= crate::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES
+                    && local_id.len() <= crate::surface::view_sets::MAX_PROJECT_KEY_BYTES
                     && local_id.trim() == local_id
                     && !local_id.chars().any(char::is_control) => {}
             _ => return Err("binding attachment subject contradicts its project metadata"),
@@ -1121,9 +1116,8 @@ mod tests {
                 .validate()
                 .is_ok()
         );
-        project["subject"]["local_id"] = serde_json::json!(
-            "x".repeat(crate::surface::view_sets::MAX_PROJECT_LOCAL_ID_BYTES + 1)
-        );
+        project["subject"]["local_id"] =
+            serde_json::json!("x".repeat(crate::surface::view_sets::MAX_PROJECT_KEY_BYTES + 1));
         assert!(
             serde_json::from_value::<UiBindingAttachment>(project.clone())
                 .unwrap()
