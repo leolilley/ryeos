@@ -210,12 +210,19 @@ async fn run() {
     // A value that is not an identity names no record: scope own is answered
     // not found, scope any reaches the handler's own typed refusal, and a bare
     // name matches nothing.
-    for bad in ["alpha", "pid:v1:short/alpha", ""] {
+    for bad in ["alpha", "pid:v1:short/alpha"] {
         let (status, body) = ask(&node, &node.own, json!({"project": bad})).await;
         assert_eq!(status, 404, "{bad}: {body}");
         let (status, body) = ask(&node, &node.any, json!({"project": bad})).await;
         assert_eq!(status, 400, "{bad}: {body}");
         assert_eq!(code(&body), "project_identity_invalid", "{bad}: {body}");
+    }
+
+    // An empty value is refused by the gate itself, at either scope.
+    for caller in [&node.own, &node.any] {
+        let (status, body) = ask(&node, caller, json!({"project": ""})).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(code(&body), "request_field_invalid", "{body}");
     }
 
     // No capability: the gate's typed refusal.
