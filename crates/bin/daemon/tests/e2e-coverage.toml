@@ -590,7 +590,7 @@ covers = ["ryeos-api", "ryeos-executor", "ryeos-state"]
 paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/maintenance.rs", "crates/daemon/ryeos-api/src/maintenance_park.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
 
 [tests.local_worker_route_e2e]
-covers = ["ryeos-accounting", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract"]
+covers = ["ryeos-accounting", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract"]
 paths = ["crates/bin/daemon/src/test_support/local_worker_route.rs", "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
 isolation = "process_scope"
 synthetic_bins = true
@@ -668,6 +668,10 @@ authority = true
 [tests.project_restore_e2e]
 covers = ["ryeos-api", "ryeos-state"]
 paths = ["crates/daemon/ryeos-api/src/handlers/project_restore.rs", "crates/state/ryeos-state/src/objects/project_snapshot.rs"]
+
+[tests.trace_branch_restore_e2e]
+covers = ["ryeos-api", "ryeos-state"]
+paths = ["crates/daemon/ryeos-api/src/handlers/trace_branch.rs", "crates/state/ryeos-state/src/objects/execution_project_authority_repin.rs"]
 
 [tests.project_registration_e2e]
 covers = ["ryeos-node", "ryeos-node-runtime"]

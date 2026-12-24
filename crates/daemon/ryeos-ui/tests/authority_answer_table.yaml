@@ -1318,30 +1318,31 @@ rows:
   id: bundle/pull
   gap: none
   today:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:publication_request_form_invalid
+    g02_exact: stopped:publication_request_form_invalid
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:publication_request_form_invalid
+    g05_second_key: stopped:publication_request_form_invalid
+    g06_remote_principal: refuse:pull_forwarded_refused
+    g07_remote_node: refuse:pull_forwarded_refused
+    g08_class: stopped:publication_request_form_invalid
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: refuse:publication_signer_not_operator
-    g02_exact: refuse:publication_signer_not_operator
+    g01_full: stopped:publication_request_form_invalid
+    g02_exact: stopped:publication_request_form_invalid
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:publication_signer_not_operator
-    g05_second_key: refuse:publication_signer_not_operator
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:publication_signer_not_operator
+    g04_other: stopped:publication_request_form_invalid
+    g05_second_key: stopped:publication_request_form_invalid
+    g06_remote_principal: refuse:pull_forwarded_refused
+    g07_remote_node: refuse:pull_forwarded_refused
+    g08_class: stopped:publication_request_form_invalid
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in bundle_pull.rs past the gate but the forwarded refusal; a pull needs a /published/<id> link with its node and record pins or a pinned registry, which the table cannot hold, so every admitted call stops typed `publication_request_form_invalid` (not a defect)
 - kind: service
   id: bundle/remove
   gap: none
