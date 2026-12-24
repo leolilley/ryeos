@@ -225,7 +225,8 @@ async fn assert_a_stop_is_refused_and_nothing_is_queued(
         post_as(&daemon, &key, "/offline-operations", body(&delivery, true)).await?;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
     assert_eq!(reply["code"], "offline_stop_scope_required", "{reply}");
-    assert_eq!(reply["required_scope"], STOP_CAPABILITY, "{reply}");
+    // The answer carries the code alone: it does not name the scope it wanted.
+    assert!(reply.get("required_scope").is_none(), "{reply}");
     tokio::time::sleep(Duration::from_secs(2)).await;
     let (status, report) = get_as(&daemon, &key, "/offline-operations").await?;
     assert!(status.is_success(), "the node stopped without the scope");
