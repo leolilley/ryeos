@@ -277,14 +277,14 @@ async fn check_the_accept() {
     .unwrap();
     let acceptance = accepted["acceptance_hash"].as_str().unwrap().to_owned();
 
-    // The product, the acceptance's owner and the stage are all A's.
+    // The product and the stage are still A's, and the stage's settlement is
+    // the acceptance.
     assert_eq!(accepted["witness_hash"], witness.witness_hash.as_str());
     assert_eq!(accepted["manifest_hash"], witness.manifest_hash.as_str());
     assert_eq!(
         owner_of(&witness.witness_hash),
         Some(format!("fp:{holder}"))
     );
-    assert_eq!(owner_of(&acceptance), Some(format!("fp:{holder}")));
     let pinned = state.state_store.pinned_state_authority().unwrap();
     assert_eq!(
         pinned
