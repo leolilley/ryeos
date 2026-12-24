@@ -107,7 +107,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request names the key class `answer-table`, which the claim refuses as input, so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; a keyless claim through the shipped route (a minted token admitted once, a spent, an unknown and an expired token refused alike) is tested in keyless_claim.rs (a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuses_the_rest_alike), and the keyless pass for a browser session in service_recording_authority.rs'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request names the key class `answer-table`, which the claim refuses as input, so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; a keyless claim through the shipped route (a minted token admitted once, a spent, an unknown and an expired token refused alike) is tested in keyless_claim.rs (a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuses_the_rest_alike), and the keyless pass for a browser session in service_recording_authority.rs
 - kind: service
   id: admission/status
   gap: none
@@ -2009,7 +2009,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the testimony the table can submit names no issuer key the gate can resolve, so every grant that reaches the handler stops `request_field_missing` or at the gate; the issuer-owned path is proved in qualification_testimony.rs and authority_family_qualification_testimony.rs'
+  not_reached: the testimony the table can submit names no issuer key the gate can resolve, so every grant that reaches the handler stops `request_field_missing` or at the gate; the issuer-owned path is proved in qualification_testimony.rs and authority_family_qualification_testimony.rs
 - kind: service
   id: external-content/activate
   gap: none
@@ -2482,7 +2482,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the export needs the hash of a published qualification, which the table does not stage, so every grant that reaches the handler stops `qualification_testimony_hash_invalid` or at the gate as another identity''s absent record; the owner path is proved in authority_family_qualification_testimony.rs'
+  not_reached: the export needs the hash of a published qualification, which the table does not stage, so every grant that reaches the handler stops `qualification_testimony_hash_invalid` or at the gate as another identity's absent record; the owner path is proved in authority_family_qualification_testimony.rs
 - kind: service
   id: external-content/import-filesystem
   gap: none
@@ -2580,7 +2580,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the witness hash the table can plant names no published product, so every grant that reaches the handler stops `product_witness_absent` or at the gate as another identity''s absent record; the product import''s own checks are proved in external_content_products.rs and authority_family_product_witnesses.rs'
+  not_reached: the witness hash the table can plant names no published product, so every grant that reaches the handler stops `product_witness_absent` or at the gate as another identity's absent record; the product import's own checks are proved in external_content_products.rs and authority_family_product_witnesses.rs
 - kind: service
   id: external-content/import-retained-result
   gap: none
@@ -2864,31 +2864,30 @@ rows:
   id: external-content/product-offer
   gap: none
   today:
-    g01_full: stopped:request_field_missing
-    g02_exact: stopped:request_field_missing
+    g01_full: refuse:origin_site_required
+    g02_exact: refuse:origin_site_required
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:request_field_missing
-    g05_second_key: stopped:request_field_missing
+    g04_other: refuse:origin_site_required
+    g05_second_key: refuse:origin_site_required
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
-    g08_class: stopped:request_field_missing
+    g08_class: refuse:origin_site_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:request_field_missing
-    g02_exact: stopped:request_field_missing
+    g01_full: refuse:origin_site_required
+    g02_exact: refuse:origin_site_required
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:request_field_missing
-    g05_second_key: stopped:request_field_missing
+    g04_other: refuse:origin_site_required
+    g05_second_key: refuse:origin_site_required
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
-    g08_class: stopped:request_field_missing
+    g08_class: refuse:origin_site_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
-  not_reached: the gate's own field check needs `staging_id` to name a staged upload, and the table stages none, so every call that passes the capability stops there (typed `request_field_missing`); the owner of a staged upload is judged in the route tests of the product import
 - kind: service
   id: external-content/push-product
   gap: none
@@ -2917,7 +2916,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the push needs a canonical witness and admission hash pair naming a published product and an authenticated origin site, which the table does not stage, so every call stops `product_push_hashes_invalid` or at the gate as another identity''s absent record; the owner path is proved in authority_family_product_witnesses.rs'
+  not_reached: the push needs a canonical witness and admission hash pair naming a published product and an authenticated origin site, which the table does not stage, so every call stops `product_push_hashes_invalid` or at the gate as another identity's absent record; the owner path is proved in authority_family_product_witnesses.rs
 - kind: service
   id: external-content/qualify-content
   gap: none
@@ -3409,7 +3408,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'the selections name witness hashes of no published product, so every grant that reaches the handler stops `request_field_missing` or at the gate; the program path is proved in product_program.rs'
+  not_reached: the selections name witness hashes of no published product, so every grant that reaches the handler stops `request_field_missing` or at the gate; the program path is proved in product_program.rs
 - kind: service
   id: external-execution/channel-attach
   gap: none
@@ -3438,7 +3437,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential's own check is tested in external_occurrence_invocation_tests
 - kind: service
   id: external-execution/channel-exchange
   gap: none
@@ -3467,7 +3466,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table''s placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential''s own check is tested in external_occurrence_invocation_tests'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential's own check is tested in external_occurrence_invocation_tests
 - kind: service
   id: external-execution/provider-inventory
   gap: none
@@ -7353,10 +7352,10 @@ rows:
   gap: none
   params:
     input: answer-table
+    intent: steer
     target:
       kind: thread
       thread_id: T-00000000-0000-4000-8000-0000000000a1
-    intent: steer
   today:
     g01_full: admit
     g02_exact: refuse:service_cap_denied
@@ -7938,7 +7937,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: 'no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the item declares no input schema, so the table''s placeholder request names no token and every shape that passes the gate stops on the malformed request, typed alike for every caller (`method_invalid_arg`); an unknown, spent or expired token''s one refusal is tested in ui_launch.rs (unknown_spent_and_expired_tokens_get_the_same_refusal, and a_request_naming_no_token_is_a_typed_bad_request_for_every_caller)'
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the item declares no input schema, so the table's placeholder request names no token and every shape that passes the gate stops on the malformed request, typed alike for every caller (`method_invalid_arg`); an unknown, spent or expired token's one refusal is tested in ui_launch.rs (unknown_spent_and_expired_tokens_get_the_same_refusal, and a_request_naming_no_token_is_a_typed_bad_request_for_every_caller)
 - kind: service
   id: ui/launch/mint
   gap: none
@@ -9747,8 +9746,8 @@ rows:
   params:
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     idempotency_key: answer-table
-    route_id: turn.start
     payload: {}
+    route_id: turn.start
   today:
     g01_full: stopped:request_value_not_admitted
     g02_exact: stopped:request_value_not_admitted
@@ -9947,11 +9946,11 @@ rows:
   id: worker-executions/resolve-approval
   gap: none
   params:
-    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
-    approval_id: answer-table
-    request_digest: answer-table
-    option_set_digest: answer-table
     accept: false
+    approval_id: answer-table
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    option_set_digest: answer-table
+    request_digest: answer-table
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_cap_denied
