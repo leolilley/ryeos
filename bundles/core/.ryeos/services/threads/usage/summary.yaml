@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:50Z:54455da94246217e10bd8252514daef213518d3d53d75f3b4d32034914d4ce4b:ed25519.rZofiyTCkbPyjcz9Ch+MXYOrez2P0Cjhn0tjU8hblfvDVHccObza1qr2Dr6VCg7YFxeWTy364+r3AfFt/ECWCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:59Z:4c5245e8983d7d4c93acbb8831103d3cd87340f6f3f80a1e5ddd7d90e7ea10c6:ed25519.qGsOvxsArse+GKHR/KffiD89B9hlf0jmz35TrMxtXkCifGa74lbdIPkuyEB0CQ4y1gAD9UfPpHnr1XYiIxLjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.usage.summary
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.threads/usage/summary"]
 schema:
   namespace: string?

@@ -56,12 +56,14 @@ pub mod fast_fixture;
 pub mod installed_cli;
 pub mod launcher;
 pub mod live_session;
+pub mod local_worker_route;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
 mod respawn_retry;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod schedule_at;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};

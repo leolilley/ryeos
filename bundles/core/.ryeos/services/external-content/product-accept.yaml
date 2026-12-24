@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:44Z:d182e7220d7face0f59ca43d1e54a489b95e77978e020e90233a3856623065a2:ed25519.u1E+qpy9Bxq/ULoiZtrqxEQznb91uRN3bY/arLy1IFVFIhSHNqdRl9UWgwCIwBk5JBWS2GFWB0kvHz8l+oP5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:53Z:3943485f5b55f5d53784c17e32ac4e62ae3cbeb406c77e6357f8f0a92cd49994:ed25519.vyesES8rwHGPVoIX8lDVl/zPRgpdPMK7RjnvetXjLi1urYMI05MvJXI8Vx96ZpOoXJQYSRBjwbfnJ8qK3VrACw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-accept
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/product-accept"]
 schema:
   staging_id: string

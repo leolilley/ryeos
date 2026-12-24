@@ -27,10 +27,13 @@ use crate::browser_session::admission::{
 use crate::seat_auth::require_seat_caller;
 use crate::state::get_ui_state;
 
-const PROJECTS_VERSION: u32 = 1;
-const RYEOS_UI_CONFIG_VERSION: u32 = 6;
-const RECENT_VERSION: u32 = 1;
+pub const PROJECTS_VERSION: u32 = 2;
+const RYEOS_UI_CONFIG_VERSION: u32 = 7;
+const RECENT_VERSION: u32 = 2;
 
+pub(crate) mod registry_rows;
+#[cfg(test)]
+mod registry_rows_tests;
 pub(crate) mod reusable_surface;
 
 pub(crate) fn completed_admission_append_limit(state: &AppState) -> Result<u64> {
@@ -106,8 +109,13 @@ impl Default for ProjectsFile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectEntry {
-    pub local_id: String,
+    /// `pid:v1:<owner>/<name>/<checkout id>`: the project and the registered
+    /// checkout this row opens.
+    pub project_key: String,
     pub name: String,
+    /// Where the registration puts the checkout now; read at load, never
+    /// stored.
+    #[serde(skip)]
     pub root: String,
     pub added_at: String,
     #[serde(default)]
@@ -172,7 +180,7 @@ impl Default for RecentFile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RecentProject {
-    pub local_id: String,
+    pub project_key: String,
     pub opened_at: String,
 }
 
@@ -190,7 +198,7 @@ pub struct AddProjectRequest {
 #[serde(deny_unknown_fields)]
 pub struct ForgetProjectRequest {
     #[serde(default)]
-    pub local_id: Option<String>,
+    pub project_key: Option<String>,
     #[serde(default)]
     pub root: Option<String>,
 }
@@ -198,13 +206,13 @@ pub struct ForgetProjectRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveProjectRequest {
-    pub local_id: String,
+    pub project_key: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenProjectRequest {
-    pub local_id: String,
+    pub project_key: String,
     pub selection: ryeos_client_base::surface::opening::SurfaceOpenSelection,
     pub creation_request_id: String,
     pub placement: ryeos_client_base::surface::opening::SurfaceOpenPlacement,
@@ -213,7 +221,7 @@ pub struct OpenProjectRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TouchRecentRequest {
-    pub local_id: String,
+    pub project_key: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -295,7 +303,7 @@ fn compile_saved_surface_context(
             projects
                 .projects
                 .iter()
-                .find(|entry| entry.local_id == reference.local_id)
+                .find(|entry| entry.project_key == reference.project_key)
                 .cloned()
                 .ok_or(HandlerError::NotFound)
         })
@@ -333,7 +341,7 @@ fn compile_saved_surface_context(
     let proof = match (&project, &canonical, &authority) {
         (Some(project), Some(path), Some(authority)) => Some(RegisteredProjectSurfaceAdmission {
             principal_id: session.principal_id.clone(),
-            local_id: project.local_id.clone(),
+            project_key: project.project_key.clone(),
             root: path.display().to_string(),
             authority: authority.clone(),
         }),
@@ -347,7 +355,7 @@ fn compile_saved_surface_context(
     let seat_project = crate::seat_project::resolve_for_binding(state, &compiled)?;
     Ok((
         crate::browser_session::BindingAttachmentCandidate {
-            registered_project_id: project.map(|project| project.local_id),
+            registered_project_id: project.map(|project| project.project_key),
             compiled_binding: Arc::new(compiled),
             presentation,
             project_authority: authority,
@@ -480,7 +488,7 @@ pub async fn handle_particular_surface_resume(
         .find(|record| record.id == req.id)
         .cloned()
         .ok_or(HandlerError::NotFound)?;
-    let projects = store.load_projects()?;
+    let projects = load_projects(&store, &state)?;
     let (origin_candidate, origin_project) =
         compile_saved_surface_context(&state, &session, &record.origin, &projects)?;
     let mut candidates = Vec::with_capacity(record.view_set_ids.len());
@@ -640,7 +648,7 @@ pub async fn handle_projects_list(
         .map(|path| path.to_string_lossy().into_owned());
     let current_project = retained_project.as_deref();
     let store = resolve_principal_store(&ctx, &state)?;
-    let projects = store.load_projects()?;
+    let projects = load_projects(&store, &state)?;
     let mut rows = projects.projects;
     if let Some(current) = current_project
         && !rows
@@ -651,7 +659,7 @@ pub async fn handle_projects_list(
         rows.insert(
             0,
             ProjectEntry {
-                local_id: "current".to_string(),
+                project_key: "current".to_string(),
                 name: inferred_project_name(&root),
                 root: current.to_string(),
                 added_at: String::new(),
@@ -662,7 +670,7 @@ pub async fn handle_projects_list(
     Ok(json!({
         "version": projects.version,
         "projects": rows.into_iter().map(|project| {
-            let registered = project.local_id != "current";
+            let registered = project.project_key != "current";
             project_view(project, current_project, registered)
         }).collect::<Vec<_>>()
     }))
@@ -678,10 +686,18 @@ pub async fn handle_projects_add(
     let req: AddProjectRequest = parse_request(params)?;
     let root = canonical_project_root(&req.root, &state.config.app_root)?;
     let root_text = root.display().to_string();
+    // The row is the registered checkout: a folder no node registration holds
+    // is refused, and the row is named by the registration's identity and
+    // checkout id.
+    let project_key = registry_rows::key_for_registered_checkout(&state, &root)?;
     let store = locked_principal_store(&ctx, &state).await?;
-    let mut projects = store.load_projects()?;
+    let mut projects = load_projects(&store, &state)?;
 
-    if let Some(existing) = projects.projects.iter_mut().find(|p| p.root == root_text) {
+    if let Some(existing) = projects
+        .projects
+        .iter_mut()
+        .find(|p| p.project_key == project_key)
+    {
         if let Some(name) = req.name.filter(|s| !s.trim().is_empty()) {
             existing.name = name;
         }
@@ -696,7 +712,7 @@ pub async fn handle_projects_add(
     }
 
     let entry = ProjectEntry {
-        local_id: format!("prj_{}", uuid::Uuid::new_v4().simple()),
+        project_key,
         name: req
             .name
             .filter(|s| !s.trim().is_empty())
@@ -719,16 +735,16 @@ pub async fn handle_projects_forget(
 ) -> Result<Value> {
     require_seat_caller(&ctx, &state)?;
     let req: ForgetProjectRequest = parse_request(params)?;
-    let local_id = req.local_id.as_deref().ok_or_else(|| {
-        HandlerError::BadRequest("registered local_id is required for project forget".into())
+    let project_key = req.project_key.as_deref().ok_or_else(|| {
+        HandlerError::BadRequest("registered project_key is required for project forget".into())
     })?;
 
     let store = locked_principal_store(&ctx, &state).await?;
-    let mut projects = store.load_projects()?;
+    let mut projects = load_projects(&store, &state)?;
     if !projects
         .projects
         .iter()
-        .any(|project| project.local_id == local_id)
+        .any(|project| project.project_key == project_key)
     {
         return Ok(json!({"removed": 0}));
     }
@@ -736,19 +752,19 @@ pub async fn handle_projects_forget(
     if get_ui_state(&state)
         .ok_or_else(|| HandlerError::Internal("UiState not set".into()))?
         .browser_sessions
-        .has_retained_attachment_for_project(&principal_id, local_id)
+        .has_retained_attachment_for_project(&principal_id, project_key)
     {
         return Err(HandlerError::Structured {
             code: "project_in_use".into(),
             status: 409,
-            body: json!({"code":"project_in_use","local_id":local_id}),
+            body: json!({"code":"project_in_use","project_key":project_key}),
         }
         .into());
     }
     let before = projects.projects.len();
     projects
         .projects
-        .retain(|project| project.local_id != local_id);
+        .retain(|project| project.project_key != project_key);
     let removed = before - projects.projects.len();
     store.write_projects(&projects)?;
 
@@ -757,7 +773,7 @@ pub async fn handle_projects_forget(
         projects
             .projects
             .iter()
-            .any(|project| project.local_id == r.local_id)
+            .any(|project| project.project_key == r.project_key)
     });
     store.write_recent(&recent)?;
 
@@ -772,26 +788,26 @@ pub async fn handle_projects_resolve(
     require_seat_caller(&ctx, &state)?;
     let req: ResolveProjectRequest = parse_request(params)?;
     let store = resolve_principal_store(&ctx, &state)?;
-    let projects = store.load_projects()?;
+    let projects = load_projects(&store, &state)?;
     let project = projects
         .projects
         .into_iter()
-        .find(|p| p.local_id == req.local_id)
+        .find(|p| p.project_key == req.project_key)
         .ok_or(HandlerError::NotFound)?;
     Ok(json!({ "project": project_view(project, None, true) }))
 }
 
-/// The row of one principal's own registry for `local_id`. The registry a
+/// The row of one principal's own registry for `project_key`. The registry a
 /// store loads is that principal's alone, so another principal's row, or an
 /// id nobody registered, is absent here and opens nothing.
 fn registered_project(
     projects: ProjectsFile,
-    local_id: &str,
+    project_key: &str,
 ) -> std::result::Result<ProjectEntry, HandlerError> {
     projects
         .projects
         .into_iter()
-        .find(|entry| entry.local_id == local_id)
+        .find(|entry| entry.project_key == project_key)
         .ok_or(HandlerError::NotFound)
 }
 
@@ -867,7 +883,7 @@ pub async fn handle_projects_open(
         .map_err(|error| HandlerError::Forbidden(error.to_string()))?;
     let project = {
         let store = locked_principal_store(&ctx, &state).await?;
-        registered_project(store.load_projects()?, &req.local_id)?
+        registered_project(load_projects(&store, &state)?, &req.project_key)?
     };
     let canonical = canonical_project_root(&project.root, &state.config.app_root)?;
     let root = canonical.display().to_string();
@@ -896,11 +912,10 @@ pub async fn handle_projects_open(
     // Registry -> seat-transition -> session-store is the one publication order.
     // Retain the registry gate through the atomic membership/attachment commit.
     let store = locked_principal_store(&ctx, &state).await?;
-    if !store
-        .load_projects()?
+    if !load_projects(&store, &state)?
         .projects
         .into_iter()
-        .any(|entry| entry.local_id == project.local_id && entry.root == project.root)
+        .any(|entry| entry.project_key == project.project_key && entry.root == project.root)
     {
         return Err(
             HandlerError::Conflict("project registration changed during open".into()).into(),
@@ -909,7 +924,7 @@ pub async fn handle_projects_open(
     project_authority.ensure_path_binding()?;
     let admission = RegisteredProjectSurfaceAdmission {
         principal_id: session.principal_id.clone(),
-        local_id: project.local_id.clone(),
+        project_key: project.project_key.clone(),
         root: root.clone(),
         authority: project_authority.clone(),
     };
@@ -976,6 +991,12 @@ pub async fn handle_projects_open(
                     &state,
                     &compiled_binding,
                 )?;
+                // The identity the node's registry holds for this root, which
+                // the journal row names the project by in place of the path.
+                let registered = ryeos_app::live_project_path::registered_identity_for_checkout(
+                    &state,
+                    std::path::Path::new(&root),
+                );
                 let published = state.state_store.with_exact_seat_action_if_mixed_cut(&checked.seat(), &checked.cut(), || {
                 ui.browser_sessions.reconcile_presentation_mount_frontier(
                     &session.session_id, &producer.presentation_id, &membership.root_coordinate,
@@ -988,7 +1009,7 @@ pub async fn handle_projects_open(
                         &req.creation_request_id,
                         &membership.root_coordinate,
                         crate::browser_session::BindingAttachmentCandidate {
-                            registered_project_id: Some(project.local_id.clone()),
+                            registered_project_id: Some(project.project_key.clone()),
                             compiled_binding: Arc::new(compiled_binding),
                             presentation,
                             project_authority: Some(project_authority.clone()),
@@ -1019,8 +1040,12 @@ pub async fn handle_projects_open(
                             .record_project_attachment_opened(
                                 &ryeos_node::node_journal::ProjectAttachmentFacts {
                                     principal: session.principal_id.as_str(),
-                                    local_id: &project.local_id,
+                                    local_id: &project.project_key,
                                     root: &root,
+                                    project: registered
+                                        .as_ref()
+                                        .map(ToString::to_string)
+                                        .as_deref(),
                                     session_id: &session.session_id,
                                     presentation_id: &producer.presentation_id,
                                     requesting_attachment_id: &origin
@@ -1046,8 +1071,8 @@ pub async fn handle_projects_open(
             })?
     };
     // Recent metadata cannot undo an already committed admission.
-    if let Err(error) = store.touch_recent_project(&project.local_id) {
-        tracing::warn!(error = %format!("{error:#}"), local_id = %project.local_id, "Surface admitted but recent project history was not updated");
+    if let Err(error) = store.touch_recent_project(&project.project_key) {
+        tracing::warn!(error = %format!("{error:#}"), project_key = %project.project_key, "Surface admitted but recent project history was not updated");
     }
     admitted_result
         .ok_or_else(|| HandlerError::Internal("Surface publication result missing".into()).into())
@@ -1123,7 +1148,7 @@ pub async fn handle_particular_view_set_resume(
             )
             .into());
         }
-        let projects = store.load_projects()?;
+        let projects = load_projects(&store, &state)?;
         let project = resume
             .context
             .project
@@ -1132,7 +1157,7 @@ pub async fn handle_particular_view_set_resume(
                 projects
                     .projects
                     .into_iter()
-                    .find(|entry| entry.local_id == project.local_id)
+                    .find(|entry| entry.project_key == project.project_key)
                     .ok_or(HandlerError::NotFound)
             })
             .transpose()?;
@@ -1180,7 +1205,7 @@ pub async fn handle_particular_view_set_resume(
             Sha256::digest(lillux::canonical_json_bytes_bounded(&resume, usize::MAX)?)
         ),
         surface_ref: req.surface_ref.clone(),
-        registered_project_id: project.as_ref().map(|project| project.local_id.clone()),
+        registered_project_id: project.as_ref().map(|project| project.project_key.clone()),
         resolved,
     };
     let bounds = super::ui_launch_mint::binding_request_bounds(&state)?;
@@ -1305,11 +1330,10 @@ pub async fn handle_particular_view_set_resume(
         );
     }
     if let Some(project) = &project
-        && !store
-            .load_projects()?
+        && !load_projects(&store, &state)?
             .projects
             .iter()
-            .any(|entry| entry.local_id == project.local_id && entry.root == project.root)
+            .any(|entry| entry.project_key == project.project_key && entry.root == project.root)
     {
         return Err(HandlerError::Conflict(
             "particular project registration changed during resume".into(),
@@ -1325,7 +1349,7 @@ pub async fn handle_particular_view_set_resume(
             (Some(project), Some(root), Some(authority)) => {
                 Some(RegisteredProjectSurfaceAdmission {
                     principal_id: session.principal_id.clone(),
-                    local_id: project.local_id.clone(),
+                    project_key: project.project_key.clone(),
                     root: root.display().to_string(),
                     authority: authority.clone(),
                 })
@@ -1430,7 +1454,7 @@ pub async fn handle_particular_view_set_resume(
                         crate::browser_session::BindingAttachmentCandidate {
                             registered_project_id: project
                                 .as_ref()
-                                .map(|project| project.local_id.clone()),
+                                .map(|project| project.project_key.clone()),
                             compiled_binding: Arc::new(binding),
                             presentation,
                             project_authority: project_authority.clone(),
@@ -1514,12 +1538,16 @@ pub async fn handle_recent_touch(
     require_seat_caller(&ctx, &state)?;
     let req: TouchRecentRequest = parse_request(params)?;
     let store = locked_principal_store(&ctx, &state).await?;
-    let projects = store.load_projects()?;
-    if !projects.projects.iter().any(|p| p.local_id == req.local_id) {
+    let projects = load_projects(&store, &state)?;
+    if !projects
+        .projects
+        .iter()
+        .any(|p| p.project_key == req.project_key)
+    {
         return Err(HandlerError::NotFound.into());
     }
 
-    let recent = store.touch_recent_project(&req.local_id)?;
+    let recent = store.touch_recent_project(&req.project_key)?;
     Ok(json!({ "recent": recent.recent_projects }))
 }
 
@@ -1796,21 +1824,23 @@ fn canonical_project_root(root: &str, app_root: &Path) -> Result<PathBuf> {
 }
 
 trait RyeosPrincipalStoreExt {
-    fn load_projects(&self) -> Result<ProjectsFile>;
     fn load_ui_config(&self) -> Result<RyeosConfigFile>;
     fn load_recent(&self) -> Result<RecentFile>;
 }
 
 impl RyeosPrincipalStoreExt for PrincipalStore {
-    fn load_projects(&self) -> Result<ProjectsFile> {
-        let projects: ProjectsFile = self.load_yaml(&self.paths().projects_config())?;
-        ensure_version("projects.yaml", projects.version, PROJECTS_VERSION)?;
-        Ok(projects)
-    }
-
     fn load_ui_config(&self) -> Result<RyeosConfigFile> {
         let path = self.paths().ryeos_config();
-        let mut config: RyeosConfigFile = self.load_yaml(&path)?;
+        let mut config: RyeosConfigFile = match read_present(&path)? {
+            // A config that was never written reads as the default.
+            None => RyeosConfigFile::default(),
+            Some(raw) => match raw.get("version").and_then(serde_yaml::Value::as_u64) {
+                Some(found) if found == u64::from(RYEOS_UI_CONFIG_VERSION) - 1 => {
+                    keyed_by_project_key(raw)?
+                }
+                _ => serde_yaml::from_value(raw)?,
+            },
+        };
         // A stored theme that is not `system` or a theme ref (the earlier
         // palette ids, `light` and `dark`) must not take every config read
         // and update down with it. It reads as `system`, and the next config
@@ -1829,7 +1859,30 @@ impl RyeosPrincipalStoreExt for PrincipalStore {
     }
 
     fn load_recent(&self) -> Result<RecentFile> {
-        let recent: RecentFile = self.load_yaml(&self.paths().ryeos_recent())?;
+        let Some(raw) = read_present(&self.paths().ryeos_recent())? else {
+            return Ok(RecentFile::default());
+        };
+        // Recent rows of the earlier version name projects by an id that is
+        // gone with the rows it named.
+        let recent: RecentFile = match raw.get("version").and_then(serde_yaml::Value::as_u64) {
+            Some(found) if found < u64::from(RECENT_VERSION) => {
+                let dropped: usize = raw
+                    .as_mapping()
+                    .into_iter()
+                    .flat_map(|map| map.values())
+                    .filter_map(serde_yaml::Value::as_sequence)
+                    .map(Vec::len)
+                    .sum();
+                tracing::warn!(
+                    file = "recent.yaml",
+                    found,
+                    dropped,
+                    "recent projects keyed by the earlier id are dropped"
+                );
+                RecentFile::default()
+            }
+            _ => serde_yaml::from_value(raw)?,
+        };
         ensure_version("recent.yaml", recent.version, RECENT_VERSION)?;
         Ok(recent)
     }
@@ -1839,7 +1892,7 @@ trait LockedRyeosPrincipalStoreExt {
     fn write_projects(&self, projects: &ProjectsFile) -> Result<()>;
     fn write_ui_config(&self, config: &RyeosConfigFile) -> Result<()>;
     fn write_recent(&self, recent: &RecentFile) -> Result<()>;
-    fn touch_recent_project(&self, local_id: &str) -> Result<RecentFile>;
+    fn touch_recent_project(&self, project_key: &str) -> Result<RecentFile>;
 }
 
 impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
@@ -1858,13 +1911,15 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
         self.write_yaml(&self.paths().ryeos_recent(), recent)
     }
 
-    fn touch_recent_project(&self, local_id: &str) -> Result<RecentFile> {
+    fn touch_recent_project(&self, project_key: &str) -> Result<RecentFile> {
         let mut recent = self.load_recent()?;
-        recent.recent_projects.retain(|p| p.local_id != local_id);
+        recent
+            .recent_projects
+            .retain(|p| p.project_key != project_key);
         recent.recent_projects.insert(
             0,
             RecentProject {
-                local_id: local_id.to_string(),
+                project_key: project_key.to_string(),
                 opened_at: lillux::time::iso8601_now(),
             },
         );
@@ -1872,6 +1927,157 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
         self.write_recent(&recent)?;
         Ok(recent)
     }
+}
+
+/// The file's parsed content, `None` only when the path does not exist. A
+/// file that exists but is empty, or holds only `null`, is refused: it is a
+/// truncated write, not a file that was never written.
+fn read_present(path: &std::path::Path) -> Result<Option<serde_yaml::Value>> {
+    use anyhow::Context as _;
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to stat {}", path.display()));
+        }
+    }
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let value: serde_yaml::Value = serde_yaml::from_str(&text)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    anyhow::ensure!(
+        !value.is_null(),
+        "{} exists but is empty; refusing to read it as unwritten",
+        path.display()
+    );
+    Ok(Some(value))
+}
+
+/// Whether a stored record names a project by the earlier id of the UI's own.
+fn mentions_local_id(value: &serde_yaml::Value) -> bool {
+    match value {
+        serde_yaml::Value::Mapping(map) => map
+            .iter()
+            .any(|(key, value)| key.as_str() == Some("local_id") || mentions_local_id(value)),
+        serde_yaml::Value::Sequence(items) => items.iter().any(mentions_local_id),
+        _ => false,
+    }
+}
+
+/// A config of the version before project keys, read as the current one:
+/// every saved Surface and view set that names a project by the earlier id is
+/// deleted (with the surfaces that reference a deleted view set), the rest is
+/// kept, and the version moves up.
+fn keyed_by_project_key(mut raw: serde_yaml::Value) -> Result<RyeosConfigFile> {
+    let held = |raw: &serde_yaml::Value| -> usize {
+        [
+            "particular_view_sets",
+            "particular_surfaces",
+            "reusable_surfaces",
+            "saved_view_sets",
+        ]
+        .iter()
+        .filter_map(|key| raw.get(*key).and_then(serde_yaml::Value::as_sequence))
+        .map(Vec::len)
+        .sum()
+    };
+    let before = held(&raw);
+    let mut dropped_sets = std::collections::BTreeSet::new();
+    if let Some(sets) = raw
+        .get_mut("particular_view_sets")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        sets.retain(|set| {
+            let keep = !mentions_local_id(set);
+            if !keep && let Some(id) = set.get("id").and_then(serde_yaml::Value::as_str) {
+                dropped_sets.insert(id.to_owned());
+            }
+            keep
+        });
+    }
+    if let Some(surfaces) = raw
+        .get_mut("particular_surfaces")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+    {
+        surfaces.retain(|surface| {
+            !mentions_local_id(surface)
+                && !surface
+                    .get("view_set_ids")
+                    .and_then(serde_yaml::Value::as_sequence)
+                    .is_some_and(|ids| {
+                        ids.iter()
+                            .filter_map(serde_yaml::Value::as_str)
+                            .any(|id| dropped_sets.contains(id))
+                    })
+        });
+    }
+    for key in ["reusable_surfaces", "saved_view_sets"] {
+        if let Some(items) = raw
+            .get_mut(key)
+            .and_then(serde_yaml::Value::as_sequence_mut)
+        {
+            items.retain(|item| !mentions_local_id(item));
+        }
+    }
+    raw["version"] = serde_yaml::Value::from(RYEOS_UI_CONFIG_VERSION);
+    let dropped = before - held(&raw);
+    if dropped > 0 {
+        tracing::warn!(
+            file = "ryeos-ui.yaml",
+            dropped,
+            "saved Surfaces and view sets naming a project by the earlier id are dropped"
+        );
+    }
+    Ok(serde_yaml::from_value(raw)?)
+}
+
+/// The caller's registry rows. A file of the earlier version, whose rows are
+/// keyed by an id of the UI's own, reads as empty: those rows are deleted,
+/// and a folder is added again once a node registration holds it. Each row's
+/// root is the one its registration gives now; a row no registration holds is
+/// not listed.
+pub(crate) fn load_projects(store: &PrincipalStore, state: &AppState) -> Result<ProjectsFile> {
+    let mut projects = read_projects(store)?;
+    let registrations = registry_rows::registrations(state)?;
+    projects.projects.retain_mut(|entry| {
+        match registry_rows::root_of(&registrations, &entry.project_key) {
+            Some(root) => {
+                entry.root = root;
+                true
+            }
+            None => false,
+        }
+    });
+    Ok(projects)
+}
+
+/// The stored rows as written, an earlier version read as empty.
+fn read_projects(store: &PrincipalStore) -> Result<ProjectsFile> {
+    let Some(raw) = read_present(&store.paths().projects_config())? else {
+        return Ok(ProjectsFile::default());
+    };
+    let version = raw
+        .get("version")
+        .and_then(serde_yaml::Value::as_u64)
+        .map(|version| version as u32);
+    let projects: ProjectsFile = match version {
+        Some(found) if found < PROJECTS_VERSION => {
+            let dropped = raw
+                .get("projects")
+                .and_then(serde_yaml::Value::as_sequence)
+                .map_or(0, Vec::len);
+            tracing::warn!(
+                file = "projects.yaml",
+                found,
+                dropped,
+                "the project list holds rows keyed by an earlier id; they are dropped"
+            );
+            ProjectsFile::default()
+        }
+        _ => serde_yaml::from_value(raw)?,
+    };
+    ensure_version("projects.yaml", projects.version, PROJECTS_VERSION)?;
+    Ok(projects)
 }
 
 fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<PrincipalStore> {
@@ -1977,7 +2183,7 @@ fn project_view(project: ProjectEntry, current_project: Option<&str>, registered
     let exists = Path::new(&project.root).is_dir();
     let current = current_project.is_some_and(|current| same_existing_dir(current, &project.root));
     json!({
-        "local_id": project.local_id,
+        "project_key": project.project_key,
         "name": project.name,
         "root": project.root,
         "added_at": project.added_at,
@@ -2012,12 +2218,11 @@ pub(crate) fn authorize_launch_project(
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
     let store = crate::seat_store::store_for_key(state, &ctx.fingerprint)?;
-    let registered_project_id = store
-        .load_projects()?
+    let registered_project_id = load_projects(&store, state)?
         .projects
         .into_iter()
         .find(|project| same_existing_dir(&project.root, requested.to_string_lossy().as_ref()))
-        .map(|project| project.local_id);
+        .map(|project| project.project_key);
     Ok((authority, registered_project_id))
 }
 
@@ -2032,10 +2237,13 @@ pub(crate) async fn lock_launch_project_registration(
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
     let store = crate::seat_store::locked_store_for_key(state, &ctx.fingerprint).await?;
-    let still_registered = store.load_projects()?.projects.into_iter().any(|project| {
-        project.local_id == registered_project_id
-            && same_existing_dir(&project.root, canonical_root.to_string_lossy().as_ref())
-    });
+    let still_registered = load_projects(&store, state)?
+        .projects
+        .into_iter()
+        .any(|project| {
+            project.project_key == registered_project_id
+                && same_existing_dir(&project.root, canonical_root.to_string_lossy().as_ref())
+        });
     if !still_registered {
         return Err(
             HandlerError::Conflict("project registration changed during UI launch".into()).into(),
@@ -2295,10 +2503,10 @@ mod tests {
         );
     }
 
-    fn test_project_row(local_id: &str, root: &str) -> ProjectEntry {
+    fn test_project_row(project_key: &str, root: &str) -> ProjectEntry {
         ProjectEntry {
-            local_id: local_id.into(),
-            name: local_id.into(),
+            project_key: project_key.into(),
+            name: project_key.into(),
             root: root.into(),
             added_at: "2026-11-22T00:00:00Z".into(),
             tags: Vec::new(),
@@ -2359,14 +2567,14 @@ mod tests {
         // Key C, which A's record adds, lists the same project from the same file.
         let from_c = PrincipalStore::resolve_with(&resolver, &key_c).unwrap();
         assert_eq!(from_c.paths(), from_a.paths());
-        let listed = from_c.load_projects().unwrap().projects;
+        let listed = read_projects(&from_c).unwrap().projects;
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].local_id, "shared");
+        assert_eq!(listed[0].project_key, "shared");
 
         // Key B is another person and sees none of it.
         let from_b = PrincipalStore::resolve_with(&resolver, &key_b).unwrap();
         assert_ne!(from_b.paths(), from_a.paths());
-        assert!(from_b.load_projects().unwrap().projects.is_empty());
+        assert!(read_projects(&from_b).unwrap().projects.is_empty());
 
         // The state sits under the person's owner component, not a key.
         let root = from_a.paths().root.to_string_lossy().into_owned();
@@ -2395,9 +2603,9 @@ mod tests {
         let resolver = HostedPrincipalResolver::for_app_root(app_root.path(), &trust);
         let owner = PrincipalStore::resolve_with(&resolver, &key_a).unwrap();
         let caller = PrincipalStore::resolve_with(&resolver, &key_b).unwrap();
-        let row = |local_id: &str, root: &str| ProjectEntry {
-            local_id: local_id.into(),
-            name: local_id.into(),
+        let row = |project_key: &str, root: &str| ProjectEntry {
+            project_key: project_key.into(),
+            name: project_key.into(),
             root: root.into(),
             added_at: "2026-11-22T00:00:00Z".into(),
             tags: Vec::new(),
@@ -2419,33 +2627,32 @@ mod tests {
         )
         .unwrap();
 
-        let found = registered_project(caller.load_projects().unwrap(), "mine").unwrap();
-        assert_eq!(found.root, "/srv/mine");
+        registered_project(read_projects(&caller).unwrap(), "mine").unwrap();
         // Another principal's row, and an id nobody registered, are both absent.
-        for local_id in ["owned-by-other", "never-registered"] {
+        for project_key in ["owned-by-other", "never-registered"] {
             assert!(
                 matches!(
-                    registered_project(caller.load_projects().unwrap(), local_id),
+                    registered_project(read_projects(&caller).unwrap(), project_key),
                     Err(HandlerError::NotFound)
                 ),
-                "{local_id} must not open for a caller that did not register it"
+                "{project_key} must not open for a caller that did not register it"
             );
         }
         // The other principal's own registry still holds its row.
-        assert!(registered_project(owner.load_projects().unwrap(), "owned-by-other").is_ok());
+        assert!(registered_project(read_projects(&owner).unwrap(), "owned-by-other").is_ok());
     }
 
     #[test]
-    fn projects_file_defaults_to_version_one() {
+    fn projects_file_defaults_to_the_current_version() {
         let file = ProjectsFile::default();
-        assert_eq!(file.version, 1);
+        assert_eq!(file.version, PROJECTS_VERSION);
         assert!(file.projects.is_empty());
     }
 
     #[test]
     fn ui_config_defaults_to_empty_revisioned_view_set_library() {
         let config = RyeosConfigFile::default();
-        assert_eq!(config.version, 6);
+        assert_eq!(config.version, RYEOS_UI_CONFIG_VERSION);
         assert_eq!(config.view_set_library_revision, 0);
         assert!(config.saved_view_sets.is_empty());
         assert_eq!(config.particular_view_set_library_revision, 0);
@@ -2520,7 +2727,7 @@ mod tests {
                     }],
                     "context": {
                         "surface_ref": "surface:test/particular",
-                        "project": {"local_id": "prj_example"},
+                        "project": {"project_key": "pid:v1:alice/example/0123456789abcdef0123456789abcdef"},
                         "work": {"chain_root_id": "T-root"}
                     }
                 }]
@@ -2775,7 +2982,7 @@ mod tests {
     fn project_view_marks_missing_roots_without_mutating_registry_entry() {
         let value = project_view(
             ProjectEntry {
-                local_id: "prj_1".into(),
+                project_key: "pid:v1:alice/example/0123456789abcdef0123456789abcdef".into(),
                 name: "Missing".into(),
                 root: "/definitely/missing/ryeos/project".into(),
                 added_at: "2026-05-30T00:00:00Z".into(),

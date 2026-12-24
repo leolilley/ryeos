@@ -84,7 +84,15 @@ impl CompiledRouteInvocation for CompiledExternalOccurrenceVerifier {
             );
             RouteDispatchError::Unauthorized
         })?;
+        // The occurrence credential proved who is calling, but the caller
+        // carries no node key: it holds the no-key role, as every keyless
+        // caller does.
+        let (scopes, grant) = super::none_invocation::no_key_holding(&ctx.state)?;
         let mut metadata = BTreeMap::new();
+        metadata.insert(
+            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+            grant,
+        );
         metadata.insert(
             "placement_thread_id".into(),
             authenticated.placement_thread_id().to_owned(),
@@ -95,7 +103,7 @@ impl CompiledRouteInvocation for CompiledExternalOccurrenceVerifier {
         );
         Ok(RouteInvocationResult::Principal(RoutePrincipal {
             id: request.principal_id(),
-            scopes: Vec::new(),
+            scopes,
             verifier_key: "external_occurrence",
             verified: true,
             authorized_key_class: None,
@@ -141,7 +149,15 @@ impl CompiledRouteInvocation for CompiledExternalChannelVerifier {
             );
             RouteDispatchError::Unauthorized
         })?;
+        // The occurrence credential proved who is calling, but the caller
+        // carries no node key: it holds the no-key role, as every keyless
+        // caller does.
+        let (scopes, grant) = super::none_invocation::no_key_holding(&ctx.state)?;
         let mut metadata = BTreeMap::new();
+        metadata.insert(
+            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+            grant,
+        );
         metadata.insert(
             "placement_thread_id".into(),
             authenticated.placement_thread_id().to_owned(),
@@ -152,7 +168,7 @@ impl CompiledRouteInvocation for CompiledExternalChannelVerifier {
         );
         Ok(RouteInvocationResult::Principal(RoutePrincipal {
             id: request.principal_id(),
-            scopes: Vec::new(),
+            scopes,
             verifier_key: "external_channel",
             verified: true,
             authorized_key_class: None,
@@ -164,3 +180,7 @@ impl CompiledRouteInvocation for CompiledExternalChannelVerifier {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "external_occurrence_invocation_tests.rs"]
+mod tests;

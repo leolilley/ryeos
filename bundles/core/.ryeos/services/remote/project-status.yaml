@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:7663fbafa79965f9bfa843c3e3c8405433e6cb8ad9997309bfb849a8dcdb5fa3:ed25519.rTehX1xfCIp+kAnKFe4yYm8Wm77sHosUaolra+vevYyYdgW8W8Y8GSL8Y+vfUi5en2+Kvz7xwIORFRPhDU7WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:58Z:bfd47570326819508178aaa6c1812d1878a51ad702aaee41bf029f4006430040:ed25519.//fAqkxf+h5VcRblb965NGUrPbQEpm6hm1wQazF3hZgLwLtSdt9IWmHzzio2ueNnowI486p5Ie2IAoytxUz2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.project-status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.remote/project-status"]
 schema:
   remote: string?

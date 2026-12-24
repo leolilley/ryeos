@@ -286,17 +286,34 @@ verification_substrate_digest="sha256:$(printf '0%.0s' {1..64})"
 verification_substrate_protocol=1
 init_trust_args=()
 [[ -z "$init_trust_file" ]] || init_trust_args=(--trust-file "$init_trust_file")
+# Init is a command item of the installed package, which the binary finds beside
+# its own directory, so every init below runs from an installed layout over the
+# staged tree, as a person's does. A bare release binary finds no package and
+# would refuse for that reason instead of the one checked here.
+installed_ryeos="$(ryeos_installed_layout "$ryeos_bin" "$stage" "$verify_tmp/installed-ryeos")" || {
+    ryeos_term_fail "could not lay out an installed ryeos for the init checks"
+    exit 2
+}
 ryeos_term_update "verifying explicit policy requirement" "production init preflight"
-if "$ryeos_bin" init \
+preflight_log="$verify_tmp/verify-preflight.log"
+if "$installed_ryeos" init \
     --non-interactive \
     --app-root "$verify_app_root" \
     --source "$stage" \
     "${init_trust_args[@]+"${init_trust_args[@]}"}" \
     --substrate-image-digest "$verification_substrate_digest" \
-    --substrate-protocol "$verification_substrate_protocol" >/dev/null 2>&1; then
+    --substrate-protocol "$verification_substrate_protocol" >"$preflight_log" 2>&1; then
     ryeos_term_fail "fresh production init ran without a confirmed plan"
     exit 2
 fi
+# Only the refusal for the unconfirmed plan proves the plan is required: any
+# other failure (no package found, a bad flag) would pass the check without it.
+if ! grep -Eq 'init_plan_unconfirmed|run the same command with --confirm-plan' "$preflight_log"; then
+    sed 's/^/    /' "$preflight_log" >&2
+    ryeos_term_fail "fresh production init was refused, but not for its unconfirmed plan"
+    exit 2
+fi
+rm -f "$preflight_log"
 if [[ -e "$verify_app_root" ]]; then
     ryeos_term_fail "fresh production init wrote $verify_app_root without a confirmed plan"
     exit 2
@@ -317,7 +334,7 @@ PY
 ryeos_term_update "verifying the init item's profile" "$item_profile"
 default_app_root="$verify_tmp/verify-default"
 default_log="$verify_tmp/verify-default.log"
-if "$ryeos_bin" init \
+if "$installed_ryeos" init \
     --non-interactive \
     --confirm-plan \
     --app-root "$default_app_root" \
