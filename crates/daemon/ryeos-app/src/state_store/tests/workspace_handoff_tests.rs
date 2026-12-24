@@ -1728,6 +1728,7 @@ fn daemon_bundle_event_append_serializes_concurrent_writers_at_current_head() {
                 store
                     .append_daemon_bundle_event_at_current_head(
                         ryeos_state::BundleEventAppendRequest {
+                            owner: ryeos_state::BundleEventOwner::Daemon,
                             effective_bundle_id: "ryeos-node".to_string(),
                             bundle_id: None,
                             event_kind: "admission".to_string(),
@@ -1754,6 +1755,7 @@ fn daemon_bundle_event_append_serializes_concurrent_writers_at_current_head() {
 
     let page = store
         .read_bundle_event_chain_page(
+            &ryeos_state::BundleEventOwner::Daemon,
             "ryeos-node",
             "admission",
             "project-test",

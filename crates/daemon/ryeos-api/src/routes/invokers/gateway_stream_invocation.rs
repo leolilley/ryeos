@@ -472,10 +472,58 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             timings.bind_thread_id(&thread_id);
         }
         let mut no_project_guard = None;
+        let mut live_admission: Option<ryeos_app::live_project_path::AdmittedLiveProject> = None;
         let project_path = match req.project_path.as_deref() {
-            Some(raw) => crate::routes::abs_path::AbsolutePathBuf::try_from_str(raw)
-                .map_err(|error| RouteDispatchError::BadRequest(format!("project_path: {error}")))?
-                .into_path_buf(),
+            Some(raw) => {
+                let path = crate::routes::abs_path::AbsolutePathBuf::try_from_str(raw)
+                    .map_err(|error| {
+                        RouteDispatchError::BadRequest(format!("project_path: {error}"))
+                    })?
+                    .into_path_buf();
+                if matches!(
+                    &project_source,
+                    ryeos_executor::execution::project_source::ProjectSource::LiveFs
+                ) {
+                    // A live launch is built on the directory its admission
+                    // opened. A caller reaches every owner's checkouts only
+                    // when it holds the item's execute capability at scope any.
+                    let every_owner =
+                        req.item_ref.split_once(':').is_some_and(|(kind, subject)| {
+                            crate::routes::caller_check::check_caller(
+                                &ctx.state.authorizer,
+                                principal_grant.as_ref(),
+                                &principal_scopes,
+                                &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+                                    &ryeos_runtime::authorizer::canonical_cap(
+                                        kind, subject, "execute",
+                                    ),
+                                ),
+                                &ryeos_runtime::grant_check::Target::undeclared(),
+                            )
+                            .is_ok()
+                        });
+                    let admitted = ryeos_app::live_project_path::admit_live_project_path(
+                        &ctx.state,
+                        &principal_id,
+                        every_owner,
+                        &path,
+                    )
+                    .map_err(|refusal| match refusal {
+                        ryeos_app::live_project_path::LiveProjectPathRefusal::BadPath(message) => {
+                            RouteDispatchError::BadRequest(message)
+                        }
+                        refusal @ ryeos_app::live_project_path::LiveProjectPathRefusal::ConfinedWalkFault(
+                            _,
+                        ) => RouteDispatchError::Internal(refusal.to_string()),
+                        other => RouteDispatchError::Forbidden(other.to_string()),
+                    })?;
+                    let canonical = admitted.canonical().to_path_buf();
+                    live_admission = Some(admitted);
+                    canonical
+                } else {
+                    path
+                }
+            }
             None => {
                 let (workspace, guard) = create_isolated_no_project_workspace(
                     &ctx.state,
@@ -524,6 +572,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             &req.execution_policy,
             &project_source,
             &project_ctx,
+            live_admission.as_ref(),
             no_project_guard
                 .clone()
                 .or_else(|| project_ctx.temp_dir.clone()),

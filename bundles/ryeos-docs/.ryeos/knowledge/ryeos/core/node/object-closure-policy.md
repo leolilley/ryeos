@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:1e8662dc2736c6622932c61a62b9a0089df5db7c584330de667dcb7af58c9a88:ed25519.9IRLetawfT6M/J8K68Peg+L7dwHSCNTzkoafPajlrQHcW/T03qGkRNbpNTn2MwFIaUlsQpaXnuU4NvRMg9tjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T15:37:58Z:73456860081345b65fe276ed68e71ca35cf1594cbd9a461dacea7ad90e1d8986:ed25519.QrjxpaOGTQ1IRvehrQAOmTvlYtHBfvpX/Hw6f77xSGBg39AfeY2u3r65qdfeyc6ocShbi6JWCRaVjhRR86omBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, policy, object-closure, cas, remote, admission]
@@ -36,7 +36,7 @@ operator-tunable resource policy.
 The publisher-authored initialization profiles provide an explicit baseline:
 
 ```yaml
-schema: 1
+schema: 2
 max_roots: 256
 max_objects: 32768
 max_blobs: 32768
@@ -46,7 +46,12 @@ max_blob_bytes: 134217728
 max_total_blob_bytes: 134217728
 max_response_bytes: 268435456
 max_links_per_object: 100000
+restore_history_walk_limit: 10000
 ```
+
+`restore_history_walk_limit` bounds how many snapshots a project restore
+walks back through history to find the requested one. It is required, and
+zero is a valid setting that refuses every restore.
 
 These values cover the qualified hosted-worker project candidate without
 giving every transfer the protocol's maximum allocation. A node expected to

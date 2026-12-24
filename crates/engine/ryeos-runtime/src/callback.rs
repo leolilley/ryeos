@@ -1676,7 +1676,7 @@ mod tests {
                 )
                 .with_counter_coordinate("turn", 3),
                 hook_id: "continuation-audit".to_string(),
-                layer: crate::hooks_loader::HookLayer::Operator,
+                layer: crate::hooks_loader::HookLayer::Node,
                 result_mode: crate::hooks_loader::HookResultMode::Control,
                 context_contract: ryeos_engine::hooks::HookContextContract {
                     schema: ryeos_engine::hooks::HOOK_CONTEXT_SCHEMA.to_string(),

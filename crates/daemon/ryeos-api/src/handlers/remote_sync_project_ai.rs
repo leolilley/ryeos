@@ -85,6 +85,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         &binding.project_name,
         &remote_ignore,
         Some(&binding.remote_owner),
+        false,
     )
     .await?;
 

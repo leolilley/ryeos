@@ -580,6 +580,9 @@ jobs:
       - name: Check supervised smoke tool
         run: python3 -I -B tests/development/supervised_smoke_tests.py
 
+      - name: Check the browser asset registry refuses a placeholder digest
+        run: python3 -I -B tests/development/asset_registry_tests.py
+
       - name: Check that only a job with no checkout may write to the repository's actions
         run: python3 -I -B tests/development/ci_permissions_check.py
 
@@ -3669,7 +3672,7 @@ jobs:
       - name: Launch thread acts (real isolation)
         if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
         run: |
-          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 2 0
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 3 0
 
       - name: No suite skips on its own
         run: |
@@ -3967,7 +3970,7 @@ jobs:
           export RYEOS_APP_ROOT="$TMPDIR/ryeos-node"
           mkdir -p "$RYEOS_APP_ROOT"
           digest="$(ryeos node substrate-digest --bin-dir "$RYEOS_SMOKE_PREFIX/bin")"
-          timeout 120 ryeos init --non-interactive --source "$SOURCE" --node-profile standard \
+          timeout 120 ryeos init --non-interactive --confirm-plan --source "$SOURCE" --node-profile standard \
             --host-class local --trust-file "$TRUST_FILE" \
             --substrate-image-digest "$digest" --substrate-protocol 1
           setup=(ryeos node host setup --confirm --node-memory-bytes 8589934592 --node-processes 8192 --controller-reserve-bytes 1073741824 --controller-oom-score-adj -500)

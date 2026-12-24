@@ -23,7 +23,7 @@ fn a_named_role_adds_its_capabilities_and_the_handed_on_names_have_no_repeats() 
     let reader = role(
         "reader",
         &format!(
-            "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\n"
+            "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
         ),
     );
     let caller = caller_grant_from(
@@ -48,7 +48,7 @@ fn every_role_capability_is_an_entry_with_its_scope_and_judged_conditions() {
     let narrowed = role(
         "narrowed",
         &format!(
-            "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\n"
+            "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n"
         ),
     );
     let off_socket = caller_grant_from(
@@ -220,7 +220,7 @@ fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entr
     const STRANDED: &str = "ryeos.execute.service.external-content/stranded";
     let star = role(
         "star",
-        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
     );
     let check = |grant: &GrantContent, local_socket: bool| {
         let facts = RequestFacts {
@@ -270,4 +270,179 @@ fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entr
     let mut anywhere = grant(&["star"], &[]);
     anywhere.capabilities = vec![GrantCapability::any(STRANDED)];
     assert_eq!(check(&anywhere, false), Ok(()));
+}
+
+const PLAIN: &str = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\n";
+
+fn read_planted(name: &str, planted: &[(&str, String)]) -> Result<Role, RoleRefusal> {
+    Role::read_through(name, |wanted| {
+        planted
+            .iter()
+            .find(|(planted_name, _)| *planted_name == wanted)
+            .map(|(_, body)| serde_yaml::from_str(body).unwrap())
+            .ok_or_else(|| RoleSourceRefusal::Unknown {
+                name: wanted.to_owned(),
+            })
+    })
+}
+
+#[test]
+fn a_leaver_role_that_is_not_installed_refuses_the_role_naming_it() {
+    let refused = read_planted(
+        "member",
+        &[("member", format!("{PLAIN}leaver_role: gone\n"))],
+    )
+    .unwrap_err();
+    assert_eq!(refused.role(), "member");
+    let text = refused.to_string();
+    assert!(
+        text.contains("leaver_role") && text.contains("`gone`"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_leaver_role_that_names_a_leaver_role_of_its_own_is_refused() {
+    let planted = [
+        ("member", format!("{PLAIN}leaver_role: leaver\n")),
+        ("leaver", format!("{PLAIN}leaver_role: other\n")),
+        ("other", format!("{PLAIN}leaver_role: none\n")),
+    ];
+    let refused = read_planted("member", &planted).unwrap_err();
+    assert_eq!(refused.role(), "member");
+    let text = refused.to_string();
+    assert!(
+        text.contains("leaver_role") && text.contains("names a leaver role of its own"),
+        "{text}"
+    );
+    let planted = [
+        ("member", format!("{PLAIN}leaver_role: leaver\n")),
+        ("leaver", format!("{PLAIN}leaver_role: none\n")),
+    ];
+    assert!(read_planted("member", &planted).is_ok());
+}
+
+fn member_body(data_period_days: u64, leaver: &str) -> String {
+    format!(
+        "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: {data_period_days}\nallow_short_notice_end: false\nleaver_role: {leaver}\n"
+    )
+}
+
+fn standing(grant: &GrantContent, ends_at: Option<u64>, now: u64) -> Standing {
+    standing_at(grant, ends_at, now, |name| {
+        let (days, leaver) = match name {
+            "short" => (1, "reader"),
+            "long" => (10, "exporter"),
+            "keeps-nothing" => (30, "none"),
+            other => panic!("unplanted role {other}"),
+        };
+        Ok(role(name, &member_body(days, leaver)))
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_grant_is_itself_until_its_recorded_end_and_a_lapse_is_not_an_end() {
+    let grant = grant(&["short"], &[LIST]);
+    assert_eq!(standing(&grant, None, 5_000_000), Standing::Whole);
+    assert_eq!(standing(&grant, Some(1_000), 999), Standing::Whole);
+}
+
+#[test]
+fn from_the_end_a_grant_holds_only_the_leaver_roles_of_roles_inside_their_data_period() {
+    let grant = grant(&["short", "long"], &[LIST]);
+    let day = 86_400;
+    let Standing::Leaver(both) = standing(&grant, Some(1_000), 1_000) else {
+        panic!("leaver expected at the end instant");
+    };
+    assert_eq!(both.roles, vec!["exporter".to_owned(), "reader".to_owned()]);
+    assert!(
+        both.capabilities.is_empty(),
+        "direct capabilities stop at the end"
+    );
+    let Standing::Leaver(only_long) = standing(&grant, Some(1_000), 1_000 + 2 * day) else {
+        panic!("the longer data period still runs");
+    };
+    assert_eq!(only_long.roles, vec!["exporter".to_owned()]);
+    assert_eq!(
+        standing(&grant, Some(1_000), 1_000 + 10 * day),
+        Standing::Over
+    );
+}
+
+#[test]
+fn a_role_naming_no_leaver_role_or_a_grant_naming_no_role_keeps_nothing_after_the_end() {
+    assert_eq!(
+        standing(&grant(&["keeps-nothing"], &[LIST]), Some(1_000), 1_000),
+        Standing::Over
+    );
+    assert_eq!(
+        standing(&grant(&[], &[LIST]), Some(1_000), 1_000),
+        Standing::Over
+    );
+}
+
+fn noticed(name: &str, notice_days: u64, allow_short: bool) -> Role {
+    role(
+        name,
+        &format!(
+            "capabilities: []\nexpiry_required: false\nnotice_before_end_days: {notice_days}\ndata_period_days: 0\nallow_short_notice_end: {allow_short}\nleaver_role: none\n"
+        ),
+    )
+}
+
+#[test]
+fn an_end_with_less_notice_than_a_role_requires_is_refused_naming_role_and_days() {
+    let day = 86_400;
+    let roles = [noticed("lenient", 30, true), noticed("strict", 14, false)];
+    let refused = ensure_end_notice(&roles, 1_000 + 13 * day, 1_000).unwrap_err();
+    assert_eq!(refused.code(), "grant_end_notice_too_short");
+    let text = refused.to_string();
+    assert!(text.contains("strict") && text.contains("14"), "{text}");
+    assert!(ensure_end_notice(&roles, 1_000 + 14 * day, 1_000).is_ok());
+}
+
+#[test]
+fn zero_notice_and_a_role_allowing_short_notice_never_refuse() {
+    assert!(ensure_end_notice(&[noticed("none", 0, false)], 1_000, 1_000).is_ok());
+    assert!(ensure_end_notice(&[noticed("lenient", 30, true)], 1_000, 1_000).is_ok());
+    assert!(ensure_end_notice(&[], 1_000, 1_000).is_ok());
+}
+
+/// `bundle/verify` reads host paths the request names, so it is an exact-grant
+/// service: the entry a first holder holds counts on the local socket and
+/// nowhere else, and a wildcard never meets it.
+#[test]
+fn bundle_verify_is_met_on_the_local_socket_by_its_named_entry_and_by_no_other() {
+    use crate::condition::Condition;
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::Target;
+
+    const VERIFY: &str = "ryeos.execute.service.bundle/verify";
+    let check = |grant: &GrantContent, local_socket: bool| {
+        let facts = RequestFacts {
+            local_socket,
+            ..RequestFacts::default()
+        };
+        let caller = caller_grant_from(grant, None, &facts, |_| unreachable!("no role")).unwrap();
+        Authorizer::new()
+            .check(
+                &caller,
+                &AuthorizationPolicy::require_all_exact(&[VERIFY]),
+                &Target::undeclared(),
+            )
+            .map(|_| ())
+            .map_err(|refusal| refusal.code())
+    };
+    let mut named = grant(&[], &[]);
+    named.capabilities = vec![
+        GrantCapability::any(VERIFY)
+            .kept()
+            .when(Condition::LocalSocket {}),
+    ];
+    assert_eq!(check(&named, true), Ok(()));
+    assert_eq!(check(&named, false), Err("condition_unmet"));
+    let mut wildcard = grant(&[], &[]);
+    wildcard.capabilities = vec![GrantCapability::any("*")];
+    assert_eq!(check(&wildcard, true), Err("capability_missing"));
 }

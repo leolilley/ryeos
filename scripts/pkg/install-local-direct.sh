@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:25:13Z:da80d5a54234b653d431bc1db18419e52004b2a00a91d47b4a8f5d6f2a740bfb:ed25519.pXDKJa7XbNWpfsLhgGN5Vmne/z8O2/P965dqf9eKWW4D1UKvVhrhLp7yGDv89ZLy7LBrXGN+qHjNbtgN5JzjAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T06:34:39Z:052a5abec9ded5678fc0049b890cbd7de79b5ae6d9de6e602c56e91d1ffdf0e0:ed25519.hujFSwb6dx7lMWCaxMnAHAnvWfQTcsk3vqWWbvUY6hO3ybnHDsp8O15m82T8ko15HQUBRYaSxfHa15Tv9UNcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -1290,7 +1290,7 @@ if [[ $run_init -eq 1 ]]; then
             die "could not collect selected source publisher documents"
         trust_args=("${SELECTED_SOURCE_TRUST_ARGS[@]}")
     fi
-    init_args=(init --non-interactive --source "$share_dir")
+    init_args=(init --non-interactive --confirm-plan --source "$share_dir")
     if [[ -n "$init_app_root" ]]; then
         init_args+=(--app-root "$init_app_root")
     fi

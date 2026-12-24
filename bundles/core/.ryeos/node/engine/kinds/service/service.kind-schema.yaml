@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T19:15:37Z:eae9b449b7bb7c18a524ef2a9790c4a3ec0305a43bd1e7ab08c69c65e61ad624:ed25519.cve2nWo4Xx2jLCui+4ZJBD0gEFcGX9Yr25SfTH4dgURrc8iXDqzQv6COtafYE1VPbuW55dXjPdOGOMfa6EC/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T18:57:24Z:c99fe0af78a86063b935064b17b745e060117505b5cfe84f95da25bbb59dbfc6:ed25519.w5RE0K+ryUtVzYj+IhajVepeaLMX+jAL0qMdYzcUVQWzD44jF3TdCjQUNbvAJUgcQViXwRQuDMoOGQcPvCdUDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -85,6 +85,12 @@ composed_value_contract:
       enum: [not_found, forbidden]
     # The loader requires `issues_authority` too and has no default for it.
     issues_authority: { type: single, prim: boolean }
+    # Optional: a capability a request value adds to `required_caps`
+    # (`{request_field, applies, cases: [{value, adds}], other_value,
+    # absent}`), judged by the gate in the same check. A malformed clause is
+    # refused, typed (`service_capability_clause_*`), by service admission
+    # and the startup catalog check; nothing in it is defaulted.
+    capability_by_value: { type: single, prim: mapping }
     result_retention:
       type: single
       prim: string
@@ -188,6 +194,9 @@ metadata:
     issues_authority:
       from: path_value
       key: issues_authority
+    capability_by_value:
+      from: path_value
+      key: capability_by_value
     state_access:
       from: path
       key: state_access

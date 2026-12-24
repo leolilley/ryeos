@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:03Z:a1755e954c8c6a2d901b36d1809879070598b882d8b17078b9750c12ef8cce42:ed25519.4G6IrRYebi9Y27sMQ74BUfL+ITTD6IqHH0l8ySDXq3QE/8tao/UJuvMNJsO1zxMO1KUInoUsSePgY0VeCEfbBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T23:23:40Z:391b1cbfe0cb33e5b4a844393abff390d658ba412d82d1ef7e7e9fd2347e9088:ed25519.VlhM3hv1kV6rONvTbw2uay3lV3js+XuO0wXPpd4GPGl/sXCHYkbKx/5nS4uNshD37X0IvQQ1PhwxRt9VsxDlBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, trace, replay, branch, provenance, state-anchor]
@@ -154,6 +154,10 @@ its provenance.
   not daemon checkpoint files.
 - Not history rewriting. Parent chains are append-only; a branch is a new thread
   plus signed provenance.
+- Not project restore. A trace branch never changes a project's files. Restoring
+  an earlier project snapshot is `project/restore`, which adds a new snapshot
+  to the project's own history (see the project snapshot DAG notes) and does
+  not touch any thread.
 - Not KV-cache reuse. Model-internal cache state is outside the trace contract.
 - Not generic evaluation. Domain outcomes should be recorded through
   domain-owned events, such as bundle events, until a specific substrate
