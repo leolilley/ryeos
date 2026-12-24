@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T03:31:40Z:062a692b98620eda054d131845f923735cc97df91c7a43922d12fee98946d560:ed25519.4kqBbBVlfMa4i/pa2xFnW45pC3T91V+44f8RcI87g05evJuaZKB+lzkZlMD788kEFQKQNpujDnDLceRahnMHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:00:59Z:be2834adacd1ae200e866fdabcce0c94a2460181c243681bc27a657da3fb191d:ed25519.xK1jYRw1O85wxDUp6CMMHa7gP9FIzIyREwlW6k3s/xW3MvEqH0ZEGTEntD4opLrrDxEitmX0o83WSnsfTqrCAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -8,6 +8,7 @@ owner:
   request_field: thread_id
 non_owner_refusal: not_found
 issues_authority: false
+requires_fresh_act: false
 record_thread: false
 required_caps: ["ryeos.execute.service.threads/get"]
 schema:

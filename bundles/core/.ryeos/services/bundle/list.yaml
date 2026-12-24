@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:42Z:6d86549f2f2d08106a94a5f97c8db0f6059a4aa2d91a9798dcaf55d790927d68:ed25519.aDdBb5phSG9m/Xjh2nRRP6wzRUDdfyhIRelRUed/0HFlGmmjYGr1sy3iH6UbZxNOyvpsUMrkzkHLHg8hJfomCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:51Z:7bf36804492b6bc58d5db81e241af4661c808f57f0dff233551f2566efbc2b60:ed25519.d4r+AW6yQ7U3A9kKWESASGlQSAbqG3WNUcjiKouz8GFqVMMtWUVuC7cqAFoOCXNq6lZpPHDVpRfno1D8VnEuCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.list
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

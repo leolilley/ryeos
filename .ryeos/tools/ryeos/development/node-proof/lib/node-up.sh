@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T06:34:28Z:17e26fcf25e5ea5cac6e1b056b9f8bdb5b4ad39ea827d6ea1b0252ab2d90d550:ed25519.oUVUKGb1XoVtSJlPJ0EIRH/cW0SziFQRTXrISwYDqiYRSfUmqI0YJ6S0ZQFvF5cfZ/gwr12zjkwhaRWqEEWhAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T01:44:41Z:467ca7e3b7f3b463e56ba03b2f8f29e3da92b5034a57888d7d7909a78b8483aa:ed25519.Ecjfs9VRALSDf9aJrKUOYgudLnEyVfbxKW8IqYQ5JgUmSUVz4gJZdbRE3uRaP7FdYh/ipB2fTJ6R8ofgoH6oBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -282,6 +282,12 @@ save_state
 sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
 sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
 sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
+# The package `ryeos init` installs from, where the installed binary finds it:
+# `<prefix>/share/ryeos` beside its own `<prefix>/bin`. The source tree stands
+# in for the package, so a call from this install resolves init as a person's
+# does.
+sudo -n install -d -o root -g root -m 0755 "$install_root/share"
+sudo -n ln -sfn -- "$(cd "$source_dir" && pwd)" "$install_root/share/ryeos"
 # A hosted node's own HOME, which every call into it uses from init on.
 [[ "$mode" != hosted ]] || sudo -n install -d -o root -g root -m 0700 "$node_home"
 

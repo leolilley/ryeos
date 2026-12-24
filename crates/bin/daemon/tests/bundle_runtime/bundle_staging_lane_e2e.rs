@@ -496,7 +496,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
         &["service"],
         &[(
             ".ryeos/services/lane/demo.yaml",
-            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
+            b"kind: service\nendpoint: lane.demo\nowner: {none: true}\nissues_authority: false\nrequires_fresh_act: false\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
         )],
         "publication_lane_kind_refused",
     ),
@@ -832,8 +832,8 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
             schema: ryeos_node_runtime::node_policy::sections::bundle_staging::CURRENT_SCHEMA,
             max_node_bytes: 2 * 1024 * 1024 * 1024,
             max_node_stages: 64,
-            max_key_bytes: 512 * 1024 * 1024,
-            max_key_stages: 16,
+            max_owner_bytes: 512 * 1024 * 1024,
+            max_owner_stages: 16,
         },
     );
     area.commit(temp, record, &evidence, &caps, node.signing_key())

@@ -1,8 +1,8 @@
-# ryeos:signed:2026-12-22T05:24:31Z:dbb8cf7865a2d9a0bb6e16463e68c89ae069c586f18fde9e3429c26b7034401d:ed25519.aOcXyJC0dEEoB/t+1N5LdLBUMSTXwzD+m4Ezvw2Luui1ywFow2lg74wVcebmZDYu6lYIFisXGmAPNASGXrWvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T11:37:33Z:588abf85437673400c8b8a4138ae39def1621bdcf8d750b3a6e013ad27526e78:ed25519.jsBBzJBCRhSKg7DMr7zabdhRYd1dAApbUK2WbaRB4YyeJ4aPASbC8wSWHHdZT3IqZn8kId6eXZJ6VxFeZWHODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [node, host, setup]
 description: Provision one administrator-owned local hosted-worker service
 help:
-  usage: "ryeos node host setup --confirm [--node-memory-bytes <SIZE>] [--node-processes <N>] [--controller-reserve-bytes <SIZE>] [--controller-oom-score-adj <SCORE>] [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>] [--publisher-key <FILE> --publisher-bearer-file <FILE> --publisher-policy <FILE> --publisher-bundle-release-root <DIR> --publisher-bind <ADDR>]"
+  usage: "ryeos node host setup --confirm [--node-memory-bytes <SIZE>] [--node-processes <N>] [--controller-reserve-bytes <SIZE>] [--controller-oom-score-adj <SCORE>] [--key <FILE>] [--app-root <DIR>] [--bind <ADDR>] [--uds-path <PATH>] [--publisher-key <FILE> --publisher-bearer-file <FILE> --publisher-policy <FILE> --publisher-bundle-release-root <DIR> --publisher-bind <ADDR>]"
   examples:
     - "ryeos node host setup --confirm"
     - "ryeos node host setup --confirm --node-memory-bytes 8GiB"
@@ -17,6 +17,8 @@ help:
       summary: "Override: memory kept for the daemon inside the ceiling; no job gets more than the ceiling less this; derived from the profile's rule when not given"
     - flag: --controller-oom-score-adj
       summary: "Override: the daemon's oom_score_adj, -999 to -1; jobs can lower themselves no further; derived from the profile's rule when not given"
+    - flag: --key
+      summary: "Sign the record of the four numbers with this key file instead of the operator key; the node must let the key apply policy"
     - flag: --app-root
       summary: "Existing initialized application root (default: the normal local node)"
     - flag: --bind

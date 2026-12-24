@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:46Z:238ff335c6ffcca2bc3e004e3b5409e5fb6fcc0523ca074027a3b7fa2eace79e:ed25519.OJoPnO9xzyOo6G7GUGQetdclGvDuqAlV53BuMX12fu6daQvqaMkbbEkaL0FhLdI0qWwrS8DwV8iTdivA/QWrCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:55Z:b517887fe4a561a53993767b8487693011b6bdad1689edee09f399e480506796:ed25519.mb+0whCIWh9AHkG5RVUcyPKpjr6zWzbPHp2RwMw1vjLQ/+nFk393xM7oTrAg8DVbAtGkD/5AW7MdvQj8bFQ7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.self-enrol
 owner:
   none: true
 issues_authority: true
+requires_fresh_act: true
 record_thread: false
 required_caps: []
 schema:

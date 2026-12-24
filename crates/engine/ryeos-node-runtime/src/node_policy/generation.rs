@@ -1810,8 +1810,8 @@ mod tests {
             (
                 bounds.max_node_bytes,
                 bounds.max_node_stages,
-                bounds.max_key_bytes,
-                bounds.max_key_stages
+                bounds.max_owner_bytes,
+                bounds.max_owner_stages
             ),
             (2 * 1024 * 1024 * 1024, 64, 512 * 1024 * 1024, 16)
         );
@@ -1827,7 +1827,7 @@ mod tests {
         // replaced by a default.
         assert!(
             compile(&|profile| {
-                profile.policies.get_mut("bundle_staging").unwrap()["max_key_stages"] = 0.into();
+                profile.policies.get_mut("bundle_staging").unwrap()["max_owner_stages"] = 0.into();
             })
             .is_err()
         );
@@ -2465,6 +2465,50 @@ mod tests {
         );
     }
 
+    /// A node whose generation holds `bundle_staging` at schema 1, which
+    /// bounded each requesting key, refuses to load it, naming the section,
+    /// both schemas and the cure.
+    #[test]
+    fn a_bundle_staging_section_at_schema_one_refuses_with_the_cure() {
+        let section = crate::node_policy::sections::bundle_staging::SECTION_NAME;
+        let fixture = CarryFixture::new();
+        let mut installed = fixture.profile.policies().clone();
+        installed.insert(
+            section.to_owned(),
+            serde_json::json!({
+                "schema": 1,
+                "max_node_bytes": 2147483648_u64,
+                "max_node_stages": 64,
+                "max_key_bytes": 536870912_u64,
+                "max_key_stages": 16
+            }),
+        );
+        fixture.install(&installed, Some(&[]));
+        let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
+            .expect_err("a schema-1 bundle_staging section does not load");
+        let stale = error
+            .downcast_ref::<NodePolicySectionSchemaStale>()
+            .expect("the refusal is typed")
+            .clone()
+            .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()));
+        assert_eq!(stale.section, section);
+        assert_eq!((stale.stored, stale.required), (1, 2));
+        assert!(!stale.reset_section_needed);
+        let message = stale.to_string();
+        println!("{message}");
+        let tail = message
+            .split_once(" holds ")
+            .map(|(_, tail)| tail)
+            .expect("the refusal names the generation's directory first");
+        assert_eq!(
+            tail,
+            "a `bundle_staging` section at schema 1, but this release requires schema 2 and \
+             reads no earlier schema; with the daemon stopped, run `ryeos node reset \
+             policy-generation --node-profile standard --host-class local --confirm` (add \
+             --source <seed-root> unless the image seed is at /usr/share/ryeos)"
+        );
+    }
+
     #[test]
     fn installed_bodies_list_a_generation_the_strict_loader_refuses() {
         let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
@@ -2589,4 +2633,6 @@ mod tests {
         assert_eq!(cut.policies()[section], fixture.profile.policies()[section]);
         assert_eq!(cut.policies()["ingest_ignore"], operator_ingest_ignore());
     }
+
+    mod host_resources_carry;
 }

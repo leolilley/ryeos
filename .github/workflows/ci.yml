@@ -210,6 +210,9 @@ jobs:
       # `false` skips it.
       process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}
       crash: ${{ steps.classify.outputs.crash || 'ERROR' }}
+      # The same word for the real-init job (`[full_ci.init]`): a merge gate runs `init-profiles` (and
+      # the `bundles` job it needs) when this is not `false`, and `Merge gate` accepts its skip only on `false`.
+      init: ${{ steps.classify.outputs.init || 'ERROR' }}
       # JSON list of {suite, test} real-isolation smoke tests the Process-scope e2e job runs in a
       # merge gate: non-empty only when the branch touches operator authority or the trust store
       # (the [authority] table of the coverage map). ERROR fails that job.
@@ -256,7 +259,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|test_whole_repository|test_shard_count|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|init|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -496,6 +499,9 @@ jobs:
       - name: Check worker capability ceilings name tools only
         run: python3 -B tests/development/test_worker_cap_ceilings.py
 
+      - name: Check every shipped worker environment names the secret its contract requires
+        run: python3 -B tests/development/test_worker_environment_secrets.py
+
       - name: Check no worker ceiling names a worker-execution service
         run: python3 -B tests/development/test_worker_executions_not_in_ceilings.py
 
@@ -510,6 +516,9 @@ jobs:
 
       - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
         run: python3 -B tests/development/test_reuse_merge_check.py
+
+      - name: A contract fixture provider is never offered, and every file naming it says what it is
+        run: python3 -B tests/development/test_contract_fixture_never_offered.py
 
       - name: Check composition daemon features match their bundle sets
         run: |
@@ -972,7 +981,7 @@ jobs:
       actions: read
       contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.test_sharded == 'true') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false')) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1062,11 +1071,13 @@ jobs:
     # the real binary for every shipped profile and host class on a separate
     # mount against the dev-signed bundle state the bundles job refreshed, so
     # that gate cannot stop being exercised until release day.
-    needs: [reuse, bundles]
+    needs: [reuse, classify, bundles]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    # A merge gate runs it when the classifier does not say `false` for `init` (no `ui-only` clause: a
+    # skip that hid a selected job is what X-162 closes, and `bundles` below admits it the same way).
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.init != 'false')) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1485,6 +1496,43 @@ jobs:
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
             "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
+      - name: Run the ignored ryeos-ui tests and require the exact count
+        # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
+        # the bundle state carries. Nothing else runs them, so a regression in a
+        # seat read, dispatch or authority path would pass every other job. They
+        # run on the shard that holds the ui-ignored group's binaries (the plan
+        # keeps a group on one shard), with the bundles this job already restored,
+        # after the shard's own tests, and the count is exact: a test that is
+        # added, removed, skipped or failing changes it and fails the step. Raise
+        # EXPECTED when an ignored UI test is added, here and in the merge_gates
+        # changed-crates job's ryeos-ui step: the count is written in both places.
+        if: ${{ !cancelled() && needs.workspace-archive.outputs.ui_ignored_shard != '' && matrix.shard == needs.workspace-archive.outputs.ui_ignored_shard }}
+        env:
+          EXPECTED: "15"
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
+          RUST_MIN_STACK: 8388608
+        run: |
+          set -o pipefail
+          # An archive run cannot take -p (nextest refuses the pair); the filter
+          # expression selects the package instead.
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
+          if [[ -d "$staged" ]]; then
+            export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
+          fi
+          log="$(mktemp)"
+          # The filterset and mode are the ui-ignored consumer group's, the
+          # same the archive job used to place these binaries on one shard.
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
+          summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
+          echo "summary: $summary"
+          # nextest leaves a zero count out of its summary, so a clean run has
+          # no "failed" word at all.
+          [[ "$summary" == *"$EXPECTED tests run: $EXPECTED passed"* && "$summary" != *" failed"* ]] \
+            || { echo "FAIL: expected exactly $EXPECTED ignored ryeos-ui tests to run and pass" >&2; exit 1; }
+
       - name: Report this shard's seconds per test binary
         # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
         # tables when the shards drift out of balance.
@@ -1514,122 +1562,6 @@ jobs:
           path: ${{ runner.temp }}/daemon-stderr
           if-no-files-found: ignore
           retention-days: 7
-
-  ui-ignored-tests:
-    name: Ignored UI seat tests
-    # A selection that holds no ryeos-ui binary names no shard for the group: nothing to run.
-    if: ${{ needs.reuse.outputs.skip != 'true' && needs.workspace-archive.outputs.ui_ignored_shard != '' }}
-    # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
-    # the bundle state carries. Nothing else runs them, so a regression in a
-    # seat read, dispatch or authority path would pass every other job. They
-    # run here, in one place, and the count is exact: a test that is added,
-    # removed, skipped or failing changes it and fails the job. Raise EXPECTED
-    # when an ignored UI test is added, here and in the merge_gates
-    # changed-crates job's ryeos-ui step: the count is written in both places.
-    needs: [reuse, bundles, workspace-archive]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      RUSTC_WRAPPER: ""
-      EXPECTED: "15"
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Install system dependencies
-        run: |
-          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
-        with:
-          toolchain: 1.95.0
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
-
-      - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh --free-more
-
-      - name: Download the refreshed bundle state
-        id: download_attempt_2
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the refreshed bundle state (second attempt)
-        if: ${{ steps.download_attempt_2.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: bundle-state-${{ github.sha }}
-          path: ${{ runner.temp }}/bundle-state
-
-      - name: Download the test archive that holds the ryeos-ui binaries
-        id: download_attempt_3
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the test archive that holds the ryeos-ui binaries (second attempt)
-        if: ${{ steps.download_attempt_3.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it
-        id: download_attempt_4
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Download the shared executables beside it (second attempt)
-        if: ${{ steps.download_attempt_4.outcome != 'success' }}
-        timeout-minutes: 10
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: workspace-test-extras-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
-
-      - name: Restore the refreshed bundles
-        run: ./scripts/ci/unpack-bundle-state.sh "$RUNNER_TEMP/bundle-state/bundle-state.tar.zst"
-
-      - name: Run the ignored ryeos-ui tests and require the exact count
-        env:
-          GATE_REQUIRE_ARCHIVE_PLAN: "1"
-          RUST_MIN_STACK: 8388608
-        run: |
-          set -o pipefail
-          # An archive run cannot take -p (nextest refuses the pair); the filter
-          # expression selects the package instead.
-          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
-          if [[ -d "$staged" ]]; then
-            export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
-          fi
-          log="$(mktemp)"
-          # The filterset and mode are the ui-ignored consumer group's, the
-          # same the archive job used to place these binaries on one shard.
-          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
-          ./scripts/gate.sh \
-            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
-          summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
-          echo "summary: $summary"
-          # nextest leaves a zero count out of its summary, so a clean run has
-          # no "failed" word at all.
-          [[ "$summary" == *"$EXPECTED tests run: $EXPECTED passed"* && "$summary" != *" failed"* ]] \
-            || { echo "FAIL: expected exactly $EXPECTED ignored ryeos-ui tests to run and pass" >&2; exit 1; }
 
   multicall-coreutils:
     name: Multi-call coreutils (Ubuntu 26.04)
@@ -2121,7 +2053,7 @@ jobs:
       # restores or refreshes. They run when the change touches ryeos-ui, in their own job beside
       # the changed crates' tests (after them, a whole-repository change ran past the limit), so a branch
       # cannot merge a broken seat read, dispatch or authority test that only the next full CI
-      # would catch. The count is exact, as in the full CI's ui-ignored-tests job.
+      # would catch. The count is exact, as in the full CI's test-shard step.
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
           RUST_MIN_STACK: 8388608
@@ -2381,6 +2313,7 @@ jobs:
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
       BUNDLE_SET: ${{ matrix.group.bundle_set }}
       ISOLATION: ${{ matrix.group.isolation }}
+      SYNTHETIC_BINS: ${{ matrix.group.synthetic_bins || 'false' }}
       TESTS: ${{ join(matrix.group.tests, ' ') }}
     steps:
       - name: Check out repository
@@ -2432,6 +2365,37 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RYEOSD_TEST_STDERR_DIR"
+          if [[ "$SYNTHETIC_BINS" == true ]]; then
+            # The executables the group's synthetic fixtures name; a test
+            # selects them by this directory, never from PATH.
+            synthetic=(
+              ryeos-synthetic-external-lifecycle-adapter
+              ryeos-synthetic-external-candidate-supervisor
+              ryeos-synthetic-external-candidate-launcher
+              ryeos-synthetic-external-candidate-connector
+              ryeos-synthetic-codex-external-configuration
+              ryeos-synthetic-external-candidate-runtime
+              ryeos-synthetic-external-provider-runtime
+            )
+            build=(-p ryeos-synthetic-external-lifecycle-adapter)
+            for name in "${synthetic[@]}"; do build+=(--bin "$name"); done
+            cargo build --locked "${build[@]}"
+            for name in "${synthetic[@]}"; do ls -l "target/debug/$name"; done
+            export RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug"
+            # A worker that runs contained has no system directory mounted, so
+            # the workers a test installs into a bundle are built statically,
+            # for the explicit target so the flag stays off build scripts.
+            static=(ryeos-synthetic-local-route-worker)
+            static_build=(-p ryeos-synthetic-external-lifecycle-adapter)
+            for name in "${static[@]}"; do static_build+=(--bin "$name"); done
+            RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked \
+              --target x86_64-unknown-linux-gnu "${static_build[@]}"
+            for name in "${static[@]}"; do
+              ls -l "target/x86_64-unknown-linux-gnu/debug/$name"
+              file "target/x86_64-unknown-linux-gnu/debug/$name" | grep -Eq 'statically linked|static-pie linked'
+            done
+            export RYEOS_TEST_STATIC_BIN_DIR="$PWD/target/x86_64-unknown-linux-gnu/debug"
+          fi
           for t in $TESTS; do
             build_json="$RUNNER_TEMP/build-$t.jsonl"
             cargo test -p ryeosd --locked --features "$E2E_FEATURES" --test "$t" --no-run --message-format=json > "$build_json"
@@ -2443,6 +2407,8 @@ jobs:
               sudo -n -E env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR" "RUST_MIN_STACK=$RUST_MIN_STACK" \
                 "RYEOSD_TEST_STDERR_DIR=$RYEOSD_TEST_STDERR_DIR" \
                 "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
+                ${RYEOS_TEST_SYNTHETIC_BIN_DIR:+"RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"} \
+                ${RYEOS_TEST_STATIC_BIN_DIR:+"RYEOS_TEST_STATIC_BIN_DIR=$RYEOS_TEST_STATIC_BIN_DIR"} \
                 "$exe" --test-threads=1 2>&1 | tee "$log"
             else
               "$exe" --test-threads=1 2>&1 | tee "$log"
@@ -2667,7 +2633,7 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [reuse, bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
+    needs: [reuse, bundles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
@@ -3669,7 +3635,7 @@ jobs:
       - name: Launch thread acts (real isolation)
         if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
         run: |
-          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 3 0
+          "$RUNNER_TEMP/run-suite" launch_thread_acts_e2e 4 0
 
       - name: No suite skips on its own
         run: |
@@ -4413,7 +4379,7 @@ jobs:
   # passed. A stopped run's reasons are the failed policy or lint job and the stopper job that stopped it.
   merge-gate:
     name: Merge gate
-    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
+    needs: [reuse, classify, static-policy, dockerfile-apt-retry, rust-policy, browser-policy, secrets, bundles, init-profiles, workspace-archive, test-shard, multicall-coreutils, scheduler-compositions, ui-assets, ui-gate, touched-tests, touched-ui-ignored, e2e-archive, e2e-shard, e2e-routed, e2e-routed-classification, long-e2e, release-rollover, test, crash-archive, crash-phase, crash-qualification, process-scope-native, process-scope-e2e, process-scope-e2e-report, bundle-refresh, installed-resume-smoke, host-service-setup, systemd-host-service, browser-smoke, rust-2024-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
@@ -4425,7 +4391,7 @@ jobs:
           # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
           # these is a success, or it is skipped AND the classifier said `false`; a skip with any
           # other classifier word, and any other result, fails the gate.
-          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt init-profiles=init
           CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
         run: |
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'

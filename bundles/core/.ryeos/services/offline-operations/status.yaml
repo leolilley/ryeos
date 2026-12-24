@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:47Z:b5e0e60bcc50b4536b652a2bb7c0b5699fc6cecbe0e9a70f23fb9ac6f14af0f7:ed25519.Yy5JrZ//2AmxicYzbYA8P25MGX8a8SzB4bQs4UvyRSnIDPQy810QpW+bJzk1qQGz8x8k5zBy5yzua4449WExAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:56Z:00fd334f42682b4b6f55583c2234ae8c3b586e6252d4f87f09eeefc237fdb8bc:ed25519.DXhum6tLQpogc8RuGPkiO4dTjNs9sEIT+zQBTviTAs97HgPhyLJeUDK9iBaxW0eMW+M7sFOJYsmzEoI86xYDBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: offline-operations.status
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.offline-operations/status"]
 description: "The offline-operation ledger tip, the requests queued in the inbox, the newest receipts and the refusals on record"
 disclosure:

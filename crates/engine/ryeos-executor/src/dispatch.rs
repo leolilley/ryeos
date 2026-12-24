@@ -4411,6 +4411,14 @@ async fn dispatch_inner(
     invocation_root: InvocationRootCarrier,
 ) -> Result<Value, DispatchError> {
     const MAX_HOPS: usize = 8;
+    // The request's own act is taken out of the context here (held beside it,
+    // or still set on it by an ingress that does not narrow), so every path
+    // below (a subprocess, a method, a hop, a callback child) holds a context
+    // without it. Only the root item's in-process service step is given it.
+    let mut local_handler_context = local_handler_context;
+    let root_fresh_act = local_handler_context
+        .as_mut()
+        .and_then(|context| context.take_request_act());
     let mut visited: HashSet<CanonicalRef> = HashSet::new();
     let mut hops: usize = 0;
     let mut current_ref: CanonicalRef = CanonicalRef::parse(item_ref)
@@ -4634,6 +4642,22 @@ async fn dispatch_inner(
 
         match next {
             HopAction::Terminate(terminator, _hop_profile) => {
+                let own_root_service = hops == 1
+                    && request.parent_execution_context.is_none()
+                    && request.pre_minted_thread_id.is_none()
+                    && matches!(
+                        terminator,
+                        TerminatorDecl::InProcess {
+                            registry: InProcessRegistryKind::Services,
+                            ..
+                        }
+                    );
+                let local_handler_context = match (own_root_service, root_fresh_act) {
+                    (true, Some(act)) => {
+                        local_handler_context.map(|c| c.with_root_service_act(act))
+                    }
+                    _ => local_handler_context,
+                };
                 return Box::pin(dispatch_by(
                     DispatchByParams {
                         terminator,

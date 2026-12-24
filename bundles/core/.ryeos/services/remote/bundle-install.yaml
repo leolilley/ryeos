@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-18T16:24:48Z:8a1d4f178f4fb2ea78167cfc238cc68db52cd4f851109d224b720c56f06cf9f0:ed25519.5ZgVgxIUQ3bs9aNw2I4AwJO6Ub2mdJjjc1YgXMz3TahZMixhOPueFPqdXNLIyunbpDKLn3OYjEQU21XPHUWCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T08:05:57Z:49c799bc8662a832bf94d969f0e6cdaa8072a12ad97bb39e1a8304e4da4d97d1:ed25519.RBA7hGW75gdAWYo3JEfLk7aVdv6aBLYl+wLLQ164XMevN5CTu43vvgsjGwupbCu3nFyqOBPH8yWPfNoq5WbMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.bundle-install
 owner:
   none: true
 issues_authority: false
+requires_fresh_act: false
 required_caps: ["ryeos.execute.service.bundle/install"]
 schema:
   remote: string?
