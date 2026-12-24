@@ -350,69 +350,106 @@ async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
     .await
 }
 
-async fn call(
-    daemon: &DaemonHarness,
-    project: &Path,
-    service: &str,
-    params: Value,
-) -> Result<(reqwest::StatusCode, Value)> {
-    daemon
-        .post_execute(
-            service,
-            project.to_str().context("project path is not UTF-8")?,
-            params,
-        )
-        .await
+/// How long the stub holds the turn open. The node is stopped seconds after
+/// the turn starts, so a turn that ends at its own time ends long after the
+/// stop; the test waits for that end.
+const HOLD_MS: u64 = 90_000;
+
+/// One `ryeos` command against the harness's node, as an application runs it.
+async fn ryeos(daemon: &DaemonHarness, args: &[&str]) -> Result<std::process::Output> {
+    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    command
+        .args(args)
+        .env("RYEOS_APP_ROOT", &daemon.state_path)
+        .env("HOME", daemon.user_space.path())
+        .stdin(std::process::Stdio::null());
+    command.output().await.context("run ryeos")
 }
 
-async fn status_of(daemon: &DaemonHarness, project: &Path, thread: &str) -> Result<String> {
-    let (status, read) = call(
+/// The documented readiness read: `ryeos node status --json` reporting
+/// `running`. A node that is not up makes the command fail, which reads as not
+/// ready.
+async fn is_ready(daemon: &DaemonHarness) -> Result<bool> {
+    let app_root = daemon.state_path.to_string_lossy().into_owned();
+    let output = ryeos(
         daemon,
-        project,
-        "service:threads/get",
-        json!({"thread_id": thread}),
+        &["node", "status", "--json", "--app-root", &app_root],
     )
     .await?;
-    anyhow::ensure!(status.is_success(), "threads/get failed: {status} {read:#}");
-    read.pointer("/result/thread/status")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .with_context(|| format!("threads/get returned no status: {read:#}"))
+    Ok(output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .to_ascii_lowercase()
+            .contains("running"))
 }
 
-/// Whether a thread status is one a thread no longer leaves.
-fn is_terminal(status: &str) -> bool {
-    matches!(
-        status,
-        "completed" | "failed" | "cancelled" | "killed" | "timed_out" | "continued"
-    )
-}
-
-/// The node's readiness read: the answer an application polls after a start.
-async fn ensure_ready(daemon: &DaemonHarness) -> Result<()> {
-    let response = ryeos_http_egress::client_builder()
-        .build()?
-        .get(format!("http://{}/_ryeos/ready", daemon.bind))
-        .send()
-        .await
-        .context("the readiness read was not answered")?;
-    anyhow::ensure!(
-        response.status().is_success(),
-        "the node is not ready: {}",
-        response.status()
-    );
+async fn wait_ready(daemon: &DaemonHarness, what: &str) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !is_ready(daemon).await? {
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "{what}: the node never reported running"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     Ok(())
 }
 
-/// How long the stub holds the turn open: long enough to stop the node in the
-/// middle of it, short enough that the test waits for its end.
-const HOLD_MS: u64 = 40_000;
+/// Stops a node the test started with `ryeos start` if the test ends first, so
+/// no daemon outlives it.
+struct StopOnDrop {
+    app_root: std::path::PathBuf,
+    home: std::path::PathBuf,
+}
 
-/// The documented supervision steps: readiness is the node's own `running`
-/// answer; the planned restart is a stop and then a start. A run in flight at
-/// the stop is in flight at the start and reaches the end it was heading for.
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(common::ryeos_binary())
+            .args(["stop", "--force", "--timeout-secs", "20", "--app-root"])
+            .arg(&self.app_root)
+            .env("RYEOS_APP_ROOT", &self.app_root)
+            .env("HOME", &self.home)
+            .stdin(std::process::Stdio::null())
+            .output();
+    }
+}
+
+/// The events of the worker thread, in chain order.
+async fn worker_events(daemon: &DaemonHarness, worker: &str) -> Vec<String> {
+    daemon
+        .principal_events()
+        .await
+        .into_iter()
+        .filter(|(thread, _, _)| thread == worker)
+        .map(|(_, event, _)| event)
+        .collect()
+}
+
+fn terminal_events(events: &[String]) -> Vec<&str> {
+    events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| ryeos_api::routes::invokers::stream_helpers::is_terminal(event))
+        .collect()
+}
+
+fn contacts(events: &[String]) -> usize {
+    events
+        .iter()
+        .filter(|event| *event == "hosted_command.contacting")
+        .count()
+}
+
+/// The documented supervision steps, run as the page gives them:
+/// `ryeos node status` until it reports `running`, `ryeos stop`, then
+/// `ryeos start`. The node's first start is the fixture's (its `ryeos init`).
+///
+/// A worker run is held open by the stub when the node is stopped. The
+/// worker's own record shows that the run was not finished at the stop, that
+/// its end was written after the start (the node was down in between, so only
+/// the new incarnation could write it), and that it was one turn, not a second
+/// one: the worker made the same number of contacts before and after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_run_in_flight_at_a_planned_stop_and_start_carries_on() -> Result<()> {
+async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
     let (mut daemon, fixture) = start_node().await?;
     let project = common::process_scopes::tempdir()?;
     plant_turn_graph(
@@ -424,8 +461,8 @@ async fn a_run_in_flight_at_a_planned_stop_and_start_carries_on() -> Result<()> 
         None,
         &json!({"duration_ms": HOLD_MS, "outcome": "completed", "text": ANSWER_TEXT}),
     )?;
-    // Readiness: the node answers `running` once it is up.
-    ensure_ready(&daemon).await?;
+    wait_ready(&daemon, "before the launch").await?;
+    // `Accepted` answers once the run is accepted, not when it ends.
     let (status, body) = daemon
         .post_json(
             "/execute",
@@ -435,14 +472,14 @@ async fn a_run_in_flight_at_a_planned_stop_and_start_carries_on() -> Result<()> 
                 "project_path": project.path(),
                 "parameters": {},
                 "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
-                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
                 )
                 .retain_child_results()?,
             }),
         )
         .await?;
     anyhow::ensure!(
-        status == reqwest::StatusCode::OK,
+        status.is_success(),
         "graph launch returned {status}: {body:#}"
     );
     let deadline = Instant::now() + Duration::from_secs(90);
@@ -470,33 +507,88 @@ async fn a_run_in_flight_at_a_planned_stop_and_start_carries_on() -> Result<()> 
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    let before = status_of(&daemon, project.path(), &worker).await?;
+
+    // The record just before the stop: the run is in flight.
+    let before = worker_events(&daemon, &worker).await;
     assert!(
-        !is_terminal(&before),
-        "the run must be in flight at the stop, found `{before}`"
+        terminal_events(&before).is_empty(),
+        "the run must be in flight at the stop: {before:?}"
+    );
+    let contacts_before = contacts(&before);
+
+    let app_root = daemon.state_path.to_string_lossy().into_owned();
+    let guard = StopOnDrop {
+        app_root: daemon.state_path.clone(),
+        home: daemon.user_space.path().to_path_buf(),
+    };
+    let stopped = ryeos(
+        &daemon,
+        &["stop", "--timeout-secs", "60", "--app-root", &app_root],
+    )
+    .await?;
+    anyhow::ensure!(
+        stopped.status.success(),
+        "ryeos stop failed: {}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    anyhow::ensure!(
+        !is_ready(&daemon).await?,
+        "the node still reports running after the stop"
     );
 
-    // The planned restart, as the documentation gives it: stop, then start.
-    daemon.stop_gracefully().await?;
-    daemon.restart().await?;
-    ensure_ready(&daemon).await?;
-
-    let after = status_of(&daemon, project.path(), &worker).await?;
-    assert!(
-        !is_terminal(&after) || after == "completed",
-        "the run in flight at the stop is still there after the start, found `{after}`"
+    let bind = daemon.bind.to_string();
+    let uds = daemon.uds_path.to_string_lossy().into_owned();
+    let started = ryeos(
+        &daemon,
+        &[
+            "start",
+            "--app-root",
+            &app_root,
+            "--bind",
+            &bind,
+            "--uds-path",
+            &uds,
+        ],
+    )
+    .await?;
+    anyhow::ensure!(
+        started.status.success(),
+        "ryeos start failed: {}",
+        String::from_utf8_lossy(&started.stderr)
     );
-    let deadline = Instant::now() + Duration::from_secs(150);
-    loop {
-        let now = status_of(&daemon, project.path(), &worker).await?;
-        if is_terminal(&now) {
-            assert_eq!(now, "completed", "the run carries on to its end");
-            return Ok(());
+    wait_ready(&daemon, "after the start").await?;
+
+    // The run is the same run and ends under the new incarnation.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let after = loop {
+        let events = worker_events(&daemon, &worker).await;
+        if !terminal_events(&events).is_empty() {
+            break events;
         }
         anyhow::ensure!(
             Instant::now() < deadline,
-            "the run never ended, last `{now}`"
+            "the run never ended after the start: {events:?}"
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    };
+    assert!(
+        after.starts_with(&before),
+        "the record before the stop is the start of the record after it\nbefore: {before:?}\nafter: {after:?}"
+    );
+    assert_eq!(
+        terminal_events(&after),
+        ["thread_completed"],
+        "the run ended once, completed: {after:?}"
+    );
+    assert!(
+        after.len() > before.len(),
+        "its end was written after the stop: {after:?}"
+    );
+    assert_eq!(
+        contacts(&after),
+        contacts_before,
+        "one turn resumed, not a second turn: {after:?}"
+    );
+    drop(guard);
+    Ok(())
 }
