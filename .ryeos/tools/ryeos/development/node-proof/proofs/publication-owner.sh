@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T02:22:23Z:8acbe21519d6304ec7589ceabd01c0309d7bff0afe4f226c8e242a80715ed3ff:ed25519.K0LbiCHqcnINqpTxSd0o7WmTUs4xpb/PBkvHw/NRCCxStA1GuPrSOaMMIDqtL/6ylFzsh88MfGbp8E9seaz6DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T04:46:34Z:62194ad6be158dc9a06cd87d859c184d88b2012c7d866b2d2cda3b2914b577cf:ed25519.IsAf7tCgdEv8PcJvyst297gk6RNRz6IT+JRzkUfNRHT5bp3xAxzJlCZJY2jF66MQbIMs32bjzZYQVhwyxqfrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -99,6 +99,32 @@ make_key b
 admit_member a "ryeos.execute.service.publication/list"
 admit_member b "ryeos.execute.service.publication/list"
 
+# A publication is verified under the owner's own key, which must be an
+# active signer of the node: each member's key is pinned as a signer on the
+# stopped node, from a trust file naming only that key.
+for who in a b; do
+    python3 -I - "$(public_key_b64 "$who")" "$who" "$work/$who.trust.toml" <<'PY'
+import base64, hashlib, sys
+public, who, path = sys.argv[1:4]
+open(path, "w").write(
+    'public_key = "ed25519:%s"\nfingerprint = "%s"\nowner = "proof member %s"\n'
+    % (public, hashlib.sha256(base64.b64decode(public)).hexdigest(), who))
+PY
+done
+pin_members() {
+    local who
+    for who in a b; do
+        RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust pin --from "$work/$who.trust.toml" --role publisher \
+            --app-root "$app_root" --json </dev/null >"$work/$who.pin.json" 2>"$work/$who.pin.err" || return 1
+    done
+}
+if stopped pin_members; then
+    note "members pinned as signers: $(tr -d '\n' <"$work/a.pin.json" | cut -c1-200)"
+else
+    note "FAIL pinning the members' keys: $(tail -c 400 "$work/a.pin.err" "$work/b.pin.err" 2>/dev/null)"
+    exit 1
+fi
+
 # The node's fingerprint, read from its public identity as the record names it.
 node_fp="$(python3 -I - "$app_root" "$work" <<'PY'
 import base64, hashlib, subprocess, sys
@@ -129,9 +155,9 @@ note "node: fp:$node_fp"
 # publication domain; the node never sees the private key.
 not_after="$(date -u -d '+2 days' +%Y-%m-%dT%H:%M:%SZ)"
 sign_params() {
-    python3 -I - "$work/$1.pem" "$2" "$3" "$4" "$node_fp" "$not_after" "$work" <<'PY'
+    python3 -I - "$work/$1.pem" "$2" "$3" "$4" "$node_fp" "$not_after" "$work" "${5:-1048576}" <<'PY'
 import base64, datetime, hashlib, json, os, subprocess, sys, tempfile
-pem, root, bundle, version, node_fp, not_after, work = sys.argv[1:8]
+pem, root, bundle, version, node_fp, not_after, work, max_bytes = sys.argv[1:9]
 statement = ("published by the owner of this content; retiring it stops this node serving it; copies already "
              "taken are not recalled and remain verifiable against the owner's signature")
 record = {
@@ -144,7 +170,7 @@ record = {
     "version": version,
     "not_after": not_after,
     "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "limits": {"max_bytes_per_read": 1048576},
+    "limits": {"max_bytes_per_read": int(max_bytes)},
     "statement": statement,
 }
 body = json.dumps(record, sort_keys=True, separators=(",", ":"))
@@ -259,7 +285,10 @@ if [[ "$frozen" == 200\ * ]]; then
     manifest="$(field_of manifest_hash "$frozen")"
     version="$(field_of bundle_version "$frozen")"
     root="$(python3 -I -c 'import json,sys; print(json.dumps({"kind":"bundle_export","manifest_hash":sys.argv[1]}))' "$manifest")"
-    params="$(sign_params b "$root" "$bundle" "$version")"
+    # The read bound the shipped command writes: the larger of the largest
+    # file and the manifest, within the record's limits.
+    bound="$(python3 -I -c 'import json,sys; d=json.loads(sys.argv[1].partition(" ")[2]); print(min(max(max(d["largest_file_bytes"], d["manifest_bytes"]), 4096), 33554432))' "$frozen")"
+    params="$(sign_params b "$root" "$bundle" "$version" "$bound")"
     got="$(as_key b publication/publish "$params")"
     expect_status "6. B naming A's frozen export" 404 "$got"
     got="$(as_key a publication/publish "$params")"
