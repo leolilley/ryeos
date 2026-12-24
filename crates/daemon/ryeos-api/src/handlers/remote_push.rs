@@ -252,7 +252,7 @@ pub async fn handle(
 
     let job = crate::remote::move_job::begin(
         &state,
-        crate::remote::move_job::PUSH,
+        crate::remote::move_job::MoveKind::Push,
         &req.remote,
         &project_name,
     )?;

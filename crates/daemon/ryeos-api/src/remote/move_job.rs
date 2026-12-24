@@ -20,18 +20,58 @@ use ryeos_state::{
 };
 use serde_json::{Value, json};
 
-pub(crate) const PUSH: &str = "remote_project_push";
-pub(crate) const PULL: &str = "remote_project_pull";
-pub(crate) const SYNC_AI: &str = "remote_project_ai_sync";
+/// Every kind of move of one project between two copies. `recent_moves` reads
+/// exactly these, and `begin` takes only one of them, so a move written here
+/// is always one the read sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveKind {
+    Push,
+    Pull,
+    SyncAi,
+    Reconcile,
+}
 
-/// Every operation type that moves one project between two copies: the
-/// three above and the head reconcile.
-const MOVE_TYPES: [&str; 4] = [
-    PUSH,
-    PULL,
-    SYNC_AI,
-    crate::handlers::remote_reconcile_project_head::OPERATION_TYPE,
-];
+impl MoveKind {
+    pub(crate) const ALL: [MoveKind; 4] = [
+        MoveKind::Push,
+        MoveKind::Pull,
+        MoveKind::SyncAi,
+        MoveKind::Reconcile,
+    ];
+
+    pub(crate) fn operation_type(self) -> &'static str {
+        match self {
+            MoveKind::Push => "remote_project_push",
+            MoveKind::Pull => "remote_project_pull",
+            MoveKind::SyncAi => "remote_project_ai_sync",
+            MoveKind::Reconcile => crate::handlers::remote_reconcile_project_head::OPERATION_TYPE,
+        }
+    }
+}
+
+/// The wall clock in milliseconds: what every kind of move stamps as
+/// `started_at_ms`, so moves of different kinds in one second still order by
+/// when they began.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// When a move began, in milliseconds: its own stamp, or for a job written
+/// without one the second the store recorded.
+fn started_at_ms(job: &SyncJobRecord) -> u64 {
+    job.operation
+        .get("started_at_ms")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            ryeos_state::parse_canonical_timestamp(&job.created_at)
+                .ok()
+                .and_then(|seconds| u64::try_from(seconds).ok())
+                .map(|seconds| seconds.saturating_mul(1000))
+        })
+        .unwrap_or(0)
+}
 
 /// The most rows one page of the history scan reads.
 const PAGE_ROWS: usize = 500;
@@ -49,17 +89,15 @@ pub(crate) struct MoveJob {
 /// move never runs without leaving its record.
 pub(crate) fn begin(
     state: &Arc<AppState>,
-    operation_type: &str,
+    kind: MoveKind,
     remote: &str,
     project: &ProjectName,
 ) -> Result<MoveJob> {
+    let operation_type = kind.operation_type();
     // The store stamps whole seconds and breaks a tie by job id, so the id
-    // starts with the milliseconds it was made at: two moves in one second
-    // still read newest first.
-    let made_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
+    // starts with the milliseconds it was made at: two moves of one kind in
+    // one second keep their order in the store's own paging.
+    let made_at = now_ms();
     let job_id = format!("{made_at:016}:{operation_type}:{}", uuid::Uuid::new_v4());
     let attempt_id = format!("{job_id}:attempt");
     state.state_store.with_state_db(|db| {
@@ -71,6 +109,7 @@ pub(crate) fn begin(
                 "operation_type": operation_type,
                 "remote": remote,
                 "project_name": project,
+                "started_at_ms": made_at,
             }),
             peer: Some(remote.to_owned()),
             roots: Vec::new(),
@@ -204,14 +243,15 @@ impl MoveFilter {
 
 /// The newest `limit` moves of a project between this node and its peers that
 /// pass `filter`, newest first. Every kind of move is read through its
-/// operation type's index and the four are merged by creation time.
+/// operation type's index and the four are merged by when each began.
 pub(crate) fn recent_moves(
     state: &Arc<AppState>,
     filter: &MoveFilter,
     limit: usize,
 ) -> Result<Vec<SyncJobRecord>> {
     let mut found = Vec::new();
-    for operation_type in MOVE_TYPES {
+    for kind in MoveKind::ALL {
+        let operation_type = kind.operation_type();
         let mut before: Option<(String, String)> = None;
         let mut taken = 0;
         loop {
@@ -240,7 +280,7 @@ pub(crate) fn recent_moves(
         }
     }
     found.sort_by(|a, b| {
-        (b.created_at.as_str(), b.job_id.as_str()).cmp(&(a.created_at.as_str(), a.job_id.as_str()))
+        (started_at_ms(b), b.job_id.as_str()).cmp(&(started_at_ms(a), a.job_id.as_str()))
     });
     found.truncate(limit);
     Ok(found)

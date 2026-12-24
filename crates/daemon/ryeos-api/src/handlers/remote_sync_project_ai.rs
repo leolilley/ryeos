@@ -49,7 +49,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
 
     let job = crate::remote::move_job::begin(
         &state,
-        crate::remote::move_job::SYNC_AI,
+        crate::remote::move_job::MoveKind::SyncAi,
         &req.remote,
         &binding.project_name,
     )?;

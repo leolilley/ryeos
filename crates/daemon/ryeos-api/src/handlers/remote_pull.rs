@@ -71,7 +71,7 @@ pub async fn handle(
             ..
         } => Some(crate::remote::move_job::begin(
             &state,
-            crate::remote::move_job::PULL,
+            crate::remote::move_job::MoveKind::Pull,
             &req.remote,
             name,
         )?),

@@ -86,6 +86,9 @@ struct ReconciliationOperation {
     expected_remote_head: String,
     winner: ReconciliationWinner,
     merge_created_at: String,
+    /// When the operation was admitted, in milliseconds, so a list of moves
+    /// orders it among the others of its second. Not part of the intent.
+    started_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +355,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         expected_remote_head: req.expected_remote_head,
         winner: req.winner,
         merge_created_at: lillux::time::iso8601_now(),
+        started_at_ms: Some(crate::remote::move_job::now_ms()),
     };
     operation.validate()?;
     // A completed/retryable operation is addressed by its authority tuple,
@@ -1427,6 +1431,7 @@ mod tests {
             expected_remote_head: "b".repeat(64),
             winner: ReconciliationWinner::Remote,
             merge_created_at: "2026-08-29T00:00:00Z".to_owned(),
+            started_at_ms: None,
         }
     }
 
