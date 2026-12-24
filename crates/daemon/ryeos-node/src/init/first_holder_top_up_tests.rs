@@ -301,3 +301,76 @@ fn a_statement_signed_by_a_key_the_registry_does_not_hold_is_refused() {
     );
     assert_eq!(node.file_digest(&node.holder), file);
 }
+
+#[test]
+fn every_operation_of_the_table_is_in_a_first_holders_grant_after_genesis() {
+    let node = set_up();
+    let grant = node.grant(&node.holder);
+    for spec in table::operations() {
+        assert!(
+            grant
+                .content
+                .capabilities
+                .iter()
+                .any(|held| held.name == spec.scope()),
+            "{} is not in a first holder's grant: a new command would be left out",
+            spec.id
+        );
+    }
+}
+
+#[test]
+fn an_ended_grant_is_refused_typed_and_is_not_brought_back() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let plan = node.plan().unwrap();
+    ryeos_node_runtime::identity::end_authorized_key_toml(
+        &node.keys(),
+        &node.holder,
+        Some(1),
+        &AuthorizedBy::principal_request(&node.holder, None),
+        &node.node,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let file = node.file_digest(&node.holder);
+    let lock = node.lock();
+    let refused = run(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.holder_key,
+        Some(&plan.confirmation),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("top_up_grant_not_live"),
+        "{refused:#}"
+    );
+    assert_eq!(node.file_digest(&node.holder), file);
+    assert_eq!(
+        run(&node.root, &lock, &node.node_key, &node.holder_key, None)
+            .unwrap()
+            .map(|a| a.applied),
+        None,
+        "a bare init over an ended grant shows nothing and writes nothing"
+    );
+}
+
+#[test]
+fn a_bare_run_shows_the_list_and_its_digest_and_writes_nothing() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let file = node.file_digest(&node.holder);
+    let lock = node.lock();
+    let shown = run(&node.root, &lock, &node.node_key, &node.holder_key, None)
+        .unwrap()
+        .expect("a list");
+    assert!(!shown.applied);
+    assert_eq!(shown.additions.len(), 1);
+    assert_eq!(
+        Some(shown.confirmation),
+        node.plan().map(|plan| plan.confirmation)
+    );
+    assert_eq!(node.file_digest(&node.holder), file);
+}
