@@ -90,7 +90,6 @@ impl Added {
                      matches it by a wildcard does not hold it",
                     self.capability
                 ),
-                "required_scope": self.capability,
             }),
             code,
         }

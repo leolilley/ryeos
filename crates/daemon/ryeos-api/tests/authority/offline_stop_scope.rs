@@ -233,7 +233,6 @@ fn assert_stop_scope_required(result: Result<Value, HandlerError>) {
             assert_eq!(code, OFFLINE_STOP_SCOPE_REQUIRED);
             assert_eq!(status, 403);
             assert_eq!(body["code"], OFFLINE_STOP_SCOPE_REQUIRED);
-            assert_eq!(body["required_scope"], OFFLINE_STOP_SCOPE);
             // The body is the one the item's declaration builds, the same the
             // gate answers.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
