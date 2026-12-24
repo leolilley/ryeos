@@ -140,6 +140,16 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return result;
     }
 
+    // A package verb with no installed package is refused here, naming where
+    // the package was looked for, before any app root or node config is read.
+    let package = crate::help_source::load_installed_package_commands();
+    crate::package_dispatch::refuse_package_verb_without_install(
+        &cli.rest,
+        &package,
+        crate::help_source::installed_share_dir().as_deref(),
+    )?;
+    let load_package = || package.clone();
+
     // 1. Project root
     let body_project_path = cli
         .project
@@ -176,7 +186,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     if let Some(result) = crate::package_dispatch::dispatch_package_items(
         &app_root,
         &cli.rest,
-        &crate::help_source::load_installed_package_commands,
+        &load_package,
         &crate::package_dispatch::FsReads,
         crate::package_dispatch::BOOTSTRAP_HANDLERS,
         console,
@@ -202,7 +212,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         && let Some(result) = crate::package_dispatch::dispatch_before_node(
             &app_root,
             &cli.rest,
-            &crate::help_source::load_installed_package_commands,
+            &load_package,
             &crate::package_dispatch::FsReads,
             crate::package_dispatch::BOOTSTRAP_HANDLERS,
             console,
