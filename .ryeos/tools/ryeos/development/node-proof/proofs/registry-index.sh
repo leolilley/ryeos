@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T18:42:33Z:b36bc801c9d33d46d150eb1b1e0bc90aa20c3b989000327d5be20790189ba63b:ed25519.yWyXEFh6E7C9QAUmp2/EZYtbY/gUZ76B3Rc7wswyDzNJfmrJCQ3Ic3tAMFiNnK556ceVL9+W2BssPbU/e6lNDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T19:43:35Z:489e7e4cf03d4df7d48d15c733cdd9992d613f266578f69449caf62728f47319:ed25519.9UOc1CFguZrfjZaqiGWMY7t0sbT1BxaSuhqcbyVX13KRVSPvEAkrV5yI8qG+z0DgdzzzCCY/VfxCE0IJFRi7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -32,7 +32,9 @@ set -euo pipefail
 export LC_ALL=C
 
 nodes="${NODE_PROOF_NODES:?NODE_PROOF_NODES is not set}"
-ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+# The binary the nodes were brought up with, which knows every command the
+# nodes' bundles declare.
+ryeos="${NODE_PROOF_RYEOS_BIN:-${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}}"
 [[ "$nodes" =~ ^[1-9][0-9]*$ ]] || { printf 'NODE_PROOF_NODES must be a whole number\n' >&2; exit 2; }
 ((nodes >= 2)) || { printf 'this proof needs two nodes; NODE_PROOF_NODES is %s\n' "$nodes" >&2; exit 2; }
 [[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
