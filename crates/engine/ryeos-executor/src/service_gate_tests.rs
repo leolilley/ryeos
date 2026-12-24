@@ -628,5 +628,77 @@ fn a_capability_an_item_declares_must_be_named_is_refused_a_wildcard_with_the_it
         let refused = judge(&grant).unwrap_err();
         assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(refused.code(), "x_stop_required", "{refused}");
+        match refused {
+            DispatchError::StructuredService { body, status, .. } => {
+                let declared = terms.named[0].refusal();
+                assert_eq!((status, body), (declared.status, declared.body));
+            }
+            other => panic!("expected the declared refusal, got {other:?}"),
+        }
     }
+}
+
+/// The shipped submit item's fields, with its `capability_by_value` clause
+/// removed when `declared` is false: a planted copy that lacks the declaration.
+fn submit_item_fields(declared: bool) -> std::collections::HashMap<String, serde_json::Value> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut fields: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+    if !declared {
+        fields.remove("capability_by_value");
+    }
+    fields
+}
+
+#[test]
+fn a_planted_submit_item_without_the_stop_declaration_admits_a_queue_only_grant_that_asks_to_stop()
+{
+    const SUBMIT: &str = "ryeos.execute.service.offline-operations/submit";
+    const STOP: &str = "ryeos.execute.service.offline-operations/stop";
+    let wildcard_with_queue = CallerGrant {
+        identity: Some(pid('a')),
+        entries: [SUBMIT, "ryeos.execute.service.*"]
+            .iter()
+            .map(|capability| GrantEntry {
+                capability: (*capability).to_owned(),
+                scope: Scope::Any,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            })
+            .collect(),
+    };
+    let judged = |declared: bool| {
+        let fields = submit_item_fields(declared);
+        let clause =
+            ryeos_app::service_capability_clause::extract_capability_by_value(&fields).unwrap();
+        let needed = super::needed_under(
+            clause.as_ref(),
+            &serde_json::json!({"stop": "now"}),
+            false,
+            &[SUBMIT.to_owned()],
+        )
+        .unwrap();
+        let terms = GateTerms::from_item(needed.clone(), &fields).unwrap();
+        let result = super::judge_grant(
+            &Authorizer::new(),
+            Some(&wildcard_with_queue),
+            &wildcard_with_queue.unnarrowed_names(),
+            SERVICE,
+            &terms,
+            true,
+            &Target::undeclared(),
+            None,
+        );
+        (needed, result)
+    };
+    let (needed, result) = judged(true);
+    assert!(needed.contains(&STOP.to_owned()), "{needed:?}");
+    assert_eq!(result.unwrap_err().code(), "offline_stop_scope_required");
+    let (needed, result) = judged(false);
+    assert!(!needed.contains(&STOP.to_owned()), "{needed:?}");
+    result.expect("with no declaration the stop is not judged by the item");
 }

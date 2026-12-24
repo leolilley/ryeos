@@ -234,6 +234,22 @@ fn assert_stop_scope_required(result: Result<Value, HandlerError>) {
             assert_eq!(status, 403);
             assert_eq!(body["code"], OFFLINE_STOP_SCOPE_REQUIRED);
             assert_eq!(body["required_scope"], OFFLINE_STOP_SCOPE);
+            // The body is the one the item's declaration builds, the same the
+            // gate answers.
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+            let item: serde_yaml::Value =
+                serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let fields: std::collections::HashMap<String, Value> =
+                serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+            let declared =
+                ryeos_app::service_capability_clause::extract_capability_by_value(&fields)
+                    .unwrap()
+                    .unwrap()
+                    .named()
+                    .remove(0)
+                    .refusal();
+            assert_eq!(body, declared.body);
         }
         other => panic!("expected offline_stop_scope_required, got {other:?}"),
     }

@@ -60,7 +60,42 @@ pub struct Added {
     pub refusal_code: Option<String>,
 }
 
+/// What a caller turned away for lack of a must-be-named capability is
+/// answered: built here once, so the gate and every other check that judges
+/// the capability answer the same body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedRefusal {
+    pub code: String,
+    pub status: u16,
+    pub body: Value,
+}
+
+/// The code of a refusal for a must-be-named capability whose case states
+/// none, so a refusal never carries an empty code.
+pub const NAMED_CAPABILITY_REQUIRED: &str = "capability_must_be_named";
+
 impl Added {
+    /// The answer for a caller whose grant does not name this capability.
+    pub fn refusal(&self) -> NamedRefusal {
+        let code = self
+            .refusal_code
+            .clone()
+            .unwrap_or_else(|| NAMED_CAPABILITY_REQUIRED.to_owned());
+        NamedRefusal {
+            status: 403,
+            body: serde_json::json!({
+                "code": code,
+                "message": format!(
+                    "`{}` is a separate scope that a grant must name: an entry that only \
+                     matches it by a wildcard does not hold it",
+                    self.capability
+                ),
+                "required_scope": self.capability,
+            }),
+            code,
+        }
+    }
+
     /// An added capability with no further condition.
     pub fn plain(capability: &str) -> Self {
         Self {

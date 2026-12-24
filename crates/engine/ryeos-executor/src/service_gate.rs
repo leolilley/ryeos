@@ -416,24 +416,16 @@ fn judge_grant(
                     added.refusal_code.is_some() && grant.required == [added.capability.clone()]
                 }) =>
             {
-                let added = terms
+                let named = terms
                     .named
                     .iter()
                     .find(|added| grant.required == [added.capability.clone()])
-                    .expect("matched above");
-                let code = added.refusal_code.clone().unwrap_or_default();
+                    .expect("matched above")
+                    .refusal();
                 DispatchError::StructuredService {
-                    status: 403,
-                    body: serde_json::json!({
-                        "code": code,
-                        "message": format!(
-                            "`{service_ref}` needs the exact capability `{}`: a grant that only \
-                             matches it by a wildcard does not hold it",
-                            added.capability
-                        ),
-                        "required_scope": added.capability,
-                    }),
-                    code,
+                    code: named.code,
+                    status: named.status,
+                    body: named.body,
                 }
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {

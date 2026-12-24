@@ -50,3 +50,76 @@ pub fn requirement_in(
         _ => Err("it declares no single must-be-named capability with a refusal code".to_owned()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    fn fields(clause: Option<serde_json::Value>) -> HashMap<String, serde_json::Value> {
+        clause
+            .map(|clause| HashMap::from([("capability_by_value".to_owned(), clause)]))
+            .unwrap_or_default()
+    }
+
+    fn stop_clause(request_field: &str, code: Option<&str>) -> serde_json::Value {
+        let mut case = json!({
+            "value": "now",
+            "adds": "ryeos.execute.service.x/stop",
+            "must_be_named": true,
+        });
+        if let Some(code) = code {
+            case["refusal_code"] = json!(code);
+        }
+        json!({
+            "request_field": request_field,
+            "applies": "always",
+            "cases": [case],
+            "other_value": "nothing",
+            "absent": "nothing",
+        })
+    }
+
+    #[test]
+    fn an_item_with_no_stop_declaration_is_refused_typed_and_never_a_default() {
+        let none = requirement_in(&fields(None)).unwrap_err();
+        assert!(none.contains("no `capability_by_value`"), "{none}");
+        let other = requirement_in(&fields(Some(stop_clause("mode", Some("c"))))).unwrap_err();
+        assert!(other.contains("`stop` field"), "{other}");
+        let no_code = requirement_in(&fields(Some(stop_clause("stop", None)))).unwrap_err();
+        assert!(no_code.contains("refusal code"), "{no_code}");
+        let named = requirement_in(&fields(Some(stop_clause("stop", Some("c"))))).unwrap();
+        assert_eq!(named.capability, "ryeos.execute.service.x/stop");
+    }
+
+    #[test]
+    fn a_node_whose_submit_item_cannot_be_read_refuses_a_stop_with_a_typed_503() {
+        // The shared test state's engine has no bundles, so the submit item is
+        // missing: the remote route and the forwarding check both refuse here.
+        let (_dir, _store, state) = crate::test_support::build_test_state();
+        match stop_requirement(&state) {
+            Err(HandlerError::Structured { code, status, body }) => {
+                assert_eq!(code, "offline_stop_declaration_unavailable");
+                assert_eq!(status, 503);
+                assert_eq!(body["code"], code);
+            }
+            other => panic!("expected the typed refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_a_stated_code_still_carries_a_typed_one() {
+        let added = Added {
+            capability: "ryeos.execute.service.x/stop".to_owned(),
+            must_be_named: true,
+            refusal_code: None,
+        };
+        let refusal = added.refusal();
+        assert_eq!(
+            refusal.code,
+            ryeos_app::service_capability_clause::NAMED_CAPABILITY_REQUIRED
+        );
+        assert_eq!(refusal.body["code"], refusal.code);
+    }
+}

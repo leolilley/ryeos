@@ -39,17 +39,11 @@ fn require_stop_authority(ctx: &HandlerContext, state: &AppState) -> Result<(), 
     if holds(&ctx.scopes) && forwarder_holds {
         return Ok(());
     }
-    let code = stop.refusal_code.unwrap_or_default();
-    let message = "queueing an offline operation and stopping the node are separate scopes; \
-                   a stop needs the exact offline-operations/stop scope";
+    let refusal = stop.refusal();
     Err(HandlerError::Structured {
-        code: code.clone(),
-        status: 403,
-        body: json!({
-            "code": code,
-            "message": message,
-            "required_scope": stop.capability,
-        }),
+        code: refusal.code,
+        status: refusal.status,
+        body: refusal.body,
     })
 }
 

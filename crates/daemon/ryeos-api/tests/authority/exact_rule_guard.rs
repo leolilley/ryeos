@@ -29,7 +29,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/identity.rs",
         "fn holds_named_capability",
     ),
-    ("crates/daemon/ryeos-app/src/service_gate.rs", "require_all_marking(&needed, &named)"),
+    (
+        "crates/daemon/ryeos-app/src/service_gate.rs",
+        "require_all_marking(&needed, &named)",
+    ),
     (
         "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
         "stop_requirement(",
