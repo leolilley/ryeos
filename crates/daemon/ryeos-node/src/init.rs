@@ -1290,7 +1290,7 @@ fn run_init_under_lock_on_storage(
     };
     let signer = match (&user_key, authority) {
         (Some(key), InitAuthority::OperatorProcess) => {
-            crate::apply_authority::DocumentSigner::Operator(key)
+            crate::apply_authority::DocumentSigner::Key(key)
         }
         (_, InitAuthority::Request(signer) | InitAuthority::RequestAct(signer, _)) => signer,
         (None, InitAuthority::OperatorProcess) => unreachable!("the operator key was loaded"),
@@ -2427,7 +2427,9 @@ pub fn prepare_prospective_init_completion(
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
         offline_limits: input.offline_limits,
-        authority: crate::apply_authority::Authority::Operator,
+        authority: crate::apply_authority::Authority::Key {
+            key_fingerprint: signer.fingerprint(),
+        },
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2554,7 +2556,7 @@ pub(crate) fn seal_current_init_completion_with_limits(
 ) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
-        (None, crate::apply_authority::DocumentSigner::Operator(key)) => {
+        (None, crate::apply_authority::DocumentSigner::Key(key)) => {
             compute_fingerprint(&key.public_key())
         }
         (None, _) => ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?
@@ -2741,7 +2743,7 @@ pub fn seal_test_fixture_init_completion(
     seal_current_init_completion_with_limits(
         app_root,
         Some(snapshot.generation_digest()),
-        crate::apply_authority::DocumentSigner::Operator(operator_key),
+        crate::apply_authority::DocumentSigner::Key(operator_key),
         None,
         Some(offline_limits),
     )
@@ -6516,7 +6518,7 @@ mod tests {
             crate::native_capacity::CapacityPolicyAmendmentRequest {
                 app_root: state,
                 state_lock: lock,
-                signer: crate::apply_authority::DocumentSigner::Operator(&operator),
+                signer: crate::apply_authority::DocumentSigner::Key(&operator),
                 policy: &as_capacity_policy(&body),
                 reason: "operator applies native_capacity",
                 command: "test policy-apply native_capacity",
@@ -6535,7 +6537,7 @@ mod tests {
             state,
             update.generation().digest(),
             lock,
-            crate::apply_authority::DocumentSigner::Operator(&operator),
+            crate::apply_authority::DocumentSigner::Key(&operator),
         )
         .expect("reseal");
     }

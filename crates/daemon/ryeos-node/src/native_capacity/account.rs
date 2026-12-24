@@ -2803,7 +2803,9 @@ mod issuance_digest_tests {
                 previous_reissuance_digest: None,
                 reason: "rotation".to_owned(),
                 issued_at: "2026-10-14T00:00:00Z".to_owned(),
-                authority: Authority::Operator,
+                authority: Authority::Key {
+                    key_fingerprint: signer.to_owned(),
+                },
             };
             let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
             let signature = operator.sign(canonical.as_bytes());
@@ -2978,7 +2980,9 @@ mod issuance_digest_tests {
             previous_reissuance_digest: None,
             reason: "exhausted".to_owned(),
             issued_at: "2026-10-14T00:00:00Z".to_owned(),
-            authority: Authority::Operator,
+            authority: Authority::Key {
+                key_fingerprint: fingerprint.clone(),
+            },
         };
         let sign = |body: &ReissuanceBody, key: &Ed25519SigningKey| {
             let canonical = lillux::canonical_json(&serde_json::to_value(body).unwrap()).unwrap();

@@ -74,7 +74,12 @@ fn body(
 }
 
 fn root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
-    let body = body(regs, None, json!({ "signed_by": "operator" }), &hex('p'));
+    let body = body(
+        regs,
+        None,
+        json!({ "signed_by": "key", "key_fingerprint": fingerprint(&key(2)) }),
+        &hex('p'),
+    );
     let signature = encode_signature(&k.operator, &canonical(&body));
     Link::parse(encode(&json!({ "body": body, "signature": signature }))).unwrap()
 }

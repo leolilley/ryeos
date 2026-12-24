@@ -1433,7 +1433,9 @@ mod controls {
                 policy: None,
                 reason: "controls".to_owned(),
                 anchored_at: "fixture".to_owned(),
-                authority: Authority::Operator,
+                authority: Authority::Key {
+                    key_fingerprint: self.operator_fingerprint.clone(),
+                },
             }
         }
 
@@ -1878,7 +1880,7 @@ mod controls {
                 prior,
                 policy,
                 &AmendmentIdentity {
-                    signer: DocumentSigner::Operator(&self.operator),
+                    signer: DocumentSigner::Key(&self.operator),
                     operator_fingerprint: self.operator_fingerprint.clone(),
                     lineage: OperatorLineage::single(
                         &self.operator_fingerprint,

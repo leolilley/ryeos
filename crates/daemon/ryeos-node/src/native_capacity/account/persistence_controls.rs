@@ -558,7 +558,9 @@ fn operator_reissue_anchor_opens_only_with_its_present_verified_document() {
         previous_reissuance_digest: None,
         reason: "exhausted".to_owned(),
         issued_at: "2026-10-14T00:00:00Z".to_owned(),
-        authority: Authority::Operator,
+        authority: Authority::Key {
+            key_fingerprint: operator_fingerprint.clone(),
+        },
     };
     let document = signed_reissuance(&body, &operator);
     let reissue = release

@@ -1013,7 +1013,7 @@ mod controls {
 
         fn identity(&self) -> ReissueIdentity<'_> {
             ReissueIdentity {
-                signer: DocumentSigner::Operator(&self.operator),
+                signer: DocumentSigner::Key(&self.operator),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
                     &self.operator.public_key(),
                 ),
@@ -1341,7 +1341,9 @@ mod controls {
             previous_reissuance_digest: None,
             reason: "foreign".to_owned(),
             issued_at: lillux::time::iso8601_now(),
-            authority: Authority::Operator,
+            authority: Authority::Key {
+                key_fingerprint: f.identity().operator_fingerprint,
+            },
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body).unwrap()).unwrap();
         let signature = foreign.sign(canonical.as_bytes());
