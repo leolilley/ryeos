@@ -258,8 +258,25 @@ async fn run_and_rename(
                         |error| format!("not read: {error:#}"),
                         |(record_status, record)| format!("{record_status} {record:#}"),
                     );
+                // The thread's own events say how the tool ended (its exit,
+                // its error), and its result says what it answered.
+                let mut reads = String::new();
+                for service in ["events/replay", "threads/result"] {
+                    let read = h
+                        .post_execute(
+                            &format!("service:{service}"),
+                            ".",
+                            json!({"thread_id": thread_id}),
+                        )
+                        .await
+                        .map_or_else(
+                            |error| format!("not read: {error:#}"),
+                            |(read_status, read)| format!("{read_status} {read:#}"),
+                        );
+                    reads.push_str(&format!("{service} when the rename failed: {read}\n"));
+                }
                 rename_failure = Some(format!(
-                    "rename: {status} {renamed:#}\nthe thread's record when the rename failed: {record}\n{}",
+                    "rename: {status} {renamed:#}\nthe thread's record when the rename failed: {record}\n{reads}{}",
                     h.stderr_tail(40)
                 ));
             }
