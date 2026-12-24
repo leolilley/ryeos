@@ -1902,7 +1902,7 @@ pub async fn handle(
     // The gate judged the capability before anything is fetched.
     // `operator_caller` is a caller-kind check (it refuses a forwarded
     // request and requires the active operator signer) that stays only until
-    // AR-14 removes it and pull rests on the gate alone.
+    // the pull rests on the gate alone.
     operator_caller(&ctx, &state)?;
     let refuse = PullRefusal::into_handler_error;
 

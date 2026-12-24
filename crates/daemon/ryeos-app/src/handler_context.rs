@@ -247,6 +247,12 @@ pub struct HandlerContext {
     /// `gate_proof`.
     #[serde(skip)]
     pub gate_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+    /// The record instance the service gate read a declared word at, when
+    /// the service's capability clause takes its word from a record: the
+    /// handler acts at that instance or refuses. Local dispatch context
+    /// only, like `gate_proof`.
+    #[serde(skip)]
+    pub declared_at: Option<String>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -331,6 +337,7 @@ impl HandlerContext {
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -366,6 +373,7 @@ impl HandlerContext {
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -402,6 +410,7 @@ impl HandlerContext {
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -439,6 +448,7 @@ impl HandlerContext {
             caller_grant: None,
             gate_proof: None,
             gate_grant: None,
+            declared_at: None,
         }
     }
 
@@ -645,6 +655,11 @@ impl HandlerContext {
     /// Record the grant the service gate judged the call by.
     pub fn with_gate_grant(mut self, grant: ryeos_runtime::grant_check::CallerGrant) -> Self {
         self.gate_grant = Some(grant);
+        self
+    }
+
+    pub fn with_declared_at(mut self, declared_at: Option<String>) -> Self {
+        self.declared_at = declared_at;
         self
     }
 
