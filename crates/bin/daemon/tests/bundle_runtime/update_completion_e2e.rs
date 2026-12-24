@@ -315,7 +315,10 @@ fn a_reseal_over_an_edited_pin_in_a_consistent_chain_is_refused_by_the_signature
     let edited = edit_head_pin(&node, true);
     let error = common::fast_fixture::seal_initialized_state(&node.app_root)
         .expect_err("a head with an edited pin is not resealed");
-    assert!(format!("{error:#}").contains("SIGCODE"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("apply_authority_signature_invalid"),
+        "{error:#}"
+    );
     assert_eq!(std::fs::read(head_path(&node)).unwrap(), edited);
     assert_eq!(head_pin(&node), json!("1".repeat(64)));
 }
