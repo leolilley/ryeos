@@ -3119,6 +3119,8 @@ mod apply_staged {
     };
     use crate::offline_operation::host::{StageReplace, StagedBundleApply};
 
+    mod stage_plan;
+
     const OPERATION: &str = "node.bundle.apply-staged";
     const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
     /// The publication record hash the plan tests give their stages.

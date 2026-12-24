@@ -24,6 +24,7 @@ mod act;
 pub mod applied_update;
 pub mod apply;
 pub mod bundle_apply;
+pub mod bundle_apply_plan;
 pub mod bundle_set_update_op;
 pub mod contract;
 pub mod deliver;

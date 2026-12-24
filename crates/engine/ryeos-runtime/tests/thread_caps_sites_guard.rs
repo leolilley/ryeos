@@ -19,7 +19,6 @@ const SITES: &[&str] = &[
     "daemon/ryeos-app/src/runtime_vault_service.rs",
     "daemon/ryeos-ui/src/compiled_binding.rs",
     "engine/ryeos-executor/src/execution/runtime_dispatch.rs",
-    "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
     // A stored delegation's lent list, sealed when the delegation was stored.
     "engine/ryeos-node-runtime/src/remote_delegation.rs",
 ];

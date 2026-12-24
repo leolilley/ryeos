@@ -98,21 +98,42 @@ fn require_direct_call(ctx: &HandlerContext) -> HandlerResult<()> {
 }
 
 /// The admitted canonical root and its project key.
-fn project_root(root: PathBuf, project_path: &str) -> HandlerResult<(PathBuf, String)> {
+fn project_root(
+    state: &AppState,
+    root: PathBuf,
+    project_path: &str,
+) -> HandlerResult<(PathBuf, String)> {
     if !root.join(ryeos_engine::AI_DIR).is_dir() {
         return Err(HandlerError::BadRequest(format!(
             "`{project_path}` is not a project: it has no {} directory",
             ryeos_engine::AI_DIR
         )));
     }
-    let key = RevisionHeads::project_key(&root)
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    let key = heads_of(state)
+        .key_for(&root)
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+        .to_string();
     Ok((root, key))
 }
 
-fn event(project: &str, item_ref: &str, digest: Option<String>, revision: u64) -> RevisedAt {
+/// The node's revision heads, naming checkouts through its registrations.
+fn heads_of(state: &AppState) -> RevisionHeads {
+    ryeos_app::project_registry::registry_heads_reader(
+        &state.config.app_root,
+        state.identity.verifying_key().clone(),
+    )
+}
+
+fn event(
+    project: &str,
+    root: &Path,
+    item_ref: &str,
+    digest: Option<String>,
+    revision: u64,
+) -> RevisedAt {
     RevisedAt {
-        checkout: project.to_owned(),
+        key: project.to_owned(),
+        root: root.to_path_buf(),
         item_ref: item_ref.to_owned(),
         digest,
         revision,
@@ -128,10 +149,7 @@ fn recorded_changes(
     project: &str,
     item_refs: &[String],
 ) -> HandlerResult<Vec<RevisedAt>> {
-    let heads = RevisionHeads::for_reader(
-        &state.config.app_root,
-        state.identity.verifying_key().clone(),
-    );
+    let heads = heads_of(state);
     let mut events = Vec::with_capacity(item_refs.len());
     for item_ref in item_refs {
         let chain = ChainItem::parse(item_ref)
@@ -146,7 +164,13 @@ fn recorded_changes(
                 format!("`{item_ref}` has no revision records in this project"),
             ));
         };
-        events.push(event(project, &chain.item_ref(), tip.after_digest, tip.seq));
+        events.push(event(
+            project,
+            root,
+            &chain.item_ref(),
+            tip.after_digest,
+            tip.seq,
+        ));
     }
     Ok(events)
 }
@@ -218,6 +242,7 @@ fn endorsed_changes(
                     .map_or(0, |tip| tip.seq);
                 events.push(event(
                     project,
+                    root,
                     &endorsed.item_ref,
                     Some(endorsed.digest.clone()),
                     revision,
@@ -232,7 +257,13 @@ fn endorsed_changes(
                     let tip = item_revision::tip_summary(root, &chain)
                         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
                     if let Some(tip) = tip.filter(|tip| tip.role == ActorRole::Authoring) {
-                        events.push(event(project, &chain.item_ref(), tip.after_digest, tip.seq));
+                        events.push(event(
+                            project,
+                            root,
+                            &chain.item_ref(),
+                            tip.after_digest,
+                            tip.seq,
+                        ));
                     }
                 }
             }
@@ -271,7 +302,7 @@ pub async fn handle(
     let work_state = state.clone();
     let caller = ctx.fingerprint.clone();
     let (events, identity) = tokio::task::spawn_blocking(move || {
-        let (root, project) = project_root(admitted, &req.project_path)?;
+        let (root, project) = project_root(&work_state, admitted, &req.project_path)?;
         let events = match req.endorsement.as_deref() {
             Some(digest) => endorsed_changes(&work_state, &root, &project, &caller, digest),
             None => recorded_changes(&work_state, &root, &project, &req.item_refs),

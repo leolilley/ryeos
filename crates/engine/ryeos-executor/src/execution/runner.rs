@@ -4331,6 +4331,47 @@ mod engine_error_diagnostics_tests {
         assert!(!source.contains(bare_static.as_str()));
     }
 
+    /// A tool that failed for its own reason, or whose snapshot write is not
+    /// running, is left as it was: a genuine failure stays a failure and is
+    /// never reported as a snapshot in progress.
+    #[test]
+    fn a_failure_is_never_marked_as_a_snapshot_in_progress() {
+        let failed = |code: &str| -> ExecutionCompletion {
+            serde_json::from_value(serde_json::json!({
+                "status": "failed",
+                "outcome_code": code,
+                "error": {"code": "snapshot_write_failed"},
+            }))
+            .expect("a failed completion")
+        };
+        for running in [true, false] {
+            let mut completion = failed("exit:1");
+            record_snapshot_in_progress(&mut completion, running);
+            assert_eq!(
+                completion.error,
+                Some(serde_json::json!({"code": "snapshot_write_failed"})),
+                "a failed tool was marked (write running: {running})"
+            );
+        }
+        let mut stopped = failed("timeout");
+        record_snapshot_in_progress(&mut stopped, false);
+        assert!(
+            stopped
+                .error
+                .as_ref()
+                .unwrap()
+                .get("snapshot_in_progress")
+                .is_none()
+        );
+        record_snapshot_in_progress(&mut stopped, true);
+        let error = stopped.error.as_ref().unwrap();
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert_eq!(error["code"], "snapshot_write_failed");
+    }
+
     /// A store that stored nothing, or failed, is a fault that names the thread
     /// and the step; a stored or already-held reason is not.
     #[test]

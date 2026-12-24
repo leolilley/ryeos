@@ -122,3 +122,58 @@ fn an_inline_sub_threads_detached_child_of_another_key_is_refused_like_an_unknow
         "another key's child answers exactly as an unknown one does"
     );
 }
+
+fn sorted_keys(value: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn a_terminal_collected_child_carries_exactly_the_allow_listed_keys() {
+    let (_root, _owner, state) = live_store();
+    let grant = collect_grant(true, true);
+    let owner = grant.owner_principal.clone();
+    let session = grant.chain_root_id.clone();
+    running(&state, &session, &session, &owner);
+    running(&state, "T-keys-child", "T-keys-child", &owner);
+    state
+        .state_store
+        .record_child_link(&session, "T-keys-child", "dispatch")
+        .unwrap();
+    state
+        .state_store
+        .finalize_thread("T-keys-child", &completed(json!({"answer": 42})))
+        .unwrap();
+    let WorkloadClientOutcome::Collected { child } =
+        collect_from_records(&state, &grant, "T-keys-child").unwrap()
+    else {
+        panic!("a terminal child of this session is collectable");
+    };
+    let value = serde_json::to_value(&child).unwrap();
+    // The thread row's keys, and once terminal the recorded result under one
+    // key: no project path, authority, capsule, lineage, requester, artifact
+    // or cost crosses the worker boundary.
+    assert_eq!(
+        sorted_keys(&value),
+        [
+            "created_at",
+            "finished_at",
+            "item_ref",
+            "kind",
+            "result",
+            "started_at",
+            "status",
+            "thread_id"
+        ]
+    );
+    assert_eq!(
+        sorted_keys(&value["result"]),
+        ["error", "outcome_code", "result"]
+    );
+}
