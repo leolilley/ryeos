@@ -324,11 +324,7 @@ fn registered_to_reached_owner(
     .is_ok_and(|registrations| {
         registrations.iter().any(|loaded| {
             reaches(loaded.registration.identity.owner(), canonical)
-                && loaded
-                    .registration
-                    .paths
-                    .iter()
-                    .any(|path| path == canonical)
+                && loaded.registration.paths().any(|path| path == canonical)
         })
     })
 }
@@ -347,11 +343,7 @@ fn registered_to_key(state: &AppState, key: &str, canonical: &Path) -> bool {
     ) {
         Ok(registrations) => registrations.iter().any(|loaded| {
             loaded.registration.identity.owner() == &owner
-                && loaded
-                    .registration
-                    .paths
-                    .iter()
-                    .any(|path| path == canonical)
+                && loaded.registration.paths().any(|path| path == canonical)
         }),
         Err(error) => {
             tracing::warn!(
@@ -467,8 +459,7 @@ fn read_checkout_identities(
     .flat_map(|loaded| {
         loaded
             .registration
-            .paths
-            .iter()
+            .paths()
             .map(|path| (path.clone(), loaded.registration.identity.clone()))
     })
     .collect())

@@ -68,6 +68,35 @@ struct UnregisterArgs {
     json: bool,
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos project move",
+    about = "Record that a registered checkout now lives at a new path on a stopped node",
+    long_about = "Re-points the registered checkout at FROM to TO, keeping the checkout's registration id so revision heads and announce cursors stay in place. TO must be a checkout declaring the registered name; FROM may no longer exist. The node must be stopped.",
+    no_binary_name = true
+)]
+struct MoveArgs {
+    /// The checkout directory as it was registered.
+    from: PathBuf,
+
+    /// Where the checkout lives now.
+    to: PathBuf,
+
+    /// The registered project name; defaults to the name TO declares.
+    #[arg(long)]
+    name: Option<String>,
+
+    /// The owning principal, pid:v1:<64 hex>; defaults to the node's operator.
+    #[arg(long)]
+    owner: Option<String>,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    #[arg(long)]
+    json: bool,
+}
+
 fn absolute(path: PathBuf) -> Result<String> {
     let path = if path.is_absolute() {
         path
@@ -97,6 +126,8 @@ fn report(
     let verb_text = match (verb, changed) {
         ("register", true) => "registered",
         ("register", false) => "already registered",
+        ("move", true) => "moved to its new path",
+        ("move", false) => "already at that path",
         (_, true) => "unregistered",
         (_, false) => "was not registered",
     };
@@ -112,6 +143,7 @@ fn report(
 }
 
 pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let mut moved_to = None;
     let (operation, path, name, owner, app_root, json) = match verb {
         "register" => {
             let Some(args) = parse_or_render_help::<RegisterArgs>(argv, console)? else {
@@ -139,6 +171,20 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
                 args.json,
             )
         }
+        "move" => {
+            let Some(args) = parse_or_render_help::<MoveArgs>(argv, console)? else {
+                return Ok(());
+            };
+            moved_to = Some(absolute(args.to)?);
+            (
+                "node.project.move",
+                args.from,
+                args.name,
+                args.owner,
+                args.app_root,
+                args.json,
+            )
+        }
         other => bail!("unknown project verb `{other}`"),
     };
     let app_root = ryeos_node::NodeConfig::load_local(app_root)?.app_root;
@@ -147,6 +193,7 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
         path: absolute(path)?,
         name,
         owner,
+        to: moved_to,
     };
     arguments.validate()?;
     let applied = crate::offline_apply::CliHost::new().apply(

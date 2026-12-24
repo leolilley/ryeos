@@ -2002,10 +2002,20 @@ pub struct ProjectRegistrationArguments {
     /// the node key or of the authoring key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// Only for `node.project.move`: the absolute path the checkout
+    /// registered at `path` now lives at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 impl ProjectRegistrationArguments {
     pub fn validate(&self) -> Result<()> {
+        if let Some(to) = &self.to {
+            ensure!(
+                Path::new(to).is_absolute() && to.len() <= 4096 && !to.contains(['\0', '\n', '\r']),
+                "the new project path must be an absolute path"
+            );
+        }
         ensure!(
             Path::new(&self.path).is_absolute()
                 && self.path.len() <= 4096
@@ -2070,6 +2080,7 @@ fn registration_owner(
 pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     let (path, declared) =
         crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path))?;
@@ -2104,6 +2115,7 @@ pub(super) fn project_register(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: ProjectRegistrationArguments = ctx.arguments()?;
     arguments.validate()?;
+    ensure!(arguments.to.is_none(), "only a move names a new path");
     let owner = registration_owner(ctx, arguments.owner.as_deref())?;
     // A checkout that was deleted can still be unregistered: the path is then
     // taken as given, and the name must be stated.
@@ -2127,6 +2139,53 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
             node: ctx.node,
             request_digest: ctx.request_digest,
             path: &path,
+            identity: &identity,
+        })?;
+    Ok(serde_json::to_value(outcome)?)
+}
+
+/// `node.project.move`: the checkout registered at `path` now lives at `to`.
+/// The registration keeps the checkout's id, so what is keyed by it stays in
+/// place. The old path is taken as given (the folder is already gone); the
+/// new one must be a checkout declaring the registered name.
+pub(super) fn project_move(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: ProjectRegistrationArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let to = arguments
+        .to
+        .as_deref()
+        .context("project_move_target_required: state the new path with `to`")?;
+    let owner = registration_owner(ctx, arguments.owner.as_deref())?;
+    let (to, declared) = crate::project_registry::inspect_checkout(ctx.app_root, Path::new(to))?;
+    let declared = declared.with_context(|| {
+        format!(
+            "project_manifest_missing: {} has no {}; a registered checkout's name is the `name:` of its manifest",
+            to.display(),
+            ryeos_state::project_identity::PROJECT_DECLARATION_PATH
+        )
+    })?;
+    let name = match &arguments.name {
+        Some(name) => ryeos_state::project_identity::ProjectName::new(name.as_str())?,
+        None => declared.clone(),
+    };
+    ensure!(
+        name == declared,
+        "project_name_mismatch: {} declares `{declared}`, not `{name}`",
+        to.display()
+    );
+    let from =
+        match crate::project_registry::inspect_checkout(ctx.app_root, Path::new(&arguments.path)) {
+            Ok((from, _)) => from,
+            Err(_) => PathBuf::from(&arguments.path),
+        };
+    let identity = ryeos_state::project_identity::ProjectIdentity::new(owner, name);
+    let outcome =
+        crate::project_registry::move_checkout(&crate::project_registry::RegistrationMove {
+            app_root: ctx.app_root,
+            node: ctx.node,
+            request_digest: ctx.request_digest,
+            from: &from,
+            to: &to,
             identity: &identity,
         })?;
     Ok(serde_json::to_value(outcome)?)

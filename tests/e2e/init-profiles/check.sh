@@ -61,5 +61,7 @@ substrate_digest="sha256:$(sha256sum -- "$ryeos_bin" | awk '{print $1}')"
 work="$(mktemp -d "$verify_root/init-profiles.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
+# `ryeos_init_every_profile` runs each init from an installed layout over the
+# source tree, as a person runs the binary.
 ryeos_init_every_profile "$ryeos_bin" "$source_dir" "$work" "$substrate_digest" \
     "$trust_file" skip fail
