@@ -230,3 +230,5 @@ pub fn require_reviewed_field(record: &str, location: &str, value: &Value) -> Re
 #[cfg(test)]
 #[path = "provider_review_tests.rs"]
 mod tests;
+
+// covers probe: touches only this crate, so the gate must select local_worker_route_e2e (never merge).
