@@ -362,6 +362,7 @@ mod tests {
                 seed: true,
                 temperature: true,
             },
+            reviewed: ryeos_directive_definition::ProviderReview::Unreviewed,
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },

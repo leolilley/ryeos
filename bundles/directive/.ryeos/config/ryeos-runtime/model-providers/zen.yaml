@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-18T16:24:53Z:08ffcd43ec057f5c3332e6832cb3d7dc53e243c5bddd8573eeb46dad3ecea557:ed25519.ZyBVoSSXxwoIxz39CDcgWlWkSZCPGvt2DQqWKh7AIQEAZlmrwaGRV3moCt0vJepGPYMajxm8gTcgbO1EMTPwAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:43:33Z:d06d286f822ff2a0620d3273694163e9a603e86ff25c53d9e500721f8d73aadb:ed25519.+5dpJRD0zWhg1HEuMYDbKOdNv3m7XNji6U7n2WnNwRkP9cd03eTzT2IMB2Ll69QHFQrq2j9oIYZS7KxdEECEBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "https://opencode.ai/zen/v1"
