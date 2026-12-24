@@ -59,7 +59,17 @@ profile_dir="$source_dir/.ryeos/node/init/profiles"
 
 substrate_digest="sha256:$(sha256sum -- "$ryeos_bin" | awk '{print $1}')"
 work="$(mktemp -d "$verify_root/init-profiles.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+install_prefix="$(mktemp -d)"
+trap 'rm -rf "$work" "$install_prefix"' EXIT
 
-ryeos_init_every_profile "$ryeos_bin" "$source_dir" "$work" "$substrate_digest" \
+# `ryeos init` and the other lifecycle verbs are command items of the installed
+# package, which the binary finds at `<prefix>/share/ryeos` beside its own
+# `<prefix>/bin`. A person runs the binary from such an install, so the check
+# does: a copy of the binary (the binary resolves its own path, so a link to
+# it would look in the build directory) over the source tree as the package.
+mkdir -p "$install_prefix/bin" "$install_prefix/share"
+install -m 0755 -- "$ryeos_bin" "$install_prefix/bin/ryeos"
+ln -s -- "$(cd "$source_dir" && pwd)" "$install_prefix/share/ryeos"
+
+ryeos_init_every_profile "$install_prefix/bin/ryeos" "$source_dir" "$work" "$substrate_digest" \
     "$trust_file" skip fail

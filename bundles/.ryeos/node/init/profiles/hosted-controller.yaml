@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T13:40:24Z:e26eee131ba6fbb6f985013b257d19c6f0919ee6d719e607fee873c1879cd294:ed25519.VB44AdZbPX6JwlDnrKGHh5s1+jVCZaf1VZeQmgzfjoL2W05J8khM6bHJg7hDX4UQMsUOIcCwltuvjv64VuSmAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T16:45:58Z:59b8c2741a1ae8c6b2061e9b9ab1dcef94f0ed00b770021ba573b2fe788f9994:ed25519.WZ3c5mTd5q5Z4Xz44Hqc07KwR0VVbpN0Ik0Sop5apMkD1ypvXR5d60Skk5hXGeF4mhhlFXEJBrRKSPYh65VPDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -201,7 +201,7 @@ policies:
       daily_lease_seconds: 28800
       turn_end_margin_seconds: 600
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -211,6 +211,7 @@ policies:
     max_total_blob_bytes: 134217728
     max_response_bytes: 268435456
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
@@ -688,12 +689,15 @@ policies:
       - ryeos.execute.service.threads/input
       - ryeos.execute.service.commands/dispatch
       - ryeos.execute.service.commands/submit
+      - ryeos.act.thread.followup
+      - ryeos.act.thread.interrupt
       - ryeos.execute.service.worker-executions/approvals
       - ryeos.execute.service.revisions/list
       - ryeos.execute.service.revisions/get
       - ryeos.execute.service.records/get
       - ryeos.execute.service.records/kinds
       - ryeos.execute.service.worker-executions/resolve-approval
+      - ryeos.act.thread.decline
       - ryeos.execute.graph.*
       - ryeos.execute.tool.ryeos/core/fetch
       - ryeos.execute.tool.ryeos/core/verify

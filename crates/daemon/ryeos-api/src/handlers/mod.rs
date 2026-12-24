@@ -33,6 +33,7 @@ pub(crate) mod bundle_release_execution;
 pub mod bundle_remove;
 pub mod bundle_smoke;
 pub mod bundle_stage_clear;
+pub mod bundle_stage_plan;
 pub mod bundle_verify;
 pub mod commands_dispatch;
 pub mod commands_get;
@@ -107,6 +108,7 @@ pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
+pub mod project_restore;
 pub mod project_snapshot_status;
 pub mod project_status;
 pub mod publication;
@@ -279,6 +281,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
+    project_restore::DESCRIPTOR,
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
@@ -392,6 +395,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
     bundle_stage_clear::DESCRIPTOR,
+    bundle_stage_plan::DESCRIPTOR,
     trust_list::LIST_DESCRIPTOR,
     records::GET_DESCRIPTOR,
     records::LIST_DESCRIPTOR,
