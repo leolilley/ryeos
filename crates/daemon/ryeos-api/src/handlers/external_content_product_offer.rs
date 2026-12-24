@@ -267,22 +267,41 @@ fn stage_offer(
             // key acts for, or at the acting key's own identity when the
             // witness is not stored yet; a stage held by any other identity
             // is not this call's to continue. Keys are compared by the
-            // identity they act for, so a second or rotated key of the
-            // holder's identity continues the holder's stage.
+            // identity they act for, so a second key of the holder's identity
+            // continues the holder's stage. A holder key that no longer acts
+            // (retired or revoked) holds a stage nobody continues, answered
+            // as a stage that does not exist; a stage begun for a witness
+            // another identity's product then took is never continued either,
+            // and the node's retirement of unused stages clears it.
             let judged_key = ryeos_app::operator_external_content::product_witness_key(
                 state,
                 &req.witness_hash,
             )?
             .map(|key| key.strip_prefix("fp:").map(str::to_owned).unwrap_or(key))
             .unwrap_or_else(|| authority.stage_owner.clone());
-            let identity_of = |key: &str| {
-                ryeos_app::handler_context::acting_identity_of_key(
-                    &state.engine.trust_store,
-                    &format!("fp:{key}"),
-                )
-                .map_err(|error| anyhow::anyhow!(error))
+            let trust = &state.engine.trust_store;
+            let held_by = match trust.owner_for(&format!("fp:{holder}")) {
+                Ok(owner) => owner.principal,
+                Err(
+                    refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
+                    | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
+                ) => {
+                    return Err(anyhow::anyhow!(
+                        ryeos_app::handler_context::owner_refusal_answer(&refusal)
+                    ));
+                }
+                Err(_) => {
+                    return Err(
+                        typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
+                    );
+                }
             };
-            if identity_of(&holder)? != identity_of(&judged_key)? {
+            let judged_at = ryeos_app::handler_context::acting_identity_of_key(
+                trust,
+                &format!("fp:{judged_key}"),
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            if held_by != judged_at {
                 return Err(
                     typed_refusal("upload_stage_absent", 404, "no such upload stage").into(),
                 );

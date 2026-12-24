@@ -433,6 +433,7 @@ async fn check_the_offer() {
         ..
     } = planted_node();
     let (a, a2, b) = (key(0xe1), key(0xe2), key(0xe3));
+    let (c, c2) = (key(0xe4), key(0xe5));
     let (holder, other) = (fingerprint(&a), fingerprint(&b));
     // A's second key acts for A's identity; B is its own identity.
     let engine = Arc::make_mut(&mut state.engine);
@@ -440,7 +441,12 @@ async fn check_the_offer() {
         .trust_store
         .clone()
         .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(&a, &[&a2]))
-        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(&b, &[]));
+        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_for_tests(&b, &[]))
+        .with_pinned_record_for_tests(ryeos_engine::trust::principal_pin_with_events_for_tests(
+            &c,
+            &[&c2],
+            &[(ryeos_engine::trust::PrincipalEventKind::RevokeKey, &c2)],
+        ));
     let witness_a = plant_product_witness(&state, &format!("fp:{holder}"), ROOT, TERMINAL);
     let witness_b = plant_product_witness(&state, &format!("fp:{other}"), ROOT_B, TERMINAL_B);
     assert_ne!(witness_a.witness_hash, witness_b.witness_hash);
@@ -469,6 +475,19 @@ async fn check_the_offer() {
         .expect_err("a witness stored for another identity strands the stage");
     assert_absent_stage(&refused);
     assert!(!format!("{refused:#}").contains(&holder));
+
+    // A stage whose holder key was revoked is answered to a stranger as a
+    // stage that does not exist, not as a refusal about the key.
+    let revoked = begin_stage(
+        &state,
+        &fingerprint(&c2),
+        &witness_b.witness_hash,
+        &offered_admission(&state, &witness_b.witness_hash).0,
+    );
+    let refused = offer(&state, &b, &witness_b.witness_hash, &revoked)
+        .await
+        .expect_err("a stage held by a revoked key is nobody's to continue");
+    assert_absent_stage(&refused);
 
     // The stage is A's, open and unsettled, and A's second key, which acts
     // for A's identity, continues it.
