@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:3bd1aebcc31b9b6c95cb884b56568dad42288d99632a1848344ecc7d5332355e:ed25519.QR0KkOcvVE0us42WssbpX1GomadLwW4/m5cJhlCrd5/2eEGyFwNaAM0Pwafflv4sDIWnhCnB0SLuSyWBx+YmDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:30:57Z:6ed807dafa1a7a2e606db8e1ef24f268bac2d0cbe2257a801b092dac1ab32109:ed25519.JSL72lamZacy5n5BgEH8+O1gOQodS5tgmmtFQvL9achD22Yk1Rxs9avEp/7aTRL5szjadQJNgJocSY+XAQMCBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -586,7 +586,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -637,6 +637,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

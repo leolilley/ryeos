@@ -34,6 +34,7 @@ pub mod thread_history;
 pub mod trace;
 pub mod ui_browser_sessions;
 pub mod ui_inspection;
+pub mod ui_page_origin;
 
 /// How one section type judges whether a candidate body grants more than a
 /// base body: true when it does.

@@ -5819,7 +5819,7 @@ fn ui_browser_sessions_check(
                 FAIL,
                 serde_json::json!({
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 7 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants, frame_ancestors); then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 8 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants, frame_ancestors, page_origins, preflight_max_age_secs); then run `ryeos node doctor` again",
                 }),
             )
         }

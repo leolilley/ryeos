@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:66d22463431079b8c177db78fb6d4e495df4fce4e2e50635dde9b0afe2a0911c:ed25519.r8+0v0llfoVr047tl8HyLo4UI14Dfq2JRFYlp3vJ3Cfqon1W9xgEFjYQ9tkkY4Rkkp36GYUCQ2U0QPfK/YHoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:30:57Z:6f66854136adb233faa4286a1e447f9e43597c3df3818be59a6710fc358cf094:ed25519.hUKsoMLmNhy0nxrGLVyA4LPAbhlij+D7buPHnEIcF9nKEikix3bv4ynCIl8p+QpY40KD6BZ64+6BfWy6MdsPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -634,7 +634,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -678,6 +678,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

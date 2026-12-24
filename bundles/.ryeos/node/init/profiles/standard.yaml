@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:1ec7d5fdd20bc88a54a4d40485cb6f17bfcf544d11cc737dbacbecf29154b3d1:ed25519./wLw2JOLwsE5mOGpNbbLJSTnnny3YQG4sRAQkM9It4+NuRX11MzJzwlXdRDDql+VMrdF+8Cn/bZOlp9SAK3vCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:30:58Z:8ba551e56170d13caca2b1a2afbd76dc9e79cc97a99ef8295d7b994388a897b0:ed25519.NK9b3484ZaGmQ6jQcf0Bhyoh7Tk2fmSOpsBax9rsjEwrlyvlSiltP/1//FDHqalxy2K+Hztvsd9Hy33BvTgIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -681,7 +681,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -732,6 +732,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

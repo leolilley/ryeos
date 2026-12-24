@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T16:45:58Z:574e69e50c00c63a1844232573d724f1a8edf7ebb5808a9e9de999dbf3a2e6ef:ed25519.o3LhS/tl0XFsddiol0MNUp+ytt6CX0FYDZpfaC/aAPriuSMwkeDeZUZfBAhhbS0ptLl4IUq/4h+mbJJ5G9M5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:30:57Z:c7a640182824b69f64e425c044f82d5c25100052c0fae51269a0c8ee3e734d91:ed25519./Md8WHFRp7Rmi3RpaCLupfNcv/VtHXqA/E+gZ9665ucWfZtlVSwgVXBzAlNNP2/ueRNImHvvPC/VIKk/J96qAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -589,7 +589,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -640,6 +640,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

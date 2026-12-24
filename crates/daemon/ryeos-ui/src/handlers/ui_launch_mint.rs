@@ -1080,6 +1080,8 @@ mod tests {
             },
             public_origin: None,
             frame_ancestors: Vec::new(),
+            page_origins: Vec::new(),
+            preflight_max_age_secs: 600,
         }
     }
 

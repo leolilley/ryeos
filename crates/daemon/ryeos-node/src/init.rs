@@ -5309,6 +5309,14 @@ mod tests {
                 "{name} does not state ui_browser_sessions.frame_ancestors"
             );
             assert!(
+                section["page_origins"].is_array(),
+                "{name} does not state ui_browser_sessions.page_origins"
+            );
+            assert!(
+                section["preflight_max_age_secs"].is_u64(),
+                "{name} does not state ui_browser_sessions.preflight_max_age_secs"
+            );
+            assert!(
                 ryeos_node_runtime::node_policy::sections::ui_browser_sessions::parses(section),
                 "{name}: ui_browser_sessions does not read at the current schema"
             );
@@ -6111,7 +6119,7 @@ mod tests {
             ) && rendered.contains("--confirm")
                 && rendered.contains("`ui_browser_sessions`")
                 && rendered.contains("schema 5")
-                && rendered.contains("schema 7"),
+                && rendered.contains("schema 8"),
             "{rendered}"
         );
 

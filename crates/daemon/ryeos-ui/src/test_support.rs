@@ -722,6 +722,8 @@ fn test_node_policy(
                         },
                         public_origin,
                         frame_ancestors: Vec::new(),
+                        page_origins: Vec::new(),
+                        preflight_max_age_secs: 600,
                     },
                 ),
                 seat_reads,
