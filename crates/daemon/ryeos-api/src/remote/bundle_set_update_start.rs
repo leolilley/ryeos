@@ -22,7 +22,9 @@ use ryeos_node::offline_operation::contract::SignedRequest;
 use ryeos_node::offline_operation::host::BundleSetUpdatePrepare;
 use ryeos_node::offline_operation::table::HandlerRefusal;
 
-use super::bundle_set_update::{CasPrepareInput, RemoteAuthority};
+use super::bundle_set_update::{
+    CasPrepareInput, NodeFacts, RemoteAuthority, Verification, prepare_from_cas,
+};
 
 /// Who signs the selection and the successor completion of an update.
 pub(super) enum Signing<'a> {
@@ -143,7 +145,6 @@ pub fn prepare_bundle_set_update(
     request: BundleSetUpdatePrepare<'_>,
 ) -> Result<StoppedBundleSetApplyRequest> {
     let app_root = request.app_root;
-    let stage = request.stage;
     let arguments = request.arguments;
     let completion = ryeos_node::verify_init_completion(app_root)?
         .context("node has no verified initialization completion")?;
@@ -155,25 +156,65 @@ pub fn prepare_bundle_set_update(
     let identity = Arc::new(ryeos_node_runtime::identity::NodeIdentity::load(
         &config.node_signing_key_path,
     )?);
-    let mut authority = RemoteAuthority::build(
+    let authority = RemoteAuthority::build(
         app_root,
         &arguments.catalog_remote,
         &arguments.catalog_namespace,
         identity,
         completion,
     )?;
-    let policy = authority.policy;
-    authority.policy = policy.with_node_signed_selections(consumer::NodeSignedSelections {
-        fingerprint: request.node.fingerprint().to_owned(),
-        key: request.node.signing_key().public_key(),
-        lookup: Arc::new(ThisRequest {
-            request_digest: request.request_digest.to_owned(),
-            signer_fingerprint: request.request.body.signer_fingerprint.clone(),
-        }),
-    });
+    let policy = authority
+        .policy
+        .with_node_signed_selections(consumer::NodeSignedSelections {
+            fingerprint: request.node.fingerprint().to_owned(),
+            key: request.node.signing_key().public_key(),
+            lookup: Arc::new(ThisRequest {
+                request_digest: request.request_digest.to_owned(),
+                signer_fingerprint: request.request.body.signer_fingerprint.clone(),
+            }),
+        });
     let cas = Arc::new(ryeos_node::bundle_set_update::open_stopped_bundle_cas(
         app_root,
     )?);
+    // Each release input's ownership is resolved from the fetched CAS by the
+    // hash the input commits to; no bundle-release install is needed.
+    let proof = policy.fetched_cas_release_proof(cas.clone())?;
+    prepare_with(
+        request,
+        &NodeFacts {
+            completion: &authority.completion,
+            substrate: &authority.substrate,
+        },
+        &Verification {
+            policy: &policy,
+            materialization: &proof,
+            evidence: &proof,
+            binding: ryeos_app::bundle_publication::ReleasePolicyBinding {
+                catalog_namespace: arguments.catalog_namespace.clone(),
+                bundle_publication_policy_section_digest: policy
+                    .release_proof_policy()
+                    .bundle_publication_policy_section_digest
+                    .clone(),
+                trust_epoch: policy.release_proof_policy().trust_epoch,
+            },
+        },
+        cas,
+    )
+}
+
+/// Prepare the update a stage record names, judged by `verification`: the
+/// exact catalog coordinate is checked against the active selection's
+/// high-water, the set is verified and planned, and the sources and the signed
+/// successor completion are built.
+pub(super) fn prepare_with(
+    request: BundleSetUpdatePrepare<'_>,
+    node: &NodeFacts<'_>,
+    verification: &Verification<'_>,
+    cas: Arc<lillux::CasStore>,
+) -> Result<StoppedBundleSetApplyRequest> {
+    let app_root = request.app_root;
+    let stage = request.stage;
+    let arguments = request.arguments;
     let active = ryeos_node::bundle_set_update::load_active_published_set(app_root, cas.as_ref())?;
     let high_water = active
         .as_ref()
@@ -192,9 +233,11 @@ pub fn prepare_bundle_set_update(
         high_water.get(&arguments.catalog_namespace),
         stage.allow_catalog_rollback,
         cas.as_ref(),
-        &authority.policy,
+        verification.policy,
     )?;
-    let prepared = authority.prepare_from_cas(
+    let prepared = prepare_from_cas(
+        node,
+        verification,
         app_root,
         &CasPrepareInput {
             catalog_namespace: &arguments.catalog_namespace,

@@ -198,6 +198,9 @@ fn a_request_with_no_grant_digest_is_a_typed_refusal_not_a_fault() {
     assert_eq!(refusal.code, BUNDLE_SET_UPDATE_GRANT_DIGEST_MISSING);
 }
 
+const S64: &str = "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss";
+const Y64: &str = "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy";
+
 #[test]
 fn the_effect_skips_an_apply_the_journal_already_finished_and_refuses_a_record_that_differs() {
     let (prepared, successor) = ("p".repeat(64), "s".repeat(64));
@@ -205,13 +208,13 @@ fn the_effect_skips_an_apply_the_journal_already_finished_and_refuses_a_record_t
     let step = |head: Option<&str>, record| effect_step(head, &prepared, &successor, record);
     // Not applied yet: the record is the receipt's, the head is the old one.
     assert_eq!(
-        step(Some("old"), held(&prepared, "s".repeat(64).leak())).unwrap(),
+        step(Some("old"), held(&prepared, S64)).unwrap(),
         EffectStep::Apply
     );
     // Killed inside the apply after the completion was written: the start's
     // journal recovery finished it, so the effect applies nothing.
     assert_eq!(
-        step(Some(&successor), held(&prepared, "s".repeat(64).leak())).unwrap(),
+        step(Some(&successor), held(&prepared, S64)).unwrap(),
         EffectStep::AlreadyApplied
     );
     // Killed after the record was removed: the successor is the head.
@@ -222,8 +225,8 @@ fn the_effect_skips_an_apply_the_journal_already_finished_and_refuses_a_record_t
     // A record gone with the old head, a record the receipt does not name,
     // and a record whose successor differs are refused, never overwritten.
     assert!(step(Some("old"), None).is_err());
-    assert!(step(Some("old"), held(&"x".repeat(64), "s".repeat(64).leak())).is_err());
-    assert!(step(Some("old"), held(&prepared, "y".repeat(64).leak())).is_err());
+    assert!(step(Some("old"), held(&"x".repeat(64), S64)).is_err());
+    assert!(step(Some("old"), held(&prepared, Y64)).is_err());
 }
 
 #[test]
