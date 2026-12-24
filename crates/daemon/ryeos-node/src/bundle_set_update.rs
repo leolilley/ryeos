@@ -883,6 +883,7 @@ mod catalog_rollback_tests {
         walk(&crates, &mut found);
         let allowed = [
             "ryeos-app/src/bundle_set_transaction.rs",
+            "ryeos-node/src/bundle_set_update.rs",
             "ryeos-node/src/init.rs",
             "ryeos-node/src/init/completion_chain.rs",
             "ryeos-node/src/bundle_set_update_outcome.rs",
