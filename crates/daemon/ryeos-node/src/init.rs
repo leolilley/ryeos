@@ -1290,6 +1290,11 @@ fn run_init_under_lock_on_storage(
     let supplied = ceremony
         .as_mut()
         .and_then(|ceremony| ceremony.supplied_key.take());
+    // A key that is neither this node's operator key nor its genesis one, and
+    // holds a first holder's grant, only signs that holder's top-up: it is
+    // never bound as the node's operator key.
+    let (supplied, top_up_signer) =
+        split_second_holder_key(&opts.app_root, start, authority, supplied, &user_key_path)?;
     let node_key_path = opts
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -2220,7 +2225,11 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
-    let first_holder_scope_additions = match (start, authority, user_key.as_ref()) {
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
         (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
             first_holder_top_up::run(
                 &opts.app_root,
@@ -3892,6 +3901,63 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     }
     let signing_key = lillux::crypto::create_signing_key(path)?;
     Ok((signing_key, true))
+}
+
+/// Split a supplied key that is a second first holder's from the node's
+/// operator key. On a node that is set up, a key that is neither the key on
+/// the node's volume nor the one its operator-genesis record names, and holds
+/// a first holder's grant (the top-up's own lookup), is returned as the
+/// signer of that holder's top-up and not as a supplied operator key, so the
+/// rest of the run is the run of an init without a supplied key. A key with
+/// no such grant is refused here, before anything is written.
+fn split_second_holder_key(
+    app_root: &Path,
+    start: StartKind,
+    authority: InitAuthority<'_>,
+    supplied: Option<SuppliedOperatorKey>,
+    volume_key_path: &Path,
+) -> Result<(Option<SuppliedOperatorKey>, Option<Ed25519SigningKey>)> {
+    let Some(candidate) = supplied else {
+        return Ok((None, None));
+    };
+    if start != StartKind::Existing || !matches!(authority, InitAuthority::OperatorProcess) {
+        return Ok((Some(candidate), None));
+    }
+    let fingerprint = candidate.fingerprint();
+    let on_volume = match fs::symlink_metadata(volume_key_path) {
+        Ok(_) => Some(compute_fingerprint(
+            &lillux::crypto::load_signing_key(volume_key_path)?.public_key(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("inspect key {}", volume_key_path.display()));
+        }
+    };
+    let genesis =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
+    let named = match lillux::read_regular_file_bounded_no_follow(&genesis, 64 * 1024) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("operator_fingerprint")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            }),
+        Err(_) => None,
+    };
+    if on_volume.as_deref() == Some(fingerprint.as_str())
+        || named.as_deref() == Some(fingerprint.as_str())
+        || (on_volume.is_none() && named.is_none())
+    {
+        return Ok((Some(candidate), None));
+    }
+    let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+        load_node_signing_key(app_root)?,
+    )?;
+    first_holder_top_up::plan(app_root, &node, &fingerprint, lillux::time::unix_secs_now())?;
+    Ok((None, Some(candidate.key)))
 }
 
 /// A supplied operator key may stand beside no other operator key on the
