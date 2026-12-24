@@ -5680,7 +5680,7 @@ mod tests {
     #[test]
     fn operator_rotation_replaces_the_operator_and_the_node_still_verifies() {
         use crate::key_rotation::{
-            RotatedKey, RotationRequest, install_staged_key, prepare_rotation, rotate,
+            RotatedKey, RotationRequest, install_staged_key, prepare_rotation_stating, rotate,
         };
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
@@ -5696,7 +5696,14 @@ mod tests {
         let old_key = lillux::crypto::load_signing_key(&root.operator_signing_key_path()).unwrap();
         assert!(old_grant.exists());
 
-        let prepared = prepare_rotation(&state, RotatedKey::Operator).expect("prepare");
+        // The genesis grant states where its key is held, so the succession
+        // statement states the new key's: on the operator's own device.
+        let prepared = prepare_rotation_stating(
+            &state,
+            RotatedKey::Operator,
+            Some(ryeos_engine::trust::KeyCustody::File),
+        )
+        .expect("prepare");
         assert_eq!(prepared.old_fingerprint, old_fp);
         let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
             &ryeos_node_runtime::state_lock::default_lock_path(&state),
@@ -7866,7 +7873,7 @@ mod tests {
         )
         .unwrap();
 
-        let prepared = crate::key_rotation::prepare_rotation_stating(
+        let prepared = prepare_rotation_stating(
             &state,
             crate::key_rotation::RotatedKey::Operator,
             Some(ryeos_engine::trust::KeyCustody::File),
