@@ -327,36 +327,39 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     assert!(text.contains("not a forwarded one"), "{text}");
 }
 
-/// Pulling a bundle and reading a signer's trust record are the operator's
-/// alone: every other key is refused as a non-operator before anything is
-/// fetched or read. (Importing an admitted root has the node's key sign; its
-/// check is in remote_node_signature.rs.)
+/// A pull rests on the gate: the handler refuses a forwarded request before
+/// anything is fetched, and asks nothing of a local caller's kind of key.
 #[tokio::test]
-async fn bundle_pull_refuses_every_key_but_the_operator() {
+async fn bundle_pull_refuses_a_forwarded_request_and_no_local_key_for_its_kind() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     // bundle.pull reads its request before its handler judges the caller, so
-    // it gets a well-formed one; the refusal still comes before anything is
-    // fetched.
+    // it gets a well-formed one, at a host that never resolves.
     let pull = json!({
         "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
-    for (endpoint, params) in [("bundle.pull", pull)] {
-        for (label, ctx) in [
-            ("another local key", another_local_key()),
-            ("a foreign remote principal", foreign_remote_principal()),
-        ] {
-            let error = call(state.clone(), endpoint, ctx, params.clone())
-                .await
-                .expect_err(label);
-            let text = format!("{error:#}");
-            assert!(
-                text.contains("publication_signer_not_operator")
-                    || text.contains("managed only by the node's own operator"),
-                "{endpoint}, {label}: {text}"
-            );
-        }
-    }
+    let code = ryeos_api::handlers::bundle_pull::PULL_FORWARDED_REFUSED;
+    let error = call(
+        state.clone(),
+        "bundle.pull",
+        foreign_remote_principal(),
+        pull.clone(),
+    )
+    .await
+    .expect_err("a forwarded pull is refused");
+    let text = format!("{error:#}");
+    assert!(text.contains(code), "a forwarded pull: {text}");
+
+    // Another local key is past the handler's caller check: its pull fails
+    // only on the unreachable host.
+    let error = call(state, "bundle.pull", another_local_key(), pull)
+        .await
+        .expect_err("the host never resolves");
+    let text = format!("{error:#}");
+    assert!(
+        !text.contains(code) && !text.contains("operator"),
+        "a local key is refused for nothing about its kind: {text}"
+    );
 }

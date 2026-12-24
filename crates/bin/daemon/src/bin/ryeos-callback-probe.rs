@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
         "bundle_events_read_chain" => client.bundle_events_read_chain(&thread_id, params).await,
         "bundle_events_scan" => client.bundle_events_scan(&thread_id, params).await,
         "author_item" => client.author_item(&thread_id, params).await,
+        "publish_state_anchor" => client.publish_state_anchor(&thread_id, params).await,
         other => bail!("unknown callback `{other}`"),
     };
 

@@ -47,6 +47,7 @@ fn plant_mock_provider(
     let body = format!(
         r#"family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -1521,6 +1522,7 @@ fn plant_rebind_provider(
     let body = format!(
         r#"family: chat_completions
 capabilities: {{seed: true, temperature: true}}
+reviewed: unreviewed
 transport:
   kind: remote_http
   base_url: "{base_url}"

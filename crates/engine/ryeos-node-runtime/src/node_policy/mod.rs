@@ -355,8 +355,8 @@ pub fn shipped_bundle_staging_record() -> Arc<dyn ErasedNodePolicy> {
         schema: sections::bundle_staging::CURRENT_SCHEMA,
         max_node_bytes: 2 * 1024 * 1024 * 1024,
         max_node_stages: 64,
-        max_key_bytes: 512 * 1024 * 1024,
-        max_key_stages: 16,
+        max_owner_bytes: 512 * 1024 * 1024,
+        max_owner_stages: 16,
     })
 }
 
