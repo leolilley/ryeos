@@ -696,6 +696,15 @@ impl OperatorLineage {
         Ed25519SigningKey::from_seed(&[8; 32])
     }
 
+    /// The seal the node of [`Self::test_node_key`] puts on a document a key
+    /// signed, over `canonical`.
+    #[cfg(test)]
+    pub(crate) fn test_node_seal(canonical: &[u8]) -> Option<String> {
+        Some(crate::offline_operation::contract::encode_signature(
+            &Self::test_node_key().sign(canonical),
+        ))
+    }
+
     /// A lineage of one operator, the issuer, with no successors, on the
     /// node whose key is [`Self::test_node_key`].
     #[cfg(test)]
@@ -776,7 +785,18 @@ impl OperatorLineage {
         request: Option<&SignedRequest>,
         operations: &[&str],
         claimed_operator: &str,
+        node_seal: Option<&str>,
     ) -> Result<()> {
+        // A document a key signed is trusted only as one this node installed:
+        // a registry key alone (an item signer, say) cannot place one.
+        crate::apply_authority::require_node_seal(
+            authority,
+            node_seal,
+            &self.node_key,
+            canonical,
+            CAPACITY_DOCUMENT_UNSEALED,
+            "the capacity document",
+        )?;
         let lookup = |fingerprint: &str| -> Result<PublicKey> {
             self.registry
                 .iter()
@@ -810,6 +830,9 @@ impl OperatorLineage {
         Ok(())
     }
 }
+
+/// The refusal of a key-signed capacity document this node never sealed.
+pub(crate) const CAPACITY_DOCUMENT_UNSEALED: &str = "capacity_document_unsealed";
 
 /// Resealing preserves an already operator-signed issuance. It never adopts
 /// unsigned records, creates missing stores, or derives a grant from a ceiling.
@@ -1263,6 +1286,10 @@ pub(crate) struct ReissuanceDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) request: Option<SignedRequest>,
     pub(crate) signature: String,
+    /// The node's seal over the canonical body, written as it installs a
+    /// document a key signed; a node-signed document carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) node_seal: Option<String>,
 }
 
 /// Refuse, by name and with its cure, a capacity document of a shape this
@@ -1337,6 +1364,7 @@ pub(crate) fn verify_reissuance_document(
         document.request.as_ref(),
         REISSUANCE_OPERATIONS,
         &body.operator_fingerprint,
+        document.node_seal.as_deref(),
     )?;
     Ok(body)
 }
@@ -2741,6 +2769,7 @@ mod issuance_digest_tests {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         }
@@ -2847,6 +2876,7 @@ mod issuance_digest_tests {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         };

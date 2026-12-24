@@ -642,9 +642,10 @@ impl<'lock> StoppedCapacityAccount<'lock> {
         };
         let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
         let document = ReissuanceDocument {
-            body,
             request: identity.signer.request(),
             signature: identity.signer.sign(canonical.as_bytes()),
+            node_seal: identity.signer.node_seal(canonical.as_bytes()),
+            body,
         };
         let document_bytes = serde_json::to_vec(&document)?;
         ensure!(
@@ -1361,6 +1362,7 @@ mod controls {
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
             ),
+            node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
         })
         .unwrap();
         std::fs::write(f.document_path(), &document).unwrap();

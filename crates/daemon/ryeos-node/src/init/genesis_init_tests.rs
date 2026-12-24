@@ -152,6 +152,7 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
     let grant = state
         .join(".ryeos/node/auth/authorized_keys")
         .join(format!("{}.toml", report.user_key_fingerprint));
+    let completion_before = fs::read(init_completion_path(&state)).unwrap();
     fs::remove_file(&grant).unwrap();
     // The later run signs a new completion, and its key is judged against
     // the grant it holds now: none.
@@ -164,6 +165,45 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         !grant.exists(),
         "a lost genesis grant is not written again by a later run"
     );
+    assert_eq!(
+        fs::read(init_completion_path(&state)).unwrap(),
+        completion_before,
+        "a refused run leaves the earlier completion as it was"
+    );
+    verify_init_completion(&state)
+        .expect("the earlier completion still verifies")
+        .expect("completion present");
+}
+
+#[test]
+fn a_run_over_an_initialized_node_by_a_key_holding_its_grant_reseals_and_writes_no_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let grant = state
+        .join(".ryeos/node/auth/authorized_keys")
+        .join(format!("{}.toml", report.user_key_fingerprint));
+    let grant_before = fs::read(&grant).unwrap();
+    let again = run_init(&make_opts(&state)).expect("init again by the key holding its grant");
+    assert_eq!(again.user_key_fingerprint, report.user_key_fingerprint);
+    assert_eq!(
+        fs::read(&grant).unwrap(),
+        grant_before,
+        "no grant is written"
+    );
+    // The new completion is the key's, judged against its grant, and sealed
+    // by the node.
+    let document: serde_json::Value =
+        serde_json::from_slice(&fs::read(init_completion_path(&state)).unwrap()).unwrap();
+    assert_eq!(document["body"]["authority"]["signed_by"], "key");
+    assert_eq!(
+        document["body"]["authority"]["key_fingerprint"],
+        report.user_key_fingerprint
+    );
+    assert!(document["node_seal"].is_string(), "{document:#}");
+    verify_init_completion(&state)
+        .expect("the new completion verifies")
+        .expect("completion present");
 }
 
 #[test]

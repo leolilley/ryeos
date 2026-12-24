@@ -157,6 +157,10 @@ struct ReanchorDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<SignedRequest>,
     signature: String,
+    /// The node's seal over the canonical body, written as it installs a
+    /// document a key signed; a node-signed document carries none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node_seal: Option<String>,
 }
 
 fn document_name(document_digest: &str) -> String {
@@ -213,6 +217,7 @@ fn verify_document(
             MOVE_OPERATIONS
         },
         &body.operator_fingerprint,
+        document.node_seal.as_deref(),
     )?;
     Ok(body)
 }
@@ -643,6 +648,7 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
             let document = ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             };
             let document_bytes = serde_json::to_vec(&document)?;
@@ -1121,6 +1127,7 @@ fn publish_or_adopt(
     let document = ReanchorDocument {
         request: identity.signer.request(),
         signature: identity.signer.sign(canonical.as_bytes()),
+        node_seal: identity.signer.node_seal(canonical.as_bytes()),
         body,
     };
     let document_bytes = serde_json::to_vec(&document)?;
@@ -1448,6 +1455,7 @@ mod controls {
                     "ed25519:{}",
                     base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
+                node_seal: OperatorLineage::test_node_seal(canonical.as_bytes()),
             })
             .unwrap()
         }
@@ -1535,6 +1543,7 @@ mod controls {
             let bytes = serde_json::to_vec(&ReanchorDocument {
                 request: signer.request(),
                 signature: signer.sign(canonical.as_bytes()),
+                node_seal: signer.node_seal(canonical.as_bytes()),
                 body,
             })
             .unwrap();
@@ -1604,6 +1613,7 @@ mod controls {
             body: f.body(&f.original, None, 2, 1, 0),
             request: None,
             signature: "ed25519:AA==".to_owned(),
+            node_seal: None,
         })
         .unwrap();
         body["body"]["schema"] = "ryeos/native-capacity-reanchor/v2".into();

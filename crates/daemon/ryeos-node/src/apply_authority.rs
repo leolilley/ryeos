@@ -143,6 +143,17 @@ impl DocumentSigner<'_> {
         encode_signature(&key.sign(canonical))
     }
 
+    /// The node's seal over `canonical`, for a document a key signed: the
+    /// node's own signature, made as it installs the document, so start can
+    /// tell a document this node installed from one a key signed and someone
+    /// placed on the volume. A node-signed document needs none.
+    pub fn node_seal(&self, canonical: &[u8]) -> Option<String> {
+        match self {
+            Self::Key(judged) => Some(encode_signature(&judged.node_key.sign(canonical))),
+            _ => None,
+        }
+    }
+
     /// The fingerprint of the operator whose consent this document records:
     /// the operator key's own, or the request signer's. A node-alone
     /// signature records none.
@@ -157,6 +168,34 @@ impl DocumentSigner<'_> {
     }
 }
 
+/// Refuse a key-signed document the node did not seal: one a key signed and
+/// someone placed on the volume without this node installing it. `code`
+/// names the refusal and `what` the document. A node-signed document needs
+/// no seal.
+pub fn require_node_seal(
+    authority: &Authority,
+    node_seal: Option<&str>,
+    node_key: &lillux::crypto::PublicKey,
+    canonical: &[u8],
+    code: &str,
+    what: &str,
+) -> Result<()> {
+    if !matches!(authority, Authority::Key { .. }) {
+        return Ok(());
+    }
+    let seal = node_seal.with_context(|| {
+        format!("{code}: {what} is signed by a key and carries no node seal, so this node never installed it")
+    })?;
+    let seal = crate::offline_operation::contract::decode_signature(seal)
+        .with_context(|| format!("{code}: the node seal on {what} is not readable"))?;
+    node_key.verify(canonical, &seal).with_context(|| {
+        format!(
+            "{code}: the node seal on {what} does not verify under this node's key, so this \
+             node never installed it"
+        )
+    })
+}
+
 /// The code of the refusal of a key whose grant does not hold the scope of
 /// the operation a document records.
 pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
@@ -167,6 +206,9 @@ pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
 pub struct JudgedKey<'a> {
     key: &'a Ed25519SigningKey,
     grant_digest: String,
+    /// The node's own key, read when the grant was judged on this node: it
+    /// seals each document the key signs, as the node installing it.
+    node_key: Ed25519SigningKey,
 }
 
 impl<'a> JudgedKey<'a> {
@@ -187,9 +229,14 @@ impl<'a> JudgedKey<'a> {
         Self {
             key,
             grant_digest: TEST_GRANT_DIGEST.to_owned(),
+            node_key: Ed25519SigningKey::from_seed(&TEST_NODE_SEED),
         }
     }
 }
+
+/// The seed of the node key [`JudgedKey::unjudged_for_tests`] seals with.
+#[cfg(test)]
+pub(crate) const TEST_NODE_SEED: [u8; 32] = [8; 32];
 
 /// Judge, now, whether `key`'s stored grant on the node at `app_root` holds
 /// the exact offline scope of `operation`, through the one check offline
@@ -241,6 +288,7 @@ pub fn judge_key<'a>(
     Ok(JudgedKey {
         key,
         grant_digest: grant.source_file_hash,
+        node_key: node.signing_key().clone(),
     })
 }
 

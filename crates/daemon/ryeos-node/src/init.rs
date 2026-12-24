@@ -674,18 +674,13 @@ fn require_node_seal(
     node_key: &lillux::crypto::PublicKey,
     canonical: &[u8],
 ) -> Result<()> {
-    if !matches!(authority, crate::apply_authority::Authority::Key { .. }) {
-        return Ok(());
-    }
-    let seal = node_seal.context(
-        "init_completion_unsealed: the init completion is signed by a key and carries no node \
-         seal, so this node never installed it",
-    )?;
-    let seal = crate::offline_operation::contract::decode_signature(seal)
-        .context("init_completion_unsealed: the node seal is not readable")?;
-    node_key.verify(canonical, &seal).context(
-        "init_completion_unsealed: the node seal on the init completion does not verify under \
-         this node's key, so this node never installed it",
+    crate::apply_authority::require_node_seal(
+        authority,
+        node_seal,
+        node_key,
+        canonical,
+        "init_completion_unsealed",
+        "the init completion",
     )
 }
 
@@ -2444,14 +2439,8 @@ fn write_init_completion(
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
-    let node_seal = match &body.authority {
-        crate::apply_authority::Authority::Key { .. } => node_seal_for(
-            &body.authority,
-            &load_node_signing_key(app_root)?,
-            canonical.as_bytes(),
-        ),
-        _ => None,
-    };
+    // A key-signed completion is sealed by the node installing it.
+    let node_seal = signer.node_seal(canonical.as_bytes());
     let document = InitCompletionDocument {
         request: signer.request(),
         signature: signer.sign(canonical.as_bytes()),
@@ -5694,6 +5683,7 @@ mod tests {
         let old_grant = grants.join(format!("{old_fp}.toml"));
         // Init wrote the operator's genesis grant; the rotation replaces it.
         let old_key = lillux::crypto::load_signing_key(&root.operator_signing_key_path()).unwrap();
+        let old_pem = std::fs::read(root.operator_signing_key_path()).unwrap();
         assert!(old_grant.exists());
 
         // The genesis grant states where its key is held, so the succession
@@ -5836,9 +5826,30 @@ mod tests {
         .expect("rerun");
         assert_eq!(again["already_rotated"], true);
 
-        // A later init keeps the rotated operator.
+        // A later init by the new key passes: its grant holds the act.
         let later = run_init(&make_opts(&state, &user)).expect("init after rotation");
         assert_eq!(later.user_key_fingerprint, new_fp);
+
+        // A later init by the retired key is refused: it holds no grant now,
+        // and the completion stays the one the new key signed.
+        let key_path = root.operator_signing_key_path();
+        let new_pem = std::fs::read(&key_path).unwrap();
+        let before = std::fs::read(init_completion_path(&state)).unwrap();
+        std::fs::write(&key_path, &old_pem).unwrap();
+        let refused = run_init(&make_opts(&state, &user)).expect_err("the retired key");
+        std::fs::write(&key_path, &new_pem).unwrap();
+        assert!(
+            format!("{refused:#}").contains(crate::apply_authority::CAPABILITY_MISSING),
+            "{refused:#}"
+        );
+        assert_eq!(std::fs::read(init_completion_path(&state)).unwrap(), before);
+        assert!(
+            !old_grant.exists(),
+            "no grant is written for the retired key"
+        );
+        verify_init_completion(&state)
+            .expect("the completion still verifies")
+            .expect("completion present");
     }
 
     #[test]
