@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T05:25:03Z:cdbcb32dd20cb52f58f0c3230b0d9e5968fa7e7b671634e66e18fd0906839a97:ed25519.DBuJVTU5yFSiC4TEmQ/DKdYrBgYSaxX7gyxKx8cH9tPhuFPvCWKwTwcSfAJVBtFOmaS5Dn8TyzqdwZzTJlMMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T05:33:53Z:f389b83e2283259827769fa635972ed9c2ca5a0a37b9534c0bc7886279b937d2:ed25519.L93Tb9loBO0mYK4yOHVUBo4OuykwOpoxNtCpUGuC1pRz9mXYiqZobb1ThmJv3mUPcCPvqj3myim5NJ3I89NeBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The sentence and tone the node moment shows for each fact the node capability service reports.
@@ -56,7 +56,7 @@ host_classes:
     tone: warn
   hosted:
     label: A hosted service
-    detail: It runs on a hosted machine that cannot keep jobs apart.
+    detail: It runs on a hosted machine. What the node does to separate jobs is told by its isolation mode.
     tone: none
 proof_states:
   provided:

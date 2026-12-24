@@ -302,6 +302,21 @@ mod tests {
                 "{name}: {entry:?}"
             );
         }
+        // A host class is the owner's policy choice, not proof of what the
+        // machine can do, so it says neither that jobs are kept apart nor that
+        // the host cannot keep them apart.
+        for (name, entry) in &wording.host_classes {
+            let text = format!(
+                "{} {}",
+                entry.label,
+                entry.detail.as_deref().unwrap_or_default()
+            )
+            .to_lowercase();
+            assert!(
+                !says_kept_apart(entry) && !text.contains("cannot keep"),
+                "{name}: {entry:?}"
+            );
+        }
         for (name, entry) in &wording.isolation_modes {
             assert_eq!(
                 says_kept_apart(entry),
