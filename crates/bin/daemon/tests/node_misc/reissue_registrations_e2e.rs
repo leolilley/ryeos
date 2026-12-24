@@ -17,6 +17,7 @@ fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", app_root)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", home)
         .env("NO_COLOR", "1")
         .env_remove("RYEOS_CLIENT_KEY")
@@ -185,8 +186,12 @@ fn fingerprint_of_key(app_root: &Path) -> String {
     .to_owned()
 }
 
+/// What a person does on a node set up before the operation existed: the
+/// control directory is renamed by hand, `ryeos init` tops up the first
+/// holder's grant (and is shown not to touch the registrations), the command
+/// re-points them, and the node starts, reads running and stops.
 #[test]
-fn a_node_renamed_by_hand_re_issues_its_registrations_after_the_first_holders_top_up() {
+fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     let dir = tempfile::tempdir().unwrap();
     let app_root = dir.path().join("node");
     let home = dir.path().join("home");
@@ -195,40 +200,51 @@ fn a_node_renamed_by_hand_re_issues_its_registrations_after_the_first_holders_to
     let first = report(&init(&app_root, &home, None));
     let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
     let node_fingerprint = fingerprint_of_key(&app_root);
-    // The node as it stood before the operation existed and before the
-    // rename: registrations naming the old directory, a grant without the
-    // command's capability.
+    // The node as it stood before the operation existed: registrations naming
+    // the old `.ai` directory and a grant without the command's capability.
     plant_old_registrations(&app_root);
     drop_scope(&app_root, &holder);
+    // The person renames the control directory by hand: it was `.ai`, it is
+    // `.ryeos`.
+    std::fs::rename(app_root.join(".ryeos"), app_root.join(".ai")).unwrap();
+    std::fs::rename(app_root.join(".ai"), app_root.join(".ryeos")).unwrap();
     let planted = registration_paths(&app_root);
     assert!(
         planted.iter().all(|path| path.contains("/.ai/")),
         "{planted:?}"
     );
+    let planted_bytes = registration_bytes(&app_root);
 
-    // Without the top-up the command is refused for the missing capability.
+    // Without the top-up the command is refused, with the typed code and the
+    // missing scope.
     let refused = reissue(&app_root, &home);
     assert!(!refused.status.success(), "{}", printed(&refused));
-    assert!(printed(&refused).contains(SCOPE), "{}", printed(&refused));
+    let refusal = printed(&refused);
+    assert!(
+        refusal.contains(
+            ryeos_node::offline_operation::contract::RefusalReason::ScopeNotGranted.code()
+        ),
+        "{refusal}"
+    );
+    assert!(refusal.contains(SCOPE), "{refusal}");
 
+    // `ryeos init` on the renamed node: a bare run lists the addition and
+    // changes nothing; the confirmed run adds it. Neither touches the
+    // registrations.
     let shown = report(&init(&app_root, &home, None));
     let list = &shown["first_holder_scope_additions"];
     assert_eq!(list["applied"], false, "{shown}");
+    assert_eq!(registration_bytes(&app_root), planted_bytes, "a bare init");
     let digest = list["confirmation"].as_str().unwrap().to_owned();
     let added = report(&init(&app_root, &home, Some(&digest)));
     assert_eq!(
         added["first_holder_scope_additions"]["applied"], true,
         "{added}"
     );
-
-    // The control directory was renamed by hand: the registrations still name
-    // the old directory. (Planted after the top-up, which runs an init that
-    // reads them, so the init sees the node whole.)
-    plant_old_registrations(&app_root);
-    let planted = registration_paths(&app_root);
-    assert!(
-        planted.iter().all(|path| path.contains("/.ai/")),
-        "{planted:?}"
+    assert_eq!(
+        registration_bytes(&app_root),
+        planted_bytes,
+        "the confirmed init"
     );
 
     // The command now runs with the node's own key and moves each path.
@@ -242,20 +258,51 @@ fn a_node_renamed_by_hand_re_issues_its_registrations_after_the_first_holders_to
     );
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
 
-    // The node is whole again: its doctor passes.
+    // Doctor, with its bundle checks, passes.
     let doctor = ryeos(
         &app_root,
         &home,
-        &[
-            "node",
-            "doctor",
-            "--no-bundles",
-            "--app-root",
-            text(&app_root),
-            "--json",
-        ],
+        &["node", "doctor", "--app-root", text(&app_root), "--json"],
     );
     assert!(doctor.status.success(), "{}", printed(&doctor));
+
+    // The node starts, reads running, and stops.
+    let start = ryeos(&app_root, &home, &["start", "--app-root", text(&app_root)]);
+    assert!(start.status.success(), "{}", printed(&start));
+    let mut running = false;
+    for _ in 0..60 {
+        let status = ryeos(
+            &app_root,
+            &home,
+            &["node", "status", "--json", "--app-root", text(&app_root)],
+        );
+        if let Ok(value) = serde_json::from_slice::<Value>(&status.stdout)
+            && value.get("Running").is_some()
+        {
+            running = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let stopped = ryeos(&app_root, &home, &["stop", "--app-root", text(&app_root)]);
+    assert!(running, "the node never read running");
+    assert!(stopped.status.success(), "{}", printed(&stopped));
+    assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+}
+
+fn registration_bytes(app_root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(app_root.join(".ryeos/node/bundles")).expect("registrations") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_some_and(|ext| ext == "yaml") {
+            files.push((
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&path).expect("registration"),
+            ));
+        }
+    }
+    files.sort();
+    files
 }
 
 fn reissue(app_root: &Path, home: &Path) -> Output {
