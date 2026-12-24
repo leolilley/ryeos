@@ -11,6 +11,8 @@
 
 use std::path::Path;
 
+pub use ryeos_bundle_publication_contract::BundleTarget;
+
 use anyhow::Context as _;
 use ryeos_bundle_publication_contract::{
     BUNDLE_CATALOG_PUBLICATION_KIND, BUNDLE_CATALOG_PUBLICATION_SCHEMA,
@@ -18,10 +20,10 @@ use ryeos_bundle_publication_contract::{
     BUNDLE_GENERATION_KIND, BUNDLE_GENERATION_RELEASE_CLAIM, BUNDLE_GENERATION_SCHEMA,
     BUNDLE_PUBLICATION_POLICY, BUNDLE_SET_KIND, BUNDLE_SET_RELEASE_CLAIM, BUNDLE_SET_SCHEMA,
     BundleBuildProfile, BundleCatalogPublication, BundleCatalogSnapshot, BundleGeneration,
-    BundleSet, BundleSetEntry, BundleTarget, MigrationRequirement,
-    PUBLISHER_MATERIALIZATION_RESULT_KIND, PUBLISHER_MATERIALIZATION_RESULT_SCHEMA,
-    PublisherMaterializationResult, PublisherMutationContract, SUBSTRATE_RELEASE_CLAIM,
-    SUBSTRATE_RELEASE_KIND, SUBSTRATE_RELEASE_SCHEMA, SetCatalogChannel, SubstrateRelease,
+    BundleSet, BundleSetEntry, MigrationRequirement, PUBLISHER_MATERIALIZATION_RESULT_KIND,
+    PUBLISHER_MATERIALIZATION_RESULT_SCHEMA, PublisherMaterializationResult,
+    PublisherMutationContract, SUBSTRATE_RELEASE_CLAIM, SUBSTRATE_RELEASE_KIND,
+    SUBSTRATE_RELEASE_SCHEMA, SetCatalogChannel, SubstrateRelease,
 };
 use ryeos_state::{
     external_content::products::accepted_result::{
@@ -36,7 +38,10 @@ use ryeos_state::{
 };
 use serde_json::{Value, json};
 
-use super::consumer::{ConsumerPublicationPolicy, ResolvedSetCoordinate};
+use super::consumer::{
+    ConsumerPublicationPolicy, NodeSignedSelections, ResolvedSetCoordinate,
+    verify_deployment_signature,
+};
 use super::{
     BundleReleaseEvidenceProof, PublisherMaterializationProof, ReleasePolicyBinding, tree,
 };
@@ -93,6 +98,13 @@ impl Signer for TestPublisher {
 pub struct TestPublisherPolicy {
     publisher_fingerprint: String,
     publisher_key: lillux::crypto::PublicKey,
+    deployment: Option<Deployment>,
+}
+
+struct Deployment {
+    operator_fingerprint: String,
+    operator_key: lillux::crypto::PublicKey,
+    node_signed: Option<NodeSignedSelections>,
 }
 
 impl TestPublisherPolicy {
@@ -100,7 +112,25 @@ impl TestPublisherPolicy {
         Self {
             publisher_fingerprint: publisher.fingerprint().to_owned(),
             publisher_key: publisher.public_key(),
+            deployment: None,
         }
+    }
+
+    /// Judge deployment selections as the node's policy does: the operator's
+    /// signature stands, and a node-signed one stands behind its applied
+    /// request.
+    pub fn judging_deployments(
+        mut self,
+        operator_fingerprint: String,
+        operator_key: lillux::crypto::PublicKey,
+        node_signed: Option<NodeSignedSelections>,
+    ) -> Self {
+        self.deployment = Some(Deployment {
+            operator_fingerprint,
+            operator_key,
+            node_signed,
+        });
+        self
     }
 }
 
@@ -118,8 +148,17 @@ impl ConsumerPublicationPolicy for TestPublisherPolicy {
         attestation.verify_with_key(&self.publisher_key)
     }
 
-    fn verify_deployment_attestation(&self, _attestation: &Attestation) -> anyhow::Result<()> {
-        anyhow::bail!("the test publisher policy judges no deployment selection")
+    fn verify_deployment_attestation(&self, attestation: &Attestation) -> anyhow::Result<()> {
+        let deployment = self
+            .deployment
+            .as_ref()
+            .context("the test publisher policy was not given a deployment judge")?;
+        verify_deployment_signature(
+            attestation,
+            &deployment.operator_fingerprint,
+            &deployment.operator_key,
+            deployment.node_signed.as_ref(),
+        )
     }
 }
 

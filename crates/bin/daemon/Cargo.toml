@@ -111,7 +111,7 @@ lillux = { workspace = true, features = ["test-support"] }
 ryeosd = { path = ".", features = ["test-support"] }
 ryeos-node-runtime = { workspace = true, features = ["test-support"] }
 ryeos-node = { workspace = true, features = ["test-support"] }
-ryeos-api = { workspace = true, features = ["handoff-test-support"] }
+ryeos-api = { workspace = true, features = ["handoff-test-support", "test-support"] }
 ryeos-app = { workspace = true, features = ["test-support"] }
 ryeos-engine = { workspace = true, features = ["test-support"] }
 ryeos-scheduler = { workspace = true, features = ["test-support"] }

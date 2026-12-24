@@ -1434,6 +1434,12 @@ impl<'a> Applier<'a> {
                     if persists {
                         self.store.save_pending(pending)?;
                     }
+                    #[cfg(feature = "test-support")]
+                    if super::test_stop::take() {
+                        return Err(anyhow!(
+                            "stopped after the receipt and before the effect, as a kill would"
+                        ));
+                    }
                     receipt
                 };
                 let with_receipt = HandlerContext {

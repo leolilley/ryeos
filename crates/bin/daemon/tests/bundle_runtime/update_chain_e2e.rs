@@ -1,0 +1,356 @@
+//! A `node.bundle-set.update` on a real node, end to end, on a set the test
+//! signed itself: the stage, the prepare and the signed receipt run in this
+//! process as the node's own code runs them, the run stops where a kill after
+//! the receipt would, and the real, unmodified daemon then starts and runs
+//! recovery, the effect and boot in their true order.
+//!
+//! No real start runs the prepare: it needs the node's pinned catalog, a
+//! publisher the node trusts and the release pipeline's evidence, none of
+//! which a test node has, and the prepare is a step the person's request
+//! already waits for before it is queued for a start. What the start does run
+//! is everything after the receipt, and the receipt, the signed prepared
+//! record and the staged sources it reads are the ones a real prepare writes.
+//! The release evidence is the only thing replaced, by a proof that accepts it
+//! and says so by its name.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+
+use common::DaemonHarness;
+use common::fast_fixture::FastFixture;
+use ryeos_app::bundle_publication::ReleasePolicyBinding;
+use ryeos_app::bundle_publication::consumer::ResolvedSetCoordinate;
+use ryeos_app::bundle_publication::test_publication::{
+    BundleTarget, PublishedSet, SetSpec, TestPublisher, publish_set,
+};
+
+use ryeos_node::bundle_set_update::BundleSetUpdateSelection;
+use ryeos_node::offline_operation::apply::apply_pending_offline_operations;
+use ryeos_node::offline_operation::bundle_set_update_op::BundleSetUpdateArguments;
+use ryeos_node::offline_operation::host::{BundleSetUpdatePrepare, ImageSeed, OfflineHost};
+use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
+use serde_json::Value;
+
+const OPERATION: &str = "node.bundle-set.update";
+const NAMESPACE: &str = "official";
+const SET_NAME: &str = "development";
+
+fn publisher() -> TestPublisher {
+    TestPublisher::from_seed(0x71)
+}
+
+fn binding() -> ReleasePolicyBinding {
+    ReleasePolicyBinding {
+        catalog_namespace: NAMESPACE.to_owned(),
+        bundle_publication_policy_section_digest: "8".repeat(64),
+        trust_epoch: 1,
+    }
+}
+
+/// Stands for the daemon's startup, with the update's prepare judged by the
+/// test publisher.
+struct TestHost;
+
+impl OfflineHost for TestHost {
+    fn image_seed(&self) -> Option<ImageSeed> {
+        None
+    }
+
+    fn applies_daemon_start_only(&self) -> bool {
+        true
+    }
+
+    fn scheduler_history_participant(
+        &self,
+        _app_root: &Path,
+    ) -> anyhow::Result<
+        Option<Box<dyn ryeos_app::execution_history_reset::SchedulerHistoryResetParticipant>>,
+    > {
+        Ok(None)
+    }
+
+    fn prepare_bundle_set_update(
+        &self,
+        request: BundleSetUpdatePrepare<'_>,
+    ) -> anyhow::Result<ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest> {
+        ryeos_api::remote::test_publication::prepare_under_test_publisher(
+            request,
+            &publisher(),
+            binding(),
+        )
+    }
+}
+
+/// A bundle whose signed manifest the node loads, at `version`.
+fn extra_tree(root: &Path, fixture: &FastFixture, version: &str) -> std::path::PathBuf {
+    let dir = root.join(format!("extra-{version}"));
+    std::fs::create_dir_all(dir.join(".ryeos")).expect("tree dir");
+    let manifest = format!(
+        "name: extra\nversion: {version}\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+    );
+    std::fs::write(
+        dir.join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            &manifest,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )
+    .expect("write the signed manifest");
+    dir
+}
+
+fn publish(app_root: &Path, extra: &Path, sequence: u64, previous: Option<String>) -> PublishedSet {
+    let cas = ryeos_node::bundle_set_update::open_stopped_bundle_cas(app_root).expect("the CAS");
+    let substrate = ryeos_node::load_verified_substrate_identity(app_root).expect("substrate");
+    let core = app_root.join(ryeos_engine::AI_DIR).join("bundles/core");
+    publish_set(
+        &cas,
+        &SetSpec {
+            publisher: &publisher(),
+            binding: binding(),
+            set_name: SET_NAME,
+            target: BundleTarget::Portable,
+            substrate_protocol: substrate.protocol,
+            substrate_image_digest: &substrate.image_digest,
+            sequence,
+            previous_publication_attestation_hash: previous,
+            bundles: vec![("core", core.as_path()), ("extra", extra)],
+        },
+    )
+    .expect("sign the set")
+}
+
+fn arguments(coordinate: &ResolvedSetCoordinate, expected: &str) -> BundleSetUpdateArguments {
+    BundleSetUpdateArguments {
+        catalog_remote: "release".to_owned(),
+        catalog_namespace: NAMESPACE.to_owned(),
+        selection: BundleSetUpdateSelection::Exact {
+            catalog_publication_attestation_hash: coordinate
+                .catalog_publication_attestation_hash
+                .clone(),
+            catalog_publication_hash: coordinate.catalog_publication_hash.clone(),
+            catalog_snapshot_hash: coordinate.catalog_snapshot_hash.clone(),
+            set_attestation_hash: coordinate.set_attestation_hash.clone(),
+            set_hash: coordinate.set_hash.clone(),
+        },
+        allow_catalog_rollback: false,
+        expected_bundle_set: expected.to_owned(),
+    }
+}
+
+async fn get_signed(b: &DaemonHarness, path: &str) -> Value {
+    let user_key = b.user_key.as_ref().expect("fast fixture operator key");
+    let node_key = b.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new().get(format!("http://{}{path}", b.bind));
+    for (name, value) in
+        common::build_signed_headers_for_bytes(user_key, node_key, "GET", path, b"")
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("get");
+    assert!(
+        response.status().is_success(),
+        "{path}: {}",
+        response.status()
+    );
+    response.json().await.expect("json")
+}
+
+/// Sign the update against the running node's present facts and queue it on
+/// the operator socket. Returns the request digest.
+async fn queue_update(b: &DaemonHarness, arguments: &BundleSetUpdateArguments) -> String {
+    let report = get_signed(b, "/offline-operations/facts").await;
+    let facts = report["facts"].as_object().expect("facts object");
+    let spec = ryeos_node::offline_operation::table::lookup(OPERATION).expect("operation");
+    let pins = ryeos_node::offline_operation::facts::MANDATORY_FACTS
+        .iter()
+        .chain(spec.preconditions)
+        .map(|fact| {
+            (
+                (*fact).to_owned(),
+                facts[*fact].as_str().expect("fact value").to_owned(),
+            )
+        })
+        .collect();
+    let key = b.user_key.clone().expect("operator key");
+    let delivery: Delivery = sign_request_now(
+        SignDraft {
+            node_fingerprint: report["node_fingerprint"]
+                .as_str()
+                .expect("node fingerprint")
+                .to_owned(),
+            operation: OPERATION.to_owned(),
+            arguments: serde_json::to_value(arguments).expect("arguments"),
+            inputs: Default::default(),
+            expected_result: Default::default(),
+            pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
+            lifetime_minutes: None,
+            grant: ryeos_node::offline_operation::sign::signer_authority(
+                &report,
+                report["signer"]["fingerprint"].as_str().expect("signer"),
+            )
+            .expect("the signing key holds a grant on the node"),
+        },
+        &key,
+    )
+    .expect("sign the request");
+    let digest = delivery.request.digest().expect("request digest");
+    let (status, reply) = b
+        .post_json_on_operator_socket(
+            "/offline-operations",
+            serde_json::to_value(&delivery).expect("delivery json"),
+        )
+        .await
+        .expect("post the request");
+    assert!(status.is_success(), "{status}: {reply}");
+    digest
+}
+
+fn node_identity(app_root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
+    ryeos_node_runtime::identity::NodeIdentity::load(
+        &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path(),
+    )
+    .expect("node identity")
+}
+
+fn stage(
+    app_root: &Path,
+    digest: &str,
+    arguments: &BundleSetUpdateArguments,
+    c: &ResolvedSetCoordinate,
+) {
+    ryeos_api::remote::test_publication::stage_under_test_publisher(
+        app_root,
+        digest,
+        arguments,
+        &node_identity(app_root),
+        &publisher(),
+        binding(),
+        c.clone(),
+    )
+    .expect("stage the set");
+}
+
+/// What a person does to learn the set an update builds: ask with a digest
+/// that cannot match, and read the one the refusal names.
+async fn built_set_digest(b: &mut DaemonHarness, published: &PublishedSet) -> String {
+    let coordinate = &published.coordinate;
+    let probe = arguments(coordinate, &"0".repeat(64));
+    let digest = queue_update(b, &probe).await;
+    b.stop_gracefully().await.expect("stop the node");
+    stage(&b.state_path, &digest, &probe, coordinate);
+    let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
+    let refusal = report.refused.first().expect("the probe is refused");
+    let detail = format!("{refusal:?}");
+    let built = detail
+        .split("builds installed set ")
+        .nth(1)
+        .and_then(|rest| rest.get(..64))
+        .unwrap_or_else(|| panic!("the refusal names the built set: {detail}"))
+        .to_owned();
+    b.respawn_with(|_| {}).await.expect("the node boots again");
+    built
+}
+
+/// Run one update through the stage, the prepare and the receipt in this
+/// process, stopped before the effect; then let the real daemon finish it.
+async fn update(b: &mut DaemonHarness, published: &PublishedSet) -> String {
+    let built = built_set_digest(b, published).await;
+    let args = arguments(&published.coordinate, &built);
+    let digest = queue_update(b, &args).await;
+    b.stop_gracefully().await.expect("stop the node");
+    stage(&b.state_path, &digest, &args, &published.coordinate);
+    ryeos_node::offline_operation::test_stop::stop_before_next_effect();
+    let report = apply_pending_offline_operations(&b.state_path, &TestHost).expect("apply");
+    assert!(
+        report.applied.is_empty(),
+        "the run stopped before the effect: {:?}",
+        report.applied
+    );
+    let node = node_identity(&b.state_path);
+    let receipts =
+        ryeos_node::offline_operation::read_receipts(&b.state_path, &node).expect("ledger");
+    assert!(
+        receipts
+            .receipts
+            .iter()
+            .any(|receipt| receipt.body.request_digest == digest),
+        "the receipt is in the ledger"
+    );
+    // The real daemon's start runs recovery, the effect and boot.
+    b.respawn_with(|_| {})
+        .await
+        .expect("the node boots with the update applied");
+    digest
+}
+
+fn assert_applied(b: &DaemonHarness, version: &str) {
+    let app_root = &b.state_path;
+    let registration = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/bundles/extra.yaml");
+    assert!(registration.is_file(), "the update's bundle is registered");
+    let manifest = std::fs::read_to_string(
+        app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles/extra/.ryeos/manifest.yaml"),
+    )
+    .expect("the installed manifest");
+    assert!(
+        manifest.contains(&format!("version: {version}")),
+        "{manifest}"
+    );
+    ryeos_node::init::verify_init_completion(app_root)
+        .expect("the completion verifies")
+        .expect("a completion exists");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_receipted_in_process_is_finished_by_the_real_daemons_start_and_boots_twice_more()
+{
+    let (mut b, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {})
+        .await
+        .expect("start the node");
+    let scratch = tempfile::tempdir().expect("scratch");
+    b.stop_gracefully().await.expect("stop to publish");
+    let one = publish(
+        &b.state_path,
+        &extra_tree(scratch.path(), &fixture, "1.0.0"),
+        0,
+        None,
+    );
+    b.respawn_with(|_| {}).await.expect("start again");
+    let first = update(&mut b, &one).await;
+    assert_applied(&b, "1.0.0");
+    for _ in 0..2 {
+        b.stop_gracefully().await.expect("stop");
+        b.respawn_with(|_| {})
+            .await
+            .expect("start with nothing pending");
+        assert_applied(&b, "1.0.0");
+        let key = node_identity(&b.state_path).signing_key().public_key();
+        assert!(
+            ryeos_node::bundle_set_update_prepared::read(&b.state_path, &first, &key)
+                .expect("read the prepared record")
+                .is_none(),
+            "no prepared record is left"
+        );
+    }
+    // A second update on top of the selection the node signed.
+    b.stop_gracefully().await.expect("stop to publish");
+    let two = publish(
+        &b.state_path,
+        &extra_tree(scratch.path(), &fixture, "1.1.0"),
+        1,
+        Some(one.coordinate.catalog_publication_attestation_hash.clone()),
+    );
+    b.respawn_with(|_| {}).await.expect("start again");
+    update(&mut b, &two).await;
+    assert_applied(&b, "1.1.0");
+}

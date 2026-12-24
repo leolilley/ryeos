@@ -37,6 +37,8 @@ pub mod seed;
 pub mod sign;
 mod store;
 pub mod table;
+#[cfg(feature = "test-support")]
+pub mod test_stop;
 
 pub use act::{StartSettle, settle_authority_acts};
 pub use apply::{

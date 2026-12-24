@@ -298,7 +298,7 @@ pub(super) struct CasPrepareInput<'a> {
     pub signing: super::bundle_set_update_start::Signing<'a>,
 }
 
-type ActivePublishedSet = Option<(
+pub(super) type ActivePublishedSet = Option<(
     ryeos_app::bundle_set_transaction::ActiveBundleSelection,
     ryeos_bundle_publication_contract::NodeBundleSelection,
     ryeos_bundle_publication_contract::BundleSet,

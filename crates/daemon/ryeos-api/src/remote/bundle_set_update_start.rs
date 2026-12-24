@@ -124,9 +124,9 @@ impl Signing<'_> {
 
 /// The one request whose update is being prepared right now: it stands as an
 /// applied update for exactly this digest and signer, and for nothing else.
-struct ThisRequest {
-    request_digest: String,
-    signer_fingerprint: String,
+pub(super) struct ThisRequest {
+    pub(super) request_digest: String,
+    pub(super) signer_fingerprint: String,
 }
 
 impl consumer::AppliedUpdateLookup for ThisRequest {

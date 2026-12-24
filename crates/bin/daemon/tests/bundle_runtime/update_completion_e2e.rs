@@ -197,3 +197,41 @@ fn a_grant_the_authority_log_never_held_is_refused() {
         "{error}"
     );
 }
+
+#[test]
+fn a_grant_entry_the_log_has_since_trimmed_still_boots_behind_its_checkpoint() {
+    let node = sealed_node();
+    let position = record_grant(&node);
+    let set = "b".repeat(64);
+    apply_update(&node, &set, &set, GRANT, position);
+    // Years later the log keeps neither the entry's body nor its envelope; a
+    // signed checkpoint covers the position, and the start does not refuse.
+    {
+        let lock = StateLock::acquire(&default_lock_path(&node.app_root)).expect("state lock");
+        let mut log =
+            AuthorityLog::open(&node.app_root, &lock, &node.fixture.node, &RETENTION, 1_000)
+                .expect("open the authority log");
+        let actor: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
+        let report = log
+            .trim(
+                &lock,
+                &node.fixture.node,
+                &actor,
+                Retention {
+                    body_retention_secs: 1,
+                    envelope_retention_secs: 1,
+                    max_bytes: 1 << 30,
+                },
+                10_000_000_000,
+            )
+            .expect("trim the log");
+        assert!(
+            report.bodies_removed > 0,
+            "the trim dropped the grant entry's body"
+        );
+    }
+    ryeos_node::init::verify_init_completion(&node.app_root)
+        .expect("a trimmed log does not refuse the start")
+        .expect("completion exists");
+}

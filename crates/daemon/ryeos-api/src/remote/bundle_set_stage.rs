@@ -17,7 +17,12 @@ use ryeos_node::bundle_set_update_stage::{self, BundleSetUpdateStage, STAGE_SCHE
 use ryeos_node::offline_operation::bundle_set_update_op::BundleSetUpdateArguments;
 use ryeos_node_runtime::identity::NodeIdentity;
 
-use super::bundle_set_update::{FetchRequest, RemoteAuthority, admit_substrate_target};
+use ryeos_app::bundle_publication::ReleasePolicyBinding;
+
+use super::bundle_set_update::{
+    ActivePublishedSet, FetchRequest, NodeFacts, RemoteAuthority, Verification,
+    admit_substrate_target, live_identities,
+};
 
 /// Fetch, verify and stage the set a request names; answer with the record
 /// written. A failure queues nothing and leaves no record.
@@ -56,6 +61,50 @@ pub async fn stage_bundle_set_update(
             &cas,
         )
         .await?;
+    let proof = authority.policy.fetched_cas_release_proof(cas.clone())?;
+    stage_from_resolution(
+        app_root,
+        request_digest,
+        arguments,
+        &identity,
+        &NodeFacts {
+            completion: &authority.completion,
+            substrate: &authority.substrate,
+        },
+        &Verification {
+            policy: &authority.policy,
+            materialization: &proof,
+            evidence: &proof,
+            binding: ReleasePolicyBinding {
+                catalog_namespace: arguments.catalog_namespace.clone(),
+                bundle_publication_policy_section_digest: authority
+                    .policy
+                    .release_proof_policy()
+                    .bundle_publication_policy_section_digest
+                    .clone(),
+                trust_epoch: authority.policy.release_proof_policy().trust_epoch,
+            },
+        },
+        &cas,
+        active,
+        resolution,
+    )
+}
+
+/// Everything after the fetch: judge the coordinate and the set with
+/// `verification`, plan it against the live registrations, and write the stage
+/// record signed by the node.
+pub(super) fn stage_from_resolution(
+    app_root: &Path,
+    request_digest: &str,
+    arguments: &BundleSetUpdateArguments,
+    identity: &NodeIdentity,
+    node: &NodeFacts<'_>,
+    verification: &Verification<'_>,
+    cas: &Arc<lillux::CasStore>,
+    active: ActivePublishedSet,
+    resolution: consumer::CatalogResolution,
+) -> anyhow::Result<BundleSetUpdateStage> {
     let coordinate = resolution.coordinate;
     bind_requested_coordinate(&arguments.selection, &coordinate)?;
     if resolution.admission.rollback.is_some()
@@ -66,31 +115,21 @@ pub async fn stage_bundle_set_update(
             "the selected catalog publication is below this node's high-water and the request does not allow a rollback"
         );
     }
-    let binding = ryeos_app::bundle_publication::ReleasePolicyBinding {
-        catalog_namespace: arguments.catalog_namespace.clone(),
-        bundle_publication_policy_section_digest: authority
-            .policy
-            .release_proof_policy()
-            .bundle_publication_policy_section_digest
-            .clone(),
-        trust_epoch: authority.policy.release_proof_policy().trust_epoch,
-    };
-    let proof = authority.policy.fetched_cas_release_proof(cas.clone())?;
     let verified = consumer::verify_curated_set(
         &coordinate.set_attestation_hash,
         cas.as_ref(),
-        &authority.policy,
-        &proof,
-        &proof,
-        &binding,
+        verification.policy,
+        verification.materialization,
+        verification.evidence,
+        &verification.binding,
     )?;
     admit_substrate_target(
         &verified.set().target,
         verified.set().substrate_protocol,
-        authority.substrate.protocol,
+        node.substrate.protocol,
         env!("RYEOS_CONSUMER_TARGET"),
     )?;
-    let live = authority.live_identities()?;
+    let live = live_identities(app_root)?;
     let installed = match active.as_ref() {
         Some((_, _, set)) => ryeos_node::bundle_set_update::installed_generation_map(Some(set)),
         None => live
