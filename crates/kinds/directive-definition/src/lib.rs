@@ -4300,6 +4300,7 @@ mod shipped_provider_config_tests {
 
     #[test]
     fn admitted_local_worker_is_recorded_only_until_qualification_exists() {
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         let value: serde_json::Value = serde_yaml::from_str(include_str!(
             "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
         ))

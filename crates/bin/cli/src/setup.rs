@@ -572,6 +572,7 @@ extra:
 
     #[test]
     fn the_shipped_contract_fixture_routes_offer_no_setup_tier() {
+        // The qwen3-0.6b routes named here are a contract fixture (Qwen3-0.6B on CPU): proves the local-inference route contract; not a usable model.
         for profile in ["qwen3-0.6b-cpu-2048", "qwen3-0.6b-cpu-4096"] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
                 "../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/{profile}.yaml"

@@ -90,7 +90,7 @@ where
     Ok(Err(WalkRefusal::NotInHistory))
 }
 
-fn refusal_for(walk: WalkRefusal, snapshot_hash: &str) -> anyhow::Error {
+pub(crate) fn refusal_for(walk: WalkRefusal, snapshot_hash: &str) -> anyhow::Error {
     use ryeos_state::caller_refusal as refusal;
     match walk {
         WalkRefusal::NotInHistory => {
