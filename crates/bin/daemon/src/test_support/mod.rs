@@ -62,6 +62,7 @@ pub mod remote_delegation;
 mod respawn_retry;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod schedule_at;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
