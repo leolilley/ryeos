@@ -60,7 +60,7 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     unsafe {
         std::env::set_var(
             "RUST_LOG",
-            "info,ryeosd=debug,ryeos_executor=debug,ryeos_graph_runtime=debug",
+            "info,ryeosd=debug,ryeos_executor=debug,ryeos_graph_runtime=debug,ryeos_app::external_placement=debug,ryeos_app::thread_lifecycle=debug,ryeos_app::external_content_admission=debug",
         );
     }
     let mut fixture = prepare_public_ordinary_fixture(true).await?;
