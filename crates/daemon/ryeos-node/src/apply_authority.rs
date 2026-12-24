@@ -244,6 +244,54 @@ pub fn judge_key<'a>(
     })
 }
 
+/// Every key the node's signer registry records, whatever its status now:
+/// active, retired or revoked. A document is judged once, when it is made,
+/// so a later verification only asks which key signed it; a key retired by a
+/// rotation or revoked since still verifies what it signed while it held its
+/// grant.
+pub struct RegistryKeys {
+    keys: Vec<(String, PublicKey)>,
+}
+
+impl RegistryKeys {
+    /// The registry of the node at `app_root`, its records verified under
+    /// the node key.
+    pub fn load(app_root: &Path) -> Result<Self> {
+        let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+            .context("load the node key to read the signer registry")?;
+        let records = ryeos_engine::trust::load_signer_records(
+            &ryeos_engine::trust::signers_dir(app_root),
+            &node_key,
+        )
+        .context("read the node signer registry")?;
+        let mut keys = Vec::with_capacity(records.len());
+        for record in records {
+            let key = record.verifying_key().map_err(|error| {
+                anyhow!(
+                    "signer record {} has no usable key: {error}",
+                    record.fingerprint
+                )
+            })?;
+            keys.push((record.fingerprint, key));
+        }
+        Ok(Self { keys })
+    }
+
+    /// The key recorded under `fingerprint`.
+    pub fn resolve(&self, fingerprint: &str) -> Result<PublicKey> {
+        self.keys
+            .iter()
+            .find(|(recorded, _)| recorded == fingerprint)
+            .map(|(_, key)| key.clone())
+            .with_context(|| {
+                format!(
+                    "apply_authority_signer_unknown: no key {fingerprint} is recorded in this \
+                     node's signer registry"
+                )
+            })
+    }
+}
+
 /// What a verifier knows: who the node is, how to find an operator's public
 /// key, and which operations a request may name for this kind of document.
 pub struct Acceptance<'a> {

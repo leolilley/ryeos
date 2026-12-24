@@ -98,12 +98,9 @@ pub fn reissue_capacity(request: ReissueRequest<'_>) -> Result<ReissueReport> {
         "operator re-issuance needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator key differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let binding: NativeCapacityAccountBinding = report.capacity_account;
     let policy = binding.policy.clone();
     ensure!(

@@ -536,12 +536,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
         "a capacity re-anchor needs the operator's consent: sign it with the operator key or \
          apply it under the operator's signed request",
     )?;
-    ensure!(
-        operator_fingerprint == report.operator_fingerprint,
-        "operator differs from the one that initialized this node"
-    );
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let prior = report.capacity_account;
     let measured = prior.measured_at(app_root)?;
     let onboarding = onboarding(app_root)?;
@@ -860,8 +857,9 @@ struct AmendmentInputs {
 
 fn amendment_inputs(app_root: &Path, operator_fingerprint: &str) -> Result<AmendmentInputs> {
     let operator_fingerprint = operator_fingerprint.to_owned();
+    // Who may act was judged by the key's grant (or, for a queued request, by
+    // the request's envelope); no check here asks which kind of signer it is.
     let lineage = super::OperatorLineage::load(app_root)?;
-    lineage.require_member(&operator_fingerprint)?;
     let node_identity_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/public-identity.json");

@@ -646,6 +646,47 @@ struct InitCompletionDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<crate::offline_operation::contract::SignedRequest>,
     signature: String,
+    /// On a completion a holder's key signed: the node key's signature over
+    /// the same body, which the node writes only when it installs the
+    /// completion. It is what start trusts to know that this node installed
+    /// the document, since a key's signature still verifies after its grant
+    /// ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    node_seal: Option<String>,
+}
+
+/// The node's seal over a key-signed completion body, as
+/// [`InitCompletionDocument::node_seal`] holds it.
+fn node_seal_for(
+    authority: &crate::apply_authority::Authority,
+    node_key: &Ed25519SigningKey,
+    canonical: &[u8],
+) -> Option<String> {
+    matches!(authority, crate::apply_authority::Authority::Key { .. })
+        .then(|| crate::offline_operation::contract::encode_signature(&node_key.sign(canonical)))
+}
+
+/// Refuse a key-signed completion the node did not seal: one a key signed
+/// and someone placed on the volume without the node installing it.
+fn require_node_seal(
+    authority: &crate::apply_authority::Authority,
+    node_seal: Option<&str>,
+    node_key: &lillux::crypto::PublicKey,
+    canonical: &[u8],
+) -> Result<()> {
+    if !matches!(authority, crate::apply_authority::Authority::Key { .. }) {
+        return Ok(());
+    }
+    let seal = node_seal.context(
+        "init_completion_unsealed: the init completion is signed by a key and carries no node \
+         seal, so this node never installed it",
+    )?;
+    let seal = crate::offline_operation::contract::decode_signature(seal)
+        .context("init_completion_unsealed: the node seal is not readable")?;
+    node_key.verify(canonical, &seal).context(
+        "init_completion_unsealed: the node seal on the init completion does not verify under \
+         this node's key, so this node never installed it",
+    )
 }
 
 /// Explicit offline inputs used to prepare the completion fence for a
@@ -2403,9 +2444,18 @@ fn write_init_completion(
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
+    let node_seal = match &body.authority {
+        crate::apply_authority::Authority::Key { .. } => node_seal_for(
+            &body.authority,
+            &load_node_signing_key(app_root)?,
+            canonical.as_bytes(),
+        ),
+        _ => None,
+    };
     let document = InitCompletionDocument {
         request: signer.request(),
         signature: signer.sign(canonical.as_bytes()),
+        node_seal,
         body,
     };
     let bytes = serde_json::to_vec_pretty(&document)?;
@@ -2432,6 +2482,7 @@ fn write_init_completion(
 /// from the admitted future registration bytes, not from the live registry.
 pub fn prepare_prospective_init_completion(
     signer: &OfflineInitCompletionSigner,
+    node_key: &Ed25519SigningKey,
     input: ProspectiveInitCompletionInput,
 ) -> Result<ProspectiveInitCompletion> {
     if input.registration_digests.is_empty() || input.registration_digests.len() > 256 {
@@ -2472,6 +2523,7 @@ pub fn prepare_prospective_init_completion(
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
+    let node_seal = node_seal_for(&body.authority, node_key, canonical.as_bytes());
     let document = InitCompletionDocument {
         body,
         request: None,
@@ -2479,6 +2531,7 @@ pub fn prepare_prospective_init_completion(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ),
+        node_seal,
     };
     let bytes = serde_json::to_vec_pretty(&document)?;
     if bytes.len() as u64 > INIT_COMPLETION_MAX_BYTES {
@@ -2546,6 +2599,7 @@ pub fn prepare_bundle_set_init_completion(
     .to_owned();
     prepare_prospective_init_completion(
         signer,
+        &load_node_signing_key(app_root)?,
         ProspectiveInitCompletionInput {
             node_fingerprint,
             vault_fingerprint,
@@ -2844,46 +2898,24 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
         bail!("unsupported init completion schema");
     }
     let trust_store = TrustStore::load_node_registry(app_root)
-        .context("load pinned operator verification authority")?;
-    // The completion records the configured operator, and only this node's
-    // own operator may be named: another pinned key (a publisher's) naming
-    // itself as operator is refused. A node with no operator genesis has no
-    // local operator to compare against; the record must then still name a
-    // pinned key.
-    if let Some((local_operator, _)) = crate::offline_operation::local_operator(app_root)
-        .context("read the local operator identity for init-completion verification")?
-    {
-        ryeos_engine::trust::require_document_signer(
-            &path,
-            &document.body.operator_fingerprint,
-            &local_operator,
-            "operator",
-            "only this node's operator is recorded in its init completion record: re-run `ryeos init` on this node with its own operator key",
-        )?;
-    }
-    let operator_key = trust_store
-        .get(&document.body.operator_fingerprint)
-        .map(|signer| &signer.verifying_key)
-        .context("init completion operator is absent from pinned trust")?;
-    let operator_fingerprint = compute_fingerprint(operator_key);
-    if operator_fingerprint != document.body.operator_fingerprint {
-        bail!("init completion operator fingerprint disagrees with pinned public key");
-    }
+        .context("load the node trust store for init-completion verification")?;
     let canonical = lillux::canonical_json(&serde_json::to_value(&document.body)?)?;
     let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
         .context("load the pinned node key for init-completion verification")?;
-    // The operator that consented is looked up in the capacity operator
-    // lineage on demand: only a completion the node sealed under a request
-    // needs it.
-    let lineage_lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
-        if fingerprint == document.body.operator_fingerprint {
-            return Ok(operator_key.clone());
-        }
-        crate::native_capacity::OperatorLineage::load(app_root)?
-            .resolve(fingerprint)
-            .cloned()
-    };
+    // The signer was judged when the completion was made. Here only which
+    // key signed it is asked, through every key the registry records, so a
+    // key retired or revoked since still verifies what it signed.
+    let registry = crate::apply_authority::RegistryKeys::load(app_root)?;
+    let lineage_lookup = |fingerprint: &str| registry.resolve(fingerprint);
     if document.body.previous_completion_digest.is_none() {
+        // A root a key signed is trusted only with the node's seal: the node
+        // writes it when it installs the completion.
+        require_node_seal(
+            &document.body.authority,
+            document.node_seal.as_deref(),
+            &node_key,
+            canonical.as_bytes(),
+        )?;
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,
@@ -9004,6 +9036,9 @@ typo_field: oops
     }
 }
 
+#[cfg(test)]
+#[path = "init/completion_seal_tests.rs"]
+mod completion_seal_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;

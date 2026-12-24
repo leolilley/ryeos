@@ -77,7 +77,11 @@ fn root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
     let body = body(
         regs,
         None,
-        json!({ "signed_by": "key", "key_fingerprint": fingerprint(&key(2)) }),
+        json!({
+            "signed_by": "key",
+            "key_fingerprint": fingerprint(&key(2)),
+            "grant_digest": hex('g'),
+        }),
         &hex('p'),
     );
     let signature = encode_signature(&k.operator, &canonical(&body));
