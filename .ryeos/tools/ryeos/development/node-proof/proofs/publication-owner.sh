@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T04:46:34Z:62194ad6be158dc9a06cd87d859c184d88b2012c7d866b2d2cda3b2914b577cf:ed25519.IsAf7tCgdEv8PcJvyst297gk6RNRz6IT+JRzkUfNRHT5bp3xAxzJlCZJY2jF66MQbIMs32bjzZYQVhwyxqfrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T06:15:44Z:6d2305d1b7696dd2137600816a39bf2f41de51926b170df05c626807f038f3f1:ed25519.LZAH41UIHyd096EVZ5bWToxIB0iugsUnnaY86vs+VixERQ0Z9nE8z0OAHvVKWcxXtVWNo9GfHMFfD1jxuXScAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -85,23 +85,12 @@ for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname
 done
 note "node: $bind ($app_root)"
 
-# The role: what a member may call, at scope own. The launch is one tool that
-# reads nothing, so no host limits are asked for on this local node.
-export MEMBER_ROLE_NO_HOST_LIMITS=1
-launch_tool="ryeos.execute.tool.ryeos/core/identity/public_key@own"
-scopes="ryeos.execute.service.publication/publish@own,ryeos.execute.service.publication/retire@own,ryeos.execute.service.publication/freeze@own,ryeos.execute.service.threads/get@own,$launch_tool"
-member_role "$scopes"
-note "role member installed: $scopes"
 make_key a
 make_key b
-# The token carries no scope of its own: a name there would be a direct entry
-# at scope any beside the role, which would reach the other member's things.
-admit_member a "ryeos.execute.service.publication/list"
-admit_member b "ryeos.execute.service.publication/list"
-
 # A publication is verified under the owner's own key, which must be an
 # active signer of the node: each member's key is pinned as a signer on the
-# stopped node, from a trust file naming only that key.
+# stopped node, from a trust file naming only that key. This comes before the
+# role file is written: a restart refuses a role file the node did not log.
 for who in a b; do
     python3 -I - "$(public_key_b64 "$who")" "$who" "$work/$who.trust.toml" <<'PY'
 import base64, hashlib, sys
@@ -124,6 +113,18 @@ else
     note "FAIL pinning the members' keys: $(tail -c 400 "$work/a.pin.err" "$work/b.pin.err" 2>/dev/null)"
     exit 1
 fi
+
+# The role: what a member may call, at scope own. The launch is one tool that
+# reads nothing, so no host limits are asked for on this local node.
+export MEMBER_ROLE_NO_HOST_LIMITS=1
+launch_tool="ryeos.execute.tool.ryeos/core/identity/public_key@own"
+scopes="ryeos.execute.service.publication/publish@own,ryeos.execute.service.publication/retire@own,ryeos.execute.service.publication/freeze@own,ryeos.execute.service.threads/get@own,$launch_tool"
+member_role "$scopes"
+note "role member installed: $scopes"
+# The token carries no scope of its own: a name there would be a direct entry
+# at scope any beside the role, which would reach the other member's things.
+admit_member a "ryeos.execute.service.publication/list"
+admit_member b "ryeos.execute.service.publication/list"
 
 # The node's fingerprint, read from its public identity as the record names it.
 node_fp="$(python3 -I - "$app_root" "$work" <<'PY'
