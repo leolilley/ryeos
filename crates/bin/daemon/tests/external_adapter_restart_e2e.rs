@@ -306,6 +306,7 @@ async fn public_ordinary_external_tool_uses_captured_runtime_and_authenticated_c
         provider: _provider,
         relay: _relay,
         snapshot_hash,
+        guest: _guest,
     } = prepare_public_ordinary_fixture(false).await?;
     let snapshot_hash = snapshot_hash.as_str();
     let observation_timer = lillux::time::MonotonicTimer::start();

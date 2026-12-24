@@ -158,6 +158,9 @@ pub struct OrdinaryPublicFixture {
     pub provider: tempfile::TempDir,
     pub relay: OrdinaryControllerRelay,
     pub snapshot_hash: String,
+    /// Owns the authored bundle root and staged trees the node reads; they
+    /// must outlast every run.
+    pub guest: Option<recorded_guest::RecordedGuest>,
 }
 
 /// The name the ordinary consumer's checkout declares; its project identity
@@ -422,6 +425,7 @@ pub async fn prepare_public_ordinary_fixture(
         provider,
         relay,
         snapshot_hash: snapshot_hash.to_owned(),
+        guest: guest_flow,
     })
 }
 
