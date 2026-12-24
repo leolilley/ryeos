@@ -412,6 +412,36 @@ mod tests {
     }
 
     #[test]
+    fn a_delegation_missing_the_stop_is_refused_naming_the_capability_the_item_declares() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+        let item: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let fields: std::collections::HashMap<String, Value> =
+            serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+        let declared = super::super::offline_stop_declaration::requirement_in(&fields).unwrap();
+        // The delegation lends the queue capability only, so the stop is the
+        // first one it does not lend.
+        let queue_only = delegation_lending(&[REMOTE_SUBMIT_CAP]);
+        let must_be_named = [declared.capability.as_str()];
+        let missing = [REMOTE_SUBMIT_CAP, declared.capability.as_str()]
+            .into_iter()
+            .find(|required| !delegation_lends(&queue_only, required, &must_be_named))
+            .expect("a queue-only delegation lends no stop");
+        let (code, status, body) = structured(scope_missing("hosted", missing));
+        assert_eq!(code, DELEGATION_SCOPE_MISSING);
+        assert_eq!(status, 403);
+        assert_eq!(body["required_scope"], declared.capability);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains(&declared.capability),
+            "{body}"
+        );
+    }
+
+    #[test]
     fn a_refused_request_keeps_the_remote_reason() {
         let (code, status, body) = structured(remote_error(
             http_error(
