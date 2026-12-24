@@ -12,13 +12,13 @@ use serde_json::Value;
 
 const SCOPE: &str = "ryeos.offline.node.reset.bundle-events";
 
-fn ryeos(app_root: &Path, home: &Path, key: &Path, args: &[&str]) -> Output {
+fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
         .args(args)
         .env("RYEOS_APP_ROOT", app_root)
         .env("HOME", home)
         .env("NO_COLOR", "1")
-        .env("RYEOS_CLIENT_KEY", key)
+        .env_remove("RYEOS_CLIENT_KEY")
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run ryeos")
@@ -37,7 +37,7 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
-fn init(app_root: &Path, home: &Path, key: &Path, confirm: Option<&str>) -> Output {
+fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     let digest = format!("sha256:{}", "a".repeat(64));
@@ -57,17 +57,13 @@ fn init(app_root: &Path, home: &Path, key: &Path, confirm: Option<&str>) -> Outp
         &digest,
         "--substrate-protocol",
         "1",
-        "--operator-key",
-        text(key),
-        "--operator-custody",
-        "file",
         "--confirm-plan",
         "--json",
     ];
     if let Some(confirm) = confirm {
         args.extend(["--confirm-first-holder-scope-additions", confirm]);
     }
-    ryeos(app_root, home, key, &args)
+    ryeos(app_root, home, &args)
 }
 
 fn report(output: &Output) -> Value {
@@ -122,11 +118,10 @@ fn grant_file(app_root: &Path, holder: &str) -> Vec<u8> {
     .expect("the grant file")
 }
 
-fn reset(app_root: &Path, home: &Path, key: &Path) -> Output {
+fn reset(app_root: &Path, home: &Path) -> Output {
     ryeos(
         app_root,
         home,
-        key,
         &["node", "reset", "bundle-events", "--confirm", "--json"],
     )
 }
@@ -137,10 +132,8 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
     let app_root = dir.path().join("node");
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let key = dir.path().join("operator.pem");
-    lillux::crypto::create_signing_key(&key).expect("operator key");
 
-    let first = report(&init(&app_root, &home, &key, None));
+    let first = report(&init(&app_root, &home, None));
     let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
     assert!(
         first.get("first_holder_scope_additions").is_none(),
@@ -149,11 +142,11 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
     drop_scope(&app_root, &holder);
     let before = grant_file(&app_root, &holder);
 
-    let refused = reset(&app_root, &home, &key);
+    let refused = reset(&app_root, &home);
     assert!(!refused.status.success(), "{}", printed(&refused));
     assert!(printed(&refused).contains(SCOPE), "{}", printed(&refused));
 
-    let shown = report(&init(&app_root, &home, &key, None));
+    let shown = report(&init(&app_root, &home, None));
     let list = &shown["first_holder_scope_additions"];
     assert_eq!(list["applied"], false, "{shown}");
     assert_eq!(list["additions"].as_array().unwrap().len(), 1, "{shown}");
@@ -165,7 +158,7 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
     );
     let digest = list["confirmation"].as_str().unwrap().to_owned();
 
-    let wrong = init(&app_root, &home, &key, Some(&"0".repeat(64)));
+    let wrong = init(&app_root, &home, Some(&"0".repeat(64)));
     assert!(!wrong.status.success(), "{}", printed(&wrong));
     assert!(
         printed(&wrong).contains("top_up_confirmation_mismatch"),
@@ -174,16 +167,16 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
     );
     assert_eq!(grant_file(&app_root, &holder), before);
 
-    let added = report(&init(&app_root, &home, &key, Some(&digest)));
+    let added = report(&init(&app_root, &home, Some(&digest)));
     assert_eq!(
         added["first_holder_scope_additions"]["applied"], true,
         "{added}"
     );
     assert_ne!(grant_file(&app_root, &holder), before);
 
-    let reset = reset(&app_root, &home, &key);
+    let reset = reset(&app_root, &home);
     assert!(reset.status.success(), "{}", printed(&reset));
-    let again = report(&init(&app_root, &home, &key, None));
+    let again = report(&init(&app_root, &home, None));
     assert!(
         again.get("first_holder_scope_additions").is_none(),
         "{again}"
