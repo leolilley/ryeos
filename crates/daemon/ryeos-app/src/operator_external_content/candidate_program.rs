@@ -259,6 +259,10 @@ fn verify_remote_selection(
     request: &CandidateProgramRequest,
     remote: &CandidateRemoteTestimony,
 ) -> anyhow::Result<super::qualification_testimony::VerifiedRemoteRuntimeContentTestimony> {
+    // The attester's own grant is judged exactly as an acceptance judges it.
+    // The receiver step below is what this node's external-content checks
+    // still require of the owner they name: it only narrows.
+    super::qualification_testimony::current_attester_grant(state, &remote.owner_principal)?;
     let attester = crate::operator_authority::admitted_operator_authority_for_principal(
         state,
         &remote.owner_principal,
@@ -625,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_branch_refuses_an_attester_that_is_not_a_current_operator() -> Result<()> {
+    fn remote_branch_refuses_an_attester_with_no_live_grant_as_an_acceptance_does() -> Result<()> {
         let root = tempfile::tempdir()?;
         let (_state_owner, state) = crate::state::test_support::build(root.path())?;
         let fixture = fixture()?;
@@ -638,9 +642,13 @@ mod tests {
         });
         let refusal = admit_blocking(&state, &context, &remote, owner())
             .err()
-            .context("a testimony from a key that is no operator was emitted")?;
+            .context("a testimony from a key with no live grant was emitted")?;
+        // The shared attester check speaks first, with the acceptance's own
+        // text, before this node's receiver step is reached.
         ensure!(
-            refusal.to_string().contains("operator grant was revoked"),
+            refusal
+                .to_string()
+                .contains("remote qualification attester grant was revoked"),
             "unexpected refusal: {refusal}"
         );
         Ok(())
