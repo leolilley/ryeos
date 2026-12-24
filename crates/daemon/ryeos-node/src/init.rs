@@ -3936,16 +3936,43 @@ fn split_second_holder_key(
     };
     let genesis =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
-    let named = match lillux::read_regular_file_bounded_no_follow(&genesis, 64 * 1024) {
-        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|value| {
+    let named = match fs::symlink_metadata(&genesis) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!(
+                    "operator_genesis_unreadable: inspect the operator genesis {}",
+                    genesis.display()
+                )
+            });
+        }
+        Ok(_) => {
+            let bytes = lillux::read_regular_file_bounded_no_follow(&genesis, 64 * 1024)
+                .with_context(|| {
+                    format!(
+                        "operator_genesis_unreadable: read the operator genesis {}",
+                        genesis.display()
+                    )
+                })?;
+            let value: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| {
+                format!(
+                    "operator_genesis_unreadable: parse the operator genesis {}",
+                    genesis.display()
+                )
+            })?;
+            Some(
                 value
                     .get("operator_fingerprint")
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned)
-            }),
-        Err(_) => None,
+                    .with_context(|| {
+                        format!(
+                            "operator_genesis_unreadable: the operator genesis {} names no operator",
+                            genesis.display()
+                        )
+                    })?,
+            )
+        }
     };
     if on_volume.as_deref() == Some(fingerprint.as_str())
         || named.as_deref() == Some(fingerprint.as_str())

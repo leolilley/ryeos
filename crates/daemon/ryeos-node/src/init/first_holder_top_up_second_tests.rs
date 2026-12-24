@@ -106,6 +106,26 @@ fn a_second_holders_confirmed_init_changes_its_grant_and_the_log_and_nothing_els
     again(None, false).expect("a bare init again");
     let second_pass = tree(&node.root);
     let noise = changed(&first, &second_pass);
+    // What a bare init rewrites anyway is never an identity record: not the
+    // operator key, the operator genesis, the signer registry or a grant.
+    let runtime = ryeos_engine::roots::RuntimeRoot::new(node.root.clone());
+    let identity_records = [
+        runtime.operator_signing_key_path(),
+        runtime.operator_genesis_path(),
+        node.root
+            .join(ryeos_engine::AI_DIR)
+            .join(ryeos_engine::trust::NODE_TRUST_DIR),
+        crate::offline_operation::authorized_keys_dir(&node.root),
+    ];
+    for path in &noise {
+        assert!(
+            !identity_records
+                .iter()
+                .any(|record| path.starts_with(record)),
+            "a bare init rewrites {}",
+            path.display()
+        );
+    }
 
     // A bare run with the second key lists its additions and writes only what
     // a bare init writes.
@@ -161,6 +181,58 @@ fn a_key_with_no_grant_on_the_node_is_refused_and_nothing_is_written() {
     .unwrap_err();
     assert!(
         format!("{error:#}").contains("first_holder_key_unavailable"),
+        "{error:#}"
+    );
+    assert_eq!(tree(&node.root), before);
+}
+
+#[test]
+fn a_node_whose_operator_key_is_off_its_volume_refuses_the_second_holder_and_makes_no_key() {
+    let keys = tempfile::tempdir().unwrap();
+    let (private, _key, _) = second_holder(keys.path());
+    let first_private = keys.path().join("first.pem");
+    lillux::crypto::create_signing_key(&first_private).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let opts = set_up_options(&root);
+    let mut set_up = ceremony(Some((first_private.as_path(), root.as_path())), None);
+    set_up.holders = vec![named(keys.path(), &root)];
+    super::super::run_init_with_operator_ceremony(&opts, set_up, |_| Ok(()))
+        .expect("an init whose first holder keeps its key off the volume");
+    let volume_key =
+        ryeos_engine::roots::RuntimeRoot::new(root.clone()).operator_signing_key_path();
+    assert!(!volume_key.exists());
+    let before = tree(&root);
+    let error = super::super::run_init_with_operator_ceremony(
+        &opts,
+        ceremony(Some((private.as_path(), root.as_path())), None),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("second_holder_needs_volume_operator_key"),
+        "{error:#}"
+    );
+    assert!(!volume_key.exists(), "no operator key is made");
+    assert_eq!(tree(&root), before);
+}
+
+#[test]
+fn an_unreadable_operator_genesis_is_refused_typed_and_nothing_is_written() {
+    let keys = tempfile::tempdir().unwrap();
+    let (private, _key, _) = second_holder(keys.path());
+    let node = set_up_naming(vec![named(keys.path(), &keys.path().join("probe"))]);
+    let genesis = ryeos_engine::roots::RuntimeRoot::new(node.root.clone()).operator_genesis_path();
+    std::fs::write(&genesis, b"not json").unwrap();
+    let before = tree(&node.root);
+    let error = super::super::run_init_with_operator_ceremony(
+        &set_up_options(&node.root),
+        ceremony(Some((private.as_path(), node.root.as_path())), None),
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("operator_genesis_unreadable"),
         "{error:#}"
     );
     assert_eq!(tree(&node.root), before);
