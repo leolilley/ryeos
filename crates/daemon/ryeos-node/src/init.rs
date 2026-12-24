@@ -5971,9 +5971,9 @@ mod tests {
         let refused = run_init(&make_opts(&state, &user)).expect_err("the retired key");
         std::fs::write(&key_path, &new_pem).unwrap();
         // The rotated operator genesis names the new key, so the retired key
-        // is refused before its grant is asked.
+        // standing on the volume is refused before its grant is asked.
         assert!(
-            format!("{refused:#}").contains("does not match operator key"),
+            format!("{refused:#}").contains("operator_key_stray_on_volume"),
             "{refused:#}"
         );
         assert_eq!(std::fs::read(init_completion_path(&state)).unwrap(), before);
