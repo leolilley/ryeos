@@ -22,8 +22,9 @@ use ryeos_bundle_publication_contract::{
     BundleBuildProfile, BundleCatalogPublication, BundleCatalogSnapshot, BundleGeneration,
     BundleSet, BundleSetEntry, MigrationRequirement, PUBLISHER_MATERIALIZATION_RESULT_KIND,
     PUBLISHER_MATERIALIZATION_RESULT_SCHEMA, PublisherMaterializationResult,
-    PublisherMutationContract, SUBSTRATE_RELEASE_CLAIM, SUBSTRATE_RELEASE_KIND,
-    SUBSTRATE_RELEASE_SCHEMA, SetCatalogChannel, SubstrateRelease,
+    PublisherMutationContract, SUBSTRATE_BUILD_RECEIPT_KIND, SUBSTRATE_BUILD_RECEIPT_SCHEMA,
+    SUBSTRATE_RELEASE_CLAIM, SUBSTRATE_RELEASE_KIND, SUBSTRATE_RELEASE_SCHEMA, SetCatalogChannel,
+    SubstrateBuildReceipt, SubstrateRelease,
 };
 use ryeos_state::{
     external_content::products::accepted_result::{
@@ -250,7 +251,36 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
             "host_only_bundles": [], "bundles": []
         }))?;
     let ownership_hash = put(cas, &ownership.to_value()?)?;
-    let witness = fill('a');
+    // Every object a closure walk follows is stored, so a sweep over the set
+    // finds it whole: the witness and qualification attestations, the item
+    // source and the input tree's blob stand in for the release pipeline's.
+    let witness = put(
+        cas,
+        &spec
+            .publisher
+            .attest(&ownership_hash, "ryeos.test.product-witness")?
+            .to_value(),
+    )?;
+    let qualification = put(
+        cas,
+        &spec
+            .publisher
+            .attest(&ownership_hash, "ryeos.test.qualification")?
+            .to_value(),
+    )?;
+    let item_blob = cas.put_blob(b"item")?.hash;
+    let item_hash = put(
+        cas,
+        &json!({
+            "kind": "item_source",
+            "item_ref": ".ryeos/manifest.yaml",
+            "content_blob_hash": item_blob,
+            "integrity": "none",
+            "signature_info": null,
+            "mode": null
+        }),
+    )?;
+    let input_blob = cas.put_blob(b"input")?.hash;
     let accepted_hash = put(
         cas,
         &json!({
@@ -271,9 +301,9 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
         &json!({
             "schema": EXTERNAL_CONTENT_TREE_SCHEMA,
             "kind": EXTERNAL_CONTENT_MANIFEST_KIND,
-            "entries": [{"path": "input", "kind": "file", "mode": 420, "blob_hash": fill('1'), "size": 1}],
+            "entries": [{"path": "input", "kind": "file", "mode": 420, "blob_hash": input_blob, "size": 5}],
             "entry_count": 1,
-            "total_bytes": 1
+            "total_bytes": 5
         }),
     )?;
     let mut entries = Vec::new();
@@ -294,7 +324,7 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
             selected_product_witness: witness.clone(),
             input_content_manifest_hash: input_hash.clone(),
             output_content_manifest_hash: captured.manifest_hash().to_owned(),
-            output_manifest_item_hash: fill('3'),
+            output_manifest_item_hash: item_hash.clone(),
             publisher_fingerprint: spec.publisher.fingerprint().to_owned(),
             publisher_tool_effective_definition_digest: fill('5'),
             publisher_tool_artifact_identity_hash: fill('6'),
@@ -307,7 +337,7 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
             bundle_name: (*name).to_owned(),
             authored_version: "1.0.0".into(),
             content_manifest_hash: captured.manifest_hash().to_owned(),
-            manifest_item_hash: fill('3'),
+            manifest_item_hash: item_hash.clone(),
             target: spec.target.clone(),
             build_profile: BundleBuildProfile::Release,
             substrate_protocol: spec.substrate_protocol,
@@ -346,6 +376,15 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
     entries.sort_by(|a, b| a.bundle_name.cmp(&b.bundle_name));
     let (core_generation_hash, core_generation_attestation_hash) =
         core.context("core generation")?;
+    let receipt = SubstrateBuildReceipt {
+        schema: SUBSTRATE_BUILD_RECEIPT_SCHEMA.into(),
+        kind: SUBSTRATE_BUILD_RECEIPT_KIND.into(),
+        substrate_image_digest: spec.substrate_image_digest.to_owned(),
+        substrate_protocol: spec.substrate_protocol,
+        target: spec.target.clone(),
+        core_generation_hash: core_generation_hash.clone(),
+    };
+    let receipt_hash = put(cas, &receipt.to_value()?)?;
     let release = SubstrateRelease {
         schema: SUBSTRATE_RELEASE_SCHEMA.into(),
         kind: SUBSTRATE_RELEASE_KIND.into(),
@@ -359,10 +398,10 @@ pub fn publish_set(cas: &lillux::CasStore, spec: &SetSpec<'_>) -> anyhow::Result
         substrate_protocol: spec.substrate_protocol,
         target: spec.target.clone(),
         substrate_build_accepted_result_hash: accepted_hash.clone(),
-        substrate_build_receipt_hash: fill('7'),
+        substrate_build_receipt_hash: receipt_hash,
         selected_substrate_product_identity: "substrate".into(),
         selected_substrate_product_witness: witness.clone(),
-        qualification_evidence_hashes: vec![fill('8')],
+        qualification_evidence_hashes: vec![qualification],
         core_generation_hash,
         core_generation_attestation_hash,
     };

@@ -268,3 +268,7 @@ pub fn remove(app_root: &Path, request_digest: &str) -> Result<()> {
 #[cfg(test)]
 #[path = "bundle_set_update_stage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bundle_set_update_sweep_tests.rs"]
+mod sweep_tests;
