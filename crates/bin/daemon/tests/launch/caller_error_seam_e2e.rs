@@ -241,37 +241,87 @@ async fn a_pre_runtime_fault_stores_a_code_and_a_step_and_no_cause() {
     assert!(reason.contains("x98-planted-seam-cause"), "{reason}");
 }
 
-/// What the stored failure-reason table holds after a waited run fails once
-/// its thread id is fixed and before its thread row is published. The node is
-/// stopped first so its runtime store can be read.
+/// A run that fails once its thread id is fixed and before its thread row is
+/// published has no thread to read. The answer still names the id and a
+/// closed cause code, the reason is read from the stored record under that id
+/// by a caller holding the diagnostics capability, an id nothing holds is not
+/// found, and a caller without the capability reads none of it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_run_failing_before_its_thread_row_leaves_its_reason_in_the_stored_record() {
-    let (mut h, project) = start_with_fault("pre_thread").await;
-    let (status, answer) = run(&h, project.path()).await;
-    assert!(!status.is_success(), "pre_thread: {status} {answer}");
-    eprintln!("x163-step0 answer: {answer}");
-    h.stop_gracefully().await.expect("stop the node");
-    let (reasons, thread_rows) = ryeos_app::test_support::read_existing_runtime(
-        &h.state_path.join(".ryeos/state/runtime.sqlite3"),
-        |connection| {
-            let mut statement = connection
-                .prepare("SELECT thread_id, failure_diagnostics FROM thread_failure_reason")?;
-            let reasons = statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let thread_rows: i64 =
-                connection
-                    .query_row("SELECT COUNT(*) FROM thread_runtime", [], |row| row.get(0))?;
-            Ok((reasons, thread_rows))
+async fn a_run_failing_before_its_thread_row_names_its_id_and_keeps_its_reason_readable() {
+    let outsider = lillux::crypto::Ed25519SigningKey::from_seed(&[0x73_u8; 32]);
+    let outsider_plant = outsider.clone();
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _user_space, fixture| {
+            common::fast_fixture::write_authorized_key_with_own_scopes(
+                state_path,
+                &outsider_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )
         },
-    );
-    eprintln!("x163-step0 stored: {reasons:?} runtime rows: {thread_rows}");
-    assert!(
-        reasons
-            .iter()
-            .any(|(_, text)| text.contains("x98-planted-seam-cause")),
-        "no stored reason carries the cause: {reasons:?}"
-    );
+        |command| {
+            command.env(
+                ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV,
+                "pre_thread",
+            );
+        },
+    )
+    .await
+    .expect("start the fast-fixture daemon");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), &fixture);
+
+    let (status, answer) = run(&h, project.path()).await;
+    assert!(!status.is_success(), "{status} {answer}");
+    assert_eq!(answer["code"], "subprocess_run_failed", "{answer}");
+    assert_eq!(answer["details"]["step"], "admit", "{answer}");
+    assert_eq!(answer["details"]["cause"], "unclassified", "{answer}");
+    assert_no_planted_text(&answer);
+    let thread_id = answer["details"]["thread_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the answer names no thread: {answer}"))
+        .to_owned();
+
+    // The reason is held under the id although no thread row exists.
+    let reason = diagnostics_reason(&h, &thread_id)
+        .await
+        .expect("the stored reason is readable without a thread row");
+    assert!(reason.contains("x98-planted-seam-cause"), "{reason}");
+
+    // An id with neither a thread nor a record is not found.
+    let (status, unknown) = h
+        .post_execute(
+            "service:threads/diagnostics",
+            ".",
+            json!({"thread_id": "T-00000000000000000000000000000000"}),
+        )
+        .await
+        .expect("threads/diagnostics");
+    assert_eq!(status, reqwest::StatusCode::NOT_FOUND, "{unknown}");
+
+    // A caller without the capability reads none of the node's text.
+    let body = json!({
+        "item_ref": "service:threads/diagnostics",
+        "ref_bindings": {},
+        "parameters": {"thread_id": thread_id},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&body).expect("encode");
+    let node_key = h.node_key.as_ref().expect("node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(&outsider, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send");
+    let refused_status = response.status();
+    let refused: Value = response.json().await.unwrap_or(Value::Null);
+    assert!(!refused_status.is_success(), "{refused_status} {refused}");
+    assert_no_planted_text(&refused);
 }

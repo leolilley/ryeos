@@ -105,6 +105,8 @@ impl From<LaunchAugmentationError> for DispatchError {
                     item_ref: "launch_augmentation".to_string(),
                     step: "augment".to_owned(),
                     detail: "the launch augmentation failed at step `augment`".to_owned(),
+                    thread_id: None,
+                    cause: None,
                 }
             }
             LaunchAugmentationError::Threads(_) | LaunchAugmentationError::Serde(_) => {
