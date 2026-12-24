@@ -393,6 +393,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     worker_placements::ABORT_DESCRIPTOR,
     bundle_install::DESCRIPTOR,
     bundle_pull::DESCRIPTOR,
+    bundle_pull::registry_index::DESCRIPTOR,
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
     bundle_stage_clear::DESCRIPTOR,
