@@ -9541,6 +9541,8 @@ pub use lease_lifecycle::{
 };
 pub use lease_ready_gate::ExternalChannelExchangeUnavailable;
 pub use start_confirm::PreflightedExternalEndpoint;
+#[cfg(test)]
+mod start_confirm_tests;
 
 #[cfg(test)]
 mod guest_package_artifact_floor_tests {
