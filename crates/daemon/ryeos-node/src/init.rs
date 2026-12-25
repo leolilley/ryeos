@@ -1999,7 +1999,7 @@ fn run_init_under_lock_on_storage(
             command_registration.runtime_policy(),
         )
     };
-    let judge = if log_headed {
+    let judge = if log_headed && unreadable_roles.is_empty() {
         Some(make_judge()?)
     } else {
         None
@@ -9833,6 +9833,9 @@ mod bundle_judge_tests;
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
+#[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
