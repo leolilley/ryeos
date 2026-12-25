@@ -8,12 +8,22 @@
 //
 // The writers are found by this search, which the list mirrors:
 //   git grep -n -E '\b(write_authorized_key_toml\w*|create_authorized_key_toml\w*|
-//     reconcile_authorized_key_toml_scopes_for_subject|write_principal_pin|
+//     reconcile_authorized_key_toml_scopes_for_subject|
+//     write_principal_pin|
 //     write_remote_pin|pin_remote|write_public_identity\w*|
 //     write_operator_records\w*|record_init_signers|Change::Pin|Change::Succeed|
-//     SignerRecord::new)\b' -- crates
+//     SignerRecord::new|render_\w*authorized_key_toml\w*)\b' -- crates
 // over the production text of each file (the part outside `#[cfg(test)]`
-// items), definitions excluded.
+// items), definitions excluded. The last alternative is the render family
+// (`render_authorized_key_toml_for_subject`, `render_ending_...`, and any
+// `render_new_...` a wrapper adds): a grant is rendered, then put through the
+// act applier, so a caller of any of them is a writer, whatever its own
+// visibility; a `pub` renderer's callers are listed because every call is.
+//
+// The search is by name. It is not exact: text built by hand and signed with
+// the node key calls none of these. What stands behind it is the read side: a
+// grant file that does not verify, or whose key is not admitted for its role,
+// is refused when the node loads it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -163,6 +173,26 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Change::Pin",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/act_applier/rotate.rs",
+        "rotate_grant",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/act_applier/top_up.rs",
+        "extend_first_holder_grant",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/end.rs",
+        "end_authorized_key_toml",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
+        "plan_authorized_key_reconcile_locked",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "reconcile_authorized_key_toml_scopes",
         "reconcile_authorized_key_toml_scopes_for_subject",
@@ -181,6 +211,31 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_remote_node_key_toml",
         "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
+        "renew_authorized_key_toml",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml_for_subject",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "write_authorized_key_toml_for_subject",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "render_authorized_key_toml_for_subject",
+        "render_ending_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
@@ -290,6 +345,30 @@ fn writer_at(text: &str, offset: usize, name: &str) -> Option<String> {
     Some(format!("{name}{suffix}"))
 }
 
+/// The render family: a word that starts `render_` and holds
+/// `authorized_key_toml`.
+const RENDER_PREFIX: &str = "render_";
+const RENDER_STEM: &str = "authorized_key_toml";
+
+/// The render-family word at `offset`, when it is a call or a path use rather
+/// than its own definition.
+fn render_writer_at(text: &str, offset: usize) -> Option<String> {
+    let before = &text[..offset];
+    if before
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        || before.trim_end().ends_with("fn")
+    {
+        return None;
+    }
+    let word: String = text[offset..]
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    word.contains(RENDER_STEM).then_some(word)
+}
+
 fn found_writers(root: &Path) -> BTreeSet<(String, String, String)> {
     let mut files = Vec::new();
     rust_files(&root.join("crates"), &mut files);
@@ -301,10 +380,19 @@ fn found_writers(root: &Path) -> BTreeSet<(String, String, String)> {
             .to_string_lossy()
             .into_owned();
         let source = std::fs::read_to_string(&path).expect("read source");
-        if !WRITERS.iter().any(|name| source.contains(name)) {
+        if !WRITERS.iter().any(|name| source.contains(name)) && !source.contains(RENDER_PREFIX) {
             continue;
         }
         let production = rust_source_text::production_text(&relative, &source);
+        for (offset, _) in production.match_indices(RENDER_PREFIX) {
+            let Some(writer) = render_writer_at(&production, offset) else {
+                continue;
+            };
+            let function = enclosing_function(&production, offset);
+            if !is_test_code(&relative, &function) {
+                found.insert((relative.clone(), function, writer));
+            }
+        }
         for name in WRITERS {
             for (offset, _) in production.match_indices(name) {
                 if let Some(writer) = writer_at(&production, offset, name) {
@@ -335,6 +423,24 @@ fn every_production_writer_of_a_role_bearing_key_record_is_listed() {
         "role-bearing key record writers changed.\n  new writers (admit the key from \
          the key-role table, then list them): {unlisted:#?}\n  listed writers no longer \
          present (remove them from ALLOWED): {stale:#?}"
+    );
+}
+
+#[test]
+fn a_planted_render_in_the_family_is_found_and_its_definition_is_not() {
+    let call = "fn plant() {\n    let b = render_new_authorized_key_toml(a, b);\n}\n";
+    let offset = call.find(RENDER_PREFIX).unwrap();
+    assert_eq!(
+        render_writer_at(call, offset).as_deref(),
+        Some("render_new_authorized_key_toml")
+    );
+    let definition = "pub(crate) fn render_ending_authorized_key_toml_for_subject(\n";
+    let offset = definition.find(RENDER_PREFIX).unwrap();
+    assert_eq!(render_writer_at(definition, offset), None);
+    let other = "fn plant() {\n    render_line(x);\n}\n";
+    assert_eq!(
+        render_writer_at(other, other.find(RENDER_PREFIX).unwrap()),
+        None
     );
 }
 
