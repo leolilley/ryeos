@@ -5574,6 +5574,39 @@ pub fn current_thread_retains_fork_sensitive_descriptors() -> bool {
         .contains_key(&owner)
 }
 
+/// Where the calling thread asked for each fork-sensitive descriptor lease it
+/// retains, as `file:line:column (n scopes)`, sorted; empty when it retains
+/// none. An observation only, for naming the holder in a refusal.
+pub fn current_thread_descriptor_lease_sites() -> Vec<String> {
+    let barrier = direct_attachment_fork_barrier();
+    let owner = thread::current().id();
+    let state = barrier
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut sites = state
+        .retained_scope_locations
+        .get(&owner)
+        .map(|locations| {
+            locations
+                .iter()
+                .map(|(location, count)| {
+                    format!(
+                        "{}:{}:{} ({} scope{})",
+                        location.file,
+                        location.line,
+                        location.column,
+                        count,
+                        if *count == 1 { "" } else { "s" }
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    sites.sort();
+    sites
+}
+
 #[track_caller]
 fn retain_fork_sensitive_descriptors_inner(
     deadline: Option<crate::time::MonotonicDeadline>,
@@ -14146,6 +14179,26 @@ mod absolute_spawn_deadline_tests {
         assert!(!observed_elsewhere);
         drop(lease);
         assert!(!current_thread_retains_fork_sensitive_descriptors());
+    }
+
+    #[test]
+    fn a_retained_lease_names_where_this_thread_took_it_and_no_other_thread_sees_it() {
+        assert!(current_thread_descriptor_lease_sites().is_empty());
+        let lease = try_retain_fork_sensitive_descriptors().unwrap();
+        let sites = current_thread_descriptor_lease_sites();
+        assert_eq!(sites.len(), 1, "{sites:?}");
+        assert!(
+            sites[0].contains("exec.rs:") && sites[0].ends_with("(1 scope)"),
+            "{sites:?}"
+        );
+        assert!(
+            thread::spawn(current_thread_descriptor_lease_sites)
+                .join()
+                .unwrap()
+                .is_empty()
+        );
+        drop(lease);
+        assert!(current_thread_descriptor_lease_sites().is_empty());
     }
 
     #[test]

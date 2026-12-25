@@ -145,11 +145,22 @@ pub(in crate::operator_external_content) fn with_state_guard<T>(
 pub(in crate::operator_external_content) fn require_unguarded_resolution(
     phase: &str,
 ) -> anyhow::Result<()> {
+    let leases = lillux::current_thread_descriptor_lease_sites();
+    let guards = ryeos_state::recovery::cas_mutation_guard_sites_on_current_thread();
     if lillux::current_thread_retains_fork_sensitive_descriptors()
         || ryeos_state::recovery::cas_mutation_guard_held_on_current_thread()
     {
+        let held = |kind: &str, sites: &[String]| {
+            if sites.is_empty() {
+                format!("{kind}: none recorded")
+            } else {
+                format!("{kind}: {}", sites.join(", "))
+            }
+        };
         bail!(
-            "{phase} refused: the calling thread retains a CAS mutation guard or other fork-sensitive descriptor authority, and this phase starts handler processes; resolve before acquiring the guard"
+            "{phase} refused: the calling thread retains a CAS mutation guard or other fork-sensitive descriptor authority, and this phase starts handler processes; resolve before acquiring the guard ({}; {})",
+            held("descriptor leases taken at", &leases),
+            held("CAS mutation guards taken at", &guards)
         );
     }
     Ok(())

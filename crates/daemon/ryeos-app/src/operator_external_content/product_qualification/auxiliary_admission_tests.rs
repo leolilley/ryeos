@@ -1124,6 +1124,12 @@ fn verifier_resolution_refuses_under_a_held_guard_and_succeeds_without_one() -> 
         refused.contains("retains a CAS mutation guard") && !refused.contains("fork custody"),
         "{refused}"
     );
+    assert!(
+        refused.contains("CAS mutation guards taken at: ")
+            && refused.contains(".rs:")
+            && refused.contains("descriptor leases taken at: none recorded"),
+        "the refusal names where the guard was taken: {refused}"
+    );
     drop(guard);
     assert!(!ryeos_state::recovery::cas_mutation_guard_held_on_current_thread());
     let current = resolve_current_bundle_verifier_identity_against_admitted(
