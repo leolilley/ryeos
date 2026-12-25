@@ -769,3 +769,28 @@ fn a_checkpoint_in_an_old_form_is_refused_with_a_typed_code() {
         other => panic!("expected the old-form code, got {other:?}"),
     }
 }
+
+#[test]
+fn a_topped_up_grant_stays_findable_through_both_trims() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:a", 2, Some(1)),
+    );
+    append(
+        &node,
+        &mut log,
+        20,
+        crate::act_applier::TOP_UP_KIND,
+        grant_act("fp:a", 2, Some(2)),
+    );
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    // The top-up's grant is the one in force; the genesis one is superseded.
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
