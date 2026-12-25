@@ -6285,6 +6285,7 @@ async fn run(
             if state_tasks_left != 0 {
                 tracing::error!(
                     state_tasks_left,
+                    live_task_sites = ?startup.uds_state().state_tasks().live_sites(),
                     "tasks holding the application state outlived the shutdown grace"
                 );
             }
