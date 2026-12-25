@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-25T01:51:28Z:5f40616db2fc3d6661f03f3164e5ad13ba7dc27da35ee5558be746d83b92dc1b:ed25519.DirOyigh+fbryV4Lgzp4VYTU2NMo4PQEKNyISKcJ3HwBcEMvINsT8elueaMTKKvgScMIbJiRnUmo9FMySjbSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T04:20:39Z:f536c120be98a6c5805d61b4a5924d2666dcad3cef62a65c3f5abade4b71af20:ed25519.0hLcIKYWv3OwoEZkbguLxYrk9HUuIgNgGwCSEIiyl89tSu4/rCBvrfo5RLU/NSFRPcvuoyMEgrOao5Qbxpa3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, supervision, embedding, start, stop, status, restart, readiness]
@@ -73,6 +73,26 @@ application's part of that rollover is the start.
 
 The steps never use provider-environment names: the application does not set,
 read or pass any of them to init, start, stop or status.
+
+## A refused start
+
+A stop the application asked for never blocks the next start. A node that
+stopped itself because something it could not settle was left behind records a
+restart inhibition, and `ryeos start` then refuses with a message like this:
+
+```text
+start refused: this node stopped itself at <time> with `<reason>` and must not
+be restarted automatically; inspect `ryeos node doctor`, resolve the cause,
+then run `ryeos node allow-restart` to permit the next start
+restart inhibition record: <app root>/.ryeos/state/restart-inhibited.json
+```
+
+The command exits non-zero, and the record names the reason. The application
+does not loop on `ryeos start` and does not run `ryeos node allow-restart`
+itself: the inhibition exists so that a person looks at the cause first. It
+shows the person the message, runs `ryeos node doctor` for them to read, and
+waits. Once the person has resolved the cause they run
+`ryeos node allow-restart` and the application starts the node again.
 
 ## Not covered here
 
