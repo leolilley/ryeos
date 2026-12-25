@@ -87,10 +87,8 @@ pub use profile_defaults::{
 };
 
 #[cfg(test)]
-pub(crate) use bundle_install::copy_dir_recursive;
-use bundle_install::{
-    bundle_registration_value, install_bundle, replace_bundle, verify_bundle_structure,
-};
+pub(crate) use crate::bundle_install::replace::copy_dir_recursive;
+use bundle_install::{bundle_registration_value, verify_bundle_structure};
 use derived_views::materialize_node_derived_views;
 pub use policy_profile_identity::{
     POLICY_PROFILE_IDENTITY_SCHEMA_VERSION, PolicyProfileIdentity, load_policy_profile_identity,
@@ -1903,9 +1901,10 @@ fn run_init_under_lock_on_storage(
             // same canonical path, so publish it before the atomic tree
             // exchange; every observable generation remains registered.
             verify_bundle_structure(&target)?;
-            replace_bundle(
+            crate::bundle_install::replace::replace_dir_atomic(
                 source_path,
                 &target,
+                false,
                 &transaction,
                 registration.clone(),
                 |staging| {
@@ -1937,6 +1936,7 @@ fn run_init_under_lock_on_storage(
                         )
                     })
                 },
+                |_| Ok(()),
             )
             .with_context(|| {
                 format!(
@@ -1947,10 +1947,15 @@ fn run_init_under_lock_on_storage(
                 )
             })?;
         } else {
-            install_bundle(
-                &opts.app_root,
-                name,
+            std::fs::create_dir_all(
+                target
+                    .parent()
+                    .context("bundle install target has no parent")?,
+            )
+            .with_context(|| format!("create bundles parent for {}", target.display()))?;
+            crate::bundle_install::atomic::install_dir_atomic(
                 source_path,
+                &target,
                 &transaction,
                 registration.clone(),
                 |staging| {
@@ -1982,6 +1987,7 @@ fn run_init_under_lock_on_storage(
                         )
                     })
                 },
+                |_| Ok(()),
             )?;
         }
         transaction.commit_present(&node_key)?;

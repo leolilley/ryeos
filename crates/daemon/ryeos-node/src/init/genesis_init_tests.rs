@@ -857,10 +857,11 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
         let entry = entry.unwrap();
         let name = entry.file_name();
         if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
-            bundle_install::copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+            crate::bundle_install::replace::copy_dir_recursive(&entry.path(), &source.join(&name))
+                .unwrap();
         }
     }
-    bundle_install::copy_dir_recursive(
+    crate::bundle_install::replace::copy_dir_recursive(
         &workspace_root().join("bundles/.ryeos"),
         &source.join(".ryeos"),
     )
