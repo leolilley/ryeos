@@ -668,6 +668,31 @@ pub async fn ordinary_recorded_pass_of(
                 eprintln!("recorded external child diagnostics {id}: {diagnostics}");
             }
         }
+        // A failed run names the thread holding its reason in its own text;
+        // that thread need not be a child of the graph root, so read it by
+        // the name the failure gave.
+        let failure = detail.to_string();
+        let mut named = Vec::new();
+        for (at, _) in failure.match_indices("diagnostics of thread ") {
+            let id: String = failure[at + "diagnostics of thread ".len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if !id.is_empty() && !named.contains(&id) {
+                named.push(id);
+            }
+        }
+        for id in &named {
+            for service in ["service:threads/get", "service:threads/diagnostics"] {
+                let answer = production_service(
+                    &fixture.harness,
+                    service,
+                    json!({"thread_id": id}),
+                )
+                .await;
+                eprintln!("recorded external named thread {service} {id}: {answer:?}");
+            }
+        }
         let listed = production_service(&fixture.harness, "service:threads/list", json!({}))
             .await
             .unwrap_or(Value::Null);
