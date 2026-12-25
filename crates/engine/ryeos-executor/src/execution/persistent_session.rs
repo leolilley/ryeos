@@ -5878,6 +5878,13 @@ mod tests {
             text.contains("/bundle/bin/x86_64-unknown-linux-gnu/local-route-worker"),
             "{text}"
         );
+        // The item is not recorded on the error: left unclassified, never given
+        // an invented binding.
+        let no_item = anyhow::Error::new(EngineError::BinNotFound {
+            bin: "local-route-worker".to_owned(),
+            searched: "/p".to_owned(),
+        });
+        assert!(classify_prepared_session_admission_error(&no_item).is_none());
         // Text that only looks like the engine's message is not classified.
         let text_only = anyhow::anyhow!("binary `x` not found in bundle (searched: /p)");
         assert!(classify_prepared_session_admission_error(&text_only).is_none());

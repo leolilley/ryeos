@@ -33,10 +33,9 @@ pub(super) fn classify_missing_program(error: &anyhow::Error) -> Option<Dispatch
                 EngineError::BinNotFound { bin, searched } => Some((bin, searched)),
                 _ => None,
             })?;
-    let item = error
-        .downcast_ref::<AdmittingWorkerItem>()
-        .map(|item| item.0.as_str())
-        .unwrap_or("(item not named)");
+    // Without the item recorded on the error the refusal would name none, so
+    // it stays unclassified rather than carry an invented binding.
+    let item = error.downcast_ref::<AdmittingWorkerItem>()?.0.as_str();
     Some(DispatchError::LaunchResourceNotFound {
         code: WORKER_PROGRAM_MISSING_CODE.to_owned(),
         message: format!(
