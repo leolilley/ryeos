@@ -478,7 +478,8 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .filter(|path| {
             !path.starts_with(".ryeos/node/bundles/")
                 && !path.starts_with(".ryeos/config/onboarding/")
-                // The request's own record and the lock it ran under.
+                // The lock it ran under; the request's own record is checked
+                // below as exactly one added file.
                 && !path.starts_with(".ryeos/state/offline-operations/ledger/")
                 && path.as_str() != ".ryeos/state/operator.lock"
         })
@@ -486,6 +487,14 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
     assert!(
         outside.is_empty(),
         "the re-issue changed files beyond the registrations and the completion: {outside:?}"
+    );
+    let ledger: Vec<&String> = changed
+        .iter()
+        .filter(|path| path.starts_with(".ryeos/state/offline-operations/ledger/"))
+        .collect();
+    assert!(
+        ledger.len() == 1 && !before_tree.contains_key(ledger[0].as_str()),
+        "the ledger gained exactly one record and no earlier one changed: {ledger:?}"
     );
     assert!(
         changed
@@ -585,6 +594,14 @@ fn file_digests(app_root: &Path) -> std::collections::BTreeMap<String, String> {
             let path = entry.path();
             if kind.is_dir() {
                 walk(root, &path, found);
+            } else if kind.is_symlink() {
+                // A link is recorded by where it points.
+                let relative = path.strip_prefix(root).expect("under the root");
+                let target = std::fs::read_link(&path).expect("read a link");
+                found.insert(
+                    relative.to_string_lossy().into_owned(),
+                    format!("link:{}", target.display()),
+                );
             } else if kind.is_file() {
                 let relative = path.strip_prefix(root).expect("under the root");
                 found.insert(

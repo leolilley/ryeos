@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 
 const BUNDLE: &str = "knowledge";
 
-async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value) {
+pub(crate) async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value) {
     let (status, body) = h
         .post_execute(service, ".", params)
         .await
@@ -40,7 +40,7 @@ async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value
     (status.as_u16(), body)
 }
 
-async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
+pub(crate) async fn get(h: &DaemonHarness, path: &str) -> (u16, Vec<u8>) {
     let (status, _, body) = h
         .raw_request(reqwest::Method::GET, path)
         .await
@@ -59,15 +59,15 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-struct Frozen {
+pub(crate) struct Frozen {
     bundle: String,
-    manifest_hash: String,
+    pub(crate) manifest_hash: String,
     node_fingerprint: String,
     version: String,
     read_bound: u64,
 }
 
-async fn freeze(h: &DaemonHarness) -> Frozen {
+pub(crate) async fn freeze(h: &DaemonHarness) -> Frozen {
     freeze_named(h, BUNDLE).await
 }
 
@@ -100,7 +100,7 @@ fn now_plus(secs: i64) -> u64 {
     lillux::time::unix_secs_now().saturating_add_signed(secs)
 }
 
-fn record(frozen: &Frozen, id_seed: u8, not_after_in_secs: u64) -> PublicationRecord {
+pub(crate) fn record(frozen: &Frozen, id_seed: u8, not_after_in_secs: u64) -> PublicationRecord {
     record_at(frozen, id_seed, now_plus(not_after_in_secs as i64))
 }
 
@@ -119,7 +119,7 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
     )
 }
 
-async fn publish(
+pub(crate) async fn publish(
     h: &DaemonHarness,
     record: &PublicationRecord,
     key: &Ed25519SigningKey,
