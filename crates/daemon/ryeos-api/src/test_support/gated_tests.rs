@@ -26,11 +26,19 @@ pub fn gated(
             capability,
             ryeos_runtime::grant_check::EntrySource::Direct,
         ));
-    let judged = ryeos_app::test_support_grants::judged_at_scope_any(
-        context.clone().with_caller_grant(Some(grant.clone())),
-        capability,
-    );
-    let proof = judged.gate_proof.clone().expect("the gate admits the call");
+    let proof = ryeos_app::service_gate::decide(
+        &ryeos_runtime::authorizer::Authorizer::new(),
+        &grant,
+        true,
+        &ryeos_app::service_gate::GateTerms {
+            required_caps: vec![capability.to_owned()],
+            exact: false,
+            named: Vec::new(),
+            requires_fresh_act: true,
+        },
+        &ryeos_runtime::grant_check::Target::reachable(),
+    )
+    .expect("the gate admits the call");
     let digest = context
         .signed_request_digest
         .clone()
