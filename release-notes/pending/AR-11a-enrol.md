@@ -9,3 +9,4 @@ Revoking the owner's key that bounded an enrolled grant (`identity/revoke-key`, 
 Detector: a node with self-enrolled grants written before this change.
 Operator steps:
 - Cut: a grant written by a self-enrolment before this change was an admission with no bound to its owner. It is refused at load with the typed refusal `enrolment_predates_owner_bound`, so the key holds nothing. Have the key enrol again (`ryeos identity self-enrol`): that replaces the old file with an enrolled grant. Any other existing grant for the key still refuses an enrolment.
+- After enrolling again: grants the old key passed on stand again once it re-enrols, bounded by the new grant, so a device never passes on more than its owner holds. To end them, revoke each by its own fingerprint (`ryeos identity revoke-key`).

@@ -152,6 +152,12 @@ async fn an_owner_whose_only_covering_grant_is_enrolled_enrols_no_one_and_bounds
 /// self-enrolment before enrolled grants were bounded by their owner: an
 /// admission with the enrolment's evidence.
 fn make_old(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey) {
+    rewrite_issued(node, laptop, true);
+}
+
+/// The same rewrite, keeping the `issued.key` an admission may not state when
+/// `drop_key` is false: a grant refused for another reason.
+fn rewrite_issued(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey, drop_key: bool) {
     let path = node
         .state
         .config
@@ -162,7 +168,7 @@ fn make_old(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey) {
         lillux::signature::strip_canonical_signature_with_envelope(&raw, "#", None, false).unwrap();
     let old: String = body
         .lines()
-        .filter(|line| !line.starts_with("key = "))
+        .filter(|line| !(drop_key && line.starts_with("key = ")))
         .map(|line| line.replace("kind = \"enrolled\"", "kind = \"admission\""))
         .collect::<Vec<_>>()
         .join("\n")
@@ -211,6 +217,40 @@ async fn an_old_self_enrolment_is_refused_at_load_and_enrolling_again_replaces_i
         .await
         .unwrap_err();
     assert_eq!(code_of(again), NOT_ELIGIBLE);
+}
+
+#[tokio::test]
+async fn a_grant_refused_for_another_reason_still_blocks_an_enrolment_and_is_left_as_it_was() {
+    let mut node = node();
+    let laptop = key(87);
+    enrolled(&mut node, &laptop).await;
+    // An admission that states a key: refused at load as an invalid field, not
+    // as an old self-enrolment.
+    rewrite_issued(&node, &laptop, false);
+    let path = node
+        .state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", fingerprint(&laptop)));
+    let before = std::fs::read(&path).unwrap();
+    let error = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &fingerprint(&laptop),
+        &node.state.config.authorized_keys_dir,
+        &node.state.identity,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyError>()
+            .map(|typed| typed.code()),
+        Some("grant_field_invalid")
+    );
+
+    let refused = handle(request(&laptop), caller(&laptop), node.state.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(refused), NOT_ELIGIBLE);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 fn code_of(error: HandlerError) -> String {
