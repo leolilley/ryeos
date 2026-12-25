@@ -844,11 +844,19 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         .map(|parked| parked.ids().to_vec())
         .unwrap_or_default();
     if !params.dry_run {
-        crate::authority_log_trim::trim_authority_log(
-            state,
-            lillux::time::unix_secs_now(),
-            &mut gc_result,
-        )?;
+        // The trim takes the node's authority-act lock, which blocks, so it
+        // runs on a blocking thread.
+        let trim_state = state.clone();
+        gc_result = tokio::task::spawn_blocking(move || -> Result<GcResult> {
+            crate::authority_log_trim::trim_authority_log(
+                &trim_state,
+                lillux::time::unix_secs_now(),
+                &mut gc_result,
+            )?;
+            Ok(gc_result)
+        })
+        .await
+        .context("the authority log trim task panicked")??;
     }
 
     Ok(gc_result)

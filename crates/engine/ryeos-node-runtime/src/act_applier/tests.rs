@@ -522,3 +522,108 @@ fn an_act_on_a_node_with_no_log_starts_it_under_the_policys_window() {
         .unwrap();
     assert_eq!(node.entries().len(), 1);
 }
+
+/// Acts at once on one node, as two bundle installs admitting their
+/// commands at the same time: each takes its own log position and the log
+/// opens again, its chain verified.
+#[test]
+fn acts_at_once_take_one_log_position_each_and_the_log_verifies() {
+    let node = node();
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let node = &node;
+            scope.spawn(move || {
+                node.applier(10)
+                    .apply(
+                        Admission::Gated,
+                        file_act(&format!(".ryeos/node/roles/r{n}.yaml"), None, b"role"),
+                    )
+                    .unwrap();
+            });
+        }
+    });
+    let seqs: Vec<u64> = node
+        .entries()
+        .iter()
+        .map(|entry| entry.envelope.seq)
+        .collect();
+    assert_eq!(seqs, (1..=8).collect::<Vec<u64>>());
+}
+
+/// A bundle install's admission racing the gc's retention checkpoint: both
+/// write the log, one at a time, and the log still verifies.
+#[test]
+fn an_act_and_the_retention_checkpoint_at_once_leave_a_log_that_verifies() {
+    let node = node();
+    node.applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/first.yaml", None, b"role"),
+        )
+        .unwrap();
+    std::thread::scope(|scope| {
+        let installs = &node;
+        scope.spawn(move || {
+            for n in 0..20 {
+                installs
+                    .applier(10)
+                    .apply(
+                        Admission::Gated,
+                        file_act(&format!(".ryeos/node/roles/i{n}.yaml"), None, b"role"),
+                    )
+                    .unwrap();
+            }
+        });
+        let gc = &node;
+        scope.spawn(move || {
+            for _ in 0..20 {
+                gc.applier(10).checkpoint(&identity(7)).unwrap();
+            }
+        });
+    });
+    // The log opens to write again: its chain verifies end to end.
+    let applier = node.applier(10);
+    applier.open_settled().unwrap();
+    let seqs: Vec<u64> = node
+        .entries()
+        .iter()
+        .map(|entry| entry.envelope.seq)
+        .collect();
+    assert!(
+        seqs.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "{seqs:?}"
+    );
+}
+
+/// An act asked for on a thread that already holds the node's act lock is
+/// refused at once instead of waiting on itself, and writes nothing.
+#[test]
+fn an_act_inside_another_act_on_the_same_thread_is_refused_not_hung() {
+    let node = node();
+    let held = super::act_lock::take(&node.root).unwrap();
+    let refusal = node
+        .applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/inner.yaml", None, b"role"),
+        )
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("authority_act_lock_reentered"),
+        "{refusal}"
+    );
+    let checkpoint = node.applier(10).checkpoint(&identity(7)).unwrap_err();
+    assert!(
+        format!("{checkpoint:#}").contains("authority_act_lock_reentered"),
+        "{checkpoint:#}"
+    );
+    drop(held);
+    assert!(node.entries().is_empty());
+    node.applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/after.yaml", None, b"role"),
+        )
+        .unwrap();
+    assert_eq!(node.entries().len(), 1);
+}
