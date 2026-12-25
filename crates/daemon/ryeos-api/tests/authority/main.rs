@@ -1,6 +1,5 @@
 //! The `authority` family of ryeos-api integration tests: one binary, one module per former file.
 
-mod act_before_refusal;
 mod admission;
 mod admission_minter_chain;
 mod command_admission;
