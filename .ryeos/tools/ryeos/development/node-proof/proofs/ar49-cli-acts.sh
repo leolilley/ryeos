@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T08:46:19Z:81e007dff27db6d4945a7589d285f27a5a4ed0382e8f6a455ced82a163ab9508:ed25519.yd63aggWRUsvU6Y/i8Jkv4ul6tBz5C/7jfB+ZO2bndZvV/JJ1ioeqcak/uo3pjkFRdkRkvz1+f2QcHlCDEBdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T11:16:06Z:822954b472ed654b78daba9a134c81c590be022bc00b25723f9fb2db103dc2f3:ed25519.IbCRPCgO1PDoNWYLpxLI9EIRAJ8W2tPr3BXf9YYdVdC49SJ3Lqpxpx0syiu+8ldP6kXciBJVlG5ptpI9mNYHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -13,6 +13,12 @@
 #      descriptor (a remote act);
 #   3. `ryeos endorse --standing`: the operator endorses a kind of item in a
 #      project (an endorsement act).
+# Then, with node 1 stopped, the stopped-node acts still work:
+#   4. `ryeos authorize-client --custody file` authorizes a new client key;
+#   5. `ryeos admission-token` mints an admission token for a role;
+# and after node 1 starts again:
+#   6. `ryeos admission claim` with that token admits the key (a claim by
+#      token).
 #
 # Reads NODE_PROOF_NODES (at least 2), NODE_PROOF_<n>_BIND,
 # NODE_PROOF_<n>_APP_ROOT, NODE_PROOF_RYEOS and NODE_PROOF_LOGS. Writes its
@@ -30,6 +36,8 @@ logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
 bind2="${NODE_PROOF_2_BIND:?NODE_PROOF_2_BIND is not set}"
 root1="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
 root2="${NODE_PROOF_2_APP_ROOT:?NODE_PROOF_2_APP_ROOT is not set}"
+node_work="${NODE_PROOF_1_WORK:?NODE_PROOF_1_WORK is not set}"
+here="$(cd "$(dirname "$0")" && pwd)"
 transcript="$logs/ar49-cli-acts.txt"
 : >"$transcript"
 
@@ -40,6 +48,9 @@ fail_check() { note "FAIL $*"; failed=1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+app_root="$root1"
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
 
 # on NODE-ROOT ARGS...: the CLI as NODE-ROOT's operator; stdout to $work/out,
 # stderr to $work/err, the exit status in $rc.
@@ -97,6 +108,53 @@ if ((rc == 0)); then
     pass "3. ryeos endorse succeeded: $(detail)"
 else
     fail_check "3. ryeos endorse $(detail)"
+fi
+
+# 4 to 6. Stopped-node acts, then a claim by token on the started node.
+"$here/../lib/node-stop.sh" --work "$node_work" >"$work/stop.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not stop: $(tail -c 400 "$work/stop.log")"; exit 1; }
+member_role "ryeos.execute.service.threads/get" >/dev/null 2>"$work/role.err" \
+    || { note "FAIL setup: member role: $(tail -c 400 "$work/role.err")"; exit 1; }
+log_member_role || exit 1
+# The role is a logged act only once the node starts and applies it; a stopped
+# node reads roles that are already logged, so start and stop it once more.
+"$here/../lib/node-start.sh" --work "$node_work" >"$work/start-role.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not start with the member role: $(tail -c 600 "$work/start-role.log")"; exit 1; }
+"$here/../lib/node-stop.sh" --work "$node_work" >"$work/stop-role.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not stop again: $(tail -c 400 "$work/stop-role.log")"; exit 1; }
+openssl genpkey -algorithm ed25519 -out "$work/stopped.pem" 2>/dev/null
+chmod 600 "$work/stopped.pem"
+stopped_b64="$(openssl pkey -in "$work/stopped.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
+on "$root1" authorize-client --custody file --public-key "$stopped_b64" \
+    --scopes "ryeos.execute.service.threads/get" --label ar49-stopped-node
+if ((rc == 0)); then
+    pass "4. stopped-node ryeos authorize-client succeeded: $(detail)"
+else
+    fail_check "4. stopped-node ryeos authorize-client $(detail)"
+fi
+on "$root1" admission-token --class local_client --role member \
+    --scopes "ryeos.execute.service.threads/get" --label ar49-token --ttl-secs 600
+if ((rc == 0)); then
+    cp "$work/out" "$work/token.json"
+    pass "5. stopped-node ryeos admission-token succeeded: $(detail | cut -c1-120)"
+else
+    fail_check "5. stopped-node ryeos admission-token $(detail)"
+fi
+"$here/../lib/node-start.sh" --work "$node_work" >"$work/start.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not start again: $(tail -c 600 "$work/start.log")"; exit 1; }
+if [[ -s "$work/token.json" ]]; then
+    openssl genpkey -algorithm ed25519 -out "$work/claimer.pem" 2>/dev/null
+    chmod 600 "$work/claimer.pem"
+    rc=0
+    RYEOS_APP_ROOT="$root1" RYEOS_CLIENT_KEY="$work/claimer.pem" timeout 120 "$ryeos" admission claim \
+        --token-file "$work/token.json" --custody file >"$work/out" 2>"$work/err" </dev/null || rc=$?
+    if ((rc == 0)); then
+        pass "6. ryeos admission claim by token succeeded: $(detail | cut -c1-200)"
+    else
+        fail_check "6. ryeos admission claim $(detail)"
+    fi
+else
+    fail_check "6. no token to claim"
 fi
 
 if ((failed)); then
