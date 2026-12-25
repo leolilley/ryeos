@@ -127,7 +127,10 @@ impl<'a> Judge<'a> {
         self.admit_noting(names, None)
     }
 
-    /// [`Self::admit`], with the fields of `note` added to each logged act.
+    /// [`Self::admit`], with the fields of `note` added to each logged act. A
+    /// note says how the judgement was made, so it is logged for every bundle
+    /// of `names` that has commands, one whose record is still current
+    /// included.
     pub(super) fn admit_noting(
         &self,
         names: &BTreeSet<String>,
@@ -151,7 +154,11 @@ impl<'a> Judge<'a> {
             );
         }
         let applier = applier(self.app_root, self.state_lock, self.node_key);
-        for name in scan.would_admit {
+        let mut admit = scan.would_admit;
+        if note.is_some() {
+            admit.extend(scan.current);
+        }
+        for name in admit {
             let root = self
                 .app_root
                 .join(ryeos_engine::AI_DIR)
