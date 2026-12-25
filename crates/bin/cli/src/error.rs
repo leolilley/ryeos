@@ -116,6 +116,10 @@ pub enum CliError {
     #[error("command item {item} needs a node, and none exists here")]
     CommandNeedsNode { item: String },
 
+    /// A command item names a handler this ryeos was built without.
+    #[error("command item {item} names the handler {handler}, which this ryeos was built without")]
+    CommandHandlerNotBuilt { item: String, handler: String },
+
     /// A command item names a handler setting that handler needs, and the
     /// signed item does not carry it.
     #[error("command item {item} has no `{setting}` setting, which its handler needs")]
@@ -310,6 +314,7 @@ impl CliError {
             Self::ResultFetchLost { .. } => "result_fetch_lost",
             Self::CommandItemUnverified { .. } => "command_item_unverified",
             Self::CommandNeedsNode { .. } => "command_needs_node",
+            Self::CommandHandlerNotBuilt { .. } => "command_handler_not_built",
             Self::CommandItemSettingMissing { .. } => "command_item_setting_missing",
             Self::CommandItemSettingInvalid { .. } => "command_item_setting_invalid",
             Self::CommandItemNameDuplicate { .. } => "command_item_name_duplicate",
@@ -375,6 +380,12 @@ impl CliError {
             Self::CommandNeedsNode { .. } => (
                 "COMMAND REFUSED",
                 "create a node with `ryeos init`, then retry".to_string(),
+            ),
+            Self::CommandHandlerNotBuilt { .. } => (
+                "COMMAND REFUSED",
+                "use a ryeos built with this command, or reinstall ryeos so its package matches \
+                 this binary"
+                    .to_string(),
             ),
             Self::CommandItemNameDuplicate { .. } => (
                 "COMMAND REFUSED",
@@ -736,6 +747,10 @@ mod tests {
                 reason: "r".into(),
             },
             CliError::CommandNeedsNode { item: "i".into() },
+            CliError::CommandHandlerNotBuilt {
+                item: "i".into(),
+                handler: "h".into(),
+            },
             CliError::CommandItemSettingMissing {
                 item: "i".into(),
                 setting: "s".into(),
@@ -757,6 +772,7 @@ mod tests {
                 | CliError::ResultFetchLost { .. }
                 | CliError::CommandItemUnverified { .. }
                 | CliError::CommandNeedsNode { .. }
+                | CliError::CommandHandlerNotBuilt { .. }
                 | CliError::CommandItemSettingMissing { .. }
                 | CliError::CommandItemSettingInvalid { .. }
                 | CliError::CommandItemNameDuplicate { .. }

@@ -4,49 +4,9 @@
 //! A handler that reads no settings refuses an item that carries some, then
 //! runs the verb on the CLI's own runtime with the command's own arguments.
 
-use super::package_items::NoSettings;
 use super::*;
 use crate::command_settings::item_settings;
-use crate::package_dispatch::on_current_runtime;
 use ryeos_runtime::CommandDef;
-
-/// A handler that reads no settings and runs `$call` on the command's own
-/// arguments (with the verb word first, for a module that takes one).
-macro_rules! item_handler {
-    ($name:ident, sync $call:path) => {
-        pub(super) fn $name(
-            command: &CommandDef,
-            tail: &[String],
-            console: &crate::tty::Console,
-        ) -> Result<serde_json::Value, CliError> {
-            let NoSettings {} = item_settings(command, &[])?;
-            $call(tail, console).map_err(map_local_err)?;
-            Ok(serde_json::Value::Null)
-        }
-    };
-    ($name:ident, async $call:path) => {
-        pub(super) fn $name(
-            command: &CommandDef,
-            tail: &[String],
-            console: &crate::tty::Console,
-        ) -> Result<serde_json::Value, CliError> {
-            let NoSettings {} = item_settings(command, &[])?;
-            on_current_runtime($call(tail, console)).map_err(map_local_err)?;
-            Ok(serde_json::Value::Null)
-        }
-    };
-    ($name:ident, verb $verb:literal $call:path) => {
-        pub(super) fn $name(
-            command: &CommandDef,
-            tail: &[String],
-            console: &crate::tty::Console,
-        ) -> Result<serde_json::Value, CliError> {
-            let NoSettings {} = item_settings(command, &[])?;
-            $call($verb, tail, console).map_err(map_local_err)?;
-            Ok(serde_json::Value::Null)
-        }
-    };
-}
 
 item_handler!(run_node_bundle_state_export_item, verb "export" crate::lifecycle_bundle_state::run);
 item_handler!(run_node_bundle_state_import_item, verb "import" crate::lifecycle_bundle_state::run);

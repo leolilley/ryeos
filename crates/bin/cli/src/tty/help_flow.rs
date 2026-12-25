@@ -871,14 +871,6 @@ fn descriptor_detail(entry: &HelpEntry) -> String {
 
 fn local_detail(tokens: &str, description: &str) -> String {
     let (usage, options) = match tokens {
-        "setup" => (
-            "ryeos setup [--app-root <DIR>]",
-            "--app-root <DIR>  application root",
-        ),
-        "identity" => (
-            "ryeos identity [--json] [--app-root <DIR>]",
-            "--json            emit structured identity data\n--app-root <DIR>  application root",
-        ),
         "node status" => (
             "ryeos node status [--json] [--app-root <DIR>]",
             "--json            emit structured status\n--app-root <DIR>  application root",

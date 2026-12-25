@@ -71,7 +71,10 @@ mod first_run_plan;
 mod host_setup;
 mod host_setup_derive;
 mod init;
+#[macro_use]
+mod item_handler;
 mod maintenance_items;
+mod meta_items;
 mod node_items;
 mod package_items;
 mod start;
@@ -103,17 +106,6 @@ pub struct LocalCommandDescriptor {
 }
 
 const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
-    LocalCommandDescriptor {
-        tokens: &["identity"],
-        summary: "Print the local node public identity",
-        category: "lifecycle",
-    },
-    #[cfg(feature = "model-provider-setup")]
-    LocalCommandDescriptor {
-        tokens: &["setup"],
-        summary: "Configure a verified model provider and default model",
-        category: "lifecycle",
-    },
     LocalCommandDescriptor {
         tokens: &["node", "external-execution", "compose"],
         summary: "Compose and sign a stopped node's external-execution binding from installed bundles",
@@ -163,26 +155,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
-        tokens: &["node", "operator", "rotate"],
-        summary: "Rotate the operator key on a stopped node: the old key is retired and the new key takes over its grant",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "authoring", "rotate"],
-        summary: "Rotate the authoring key on a stopped node: the new key keeps the old key's scope",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["bundle", "resign"],
-        summary: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["bundle", "seal"],
-        summary: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
         tokens: &["external-content", "product", "publish"],
         summary: "Produce a named product, capture and admit it, and push it when asked",
         category: "external-content",
@@ -225,17 +197,6 @@ pub async fn try_dispatch(
         return Ok(false);
     }
     match (argv[0].as_str(), argv.get(1).map(String::as_str)) {
-        ("identity", _) => {
-            run_identity_command(&argv[1..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        #[cfg(feature = "model-provider-setup")]
-        ("setup", _) => {
-            run_setup_command(&argv[1..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
         ("node", Some("external-execution"))
             if argv.get(2).map(String::as_str) == Some("compose") =>
         {
@@ -296,24 +257,6 @@ pub async fn try_dispatch(
         }
         ("node", Some("reissue-registrations")) => {
             crate::reissue_registrations_command::run(&argv[2..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("bundle", Some("resign")) => {
-            crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("bundle", Some("seal")) => {
-            crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
-            crate::lifecycle_key_rotation::run_operator(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("authoring")) if argv.get(2).map(String::as_str) == Some("rotate") => {
-            crate::lifecycle_key_rotation::run_authoring(&argv[3..], console)
                 .map_err(map_local_err)?;
             Ok(true)
         }
@@ -1868,9 +1811,10 @@ fn map_local_err_with(fix: &'static str) -> impl Fn(anyhow::Error) -> CliError {
 #[command(
     name = "ryeos identity",
     about = "Print the local node public identity without contacting the daemon",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct IdentityArgs {
+pub(crate) struct IdentityArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1880,7 +1824,7 @@ struct IdentityArgs {
     json: bool,
 }
 
-fn run_identity_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub(super) fn run_identity_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<IdentityArgs>(argv, console)? else {
         return Ok(());
     };
@@ -1918,16 +1862,20 @@ fn run_identity_command(argv: &[String], console: &crate::tty::Console) -> Resul
 #[command(
     name = "ryeos setup",
     about = "Configure a verified model provider and default model",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SetupArgs {
+pub(crate) struct SetupArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 }
 
 #[cfg(feature = "model-provider-setup")]
-async fn run_setup_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+pub(super) async fn run_setup_command(
+    argv: &[String],
+    console: &crate::tty::Console,
+) -> Result<()> {
     let Some(args) = parse_or_render_help::<SetupArgs>(argv, console)? else {
         return Ok(());
     };

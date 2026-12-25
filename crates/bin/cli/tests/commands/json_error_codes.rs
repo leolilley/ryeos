@@ -74,30 +74,6 @@ fn home() -> tempfile::TempDir {
 }
 
 #[test]
-fn bundle_resign_reports_its_typed_refusal_code() {
-    let home = home();
-    let output = run(
-        home.path(),
-        &[
-            "bundle",
-            "resign",
-            "--source",
-            home.path().to_str().unwrap(),
-            "--signing-key",
-            home.path().join("key").to_str().unwrap(),
-            "--fingerprint",
-            "not-hex",
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(
-        value["error"]["code"],
-        "bundle_resign_registry_root_required"
-    );
-}
-
-#[test]
 fn a_registry_refusal_keeps_the_trust_codes_own_code() {
     let home = home();
     let output = run(home.path(), &["bundle", "list", "--json"]);

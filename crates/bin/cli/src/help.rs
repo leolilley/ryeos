@@ -76,6 +76,7 @@ pub(crate) fn descriptor_rows_from_commands(
     let mut rows = commands
         .iter()
         .filter(|command| !(command.tokens.len() == 1 && command.tokens[0].len() <= 1))
+        .filter(|command| crate::package_dispatch::handler_built(command))
         .map(|command| {
             let descriptor = LoadedCommandDescriptor {
                 command: command.clone(),
@@ -549,6 +550,7 @@ fn help_rows(commands: &[ryeos_runtime::CommandDef]) -> Vec<ListedCommand> {
         .into_iter()
         // Skip short aliases (s, f) — they're abbreviations.
         .filter(|command| !(command.tokens.len() == 1 && command.tokens[0].len() <= 1))
+        .filter(|command| crate::package_dispatch::handler_built(&command.command))
         .map(|command| ListedCommand {
             tokens: command.tokens.join(" "),
             description: command.description.clone(),
@@ -595,6 +597,9 @@ pub(crate) fn command_rows(
     for command in commands {
         // Skip short aliases (s, f) — they're abbreviations.
         if command.tokens.len() == 1 && command.tokens[0].len() <= 1 {
+            continue;
+        }
+        if !crate::package_dispatch::handler_built(&command.command) {
             continue;
         }
 
@@ -1122,12 +1127,6 @@ fn resolve_effective_help(
 fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Document {
     let command = command_tokens.join(" ");
     let (title, description, usage) = match command.as_str() {
-        #[cfg(feature = "model-provider-setup")]
-        "setup" => (
-            "ryeos setup",
-            "Configure a verified model provider and default model",
-            "ryeos setup [--app-root <DIR>]",
-        ),
         "node reissue-registrations" => (
             "ryeos node reissue-registrations",
             "Re-point bundle registrations at the .ryeos control directory",
@@ -1152,11 +1151,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "ryeos codex login device",
             "Log a Codex credential profile in with a device code: open the login session, show the code, wait for the account, end the session, and confirm",
             "ryeos codex login device <profile-id> [--create] [--trusted] [--yes] [--json]",
-        ),
-        "identity" => (
-            "ryeos identity",
-            "Print the local node public identity",
-            "ryeos identity [--json] [--app-root <DIR>]",
         ),
         _ => {
             if let Some(descriptor) = crate::lifecycle_commands::local_command_descriptors()
@@ -1203,8 +1197,6 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
     document.sections.push(usage_section);
 
     let rows: &[(&str, &str)] = match command.as_str() {
-        #[cfg(feature = "model-provider-setup")]
-        "setup" => &[("--app-root <DIR>", "Application root")],
         "external-content product publish" => &[
             (
                 "--activation <config-ref>",
@@ -1310,15 +1302,46 @@ mod names_tests;
 mod tests {
     use super::*;
 
+    /// A package item whose handler this ryeos was built without is left
+    /// out of help; the shipped setup item is listed only where setup is
+    /// built.
     #[test]
-    fn provider_setup_help_matches_selection_and_core_help_survives() {
-        let setup = build_lifecycle_command_help(&["setup".to_owned()]);
-        let expected = if cfg!(feature = "model-provider-setup") {
-            "ryeos setup"
-        } else {
-            "no local help available for 'setup'"
+    fn help_lists_a_package_item_only_where_its_handler_is_built() {
+        let item = |tokens: &[&str], handler: &str| {
+            let mut command: ryeos_runtime::CommandDef =
+                serde_json::from_value(serde_json::json!({
+                    "tokens": tokens,
+                    "description": "Demo",
+                    "dispatch": {
+                        "kind": "local_handler",
+                        "handler": handler,
+                        "resolve": "package",
+                        "availability": "any",
+                    },
+                }))
+                .unwrap();
+            command.name = tokens.join("-");
+            command
         };
-        assert_eq!(setup.title.as_deref(), Some(expected));
+        let rows = descriptor_rows_from_commands(&[
+            item(&["demo", "unbuilt"], "not_built_here"),
+            item(&["node", "status"], "lifecycle_node_status"),
+        ]);
+        let listed: Vec<&str> = rows.iter().map(|row| row.tokens.as_str()).collect();
+        assert_eq!(listed, ["node status"]);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .join("bundles/core/.ryeos/node/commands/setup.yaml");
+        let mut setup: ryeos_runtime::CommandDef =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        setup.name = "setup".to_owned();
+        let rows = descriptor_rows_from_commands(&[setup]);
+        assert_eq!(
+            rows.iter().any(|row| row.tokens == "setup"),
+            cfg!(feature = "model-provider-setup")
+        );
     }
 
     #[test]

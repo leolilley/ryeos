@@ -281,6 +281,15 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_node_host_access_grant" => {
             crate::lifecycle_host_access::HostAccessGrantArgs::command()
         }
+        "lifecycle_identity" => crate::lifecycle_commands::IdentityArgs::command(),
+        #[cfg(feature = "model-provider-setup")]
+        "lifecycle_setup" => crate::lifecycle_commands::SetupArgs::command(),
+        "lifecycle_node_operator_rotate" => crate::lifecycle_key_rotation::OperatorArgs::command(),
+        "lifecycle_node_authoring_rotate" => {
+            crate::lifecycle_key_rotation::AuthoringArgs::command()
+        }
+        "lifecycle_bundle_resign" => crate::lifecycle_bundle_resign::ResignArgs::command(),
+        "lifecycle_bundle_seal" => crate::lifecycle_bundle_seal::SealArgs::command(),
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }
@@ -418,8 +427,11 @@ fn every_shipped_package_item_has_its_handler_and_settings_its_handler_reads() {
                 "{}: no availability",
                 path.display()
             );
+            // Only setup's handler is left out of a build, without
+            // `model-provider-setup`.
+            let optional = handler == "lifecycle_setup" && !cfg!(feature = "model-provider-setup");
             assert!(
-                PACKAGE_HANDLERS.iter().any(|known| known.name == handler),
+                optional || PACKAGE_HANDLERS.iter().any(|known| known.name == handler),
                 "{}: names the handler {handler}, which this binary does not have",
                 path.display()
             );

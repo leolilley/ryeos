@@ -170,7 +170,6 @@ fn an_item_not_declaring_bootstrap_needs_a_node() {
     for (words, name) in [
         (&["demo", "later"][..], "demo-later"),
         (&["demo", "run"][..], "demo-run"),
-        (&["demo", "other"][..], "demo-other"),
     ] {
         let error = run_without_node(&args(words), &package, HANDLERS, &console()).unwrap_err();
         match &error {
@@ -179,6 +178,17 @@ fn an_item_not_declaring_bootstrap_needs_a_node() {
         }
         assert_eq!(error.code(), "command_needs_node");
     }
+    // An item naming a handler this binary lacks is refused as not built.
+    let error =
+        run_without_node(&args(&["demo", "other"]), &package, HANDLERS, &console()).unwrap_err();
+    match &error {
+        CliError::CommandHandlerNotBuilt { item, handler } => {
+            assert_eq!(item, "demo-other");
+            assert_eq!(handler, "not_a_bootstrap_handler");
+        }
+        other => panic!("expected CommandHandlerNotBuilt for demo-other, got {other:?}"),
+    }
+    assert_eq!(error.code(), "command_handler_not_built");
 }
 
 #[test]

@@ -153,6 +153,32 @@ fn an_item_that_needs_a_node_is_refused_with_none_before_its_handler_runs() {
     assert_eq!(ran["ran"], "demo-node");
 }
 
+#[test]
+fn an_item_naming_a_handler_this_binary_lacks_is_refused_as_not_built() {
+    let share = tempfile::tempdir().unwrap();
+    install(
+        share.path(),
+        &[(
+            "demo-unbuilt.yaml",
+            item("demo, unbuilt", "not_built_here", "  availability: any\n"),
+        )],
+    );
+    let package = load_package_commands(share.path());
+    for presence in [NodePresence::Absent, NodePresence::Present] {
+        let error = run_package_resolved(
+            &args(&["demo", "unbuilt"]),
+            &package,
+            presence,
+            PROBE,
+            &console(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "command_handler_not_built", "{error}");
+        assert!(error.to_string().contains("demo-unbuilt"), "{error}");
+        assert!(error.to_string().contains("not_built_here"), "{error}");
+    }
+}
+
 /// A policy-apply item planted with `source_max_bytes`, and a node directory
 /// so the item's availability holds.
 fn policy_apply(root: &Path, settings: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -376,6 +402,56 @@ fn node_upgrade_reports_its_typed_refusal_code() {
             .as_str()
             .unwrap()
             .contains("a new node needs `ryeos init`"),
+        "{value}"
+    );
+}
+
+#[test]
+fn bundle_resign_reports_its_typed_refusal_code() {
+    let root = tempfile::tempdir().unwrap();
+    let binary = installed_binary(
+        root.path(),
+        &[(
+            "bundle-resign.yaml",
+            item(
+                "bundle, resign",
+                "lifecycle_bundle_resign",
+                "  availability: any\n",
+            ),
+        )],
+    );
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let output = std::process::Command::new(&binary)
+        .args([
+            "bundle",
+            "resign",
+            "--source",
+            home.to_str().unwrap(),
+            "--signing-key",
+            home.join("key").to_str().unwrap(),
+            "--fingerprint",
+            "not-hex",
+            "--json",
+        ])
+        .env_clear()
+        .env("RYEOS_APP_ROOT", root.path().join("app"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", std::env::temp_dir())
+        .env("HOME", &home)
+        .env("RYEOS_TTY", "never")
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: Value = serde_json::from_str(stdout.trim_end()).unwrap_or_else(|error| {
+        panic!(
+            "{error}: {stdout}; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert_eq!(
+        value["error"]["code"], "bundle_resign_registry_root_required",
         "{value}"
     );
 }

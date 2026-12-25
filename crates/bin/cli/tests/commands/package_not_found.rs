@@ -113,8 +113,8 @@ fn the_refusal_reads_nothing_and_answers_only_package_verbs_with_no_install() {
     assert_eq!(error.code(), PACKAGE_NOT_FOUND);
     // A built-in command still runs with no package.
     for builtin in [
-        &["identity"][..],
-        &["node", "operator", "rotate"],
+        &["codex", "login", "device"][..],
+        &["node", "reissue-registrations"],
         &["help"],
     ] {
         refuse_package_verb_without_install(&args(builtin), &none, Some(&looked))

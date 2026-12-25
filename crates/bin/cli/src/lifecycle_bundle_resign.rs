@@ -132,9 +132,10 @@ impl ResignError {
     name = "ryeos bundle resign",
     about = "Re-sign every signed item of a bundle source tree under a replacement publisher key",
     long_about = "Signs the bundle source tree again with the key at --signing-key and rebuilds its binary manifest, as one atomic generation, exactly as a fresh bundle build does. Every item the old key signed is signed by the new key, and the manifest's signer is the new key. --fingerprint names the key you mean: if the key file's fingerprint is not that one, the command is refused and nothing is written. The key file must be an absolute path, readable by its owner only, outside every node's state; it is never taken from the operator key or RYEOS_CLIENT_KEY. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml (at the root, as publish writes it) is the trust for them: naming a registry root trusts the publisher in its own PUBLISHER_TRUST.toml for this signing only, and runs the named roots' signed parsers as you. --registry-publisher fp:<hex> (repeatable) names the publisher of each --registry-root; every root's publisher must be named, except the official publisher's, which needs no flag. A root whose publisher is not named, a named publisher that is the publisher of no root, or a PUBLISHER_TRUST.toml whose public_key does not hash to its fingerprint is refused before the signing key is loaded or any parser starts. It writes the source tree and, beside it, a staging directory and a .publisher-locks/ directory. A source inside a node's state or installed bundles is refused.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ResignArgs {
+pub(crate) struct ResignArgs {
     /// The bundle source tree to re-sign.
     #[arg(long)]
     source: PathBuf,

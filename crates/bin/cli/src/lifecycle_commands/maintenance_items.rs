@@ -5,38 +5,7 @@
 //! is refused. It then runs the verb on the CLI's own runtime with the
 //! command's own arguments.
 
-use super::package_items::NoSettings;
 use super::*;
-use crate::command_settings::item_settings;
-use crate::package_dispatch::on_current_runtime;
-use ryeos_runtime::CommandDef;
-
-/// A handler that reads no settings and runs `$call` on the command's own
-/// arguments.
-macro_rules! item_handler {
-    ($name:ident, sync $call:path) => {
-        pub(super) fn $name(
-            command: &CommandDef,
-            tail: &[String],
-            console: &crate::tty::Console,
-        ) -> Result<serde_json::Value, CliError> {
-            let NoSettings {} = item_settings(command, &[])?;
-            $call(tail, console).map_err(map_local_err)?;
-            Ok(serde_json::Value::Null)
-        }
-    };
-    ($name:ident, async $call:path) => {
-        pub(super) fn $name(
-            command: &CommandDef,
-            tail: &[String],
-            console: &crate::tty::Console,
-        ) -> Result<serde_json::Value, CliError> {
-            let NoSettings {} = item_settings(command, &[])?;
-            on_current_runtime($call(tail, console)).map_err(map_local_err)?;
-            Ok(serde_json::Value::Null)
-        }
-    };
-}
 
 item_handler!(run_node_reset_execution_history_item, sync run_execution_history_reset_command);
 item_handler!(run_node_reset_execution_history_scratch_item, sync run_execution_history_scratch_command);

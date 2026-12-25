@@ -102,6 +102,22 @@ pub struct BootstrapHandler {
 /// The handlers that run from the installed package.
 pub const BOOTSTRAP_HANDLERS: &[BootstrapHandler] = crate::lifecycle_commands::PACKAGE_HANDLERS;
 
+/// Whether this binary can run `command`: an item that resolves from the
+/// package and names a handler this ryeos was built without is refused when
+/// run, and help leaves it out.
+pub(crate) fn handler_built(command: &CommandDef) -> bool {
+    match &command.dispatch {
+        CommandDispatch::LocalHandler {
+            handler,
+            resolve: ryeos_runtime::CommandResolve::Package,
+            ..
+        } => BOOTSTRAP_HANDLERS
+            .iter()
+            .any(|known| known.name == handler.as_str()),
+        _ => true,
+    }
+}
+
 /// Run `future` to completion on the runtime the CLI is already inside,
 /// without starting a second one: the worker thread is handed to blocking
 /// work while the future runs on the current handle.
@@ -205,8 +221,9 @@ fn run_handler(
         });
     }
     let Some(known) = handlers.iter().find(|known| known.name == handler.as_str()) else {
-        return Err(CliError::CommandNeedsNode {
+        return Err(CliError::CommandHandlerNotBuilt {
             item: command.name.clone(),
+            handler: handler.clone(),
         });
     };
     if known.install_publisher_only {
@@ -413,6 +430,12 @@ pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
     &["node", "host", "retire"],
     &["node", "upgrade"],
     &["node", "host-access", "grant"],
+    &["identity"],
+    &["setup"],
+    &["node", "operator", "rotate"],
+    &["node", "authoring", "rotate"],
+    &["bundle", "resign"],
+    &["bundle", "seal"],
 ];
 
 /// With no installed package (`package` came from no install), refuse a

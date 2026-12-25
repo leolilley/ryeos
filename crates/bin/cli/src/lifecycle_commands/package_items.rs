@@ -358,6 +358,43 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         install_publisher_only: true,
         check_settings: |command| super::state_items::host_access_grant_settings(command).map(drop),
     },
+    BootstrapHandler {
+        name: "lifecycle_identity",
+        run: super::meta_items::run_identity_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    #[cfg(feature = "model-provider-setup")]
+    BootstrapHandler {
+        name: "lifecycle_setup",
+        run: super::meta_items::run_setup_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_operator_rotate",
+        run: super::meta_items::run_node_operator_rotate_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_authoring_rotate",
+        run: super::meta_items::run_node_authoring_rotate_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_bundle_resign",
+        run: super::meta_items::run_bundle_resign_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_bundle_seal",
+        run: super::meta_items::run_bundle_seal_item,
+        install_publisher_only: true,
+        check_settings: |command| super::meta_items::bundle_seal_settings(command).map(drop),
+    },
 ];
 
 /// `stop`'s settings: the wait the item gives when the command names none.
