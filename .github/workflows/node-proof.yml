@@ -304,6 +304,11 @@ jobs:
               echo "NODE_PROOF_${n}_APP_ROOT=$up_app_root"
               echo "NODE_PROOF_${n}_WORK=$root/$n"
               [[ -z "$cli" || "$NODE_PROOF_HOST_CLASS" != hosted ]] || echo "NODE_PROOF_RYEOS=$cli"
+              # In local mode the binary a proof calls is the installed one, with
+              # the package beside it, so its package verbs resolve as a person's
+              # do; the bare build has no package and refuses them.
+              [[ "$NODE_PROOF_HOST_CLASS" == hosted ]] \
+                || echo "NODE_PROOF_RYEOS=$(sed -n 's/^ryeos_bin=//p' "$root/$n/node-up.state")"
               # The real binaries under test (in hosted mode NODE_PROOF_RYEOS is the shim).
               echo "NODE_PROOF_RYEOS_BIN=$(sed -n 's/^ryeos_bin=//p' "$root/$n/node-up.state")"
               echo "NODE_PROOF_RYEOSD_BIN=$(sed -n 's/^ryeosd_bin=//p' "$root/$n/node-up.state")"

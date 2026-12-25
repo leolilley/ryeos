@@ -17,7 +17,9 @@
 //! owned (a launch claim, for one) is released by its own drop, so nothing is
 //! left claimed.
 
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::panic::Location;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,6 +39,10 @@ tokio::task_local! {
 struct Counts {
     closed: bool,
     live: usize,
+    /// Where each live member was admitted, by admission order, so a task
+    /// still running at the join deadline can be named.
+    sites: BTreeMap<u64, &'static Location<'static>>,
+    next_id: u64,
 }
 
 #[derive(Default)]
@@ -65,12 +71,13 @@ impl std::error::Error for AppStateTasksClosed {}
 
 /// Decrements the live count when dropped. It is declared before the future
 /// inside the wrapper, so it drops after the future and its captures.
-struct Member(Arc<Inner>);
+struct Member(Arc<Inner>, u64);
 
 impl Drop for Member {
     fn drop(&mut self) {
         let mut counts = self.0.counts.lock().unwrap_or_else(|p| p.into_inner());
         counts.live = counts.live.saturating_sub(1);
+        counts.sites.remove(&self.1);
         if counts.live == 0 {
             self.0.idle.notify_waiters();
         }
@@ -105,18 +112,24 @@ impl AppStateTasksReservation {
 
 impl AppStateTasks {
     /// Take a place in the tracker, or learn that shutdown has closed it.
+    #[track_caller]
     pub fn reserve(&self) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
+        let site = Location::caller();
         let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
         if counts.closed {
             return Err(AppStateTasksClosed);
         }
         counts.live += 1;
+        let id = counts.next_id;
+        counts.next_id += 1;
+        counts.sites.insert(id, site);
         drop(counts);
         Ok(AppStateTasksReservation {
-            member: Member(Arc::clone(&self.inner)),
+            member: Member(Arc::clone(&self.inner), id),
         })
     }
 
+    #[track_caller]
     pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
     where
         F: Future + Send + 'static,
@@ -185,6 +198,20 @@ impl AppStateTasks {
         TRACKED.try_with(|_| ()).is_ok()
     }
 
+    /// The source line that admitted each task still live, in admission order
+    /// (`file:line`). For a log that names what outlived the join; it changes
+    /// nothing about admission or the wait.
+    pub fn live_sites(&self) -> Vec<String> {
+        self.inner
+            .counts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .sites
+            .values()
+            .map(|site| format!("{}:{}", site.file(), site.line()))
+            .collect()
+    }
+
     pub fn live(&self) -> usize {
         self.inner
             .counts
@@ -229,6 +256,32 @@ mod tests {
             1,
             "the captured clone is gone once the join returns"
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_still_live_at_the_deadline_is_named_by_where_it_was_admitted() {
+        let owners = AppStateTasks::default();
+        let (release, gate) = oneshot::channel::<()>();
+        let admitted_at = line!() + 2;
+        let handle = owners
+            .spawn(async move {
+                let _ = gate.await;
+            })
+            .expect("open tracker admits");
+        let quick = owners.spawn(async {}).expect("open tracker admits");
+        quick.await.expect("finished");
+
+        assert_eq!(owners.close_and_join(Duration::from_millis(20)).await, 1);
+        let sites = owners.live_sites();
+        assert_eq!(sites.len(), 1, "only the parked task is named: {sites:?}");
+        assert!(
+            sites[0].ends_with(&format!("app_state_tasks.rs:{admitted_at}")),
+            "{sites:?}"
+        );
+
+        release.send(()).expect("task is waiting");
+        handle.await.expect("task finished");
+        assert!(owners.live_sites().is_empty());
     }
 
     #[cfg(feature = "crash-qualification-test-support")]

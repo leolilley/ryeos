@@ -398,15 +398,17 @@ fn pins_are_checked_for_shape() {
 fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     let trust = TrustStore::from_registry(node_key().public_key(), vec![]).unwrap();
     let mut manifest = manifest_for("demo", BODY);
-    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
-    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    let refusal = check_signer_standing(&trust, Some(&manifest), None).unwrap_err();
+    assert_eq!(refusal.reason(), "publication_publisher_unpinned");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
     assert!(refusal.to_string().contains("ryeos trust pin"), "{refusal}");
     assert!(refusal.to_string().contains(&"c".repeat(64)), "{refusal}");
     // The node key is trusted, but only for node state: a bundle it signed
     // would not verify at apply, so it is not admitted as a publisher.
     manifest.publisher_fingerprint = node_fp();
-    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
-    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    let refusal = check_signer_standing(&trust, Some(&manifest), None).unwrap_err();
+    assert_eq!(refusal.reason(), "publication_publisher_unpinned");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
     // A signer trusted for bundles is.
     let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
         fingerprint: "c".repeat(64),
@@ -414,7 +416,7 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
         label: None,
     }]);
     manifest.publisher_fingerprint = "c".repeat(64);
-    assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
+    assert!(check_signer_standing(&publisher, Some(&manifest), None).is_ok());
 }
 
 #[test]
@@ -432,10 +434,14 @@ fn a_retired_publisher_is_refused_before_any_blob_moves() {
     let mut manifest = manifest_for("demo", BODY);
     let publisher_fp = compute_fingerprint(&publisher);
     manifest.publisher_fingerprint = format!("fp:{publisher_fp}");
-    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
-    assert_eq!(refusal.code(), "trust_signer_retired");
+    let refusal = check_signer_standing(&trust, Some(&manifest), None).unwrap_err();
+    assert_eq!(refusal.reason(), "trust_signer_retired");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
     assert!(
-        refusal.to_string().starts_with("trust_signer_retired:"),
+        refusal
+            .to_string()
+            .starts_with("publisher_standing_refused:")
+            && refusal.to_string().contains("(trust_signer_retired)"),
         "{refusal}"
     );
     assert!(refusal.to_string().contains(&publisher_fp), "{refusal}");
@@ -528,8 +534,10 @@ fn a_registry_revoked_publisher_is_refused_as_revoked_and_no_pin_command_is_name
         vec![publisher_record(ryeos_engine::trust::SignerStatus::Revoked)],
     )
     .unwrap();
-    let refusal = check_publisher_pinned(&trust, &publisher_manifest(&"b".repeat(64))).unwrap_err();
-    assert_eq!(refusal.code(), "publication_publisher_revoked");
+    let refusal = check_signer_standing(&trust, Some(&publisher_manifest(&"b".repeat(64))), None)
+        .unwrap_err();
+    assert_eq!(refusal.reason(), "publication_publisher_revoked");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
     let text = refusal.to_string();
     assert!(text.contains(&publisher_fp()), "{text}");
     assert!(text.contains("revoked"), "{text}");
@@ -544,18 +552,18 @@ fn a_record_revoked_manifest_is_refused_unless_its_digest_is_vouched() {
     let manifest = publisher_manifest(&digest);
 
     let unvouched = record_revoked_store(active, &[]);
-    check_publisher_pinned(&unvouched, &manifest).unwrap();
-    let refusal = check_manifest_standing(&unvouched, &manifest).unwrap_err();
-    assert_eq!(refusal.code(), "principal_key_revoked");
+    let refusal = check_signer_standing(&unvouched, Some(&manifest), None).unwrap_err();
+    assert_eq!(refusal.reason(), "principal_key_revoked");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
 
     let vouched = record_revoked_store(active, std::slice::from_ref(&digest));
-    check_manifest_standing(&vouched, &manifest).unwrap();
+    check_signer_standing(&vouched, Some(&manifest), None).unwrap();
 
     let elsewhere = record_revoked_store(active, &["d".repeat(64)]);
     assert_eq!(
-        check_manifest_standing(&elsewhere, &manifest)
+        check_signer_standing(&elsewhere, Some(&manifest), None)
             .unwrap_err()
-            .code(),
+            .reason(),
         "principal_key_revoked"
     );
 }
@@ -566,14 +574,15 @@ fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
     let item_digest = "e".repeat(64);
     let active = ryeos_engine::trust::SignerStatus::Active;
     let store = record_revoked_store(active, std::slice::from_ref(&manifest_digest));
-    check_manifest_standing(&store, &publisher_manifest(&manifest_digest)).unwrap();
+    check_signer_standing(&store, Some(&publisher_manifest(&manifest_digest)), None).unwrap();
 
     let tree = signed_tree(&[
         (".ryeos/manifest.yaml", &manifest_digest),
         (".ryeos/tools/item.py", &item_digest),
     ]);
-    let refusal = check_tree_standing(tree.path(), &store).unwrap_err();
-    assert_eq!(refusal.code(), "principal_key_revoked");
+    let refusal = check_signer_standing(&store, None, Some(tree.path())).unwrap_err();
+    assert_eq!(refusal.reason(), "principal_key_revoked");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
     let text = refusal.to_string();
     assert!(text.contains(".ryeos/tools/item.py"), "{text}");
     assert!(text.contains(&item_digest), "{text}");
@@ -581,7 +590,7 @@ fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
     let mut vouched = vec![manifest_digest, item_digest];
     vouched.sort();
     let both = record_revoked_store(active, &vouched);
-    check_tree_standing(tree.path(), &both).unwrap();
+    check_signer_standing(&both, None, Some(tree.path())).unwrap();
 }
 
 #[test]
@@ -595,30 +604,51 @@ fn a_publisher_revoked_after_the_stage_is_refused_at_apply() {
 
     // At stage the publisher stands.
     let at_stage = pinned(ryeos_engine::trust::SignerStatus::Active);
-    check_publisher_pinned(&at_stage, &manifest).unwrap();
-    check_manifest_standing(&at_stage, &manifest).unwrap();
-    check_tree_standing(tree.path(), &at_stage).unwrap();
+    check_signer_standing(&at_stage, Some(&manifest), None).unwrap();
+    check_signer_standing(&at_stage, None, Some(tree.path())).unwrap();
 
-    // After the revocation, the same checks apply refuses on.
+    // After the revocation, the same check apply runs refuses on, whichever
+    // part of it is asked: the publisher, then each signer in the tree.
     let at_apply = pinned(ryeos_engine::trust::SignerStatus::Revoked);
+    let publisher = check_signer_standing(&at_apply, Some(&manifest), None).unwrap_err();
+    assert_eq!(publisher.reason(), "publication_publisher_revoked");
+    assert_eq!(publisher.code(), "publisher_standing_refused");
+    let signed = check_signer_standing(&at_apply, None, Some(tree.path())).unwrap_err();
+    assert_eq!(signed.reason(), "signer_revoked");
+    assert_eq!(signed.code(), "publisher_standing_refused");
+}
+
+#[test]
+fn every_install_judges_its_copys_signers_with_no_manifest_too() {
+    // A local source has no publication manifest. The install still judges
+    // each signer in its copy by that file's own content hash, and refuses a
+    // revoked one with the shared code.
+    let digest = "b".repeat(64);
+    let tree = signed_tree(&[(".ryeos/tools/item.py", &digest)]);
+    let standing = TrustStore::from_registry(
+        node_key().public_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
+    )
+    .unwrap();
+    crate::handlers::bundle_install::refuse_signers_without_standing(&standing, tree.path())
+        .unwrap();
+
+    let revoked = TrustStore::from_registry(
+        node_key().public_key(),
+        vec![publisher_record(ryeos_engine::trust::SignerStatus::Revoked)],
+    )
+    .unwrap();
+    let error =
+        crate::handlers::bundle_install::refuse_signers_without_standing(&revoked, tree.path())
+            .unwrap_err();
+    let refusal = error
+        .downcast_ref::<ryeos_node::bundle_staging::apply::ApplyRefusal>()
+        .expect("the typed refusal");
     assert_eq!(
-        check_publisher_pinned(&at_apply, &manifest)
-            .unwrap_err()
-            .code(),
-        "publication_publisher_revoked"
+        refusal.code(),
+        ryeos_node::bundle_staging::apply::ApplyRefusalCode::PublisherStandingRefused
     );
-    assert_eq!(
-        check_manifest_standing(&at_apply, &manifest)
-            .unwrap_err()
-            .code(),
-        "signer_revoked"
-    );
-    assert_eq!(
-        check_tree_standing(tree.path(), &at_apply)
-            .unwrap_err()
-            .code(),
-        "signer_revoked"
-    );
+    assert!(error.to_string().contains("(signer_revoked)"), "{error}");
 }
 
 // ── The blob source seam ────────────────────────────────────────────
@@ -1332,6 +1362,15 @@ fn marker(version: &str, record: char, sequence: Option<u64>) -> ryeos_engine::t
     }
 }
 
+fn registration(lane: Option<ryeos_engine::trust::BundleLane>) -> Option<BundleRecord> {
+    Some(BundleRecord {
+        name: "demo".to_owned(),
+        lane,
+        path: "/bundles/demo".into(),
+        source_file: "/nodes/bundles/demo.yaml".into(),
+    })
+}
+
 fn target(version: &str, record: char, sequence: Option<u64>) -> LaneCoordinate {
     lane_update::coordinate(&marker(version, record, sequence))
 }
@@ -1361,7 +1400,7 @@ fn refused_code(result: HandlerResult<PullUpdate>) -> String {
 #[test]
 fn a_newer_version_from_the_same_publisher_and_node_is_staged_as_a_replacement() {
     let verdict = judge_update_held(
-        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        registration(Some(marker("1.0.0", 'd', Some(3)))),
         "demo",
         &target("1.1.0", 'e', Some(4)),
         &Dependents::new(),
@@ -1378,7 +1417,7 @@ fn a_newer_version_from_the_same_publisher_and_node_is_staged_as_a_replacement()
 
 #[test]
 fn a_version_not_above_the_installed_one_is_refused_unless_rolled_back() {
-    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.1.0", 'd', Some(3))));
     let older = target("1.0.0", 'e', Some(3));
     assert_eq!(
         refused_code(judge_update_held(
@@ -1400,7 +1439,7 @@ fn a_version_not_above_the_installed_one_is_refused_unless_rolled_back() {
 
 #[test]
 fn allow_rollback_lifts_only_the_version_order() {
-    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.1.0", 'd', Some(3))));
     let judged = |target: LaneCoordinate| {
         refused_code(judge_update_held(
             held(),
@@ -1433,7 +1472,7 @@ fn allow_rollback_lifts_only_the_version_order() {
 
 #[test]
 fn an_update_changing_publisher_or_node_is_refused_without_a_rollback_too() {
-    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.0.0", 'd', Some(3))));
     let mut other_publisher = target("1.1.0", 'e', Some(4));
     other_publisher.publisher_fingerprint = "e".repeat(64);
     assert_eq!(
@@ -1463,7 +1502,7 @@ fn an_update_changing_publisher_or_node_is_refused_without_a_rollback_too() {
 #[test]
 fn the_installed_record_again_answers_already_current() {
     let verdict = judge_update_held(
-        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        registration(Some(marker("1.0.0", 'd', Some(3)))),
         "demo",
         &target("1.0.0", 'd', Some(5)),
         &Dependents::new(),
@@ -1483,7 +1522,7 @@ fn the_installed_record_again_answers_already_current() {
 
 #[test]
 fn an_update_of_a_native_or_absent_name_is_refused() {
-    let judged = |held: Held| match judge_update_held(
+    let judged = |held: Option<BundleRecord>| match judge_update_held(
         held,
         "demo",
         &target("1.1.0", 'e', Some(4)),
@@ -1495,8 +1534,11 @@ fn an_update_of_a_native_or_absent_name_is_refused() {
         HandlerError::Structured { code, .. } => code,
         other => panic!("not a typed refusal: {other:?}"),
     };
-    assert_eq!(judged(Held::Native), "bundle_name_held_by_native_lane");
-    assert_eq!(judged(Held::Absent), "bundle_not_installed");
+    assert_eq!(
+        judged(registration(None)),
+        "bundle_name_held_by_native_lane"
+    );
+    assert_eq!(judged(None), "bundle_not_installed");
 }
 
 #[test]
@@ -1511,7 +1553,7 @@ fn an_update_that_strands_a_dependent_is_refused_naming_it() {
         ("site".to_owned(), requires("demo", "^1.0")),
         ("unrelated".to_owned(), requires("other", "^9.0")),
     ];
-    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.0.0", 'd', Some(3))));
     let error = judge_update_held(
         held(),
         "demo",
@@ -1638,7 +1680,13 @@ fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
     );
     let none = TrustStore::from_signers(Vec::new());
     let refusal = refuse_unadmitted_manifest_signer(&text, &none).expect_err("not trusted");
-    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    assert_eq!(refusal.code(), "publisher_standing_refused");
+    assert!(
+        refusal
+            .to_string()
+            .contains("(publication_publisher_unpinned)"),
+        "{refusal}"
+    );
     let trusted = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
         fingerprint,
         verifying_key: node_key().public_key(),

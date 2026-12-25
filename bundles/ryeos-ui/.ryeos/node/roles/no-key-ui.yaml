@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T22:21:29Z:8f16efb9766187ddaa7059d8c4878045abd6a9ba3c922215147c86284a4c6c68:ed25519.u3+60OHm6bRXeR6JV80Ebc06nvqrSNBtnAotm5BVr4KR8bYi0PXfoGTgcbkZCltnFT34x9WmAcol7jBJ5gSBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T15:01:33Z:f4029abbe58470d95fcad1e11599ec74eeb074136bacac5cfe71f5f56932f2f8:ed25519.NC6YgiPtMZvC5Yxw3v/7WYwkALkOki005ghZWm+E+TRj/SJfwgaXiyqsGLv8XLVf+cOPKojrLht2LSwUf6S6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The role of a caller with no key on a node with the web UI, shipped with
 # the UI whose routes it opens: the core no-key role's capabilities, the UI
 # launch link, and the UI page and its files. An owner may narrow it.
@@ -12,6 +12,14 @@ capabilities:
   - name: ryeos.execute.service.external-execution/channel-attach
     scope: any
   - name: ryeos.execute.service.external-execution/channel-exchange
+    scope: any
+  - name: ryeos.read.published.list
+    scope: any
+  - name: ryeos.read.published.index
+    scope: any
+  - name: ryeos.read.published.describe
+    scope: any
+  - name: ryeos.read.published.blob
     scope: any
   - name: ryeos.execute.service.ui/launch
     scope: any

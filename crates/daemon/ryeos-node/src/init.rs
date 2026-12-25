@@ -68,9 +68,11 @@ pub use bundle_admit::BundleNotAdmitted;
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
+pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
+pub mod reissue_completion;
 mod rollback;
 pub mod update_completion;
 pub mod update_proof;
@@ -78,8 +80,7 @@ pub mod update_proof;
 pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
 pub use completion_chain::{
-    write_test_fixture_aged_out_receipts, write_test_fixture_apply_receipt,
-    write_test_fixture_successor, write_test_fixture_update_successor,
+    write_test_fixture_aged_out_receipts, write_test_fixture_update_successor,
 };
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
@@ -201,6 +202,11 @@ pub struct InitOperatorCeremony {
     /// More identities the genesis names as holders, each by a public key
     /// and the custody stated for it (`ryeos init --holder`).
     pub holders: Vec<genesis::GenesisHolderKey>,
+    /// The digest of the list of capabilities an init over a set-up node
+    /// would add to the first holder's grant, as an earlier init showed it
+    /// (`--confirm-first-holder-scope-additions`). Nothing is added without
+    /// it.
+    pub confirm_first_holder_scope_additions: Option<String>,
 }
 
 /// An operator key read from a path outside the app root. The key material
@@ -325,6 +331,11 @@ pub struct InitReport {
     /// pinning artifacts it removed, as the operator named them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidated_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
+    /// The capabilities of the operation table the first holder's grant
+    /// lacks, with the digest that confirms the list; present only when the
+    /// grant lacks some. `applied` says whether this run added them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
 }
@@ -927,7 +938,10 @@ fn run_init_on_storage(
     let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&opts.app_root),
     )
-    .context("acquire stopped-node authority for initialization")?;
+    .context(
+        "node_running_trust_change: the node is running and holds its state lock, so an \
+         initialization cannot change it; stop the node first",
+    )?;
     run_init_journaled(
         opts,
         InitAuthority::OperatorProcess,
@@ -1307,6 +1321,11 @@ fn run_init_under_lock_on_storage(
     let supplied = ceremony
         .as_mut()
         .and_then(|ceremony| ceremony.supplied_key.take());
+    // A key that is neither this node's operator key nor its genesis one, and
+    // holds a first holder's grant, only signs that holder's top-up: it is
+    // never bound as the node's operator key.
+    let (supplied, top_up_signer) =
+        split_second_holder_key(&opts.app_root, start, authority, supplied, &user_key_path)?;
     let node_key_path = opts
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -1314,6 +1333,9 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let confirm_scope_additions = ceremony
+        .as_ref()
+        .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.clone());
     let extra_holders = ceremony
         .as_mut()
         .map(|ceremony| std::mem::take(&mut ceremony.holders))
@@ -2261,6 +2283,22 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -2284,6 +2322,7 @@ fn run_init_under_lock_on_storage(
         offline_limits_replacement,
         capacity_amendment,
         invalidated_bindings,
+        first_holder_scope_additions,
         next_steps,
     })
 }
@@ -2379,7 +2418,7 @@ fn invalidate_init_completion(app_root: &Path) -> Result<()> {
     })
 }
 
-fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
+pub(crate) fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
     let directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let paths = lillux::collect_regular_files_no_follow(&directory, false)?
         .ok_or_else(|| anyhow!("bundle registration directory is absent"))?;
@@ -3946,22 +3985,78 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     Ok((signing_key, true))
 }
 
+/// Split a supplied key that is a second first holder's from the node's
+/// operator key. On a node that is set up, a key that is neither the key on
+/// the node's volume nor the one its operator-genesis record names, and holds
+/// a first holder's grant (the top-up's own lookup), is returned as the
+/// signer of that holder's top-up and not as a supplied operator key, so the
+/// rest of the run is the run of an init without a supplied key. A key with
+/// no such grant is refused here, before anything is written.
+fn split_second_holder_key(
+    app_root: &Path,
+    start: StartKind,
+    authority: InitAuthority<'_>,
+    supplied: Option<SuppliedOperatorKey>,
+    volume_key_path: &Path,
+) -> Result<(Option<SuppliedOperatorKey>, Option<Ed25519SigningKey>)> {
+    let Some(candidate) = supplied else {
+        return Ok((None, None));
+    };
+    if start != StartKind::Existing || !matches!(authority, InitAuthority::OperatorProcess) {
+        return Ok((Some(candidate), None));
+    }
+    let fingerprint = candidate.fingerprint();
+    let on_volume = match fs::symlink_metadata(volume_key_path) {
+        Ok(_) => Some(compute_fingerprint(
+            &lillux::crypto::load_signing_key(volume_key_path)?.public_key(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("inspect key {}", volume_key_path.display()));
+        }
+    };
+    let named = recorded_operator_fingerprint(app_root)?;
+    if on_volume.as_deref() == Some(fingerprint.as_str())
+        || named.as_deref() == Some(fingerprint.as_str())
+        || (on_volume.is_none() && named.is_none())
+    {
+        return Ok((Some(candidate), None));
+    }
+    let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+        load_node_signing_key(app_root)?,
+    )?;
+    first_holder_top_up::plan(app_root, &node, &fingerprint, lillux::time::unix_secs_now())?;
+    Ok((None, Some(candidate.key)))
+}
+
 /// The fingerprint the node's operator genesis records, or `None` for a root
-/// that has none yet.
+/// that has no genesis file yet. A file that cannot be read, parsed or that
+/// names no operator is `operator_genesis_unreadable`, never "no genesis".
 fn recorded_operator_fingerprint(app_root: &Path) -> Result<Option<String>> {
     let path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
     let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
-        .with_context(|| format!("read {}", path.display()))?
+        .with_context(|| format!("operator_genesis_unreadable: read {}", path.display()))?
     else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("parse operator genesis {}", path.display()))?;
-    Ok(value
+    let value: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| {
+        format!(
+            "operator_genesis_unreadable: parse operator genesis {}",
+            path.display()
+        )
+    })?;
+    let named = value
         .get("operator_fingerprint")
         .and_then(serde_json::Value::as_str)
-        .map(str::to_owned))
+        .with_context(|| {
+            format!(
+                "operator_genesis_unreadable: the operator genesis {} names no operator",
+                path.display()
+            )
+        })?;
+    Ok(Some(named.to_owned()))
 }
 
 /// Refuses a key on the node's volume that is not the operator genesis's: a
@@ -9219,6 +9314,9 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
+#[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;

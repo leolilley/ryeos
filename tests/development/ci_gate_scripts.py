@@ -341,6 +341,49 @@ class E2ESelection(unittest.TestCase):
         )
         self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
 
+    def test_a_file_outside_every_package_a_daemon_test_includes_selects_that_test_in_this_tree(self):
+        # A merge gate dispatched on a branch whose only change was a file under
+        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
+        # those files are `#[path]` modules of daemon tests, belong to no package,
+        # and no map entry named them. Every `#[path]` module of a daemon test
+        # (top-level files and the family directories alike) that no package owns
+        # must select the test that includes it.
+        import re
+
+        top = str(TOP)
+        names = set(classify_mod.e2e_layout(TOP))
+        seen = 0
+        for test in sorted((TOP / "crates/bin/daemon/tests").rglob("*.rs")):
+            if test.stem not in names:
+                continue
+            for target in re.findall(r'^\s*#\[path = "([^"]+)"\]', test.read_text(), re.M):
+                included = (test.parent / target).resolve()
+                if not included.is_file():
+                    continue
+                rel = included.relative_to(TOP).as_posix()
+                if classify_mod.owning_package(TOP, rel) is not None:
+                    continue
+                seen += 1
+                selected, _, _ = classify_mod.select_e2e_tests(top, [rel])
+                self.assertIn(test.stem, selected, f"{rel} is included by {test.name} but selects it not")
+        self.assertGreater(seen, 25)
+
+    def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
+        # Only a file no Cargo package owns may start reading the map's `paths`;
+        # a package-owned file selects as it always did (here by its own `paths`
+        # entry, which also names a second binary), and an unowned file no entry
+        # names selects nothing and is not reported as an uncovered package.
+        top = str(TOP)
+        worker = "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs"
+        self.assertEqual(
+            classify_mod.select_e2e_tests(top, [worker])[:2],
+            (["external_adapter_restart_e2e", "local_worker_route_e2e"], []),
+        )
+        unowned = sorted(p for p in (TOP / "tests/e2e/external-execution/fixtures").rglob("*") if p.is_file())[0]
+        self.assertEqual(
+            classify_mod.select_e2e_tests(top, [str(unowned.relative_to(TOP))])[:2], ([], [])
+        )
+
     def test_changed_test_binary_selects_itself(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"}), (["two_e2e"], []))
 

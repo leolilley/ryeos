@@ -135,6 +135,12 @@ pub(super) struct InitArgs {
     #[arg(long = "holder", action = clap::ArgAction::Append)]
     pub(super) holders: Vec<String>,
 
+    /// The digest of the capabilities an init over a set-up node showed it
+    /// would add to the first holder's grant. The first holder's key signs
+    /// the addition; nothing is added without this digest.
+    #[arg(long)]
+    pub(super) confirm_first_holder_scope_additions: Option<String>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     pub(super) json: bool,
@@ -270,13 +276,17 @@ pub(super) async fn run_init_command_planned(
             "initializing node state",
         )?
     };
-    let ceremony =
-        (supplied_key.is_some() || !holders.is_empty()).then(|| ryeos_node::InitOperatorCeremony {
-            profile: ryeos_node::InitOperatorProfile::default(),
-            entropy_contribution: None,
-            supplied_key,
-            holders,
-        });
+    let confirm_scope_additions = args.confirm_first_holder_scope_additions.clone();
+    let ceremony = (supplied_key.is_some()
+        || !holders.is_empty()
+        || confirm_scope_additions.is_some())
+    .then(|| ryeos_node::InitOperatorCeremony {
+        profile: ryeos_node::InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key,
+        holders,
+        confirm_first_holder_scope_additions: confirm_scope_additions,
+    });
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
         Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
         None => ryeos_node::run_init_with_progress(&opts, observe),
@@ -371,6 +381,50 @@ pub(super) async fn run_init_command_planned(
             ));
         }
         console.success(&status)?;
+        if let Some(additions) = &report.first_holder_scope_additions {
+            console.text(&scope_additions_text(additions))?;
+        }
     }
     Ok(())
+}
+
+/// The list of capabilities a top-up of the first holder's grant adds, or
+/// would add, and the flag that confirms exactly that list.
+fn scope_additions_text(additions: &ryeos_node::ScopeAdditions) -> String {
+    let mut lines = vec![if additions.applied {
+        format!(
+            "Added to the grant of the first holder {}:",
+            additions.holder
+        )
+    } else {
+        format!(
+            "The grant of the first holder {} lacks these capabilities of the operation table:",
+            additions.holder
+        )
+    }];
+    for addition in &additions.additions {
+        lines.push(format!(
+            "  {} (operation {}{}{})",
+            addition.scope,
+            addition.operation,
+            if addition.authority_bearing {
+                ", changes what the node trusts or runs"
+            } else {
+                ""
+            },
+            if addition.local_socket_only {
+                ", counts only on this node's own machine"
+            } else {
+                ""
+            },
+        ));
+    }
+    if !additions.applied {
+        lines.push(format!(
+            "To add them, signed with the first holder's key, run `ryeos init \
+             --confirm-first-holder-scope-additions {}`.",
+            additions.confirmation
+        ));
+    }
+    lines.join("\n")
 }

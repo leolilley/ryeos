@@ -370,13 +370,8 @@ pub async fn produce_runtime_snapshot(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
     let result = tokio::task::spawn_blocking(move || {
-        let ceiling = ryeos_app::operator_runtime_snapshot::staging_source_ceiling(
-            &state,
-            &ctx,
-            &req.binding_id,
-        )?;
+        let ceiling = ryeos_app::operator_runtime_snapshot::staging_source_ceiling(&state, &req.binding_id)?;
         let stage = state.state_store.begin_runtime_snapshot_stage()?;
         let (staged_identity, staged_root, source) = match req.source {
             RuntimeSnapshotSourceRequest::CapturedProduct {

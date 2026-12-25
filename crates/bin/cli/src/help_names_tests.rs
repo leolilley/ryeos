@@ -124,3 +124,27 @@ fn helps_own_words_dispatch_nothing_but_help() {
         );
     }
 }
+
+/// With no install, both help screens list every lifecycle command this
+/// binary runs itself, so a built-in verb is never left off the listing.
+#[test]
+fn both_help_screens_list_every_built_in_lifecycle_command_without_an_install() {
+    let help = crate::help_source::HelpCommands::builtin_only();
+    let (top, _) = build_top_level_help(&help, None);
+    let quick = build_quick_help(&help);
+    for document in [&top, &quick] {
+        let lifecycle = listed(document, "lifecycle");
+        for descriptor in crate::lifecycle_commands::local_command_descriptors() {
+            let name = descriptor.tokens.join(" ");
+            if matches!(name.as_str(), "help" | "help --all" | "commands") {
+                continue;
+            }
+            assert_eq!(
+                lifecycle.iter().filter(|key| **key == name).count(),
+                1,
+                "{name} is listed once: {lifecycle:?}"
+            );
+        }
+    }
+    assert!(listed(&top, "lifecycle").contains(&"node host retire".to_owned()));
+}

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde_json::{Value, json};
@@ -107,11 +107,8 @@ fn encode_signature(key: &Ed25519SigningKey, bytes: &[u8]) -> String {
 
 /// What a test varies in a successor.
 struct Shape {
-    mode: &'static str,
     judged_against: Option<String>,
-    expected_set: Option<String>,
     policy: String,
-    operator: Option<Ed25519SigningKey>,
     authority_alone: bool,
     previous: Option<String>,
     selection: Option<String>,
@@ -120,11 +117,8 @@ struct Shape {
 impl Shape {
     fn good() -> Self {
         Self {
-            mode: "live",
             judged_against: None,
-            expected_set: None,
             policy: hex('p'),
-            operator: None,
             authority_alone: false,
             previous: None,
             selection: None,
@@ -132,19 +126,11 @@ impl Shape {
     }
 }
 
-fn successor(
-    k: &Keys,
-    pred: &Link,
-    regs: &BTreeMap<String, String>,
-    named: &str,
-    shape: Shape,
-) -> Link {
-    let names: BTreeSet<String> = regs.keys().cloned().collect();
-    let staged = hex('s');
-    let expected = shape
-        .expected_set
-        .unwrap_or_else(|| bundle_set_after(&names, named, &staged).unwrap());
-    let signer = shape.operator.as_ref().unwrap_or(&k.operator);
+/// A successor of the bundle-set update's shape, the product's own: signed by
+/// the node under a request a person signed, carrying its own proof, and
+/// pinning the active selection. Chain tests build their links with it.
+fn successor(k: &Keys, pred: &Link, regs: &BTreeMap<String, String>, shape: Shape) -> Link {
+    let person = key(9);
     let mut precondition = BTreeMap::new();
     precondition.insert(
         FACT_INIT_COMPLETION.to_owned(),
@@ -155,41 +141,56 @@ fn successor(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: fingerprint(&k.node),
-            signer_fingerprint: fingerprint(signer),
-            signer_grant_digest: None,
+            signer_fingerprint: fingerprint(&person),
+            signer_grant_digest: Some(hex('g')),
             signer_origin_site_id: None,
-            operation: SUCCESSOR_OPERATION.to_owned(),
-            arguments: json!({
-                "mode": shape.mode,
-                "name": named,
-                "staged_digest": staged,
-                "replace": true,
-                "expected_bundle_set": expected,
-            }),
+            operation: applied_update::UPDATE_OPERATION.to_owned(),
+            arguments: json!({ "expected_bundle_set": hex('e') }),
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             precondition,
             issued_at: "2026-12-04T00:00:00Z".to_owned(),
             not_after: "2026-12-04T01:00:00Z".to_owned(),
         },
-        signer,
+        &person,
     )
     .unwrap();
+    let prepared = sign_prepared(
+        &k.node,
+        PreparedAttestationBody {
+            schema: PREPARED_SCHEMA.to_owned(),
+            node_fingerprint: fingerprint(&k.node),
+            request_digest: request.digest().unwrap(),
+            expected_bundle_set: hex('e'),
+            registration_digests: regs.clone(),
+        },
+    )
+    .unwrap();
+    let proof = UpdateProof {
+        signer_public_key: person.public_key().to_tagged_string(),
+        grant_position: GrantPosition {
+            seq: 3,
+            envelope_hash: hex('h'),
+        },
+        prepared,
+    };
     let previous = shape.previous.unwrap_or_else(|| tagged(&pred.digest));
     let authority = if shape.authority_alone {
         json!({ "signed_by": "node" })
     } else {
-        json!({ "signed_by": "node_under_request", "request_digest": request.digest().unwrap() })
+        json!({
+            "signed_by": "node_under_request",
+            "request_digest": request.digest().unwrap(),
+            "proof_digest": proof.digest().unwrap(),
+        })
     };
     let mut body = body(regs, Some(&previous), authority, &shape.policy);
-    if let Some(selection) = &shape.selection {
-        body["active_selection_digest"] = json!(selection);
-    }
+    body["active_selection_digest"] = json!(shape.selection.unwrap_or_else(|| hex('f')));
     let signature = encode_signature(&k.node, &canonical(&body));
     let document = if shape.authority_alone {
         json!({ "body": body, "signature": signature })
     } else {
-        json!({ "body": body, "request": request, "signature": signature })
+        json!({ "body": body, "request": request, "update_proof": proof, "signature": signature })
     };
     Link::parse(encode(&document)).unwrap()
 }
@@ -212,26 +213,11 @@ fn position_holds(_: &GrantPosition, _: &str) -> std::result::Result<(), Positio
     Ok(())
 }
 
-fn code(result: std::result::Result<BundleApplyStagedArguments, ChainRefusal>) -> &'static str {
-    result.expect_err("the successor is refused").code()
-}
-
-fn unspent(_: &str) -> Result<bool> {
-    Ok(false)
-}
-
-#[test]
-fn a_successor_that_chains_adds_one_bundle_and_names_its_request_is_accepted() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a'), ("docs", 'b')]));
-    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &after, "docs", Shape::good());
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    let accepted =
-        check_successor(&pred, &next, &verifier(&k, &node, &operator), &unspent).unwrap();
-    assert_eq!(accepted.name, "docs");
-    assert_eq!(accepted.mode, ApplyMode::Live);
+/// The code a link is refused with against its predecessor.
+fn code(k: &Keys, pred: &Link, link: &Link) -> &'static str {
+    judged_with(k, pred, link, &position_holds)
+        .expect_err("the successor is refused")
+        .code()
 }
 
 #[test]
@@ -240,167 +226,23 @@ fn a_successor_not_chaining_to_the_pinned_digest_is_stale() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let other = root(&k, &registrations(&[("core", 'x')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &other, &after, "docs", Shape::good());
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
-        "completion_successor_stale"
-    );
+    let next = successor(&k, &other, &after, Shape::good());
+    assert_eq!(code(&k, &pred, &next), "completion_successor_stale");
 }
 
 #[test]
-fn a_successor_that_changes_or_removes_a_predecessor_registration_is_refused() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a'), ("docs", 'b')]));
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    let verifier = verifier(&k, &node, &operator);
-
-    let changed = registrations(&[("core", 'z'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &changed, "docs", Shape::good());
-    assert_eq!(
-        code(check_successor(&pred, &next, &verifier, &unspent)),
-        "completion_successor_unnamed_bundle"
-    );
-
-    let removed = registrations(&[("docs", 'c')]);
-    let next = successor(&k, &pred, &removed, "docs", Shape::good());
-    assert_eq!(
-        code(check_successor(&pred, &next, &verifier, &unspent)),
-        "completion_successor_registration_removed"
-    );
-
-    let unchanged = registrations(&[("core", 'a'), ("docs", 'b')]);
-    let next = successor(&k, &pred, &unchanged, "docs", Shape::good());
-    assert_eq!(
-        code(check_successor(&pred, &next, &verifier, &unspent)),
-        "completion_successor_no_change"
-    );
-}
-
-#[test]
-fn a_successor_with_no_request_or_an_unverified_one_is_refused() {
+fn a_successor_the_node_signed_alone_is_refused() {
     let k = keys();
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    let verifier = verifier(&k, &node, &operator);
-
     let alone = Shape {
         authority_alone: true,
         ..Shape::good()
     };
-    let next = successor(&k, &pred, &after, "docs", alone);
+    let next = successor(&k, &pred, &after, alone);
     assert_eq!(
-        code(check_successor(&pred, &next, &verifier, &unspent)),
+        code(&k, &pred, &next),
         "completion_successor_request_missing"
-    );
-
-    // A request signed by a key that is not this node's operator.
-    let stranger = Shape {
-        operator: Some(key(9)),
-        ..Shape::good()
-    };
-    let next = successor(&k, &pred, &after, "docs", stranger);
-    assert_eq!(
-        code(check_successor(&pred, &next, &verifier, &unspent)),
-        "completion_successor_request_invalid"
-    );
-}
-
-#[test]
-fn a_next_start_request_cannot_authorize_a_successor() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a')]));
-    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let shape = Shape {
-        mode: "next_start",
-        ..Shape::good()
-    };
-    let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
-        "completion_successor_mode"
-    );
-}
-
-#[test]
-fn a_request_judged_against_a_superseded_completion_is_refused() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a')]));
-    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let shape = Shape {
-        judged_against: Some(hex('f')),
-        ..Shape::good()
-    };
-    let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
-        "completion_successor_judged_against"
-    );
-}
-
-#[test]
-fn a_request_with_a_receipt_is_consumed_and_cannot_replay() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a')]));
-    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &after, "docs", Shape::good());
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    let spent = |_: &str| -> Result<bool> { Ok(true) };
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &spent
-        )),
-        "completion_successor_consumed"
-    );
-}
-
-#[test]
-fn a_successor_whose_set_is_not_the_one_the_request_expects_is_refused() {
-    let k = keys();
-    let pred = root(&k, &registrations(&[("core", 'a')]));
-    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let shape = Shape {
-        expected_set: Some(hex('e')),
-        ..Shape::good()
-    };
-    let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
-        "completion_successor_set_mismatch"
     );
 }
 
@@ -413,18 +255,8 @@ fn a_successor_that_also_changes_policy_or_identity_is_refused() {
         policy: hex('q'),
         ..Shape::good()
     };
-    let next = successor(&k, &pred, &after, "docs", shape);
-    let node = k.node.public_key();
-    let operator = k.operator_key();
-    assert_eq!(
-        code(check_successor(
-            &pred,
-            &next,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
-        "completion_successor_changed_field"
-    );
+    let next = successor(&k, &pred, &after, shape);
+    assert_eq!(code(&k, &pred, &next), "completion_successor_changed_field");
 }
 
 #[test]
@@ -432,15 +264,8 @@ fn a_root_cannot_stand_as_a_successor() {
     let k = keys();
     let pred = root(&k, &registrations(&[("core", 'a')]));
     let other_root = root(&k, &registrations(&[("core", 'b')]));
-    let node = k.node.public_key();
-    let operator = k.operator_key();
     assert_eq!(
-        code(check_successor(
-            &pred,
-            &other_root,
-            &verifier(&k, &node, &operator),
-            &unspent
-        )),
+        code(&k, &pred, &other_root),
         "completion_chain_foreign_root"
     );
 }
@@ -473,11 +298,6 @@ impl Disk {
     }
 }
 
-fn receipt_for(successor: &Link) -> Box<dyn Fn(&str) -> Result<Receipt>> {
-    let named = successor.digest.clone();
-    Box::new(move |_| Ok(Receipt::Names(named.clone())))
-}
-
 #[test]
 fn a_written_chain_reads_back_from_its_root_to_its_head() {
     let k = keys();
@@ -485,7 +305,7 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &after, "docs", Shape::good());
+    let next = successor(&k, &pred, &after, Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
     assert_eq!(disk.head_bytes(), next.bytes);
 
@@ -495,7 +315,6 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &receipt_for(&next),
     )
     .unwrap();
     assert_eq!(chain.links.len(), 2);
@@ -508,7 +327,6 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
         &k,
         &pred,
         &registrations(&[("core", 'a'), ("blog", 'd')]),
-        "blog",
         Shape::good(),
     );
     let error = write_successor(disk.onboarding(), &disk.head(), &pred, &fork).unwrap_err();
@@ -526,7 +344,7 @@ fn a_chain_whose_key_signed_root_carries_no_node_seal_is_refused() {
     let pred = unsealed_root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &after, "docs", Shape::good());
+    let next = successor(&k, &pred, &after, Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
 
     let node = k.node.public_key();
@@ -535,7 +353,6 @@ fn a_chain_whose_key_signed_root_carries_no_node_seal_is_refused() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &receipt_for(&next),
     )
     .unwrap_err();
     assert_eq!(refused.code, "completion_chain_broken");
@@ -553,55 +370,34 @@ fn boot_refuses_a_broken_chain_and_names_why() {
     let pred = root(&k, &registrations(&[("core", 'a')]));
     disk.publish_root(&pred);
     let after = registrations(&[("core", 'a'), ("docs", 'c')]);
-    let next = successor(&k, &pred, &after, "docs", Shape::good());
+    let next = successor(&k, &pred, &after, Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
     let node = k.node.public_key();
     let operator = k.operator_key();
     let verifier = verifier(&k, &node, &operator);
-    let read = |ledger: &dyn Fn(&str) -> Result<Receipt>| {
-        read_chain(disk.onboarding(), &disk.head_bytes(), &verifier, ledger)
+    let read = || {
+        read_chain(disk.onboarding(), &disk.head_bytes(), &verifier)
             .err()
             .map(|refusal| refusal.code())
     };
-
-    // The ledger holds no receipt for the link's request.
-    assert_eq!(
-        read(&|_| Ok(Receipt::Absent)),
-        Some("completion_chain_broken")
-    );
-    // Retention dropped older receipts: the embedded request still verifies.
-    assert_eq!(read(&|_| Ok(Receipt::Dropped)), None);
-    // The receipt names another successor than the link.
-    assert_eq!(
-        read(&|_| Ok(Receipt::Names(hex('9')))),
-        Some("completion_chain_broken")
-    );
+    // No receipt is read for any link: the chain reads as written.
+    assert_eq!(read(), None);
 
     // A head that is not a link of the chain.
     let other = successor(
         &k,
         &pred,
         &registrations(&[("core", 'a'), ("blog", 'd')]),
-        "blog",
         Shape::good(),
     );
-    let error = read_chain(
-        disk.onboarding(),
-        &other.bytes,
-        &verifier,
-        &receipt_for(&other),
-    )
-    .unwrap_err();
+    let error = read_chain(disk.onboarding(), &other.bytes, &verifier).unwrap_err();
     assert_eq!(error.code(), "completion_chain_head_mismatch");
 
     // A link file whose name does not carry its digest.
     let directory = disk.onboarding().join(CHAIN_DIRECTORY);
     let victim = directory.join(link_file_name(1, &next.digest));
     std::fs::rename(&victim, directory.join(link_file_name(1, &hex('0')))).unwrap();
-    assert_eq!(
-        read(&receipt_for(&next)),
-        Some("completion_chain_link_name")
-    );
+    assert_eq!(read(), Some("completion_chain_link_name"));
 }
 
 #[test]
@@ -613,14 +409,12 @@ fn a_chain_that_does_not_begin_at_a_root_is_refused() {
         &k,
         &pred,
         &registrations(&[("core", 'a'), ("docs", 'c')]),
-        "docs",
         Shape::good(),
     );
     let tip = successor(
         &k,
         &mid,
         &registrations(&[("core", 'a'), ("docs", 'd')]),
-        "docs",
         Shape::good(),
     );
     // Only the middle and the tip are on disk: the chain starts at a link
@@ -641,7 +435,6 @@ fn a_chain_that_does_not_begin_at_a_root_is_refused() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Dropped),
     )
     .unwrap_err();
     assert_eq!(error.code(), "completion_chain_foreign_root");
@@ -657,7 +450,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         &k,
         &pred,
         &registrations(&[("core", 'a'), ("docs", 'c')]),
-        "docs",
         Shape::good(),
     );
     write_successor(disk.onboarding(), &disk.head(), &pred, &first).unwrap();
@@ -666,7 +458,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         &k,
         &first,
         &registrations(&[("core", 'a'), ("docs", 'd')]),
-        "docs",
         Shape::good(),
     );
     let directory = disk.onboarding().join(CHAIN_DIRECTORY);
@@ -682,7 +473,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Dropped),
     )
     .unwrap();
     assert_eq!(chain.head().digest, first.digest);
@@ -701,7 +491,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Dropped),
     )
     .unwrap();
     assert_eq!(again.head().digest, first.digest);
@@ -713,7 +502,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         &k,
         &first,
         &registrations(&[("core", 'a'), ("docs", 'e')]),
-        "docs",
         Shape::good(),
     );
     write_successor(disk.onboarding(), &disk.head(), &first, &third).unwrap();
@@ -722,14 +510,6 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|request: &str| {
-            let named = [&first, &third]
-                .into_iter()
-                .find(|link| link.request.as_ref().unwrap().digest().unwrap() == request)
-                .map(|link| link.digest.clone())
-                .unwrap_or_default();
-            Ok(Receipt::Names(named))
-        },
     )
     .unwrap();
     assert_eq!(after.links.len(), 3);
@@ -746,7 +526,6 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
         &k,
         &pred,
         &registrations(&[("core", 'a'), ("docs", 'c')]),
-        "docs",
         Shape::good(),
     );
     write_successor(disk.onboarding(), &disk.head(), &pred, &first).unwrap();
@@ -769,7 +548,6 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Absent),
     )
     .unwrap();
     assert_eq!(chain.links.len(), 1);
@@ -781,7 +559,6 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Dropped),
     )
     .unwrap_err();
     assert_eq!(error.code(), "completion_chain_broken");
@@ -1005,28 +782,26 @@ fn a_grant_position_the_log_refuses_stops_the_successor() {
 }
 
 #[test]
-fn a_root_or_an_apply_staged_link_carrying_either_proof_field_is_refused_never_ignored() {
+fn a_root_carrying_either_proof_field_is_refused_never_ignored() {
     let k = keys();
     let regs = registrations(&[("core", 'a')]);
-    let pred = root(&k, &regs);
+    let (_, _, _, person) = update_case();
     let mut next = regs.clone();
     next.insert("core".into(), hex('c'));
-    let mut staged = successor(&k, &pred, &next, "core", Shape::good());
-    if let Authority::NodeUnderRequest { proof_digest, .. } = &mut staged.authority {
-        *proof_digest = Some(hex('d'));
-    }
-    let refused = judged_with(&k, &pred, &staged, &position_holds).unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_proof_unexpected");
-    let (_, _, _, person) = update_case();
-    let donor = update_successor(&k, &pred, &next, &person, Update::good());
-    let mut with_proof = successor(&k, &pred, &next, "core", Shape::good());
-    with_proof.update_proof = donor.update_proof.clone();
-    let refused = judged_with(&k, &pred, &with_proof, &position_holds).unwrap_err();
-    assert_eq!(refused.code(), "completion_successor_proof_unexpected");
+    let donor = update_successor(&k, &root(&k, &regs), &next, &person, Update::good());
     let mut bad_root = root(&k, &regs);
     bad_root.update_proof = donor.update_proof.clone();
     assert_eq!(
         refuse_proof_fields(&bad_root).unwrap_err().code(),
+        "completion_successor_proof_unexpected"
+    );
+    let mut digest_root = root(&k, &regs);
+    digest_root.authority = Authority::NodeUnderRequest {
+        request_digest: hex('r'),
+        proof_digest: Some(hex('d')),
+    };
+    assert_eq!(
+        refuse_proof_fields(&digest_root).unwrap_err().code(),
         "completion_successor_proof_unexpected"
     );
 }
@@ -1038,7 +813,7 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let pred = root(&k, &regs);
     let mut next = regs.clone();
     next.insert("core".into(), hex('c'));
-    let staged = successor(&k, &pred, &next, "core", Shape::good());
+    let staged = successor(&k, &pred, &next, Shape::good());
     let request = staged.request.clone().unwrap();
     let mut other_body = request.body.clone();
     other_body.operation = "node.bundle.replace".to_owned();
@@ -1059,33 +834,25 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let operations: Vec<&str> = SUCCESSORS.iter().map(|entry| entry.operation).collect();
     assert_eq!(
         operations,
-        [SUCCESSOR_OPERATION, applied_update::UPDATE_OPERATION]
+        [applied_update::UPDATE_OPERATION, REISSUE_OPERATION]
     );
 }
 
 #[test]
-fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fields_absent() {
+fn golden_bytes_of_a_root_are_unchanged_with_the_new_fields_absent() {
     let k = keys();
-    let regs = registrations(&[("core", 'a')]);
-    let root = root(&k, &regs);
-    let next = registrations(&[("core", 'a'), ("extra", 'b')]);
-    let link = successor(&k, &root, &next, "extra", Shape::good());
-    // These digests were taken with the fields absent. A change in how either
+    let root = root(&k, &registrations(&[("core", 'a')]));
+    // This digest was taken with the fields absent. A change in how the
     // document is written, in particular a `null` for `update_proof` or
-    // `proof_digest`, changes them and fails here.
-    assert_eq!(
-        (root.digest.as_str(), link.digest.as_str()),
-        (GOLDEN_ROOT, GOLDEN_APPLY_STAGED)
-    );
+    // `proof_digest`, changes it and fails here.
+    assert_eq!(root.digest.as_str(), GOLDEN_ROOT);
 }
 
 // Retaken when a key-signed document began to name its authority as
 // `signed_by: key` (the old `operator` form is refused), which is a change in
-// how both documents are written; with the update fields absent they have been
-// the same since.
+// how it is written; with the update fields absent it has been the same since.
 const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a38e7996c67e5";
-const GOLDEN_APPLY_STAGED: &str =
-    "07ba765c176adae2067b6d4293e7aae0c0d3d5c519c2382339edf650c0ecf74f";
 
 mod pin;
 mod publish;
+mod reissue;
