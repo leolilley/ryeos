@@ -220,34 +220,27 @@ fn an_unreadable_operator_genesis_is_refused_typed_and_nothing_is_written() {
 }
 
 #[test]
-fn a_second_holders_top_up_runs_over_a_node_whose_operator_key_is_off_its_volume() {
+fn a_second_holders_key_over_a_node_whose_operator_key_is_off_its_volume_is_refused_and_writes_nothing()
+ {
     let keys = tempfile::tempdir().unwrap();
     let (private, _key, second) = second_holder(keys.path());
     let node = set_up_naming(vec![named(keys.path(), &keys.path().join("probe"))]);
     let scope = a_table_scope(false);
     node.without_for(&second, &scope);
     // The node's operator key was supplied at its first run and is not kept
-    // on its volume.
+    // on its volume: no run of init may go on without it, a top-up included.
     let runtime = ryeos_engine::roots::RuntimeRoot::new(node.root.clone());
     std::fs::remove_file(runtime.operator_signing_key_path()).unwrap();
-    let opts = set_up_options(&node.root);
-    let again = |confirm: Option<&str>| {
-        super::super::run_init_with_operator_ceremony(
-            &opts,
-            ceremony(Some((private.as_path(), node.root.as_path())), confirm),
-            |_| Ok(()),
-        )
-    };
-    let listed = again(None).expect("the list of additions");
-    let shown = listed.first_holder_scope_additions.expect("a list");
-    assert_eq!(shown.holder, second);
-    let applied = again(Some(&shown.confirmation)).expect("the confirmed top-up");
+    let before = tree(&node.root);
+    let error = super::super::run_init_with_operator_ceremony(
+        &set_up_options(&node.root),
+        ceremony(Some((private.as_path(), node.root.as_path())), None),
+        |_| Ok(()),
+    )
+    .unwrap_err();
     assert!(
-        applied
-            .first_holder_scope_additions
-            .expect("applied")
-            .applied
+        format!("{error:#}").contains("operator_key_required"),
+        "{error:#}"
     );
-    assert!(!runtime.operator_signing_key_path().exists());
-    assert_ne!(node.file_digest(&second), node.file_digest(&node.holder));
+    assert_eq!(tree(&node.root), before);
 }
