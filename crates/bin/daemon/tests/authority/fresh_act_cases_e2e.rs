@@ -154,6 +154,26 @@ config:
     std::fs::write(graphs_dir.join(format!("{}.yaml", case.name)), signed).expect("write graph");
 }
 
+/// `body` without the time each read was taken, the one field that differs
+/// between two reads of the same records.
+fn without_read_times(mut body: Value) -> Value {
+    match &mut body {
+        Value::Object(map) => {
+            map.remove("as_of");
+            for value in map.values_mut() {
+                *value = without_read_times(value.take());
+            }
+        }
+        Value::Array(items) => {
+            for value in items.iter_mut() {
+                *value = without_read_times(value.take());
+            }
+        }
+        _ => {}
+    }
+    body
+}
+
 /// What the node holds that an act could change: every grant, the pinned
 /// remotes, the delegations and the endorsements, each read
 /// as the operator.
@@ -171,7 +191,7 @@ async fn node_records(h: &DaemonHarness) -> Vec<(&'static str, Value)> {
             status.is_success(),
             "{name} is readable as the operator: {status} {body:#}"
         );
-        records.push((name, body));
+        records.push((name, without_read_times(body)));
     }
     records
 }
