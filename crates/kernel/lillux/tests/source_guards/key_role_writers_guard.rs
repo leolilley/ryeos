@@ -59,11 +59,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "create_authorized_key_toml_for_subject",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
-        "handle",
-        "create_authorized_key_toml",
-    ),
-    (
         "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
         "handle",
         "write_remote_pin",
@@ -171,6 +166,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "reconcile_authorized_key_toml_scopes_for_subject",
         "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml",
+        "create_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",

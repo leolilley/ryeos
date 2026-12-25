@@ -44,8 +44,9 @@ const RAW_READERS: [(&str, &str); 2] = [
 /// The production sites that give a context the fresh-act fact, as
 /// `(file, function)`: where a request enters (a signed invoker, the stopped
 /// node's host) and the UI dispatch, which keeps or drops it and never creates
-/// it. Nested work never appears here.
-const FRESH_ACT_SETTERS: [(&str, &str); 3] = [
+/// it, and the test fixture that leaves a context as the service gate does.
+/// Nested work never appears here.
+const FRESH_ACT_SETTERS: [(&str, &str); 4] = [
     (
         "crates/bin/daemon/src/main.rs",
         "standalone_operator_handler_context",
@@ -53,6 +54,10 @@ const FRESH_ACT_SETTERS: [(&str, &str); 3] = [
     (
         "crates/daemon/ryeos-api/src/routes/invocation.rs",
         "handler_context",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/test_support/gated_tests.rs",
+        "gated",
     ),
     (
         "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs",
