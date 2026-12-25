@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T10:28:14Z:6dab1a39a4d8e8f6bd62395cb7da6c18032cf815e35add640f4596daeff7fa46:ed25519.7fCBnU9i3MKE7V9NC9JVTiyR5ic1jql3tKaSUFGy8IN0HL9rURbe8G6G+3atYskMwiHiXv2GxwZALVuA2NLiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T06:55:07Z:6af11b301642c439e678531953d1a360e7dc46623411155643614dce88b121c4:ed25519.oFJmKKOvZ8fsa93ZJ8BBLkZcs/4FbSr778BtpSLFedlE9+0jMkZcLTHM9qFZpO5Qt4Kht4qcDXSFhQM/ZaTYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -16,7 +16,7 @@
 #      the leaver role `proof-leaver` gives, and refused `threads/list`,
 #      whose direct grant ends with the grant; no restart;
 #   4. a second holder is revoked with `identity/revoke-key`: the next
-#      request is refused at once for both services, leaver role or not.
+#      request is answered 401 unauthorized at once for both services, leaver role or not.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/ar44b1-end.txt.
@@ -41,6 +41,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
+# shellcheck source=../lib/node-sign.sh
+. "$here/../lib/node-sign.sh"
 
 role="proof-member"
 leaver="proof-leaver"
@@ -86,49 +88,13 @@ print(f"{pid}@{started}" if pid is not None else "unknown")
 PY
 }
 
-# node_sign MODE PATH [BODY-FILE]: sign as the node signs a file: one leading
-# `#` line over the body's SHA-256 hex. MODE grant: add the role to the grant
-# at PATH and sign it again. MODE role: write BODY-FILE to PATH, signed.
+# node_sign role PATH BODY-FILE: write BODY-FILE to PATH signed as the node
+# signs an item (lib/node-sign.sh).
 node_sign() {
-    python3 -I - "$node_pem" "$work" "$role" "$@" 2>"$work/sign.err" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
-node_pem, work, role, mode, path = sys.argv[1:6]
-text = open(node_pem).read()
-der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
-at = der.find(bytes.fromhex("04220420"))
-if at < 0:
-    sys.exit("the node key is not an Ed25519 PKCS#8 key")
-# The node writes PKCS#8 v2, which this runner's OpenSSL does not read; the
-# same seed is rewritten as PKCS#8 v1.
-v1 = bytes.fromhex("302e020100300506032b657004220420") + der[at + 4:at + 36]
-pem = f"{work}/node.pem"
-with open(pem, "w") as out:
-    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
-public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
-                        capture_output=True, check=True).stdout[-32:]
-node_fp = hashlib.sha256(public).hexdigest()
-if mode == "grant":
-    signature_line, body = open(path).read().split("\n", 1)
-    if not signature_line.startswith("# ryeos:signed:") or not signature_line.endswith(node_fp):
-        sys.exit("the grant file is not signed by the node key")
-    if body.count("\nroles = []\n") != 1:
-        sys.exit("the grant does not name an empty role list")
-    body = body.replace("\nroles = []\n", f'\nroles = ["{role}"]\n')
-else:
-    body = open(sys.argv[6]).read()
-digest = hashlib.sha256(body.encode()).hexdigest()
-with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
-    message.flush()
-    signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
-                               capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
-with open(path, "w") as out:
-    out.write(line + "\n" + body)
-PY
+    node_sign_body "$node_pem" "$work" "$2" "$3" 2>"$work/sign.err"
 }
 
+# write_role NAME BODY: the role NAME in the node's own space.
 write_role() {
     mkdir -p "$role_dir"
     printf '%s' "$2" >"$work/role.yaml"
@@ -155,7 +121,11 @@ expect() {
 
 write_role "$leaver" "capabilities:
   - name: ryeos.execute.service.$kept
-    scope: own
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 1
@@ -165,8 +135,16 @@ leaver_role: none
 write_role "$role" "capabilities:
   - name: ryeos.execute.service.$cleared
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
   - name: ryeos.execute.service.$kept
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 1
@@ -174,19 +152,25 @@ allow_short_notice_end: true
 leaver_role: $leaver
 "
 
+# Each key is admitted by a one-time token for the role, which the key claims
+# with its own key: a grant that names a role is issued naming it, never
+# rewritten to name one afterwards (a passed-on grant names no role). The node
+# reads the roles written above at each check, so the node is not restarted.
 for name in ended revoked; do
     make_key "$name"
-    op authorize-client --custody file --public-key "$(public_key_b64 "$name")" \
+    op admission-token --class local_client --role "$role" \
         --scopes "ryeos.execute.service.$cleared,ryeos.execute.service.$kept" \
-        --label "ar44b1-end-$name" >"$work/$name.grant.json" 2>"$work/$name.grant.err" \
-        || { note "FAIL authorizing $name: $(tail -c 400 "$work/$name.grant.err")"; exit 1; }
+        --label "ar44b1-end-$name" --ttl-secs 600 \
+        >"$work/$name.token.json" 2>"$work/$name.token.err" \
+        || { note "FAIL minting the token for $name: $(tail -c 400 "$work/$name.token.err")"; exit 1; }
+    RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$name.pem" timeout 120 \
+        "$ryeos" admission claim --token-file "$work/$name.token.json" --custody file \
+        >"$work/$name.claim.json" 2>"$work/$name.claim.err" </dev/null \
+        || { note "FAIL $name claiming its token: $(tail -c 400 "$work/$name.claim.err")"; exit 1; }
     [[ -f "$auth_dir/$(fingerprint_of "$name").toml" ]] || { note "FAIL no grant file for $name"; exit 1; }
-    if stopped node_sign grant "$auth_dir/$(fingerprint_of "$name").toml"; then
-        note "$name's grant names role $role (rewritten on the stopped node)"
-    else
-        note "FAIL naming the role in $name's grant: $(tail -c 600 "$work/sign.err")"
-        exit 1
-    fi
+    grep -q "$role" "$auth_dir/$(fingerprint_of "$name").toml" \
+        || { note "FAIL the grant of $name names no role $role"; exit 1; }
+    note "$name admitted with role $role"
 done
 
 expect "before the end" ended "$cleared" admit
@@ -217,8 +201,8 @@ else
     note "FAIL revoking: ${got:0:400}"
     exit 1
 fi
-expect "revoked, at once" revoked "$kept" refuse grant_revoked
-expect "revoked, at once" revoked "$cleared" refuse grant_revoked
+expect "revoked, at once" revoked "$kept" refuse unauthorized
+expect "revoked, at once" revoked "$cleared" refuse unauthorized
 
 got="$(as_node_key identity/grants/list '{}')"
 if [[ "${got%% *}" == 200 && "$got" == *"\"ends_at\":\"$ends_at\""* && "$got" == *'"data_kept_until"'* ]]; then

@@ -889,12 +889,14 @@ pub fn install_staged(
     // judged by the update rules like any other.
     let converges = match (&update, &lane) {
         (Some(_), Some(lane)) => matches!(
-            super::lane_update::held_registration(
+            super::lane_update::registration_of(
                 authority.app_root,
                 authority.node_trust_store,
                 name
             )?,
-            super::lane_update::Held::Laned(marker) if marker.record_hash == lane.marker.record_hash
+            Some(ryeos_node_runtime::node_config_source::BundleRecord {
+                lane: Some(marker), ..
+            }) if marker.record_hash == lane.marker.record_hash
         ),
         _ => true,
     };
@@ -3553,8 +3555,10 @@ mod tests {
         assert_eq!(fs::read(installed.join("new.txt")).unwrap(), b"new");
         // The lane stays and its marker is the target's, never dropped.
         assert_eq!(
-            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
-            super::super::lane_update::Held::Laned(target.clone())
+            super::super::lane_update::registration_of(tmp.path(), &trust, "demo")
+                .unwrap()
+                .and_then(|record| record.lane),
+            Some(target.clone())
         );
         let registration =
             fs::read_to_string(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
@@ -3600,8 +3604,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
-            super::super::lane_update::Held::Laned(older)
+            super::super::lane_update::registration_of(tmp.path(), &trust, "demo")
+                .unwrap()
+                .and_then(|record| record.lane),
+            Some(older)
         );
     }
 
