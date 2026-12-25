@@ -856,3 +856,26 @@ const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a3
 mod pin;
 mod publish;
 mod reissue;
+
+#[test]
+fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {
+    let k = keys();
+    let disk = Disk::new();
+    let pred = root(&k, &registrations(&[("core", 'a')]));
+    disk.publish_root(&pred);
+    let node = k.node.public_key();
+    let operator = k.operator_key();
+    let app_root = disk.onboarding().to_path_buf();
+    let error = verify_head_chain(
+        &app_root,
+        &disk.head(),
+        b"not a completion link",
+        &node,
+        &operator,
+        &["node.policy-apply"],
+    )
+    .unwrap_err();
+    let refused = ryeos_node_runtime::startup_refusal::StartupRefused::find(&error)
+        .expect("a refusal about what the files say stops the supervisor");
+    assert!(refused.code().starts_with("completion_"), "{error:#}");
+}

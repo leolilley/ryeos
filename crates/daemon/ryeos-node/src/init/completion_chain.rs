@@ -817,7 +817,17 @@ pub(super) fn verify_head_chain(
         root_operations,
         position: &position,
     };
-    let chain = read_chain(onboarding, head_bytes, &verifier)?;
+    // Every chain refusal is about what the completion files say, so a node
+    // that meets one stops its supervisor until a person acts; a failure to
+    // read a file never takes this form.
+    let chain = read_chain(onboarding, head_bytes, &verifier).map_err(|refusal| {
+        anyhow::Error::new(
+            ryeos_node_runtime::startup_refusal::StartupRefused::from_error(
+                refusal.code(),
+                refusal,
+            ),
+        )
+    })?;
     set_aside_unpublished(onboarding, &chain)?;
     Ok(())
 }
