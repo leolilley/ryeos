@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T09:57:39Z:2248b709623a097fe890b4398e3e98476fd5163527d96d267ea90fa978b6a51b:ed25519.m/Bxq/ifd8GPur6iACTaDs+Li83lkbzmFbyxdfq2YQWbvOMPXjSfp8vHeIcUqv6tGptKm8pwUsUN1kAAz4NVBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T10:47:28Z:bc7829da56b00070255486222a7a26273e75f7fe8fa3099f2327fa2aab760f22:ed25519.oijpbNi9u5YzJD+pCNdilA9g5TjsHmdKtQhlZIHVIW2xm7mnsn81Aglwud8971aKkrjlngcz0Bi68AFo6JHvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -10,8 +10,9 @@
 #   1. the policy is narrowed to `no-key` by the node's own signed act
 #      (`ryeos node policy-apply` on the stopped node, then a start); keyless
 #      requests to /health and /public-key answer 200 with exactly the fields
-#      their items disclose, and the UI routes are refused with the code that
-#      names the capability the narrow role lacks;
+#      their items disclose, and the UI routes are refused for the role: the
+#      static routes with the code naming the capability they require, and
+#      ui/launch by asking the keyless caller to authenticate;
 #   2. the policy is widened back to `no-key-ui` the same way; the health and
 #      public-key answers are unchanged and the UI routes are served;
 #   3. under each role, a keyless request to system/routes, threads/list and
@@ -22,7 +23,7 @@
 #      is refused with caller_roles_field_missing, and nothing is written.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_1_WORK,
-# NODE_PROOF_RYEOS and NODE_PROOF_LOGS. Writes its transcript to
+# NODE_PROOF_RYEOS, NODE_PROOF_RYEOS_BIN and NODE_PROOF_LOGS. Writes its transcript to
 # $NODE_PROOF_LOGS/no-key-roles.txt.
 
 set -euo pipefail
@@ -32,6 +33,9 @@ bind="${NODE_PROOF_1_BIND:?NODE_PROOF_1_BIND is not set}"
 app_root="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
 node_work="${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}"
 ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+# policy-apply is an item of the installed package, so it runs from the
+# installed binary, whose package sits beside it.
+ryeos_bin="${NODE_PROOF_RYEOS_BIN:-$ryeos}"
 logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
 [[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -80,7 +84,7 @@ print(json.dumps(body))
 
 apply_role() {
     section_with "$1" >"$work/caller_roles-$1.json"
-    "$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
+    "$here/../lib/policy-restart.sh" --ryeos "$ryeos_bin" --app-root "$app_root" \
         --section caller_roles --source "$work/caller_roles-$1.json" --work "$node_work" \
         >"$work/apply-$1.json"
     note "policy-apply caller_roles (no_key: $1): $(tr -d '\n' <"$work/apply-$1.json" | cut -c1-300)"
@@ -144,14 +148,17 @@ ui_answers() {
         status="$(head -1 <<<"$out")"
         body="$(tail -n +2 <<<"$out")"
         if [[ "$want" == refused ]]; then
-            if [[ "$status" =~ ^40[13]$ ]] && grep -qF "$capability" <<<"$body"; then
-                pass "$role: GET $path is refused $status naming $capability"
+            # A static route names its capability in the refusal; a keyless
+            # caller whose role does not cover a service is asked to
+            # authenticate before anything runs.
+            if [[ "$status" == 401 ]] || { [[ "$status" == 403 ]] && grep -qF "$capability" <<<"$body"; }; then
+                pass "$role: GET $path is refused $status for the role, which lacks $capability"
             else
-                fail_check "$role: GET $path answered $status, not a refusal naming $capability"
+                fail_check "$role: GET $path answered $status, not the role's refusal for $capability"
             fi
         else
-            if grep -qF "$capability" <<<"$body"; then
-                fail_check "$role: GET $path still names the missing $capability"
+            if [[ "$status" == 401 ]] || grep -qF "$capability" <<<"$body"; then
+                fail_check "$role: GET $path is still refused for the role ($status)"
             elif [[ "$path" == /ui && "$status" != 200 ]]; then
                 fail_check "$role: GET /ui answered $status, not 200"
             else
@@ -219,7 +226,7 @@ section_with - >"$work/caller_roles-absent.json"
 before="$(sha256sum "$policy" | cut -c1-64)"
 "$here/../lib/node-stop.sh" --work "$node_work" >&2 || { note "FAIL the node did not stop"; exit 1; }
 set +e
-timeout 120 "$ryeos" node policy-apply caller_roles "$work/caller_roles-absent.json" \
+timeout 120 "$ryeos_bin" node policy-apply caller_roles "$work/caller_roles-absent.json" \
     --app-root "$app_root" --json >"$work/apply-absent.out" 2>&1
 code=$?
 set -e

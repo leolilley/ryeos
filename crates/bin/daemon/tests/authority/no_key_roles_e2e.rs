@@ -8,8 +8,9 @@
 //!   * Under both roles, keyless `/health` and `/public-key` answer 200 with
 //!     exactly the fields their items disclose.
 //!   * `/ui/launch/{token}` reaches `ui/launch`, which only the wide role
-//!     holds. Under the narrow role it is refused with the code naming that
-//!     capability; under the wide role the role does not refuse it.
+//!     holds. Under the narrow role the keyless caller is asked to
+//!     authenticate (401) before anything runs; under the wide role it is
+//!     not.
 //!   * A keyless route that lends a capability neither role holds, for
 //!     `system/routes`, `threads/list` or the grant-writing
 //!     `identity/authorize-key`, is set aside when routes load, with
@@ -167,18 +168,15 @@ async fn answers_under(role: &'static str) {
         "{role}: {public_key}"
     );
 
-    let launch = "ryeos.execute.service.ui/launch";
+    // `ui/launch` needs a capability only the wide role holds. A keyless
+    // caller whose role does not cover a service is asked to authenticate
+    // (401) before anything runs; once the role covers it, the role no
+    // longer refuses it.
     let (status, body) = keyless_get(&h, "/ui/launch/no-such-token").await;
     if role == NARROW {
-        assert!(
-            matches!(status, 401 | 403) && body.to_string().contains(launch),
-            "{role}: /ui/launch is refused naming {launch}: {status} {body}"
-        );
+        assert_eq!(status, 401, "{role}: /ui/launch is refused: {body}");
     } else {
-        assert!(
-            !body.to_string().contains(launch),
-            "{role}: the wide role holds {launch}: {status} {body}"
-        );
+        assert_ne!(status, 401, "{role}: the wide role holds ui/launch: {body}");
     }
 
     let (status, routes) = h
