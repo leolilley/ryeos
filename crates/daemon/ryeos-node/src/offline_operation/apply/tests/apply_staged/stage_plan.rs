@@ -110,3 +110,25 @@ fn the_read_of_several_stages_gives_the_plan_operations_expected_bundle_set() {
     assert_eq!(receipt_result(&fx, &request)["outcome"], "applied");
     assert_eq!(host.calls.get(), 2);
 }
+
+#[test]
+fn the_answer_names_its_operation_and_lists_what_it_does_not_predict() {
+    use crate::offline_operation::bundle_apply_plan::NOT_PREDICTED;
+    let fx = fixture();
+    let digest = stage(&fx, "site", b"hello");
+    let key = fx.node.signing_key().public_key();
+    let plan = plan_staged_apply(fx.path(), &key, &[stage_of("site", &digest)]).unwrap();
+    assert_eq!(plan.operation, OPERATION);
+    assert!(plan.requires_stopped_node);
+    assert_eq!(plan.not_predicted, NOT_PREDICTED.to_vec());
+    let answer = serde_json::to_value(&plan).unwrap();
+    let listed = answer["not_predicted"].as_array().unwrap();
+    assert_eq!(listed.len(), NOT_PREDICTED.len(), "{answer}");
+    for item in listed {
+        assert!(
+            item.as_str().is_some_and(|text| !text.is_empty()),
+            "{answer}"
+        );
+    }
+    assert_eq!(answer["operation"], OPERATION);
+}

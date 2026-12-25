@@ -80,8 +80,7 @@ pub mod update_proof;
 pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
 pub use completion_chain::{
-    write_test_fixture_aged_out_receipts, write_test_fixture_apply_receipt,
-    write_test_fixture_successor, write_test_fixture_update_successor,
+    write_test_fixture_aged_out_receipts, write_test_fixture_update_successor,
 };
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
@@ -9315,6 +9314,9 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
+#[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;

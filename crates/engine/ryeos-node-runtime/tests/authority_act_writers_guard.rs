@@ -142,10 +142,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "the genesis grants, written before any grant can judge an act",
     ),
     (
-        "crates/daemon/ryeos-node/src/key_rotation.rs",
-        "offline key rotation re-signs grants under the new key; not yet routed",
-    ),
-    (
         "crates/daemon/ryeos-node/src/signer_grants.rs",
         "signer grants a trust change ends; moves with the live grant handlers",
     ),
