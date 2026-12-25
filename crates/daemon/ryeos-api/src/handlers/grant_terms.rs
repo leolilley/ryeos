@@ -99,7 +99,7 @@ fn caller_live_holdings(
 
 /// [`caller_live_holdings`] of the key `key` (bare hex or `fp:<hex>`), with
 /// no request: the identity it acts for and that identity's live holdings.
-fn key_live_holdings(
+pub(crate) fn key_live_holdings(
     state: &AppState,
     key: &str,
 ) -> Result<(PrincipalId, Vec<ryeos_node_runtime::issuer_chain::Holding>), HandlerError> {
