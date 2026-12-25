@@ -181,7 +181,7 @@ pub fn signer_caller_grant(
         local_socket,
         ..RequestFacts::default()
     };
-    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust.clone());
+    let roles = OfflineRoles::load(app_root, node, trust.clone());
     let mut caller =
         crate::role_gate::caller_grant_from(&grant.content, identity, &facts, |name| {
             roles.read(name).map_err(|cause| {
@@ -275,6 +275,10 @@ struct OfflineRoles {
     roots: Option<ryeos_engine::item_resolution::ResolutionRoots>,
     trust: TrustStore,
     node_fingerprint: String,
+    /// What the node's log, opened with its chain verified, records of the
+    /// node-space role files; `None` when the log does not open, so every
+    /// node-space role is refused.
+    logged: Option<crate::authority_log::node_roles::OpenedLogRoles>,
     unreadable: Option<String>,
     refusal: std::cell::RefCell<Option<String>>,
 }
@@ -285,16 +289,22 @@ type RoleSources = (
 );
 
 impl OfflineRoles {
-    fn load(app_root: &Path, node_fingerprint: &str, trust: TrustStore) -> Self {
+    fn load(app_root: &Path, node: &NodeIdentity, trust: TrustStore) -> Self {
         let (kinds, roots, unreadable) = match Self::build(app_root, &trust) {
             Ok((kinds, roots)) => (Some(kinds), Some(roots), None),
             Err(cause) => (None, None, Some(cause)),
         };
+        // The caller holds the node's state lock; the log is read with its
+        // whole chain verified, not from a bare head file.
+        let logged = crate::authority_log::AuthorityLog::open_read(app_root, node.verifying_key())
+            .ok()
+            .map(|log| crate::authority_log::node_roles::OpenedLogRoles::of(app_root, &log));
         Self {
             kinds,
             roots,
             trust,
-            node_fingerprint: node_fingerprint.to_owned(),
+            node_fingerprint: node.fingerprint().to_owned(),
+            logged,
             unreadable,
             refusal: std::cell::RefCell::new(None),
         }
@@ -353,6 +363,9 @@ impl OfflineRoles {
             &self.trust,
             name,
             &self.node_fingerprint,
+            self.logged
+                .as_ref()
+                .map(|logged| logged as &dyn ryeos_engine::role_source::NodeRoleRecord),
         ) {
             Ok(source) => match Role::parse(name, &source.body) {
                 Ok(role) => Ok(role),
@@ -385,7 +398,7 @@ pub fn offline_pass_on_conditions(
     })?;
     let issuer = crate::identity::identity_of_key(&trust, issuer_key)
         .map_err(|error| OfflineRefusal::Unavailable(format!("{error:#}")))?;
-    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust.clone());
+    let roles = OfflineRoles::load(app_root, node, trust.clone());
     let mut source = DirectoryIssuerGrants::new(
         authorized_keys_dir,
         node,

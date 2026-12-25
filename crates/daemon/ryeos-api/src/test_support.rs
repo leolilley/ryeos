@@ -116,6 +116,14 @@ fn build_test_state_at(
     } else {
         ryeos_node_runtime::identity::NodeIdentity::load(&key_path).unwrap()
     };
+    // The node's own roles are read against its authority log, as the
+    // daemon's engine reads them.
+    let engine = Arc::new(engine.as_ref().clone().with_node_role_record(Arc::new(
+        ryeos_node_runtime::authority_log::node_roles::LoggedNodeRoles::new(
+            root,
+            identity.verifying_key().clone(),
+        ),
+    )));
     // Admission classifies the configured operator separately from remote
     // node claimants. Keep that authority real in the shared fixture so tests
     // exercise the production identity check instead of failing before the
@@ -688,4 +696,43 @@ pub fn signed_request_context(
         lillux::sha256_hex(request),
     );
     principal.handler_context()
+}
+
+/// Put the node-space role file `name` with `text` as a logged act, so the
+/// log's head records it and the node reads it.
+pub fn plant_node_role(state: &AppState, name: &str, text: &str) {
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 86_400,
+            envelope_retention_secs: 86_400,
+            max_bytes: 1 << 30,
+        };
+    let target =
+        std::path::PathBuf::from(ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR)
+            .join(format!("{name}.yaml"));
+    let current = std::fs::read(state.config.app_root.join(&target))
+        .ok()
+        .map(|bytes| lillux::cas::sha256_hex(&bytes));
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: Some(&RETENTION),
+        now: lillux::time::unix_secs_now(),
+    }
+    .apply(
+        ryeos_node_runtime::act_applier::Admission::Gated,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "role_change".to_owned(),
+            actor: ryeos_node_runtime::grant_body::test_identity(),
+            subject: None,
+            act: serde_json::json!({ "role": name }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                target,
+                text.as_bytes().to_vec(),
+                current,
+            )],
+        },
+    )
+    .expect("put the role file as a logged act");
 }

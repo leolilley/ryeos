@@ -4,8 +4,11 @@
 //!
 //! A role found in two spaces is refused as ambiguous rather than letting one
 //! shadow the other. A node-space role counts only when the node's own key
-//! signed it, so a change to one goes through the node and the capability it
-//! checks; a bundle's role counts under the bundle's publisher trust.
+//! signed it and its bytes are the ones the node's authority log head records
+//! ([`NodeRoleRecord`]), so a change to one goes through the node and the
+//! capability it checks, and an older copy the node also signed, put back,
+//! counts for nothing; a bundle's role counts under the bundle's publisher
+//! trust.
 
 use std::path::PathBuf;
 
@@ -15,6 +18,16 @@ use crate::engine::Engine;
 
 /// The kind role items are.
 pub const ROLE_KIND: &str = "role";
+
+/// What the node's authority log head records of the role files in the
+/// node's own space, read at each call: no copy is kept, so a role act is
+/// seen by the next read after its append.
+pub trait NodeRoleRecord: Send + Sync + std::fmt::Debug {
+    /// The digest the current head records for the role file at `path`, or
+    /// `None` when the head records no such file. An `Err` is a head that
+    /// cannot be read or trusted, named.
+    fn recorded(&self, path: &std::path::Path) -> Result<Option<String>, String>;
+}
 
 /// A role item's verified body.
 #[derive(Debug, Clone)]
@@ -44,6 +57,12 @@ pub enum RoleSourceRefusal {
     },
     #[error("role `{name}` could not be read: {reason}")]
     Unreadable { name: String, reason: String },
+    #[error("role `{name}` at {file} is not the file the node's authority log records: {reason}")]
+    NotLogged {
+        name: String,
+        file: String,
+        reason: String,
+    },
 }
 
 impl RoleSourceRefusal {
@@ -53,6 +72,7 @@ impl RoleSourceRefusal {
             Self::Ambiguous { .. } => "role_ambiguous",
             Self::Untrusted { .. } => "role_untrusted",
             Self::Unreadable { .. } => "role_unreadable",
+            Self::NotLogged { .. } => "node_space_role_not_logged",
         }
     }
 
@@ -61,7 +81,8 @@ impl RoleSourceRefusal {
             Self::Unknown { name }
             | Self::Ambiguous { name, .. }
             | Self::Untrusted { name, .. }
-            | Self::Unreadable { name, .. } => name,
+            | Self::Unreadable { name, .. }
+            | Self::NotLogged { name, .. } => name,
         }
     }
 }
@@ -92,19 +113,24 @@ impl Engine {
             &self.trust_store,
             name,
             node_fingerprint,
+            self.node_role_record(),
         )
     }
 }
 
 /// The one role reader: `name` resolved through `roots` (the node-config
 /// root and the installed bundles, no project), its signer judged against
-/// `trust_store`. The live engine and a stopped node both read through it.
+/// `trust_store`, and a role in the node's own space compared with what
+/// `logged` says the authority log's head records; with no record, a
+/// node-space role is refused. The live engine and a stopped node both read
+/// through it.
 pub fn read_role_in(
     kinds: &crate::kind_registry::KindRegistry,
     roots: &crate::item_resolution::ResolutionRoots,
     trust_store: &crate::trust::TrustStore,
     name: &str,
     node_fingerprint: &str,
+    logged: Option<&dyn NodeRoleRecord>,
 ) -> Result<RoleSource, RoleSourceRefusal> {
     let unreadable = |reason: String| RoleSourceRefusal::Unreadable {
         name: name.to_owned(),
@@ -151,6 +177,28 @@ pub fn read_role_in(
         return Err(untrusted(
             "a role in the node's own space counts only when the node's key signed it".to_owned(),
         ));
+    }
+    if resolved.winner_space == ItemSpace::Node {
+        let not_logged = |reason: String| RoleSourceRefusal::NotLogged {
+            name: name.to_owned(),
+            file: file.clone(),
+            reason,
+        };
+        let logged = logged.ok_or_else(|| {
+            not_logged("this reader holds no record of the node's authority log".to_owned())
+        })?;
+        let digest = lillux::cas::sha256_hex(content.as_bytes());
+        match logged.recorded(&resolved.winner_path).map_err(not_logged)? {
+            Some(recorded) if recorded == digest => {}
+            Some(recorded) => {
+                return Err(not_logged(format!(
+                    "the log records {recorded} and the file is {digest}"
+                )));
+            }
+            None => {
+                return Err(not_logged("the log records no such role file".to_owned()));
+            }
+        }
     }
     let context =
         crate::trust::SignerContext::new(resolved.winner_space, ROLE_KIND, roots.signer_project());
