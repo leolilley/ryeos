@@ -137,6 +137,11 @@ NODE_ORIGIN="${LAUNCH_URL%%/ui/launch/*}"
 FRAMER_ORIGIN="http://127.0.0.1:38999"
 ryeos_term_info "checking that another origin cannot frame the UI"
 timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" blocked "$FRAMER_ORIGIN"
+# Two other sites' pages (two ports) reading the node: while the policy lists
+# none, neither can read it or send the signature headers.
+OTHER_PAGE_ORIGIN="http://127.0.0.1:39001"
+ryeos_term_info "checking that no other site's page can read the node"
+timeout 120 node "$script_dir/page-origin-check.mjs" "$NODE_ORIGIN" none "$FRAMER_ORIGIN" "$OTHER_PAGE_ORIGIN"
 
 timeout 60 ryeos stop
 policy_source="$WORK_ROOT/ui_browser_sessions.yaml"
@@ -148,6 +153,9 @@ body = "".join(line for line in text.splitlines(keepends=True) if not line.start
 body, count = re.subn(r"(?m)^frame_ancestors: \[\]$", "frame_ancestors:\n- " + origin, body)
 if count != 1:
     sys.exit("the installed ui_browser_sessions policy has no `frame_ancestors: []` line")
+body, count = re.subn(r"(?m)^page_origins: \[\]$", "page_origins:\n- " + origin, body)
+if count != 1:
+    sys.exit("the installed ui_browser_sessions policy has no `page_origins: []` line")
 open(target, "w").write(body)
 PY
 timeout 60 ryeos node policy-apply ui_browser_sessions "$policy_source"
@@ -162,5 +170,7 @@ until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
 done
 ryeos_term_info "checking that a listed origin can frame the UI"
 timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" framed "$FRAMER_ORIGIN"
+ryeos_term_info "checking that only the listed page can read the node"
+timeout 120 node "$script_dir/page-origin-check.mjs" "$NODE_ORIGIN" listed "$FRAMER_ORIGIN" "$OTHER_PAGE_ORIGIN"
 
 ryeos_term_note "browser smoke passed"
