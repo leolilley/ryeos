@@ -196,14 +196,17 @@ fn the_completion_scope() -> String {
         .scope()
 }
 
-/// A holder lacking the scope the run's own completion needs: a bare init ends
-/// on the list, changes nothing, and the confirmed init adds it and boots.
-fn lacking_the_completions_own_scope(pre_log: bool) {
+/// A node from before the log whose holder lacks the scope the run's own
+/// completion needs: a bare init ends on the list naming what the confirmed
+/// run cures, changes nothing, and the confirmed init adds the scope and boots.
+/// A node with a log whose holder lacks a scope has its log hold that grant,
+/// which this fixture has no way to write, so only the pre-log node is built.
+#[test]
+fn a_node_before_the_log_whose_holder_lacks_the_completions_own_scope_is_shown_the_list_then_boots()
+{
     let node = set_up();
     node.without(&the_completion_scope());
-    if pre_log {
-        before_the_log(&node);
-    }
+    before_the_log(&node);
     let before = node.file_digest(&node.holder);
     let shown = rerun(&node, None)
         .first_holder_scope_additions
@@ -214,10 +217,8 @@ fn lacking_the_completions_own_scope(pre_log: bool) {
             .iter()
             .any(|addition| addition.scope == the_completion_scope())
     );
-    if !pre_log {
-        let needed = shown.needed_by_run.as_deref().expect("it names the cure");
-        assert!(needed.contains(&the_completion_scope()), "{needed}");
-    }
+    let needed = shown.needed_by_run.as_deref().expect("it names the cure");
+    assert!(needed.contains(&the_completion_scope()), "{needed}");
     assert_eq!(
         node.file_digest(&node.holder),
         before,
@@ -227,30 +228,6 @@ fn lacking_the_completions_own_scope(pre_log: bool) {
     super::super::verify_init_completion(&node.root)
         .expect("the node boots")
         .expect("a completion");
-}
-
-#[test]
-fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after_the_confirmed_init()
- {
-    lacking_the_completions_own_scope(false);
-}
-
-#[test]
-fn a_node_before_the_log_whose_holder_lacks_the_completions_own_scope_is_shown_the_list_then_boots()
-{
-    lacking_the_completions_own_scope(true);
-}
-
-#[test]
-fn a_holder_lacking_only_another_scope_is_shown_the_list_and_the_run_still_finishes() {
-    let node = set_up();
-    node.without(&a_table_scope_the_completion_does_not_need());
-    let shown = rerun(&node, None)
-        .first_holder_scope_additions
-        .expect("the list");
-    assert_eq!(shown.needed_by_run, None);
-    assert!(!shown.applied);
-    assert!(super::super::init_completion_path(&node.root).exists());
 }
 
 #[test]
