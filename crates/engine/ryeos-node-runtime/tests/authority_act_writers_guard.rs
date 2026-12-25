@@ -58,10 +58,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live delegation revoke; moves with the live grant handlers",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/revoke_key.rs",
-        "live key revoke; moves with the live grant handlers",
-    ),
-    (
         "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
         "live self-enrolment; moves with the live grant handlers",
     ),

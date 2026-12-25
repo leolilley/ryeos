@@ -182,7 +182,10 @@ pub async fn handle(
     } else {
         Vec::new()
     };
-    let revoked = ryeos_node_runtime::identity::revoke_authorized_key_cascade(
+    // Each withdrawal is one act, written by the act applier with its log
+    // entry as the caller's: the tombstone first, so the grant is refused
+    // from then on, then the grant file's removal.
+    let planned = ryeos_node_runtime::identity::plan_revocation_withdrawals(
         &auth_dir,
         &fingerprint,
         &req.reason,
@@ -197,6 +200,31 @@ pub async fn handle(
             None => HandlerError::Internal(format!("{error:#}")),
         },
     )?;
+    let withdrawals = planned
+        .iter()
+        .map(|withdrawal| {
+            let receipt = &withdrawal.receipt;
+            super::grant_acts::WithdrawalWrite {
+                subject: super::grant_terms::identity_of(&state, &receipt.fingerprint).ok(),
+                act: serde_json::json!({
+                    "service": "identity/revoke-key",
+                    "key": format!("fp:{}", receipt.fingerprint),
+                    "grant_digest": receipt.grant_digest,
+                    "cascaded_from": receipt.cascaded_from.as_ref().map(|fp| format!("fp:{fp}")),
+                }),
+                tombstone: withdrawal
+                    .tombstone
+                    .as_ref()
+                    .map(|tombstone| (tombstone.path.clone(), tombstone.signed.clone())),
+                grant_file: withdrawal.grant_file.clone(),
+            }
+        })
+        .collect();
+    super::grant_acts::apply_withdrawals(&state, &ctx, withdrawals)?;
+    let revoked: Vec<RevokedAuthorizedKey> = planned
+        .into_iter()
+        .map(|withdrawal| withdrawal.receipt)
+        .collect();
     let digests: Vec<String> = revoked
         .iter()
         .map(|grant| grant.grant_digest.clone())
@@ -290,8 +318,19 @@ mod tests {
 
     const SCOPE: &str = "ryeos.execute.service.vault/list";
 
+    const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-key";
+
+    /// The key that revokes grants: it holds the capability, and is the
+    /// granter of the grants these tests issue.
+    fn caller_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[93; 32])
+    }
+
     fn granter() -> String {
-        format!("fp:{}", "a".repeat(64))
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&caller_key().public_key())
+        )
     }
 
     fn issue(state: &AppState, seed: u8, granted_by: &str) -> String {
@@ -316,7 +355,10 @@ mod tests {
     }
 
     fn fixture() -> (Box<dyn std::any::Any>, Arc<AppState>) {
-        let (tmp, owner, state) = crate::test_support::build_test_state();
+        let (tmp, owner, mut state) = crate::test_support::build_test_state();
+        crate::test_support::add_key_to_operator_record(&mut state, &caller_key());
+        crate::test_support::grant_key(&state, &caller_key(), &[REVOKE_CAP]);
+        crate::test_support::operator_passes_on(&state);
         (Box::new((owner, tmp)), Arc::new(state))
     }
 
@@ -329,15 +371,21 @@ mod tests {
         }
     }
 
-    fn context(principal: String) -> HandlerContext {
-        HandlerContext::new_with_authority(
-            principal,
-            vec![SCOPE.to_owned()],
-            true,
-            Some(AuthorizedKeyPrincipalClass::LocalClient),
-            None,
+    /// The call as the gate leaves it: a fresh signed request of `principal`
+    /// holding the capability.
+    fn context(state: &AppState, principal: String) -> HandlerContext {
+        crate::test_support::gated(
+            state,
+            HandlerContext::new_with_authority(
+                principal,
+                vec![REVOKE_CAP.to_owned()],
+                true,
+                Some(AuthorizedKeyPrincipalClass::LocalClient),
+                None,
+            )
+            .with_signed_request_digest(Some("d".repeat(64))),
+            REVOKE_CAP,
         )
-        .with_signed_request_digest(Some("d".repeat(64)))
     }
 
     fn refusal_code(error: HandlerError) -> String {
@@ -361,7 +409,7 @@ mod tests {
         let grantee = issue(&state, 5, &granter());
         let error = handle(
             request(&grantee.to_ascii_uppercase()),
-            context(granter()),
+            context(&state, granter()),
             state.clone(),
         )
         .await
@@ -383,7 +431,7 @@ mod tests {
     async fn revoke_by_granter_allowed() {
         let (_guard, state) = fixture();
         let grantee = issue(&state, 31, &granter());
-        let response = handle(request(&grantee), context(granter()), state.clone())
+        let response = handle(request(&grantee), context(&state, granter()), state.clone())
             .await
             .unwrap();
         assert!(!grant_exists(&state, &grantee));
@@ -399,7 +447,7 @@ mod tests {
         let grantee = issue(&state, 31, &granter());
         let stranger = format!("fp:{}", "e".repeat(64));
         for principal in [format!("fp:{grantee}"), stranger] {
-            let error = handle(request(&grantee), context(principal), state.clone())
+            let error = handle(request(&grantee), context(&state, principal), state.clone())
                 .await
                 .unwrap_err();
             assert_eq!(refusal_code(error), "grant_revocation_not_permitted");
@@ -417,7 +465,7 @@ mod tests {
         for principal in [operator.principal_id(), granter()] {
             let error = handle(
                 request(operator.fingerprint()),
-                context(principal),
+                context(&state, principal),
                 state.clone(),
             )
             .await
@@ -432,7 +480,7 @@ mod tests {
         let middle = issue(&state, 31, &granter());
         let delegate = issue(&state, 32, &format!("fp:{middle}"));
         let unrelated = issue(&state, 33, &granter());
-        let response = handle(request(&middle), context(granter()), state.clone())
+        let response = handle(request(&middle), context(&state, granter()), state.clone())
             .await
             .unwrap();
         let revoked: Vec<&str> = response["revoked"]
@@ -457,7 +505,7 @@ mod tests {
                 keep_delegates: true,
                 ..request(&middle)
             },
-            context(granter()),
+            context(&state, granter()),
             state.clone(),
         )
         .await
@@ -478,7 +526,7 @@ mod tests {
         for _ in 0..2 {
             let response = handle(
                 request(&grantee),
-                context(operator.principal_id()),
+                context(&state, operator.principal_id()),
                 state.clone(),
             )
             .await
@@ -487,7 +535,7 @@ mod tests {
         }
         let error = handle(
             request(&"f".repeat(64)),
-            context(operator.principal_id()),
+            context(&state, operator.principal_id()),
             state.clone(),
         )
         .await

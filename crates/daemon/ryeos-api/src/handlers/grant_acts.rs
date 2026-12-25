@@ -91,20 +91,92 @@ fn apply_blocking(
     act: Value,
     write: GrantWrite,
 ) -> Result<Envelope, HandlerError> {
+    let target = grant_target(state, &write.fingerprint)?;
+    let actor = actor_of(ctx)?;
+    let mut envelopes = apply_acts(
+        state,
+        ctx,
+        vec![Act {
+            kind: kind.to_owned(),
+            actor,
+            subject,
+            act,
+            writes: vec![FileWrite::put(target, write.bytes, write.replaces)],
+        }],
+    )?;
+    Ok(envelopes.remove(0))
+}
+
+/// One withdrawal of a live revoke: what the entry records, and the files it
+/// changes (the tombstone first, then the grant file's removal), as planned.
+pub(crate) struct WithdrawalWrite {
+    pub subject: Option<PrincipalId>,
+    pub act: Value,
+    pub tombstone: Option<(std::path::PathBuf, Vec<u8>)>,
+    pub grant_file: Option<(std::path::PathBuf, String)>,
+}
+
+/// Apply a revoke's withdrawals by the caller of `ctx`, each its own
+/// `grant_withdraw` act, judged once. A withdrawal that was finished already
+/// writes nothing.
+pub(crate) fn apply_withdrawals(
+    state: &AppState,
+    ctx: &HandlerContext,
+    withdrawals: Vec<WithdrawalWrite>,
+) -> Result<Vec<Envelope>, HandlerError> {
+    let actor = actor_of(ctx)?;
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(&state.config.app_root)
+            .map(std::path::Path::to_path_buf)
+            .map_err(|_| {
+                HandlerError::Internal(format!(
+                    "{} is not under the app root, so it cannot be written as an authority act",
+                    path.display()
+                ))
+            })
+    };
+    let mut acts = Vec::new();
+    for withdrawal in withdrawals {
+        let mut writes = Vec::new();
+        if let Some((path, signed)) = withdrawal.tombstone {
+            writes.push(FileWrite::put(relative(&path)?, signed, None));
+        }
+        if let Some((path, digest)) = withdrawal.grant_file {
+            writes.push(FileWrite::remove(relative(&path)?, digest));
+        }
+        if writes.is_empty() {
+            continue;
+        }
+        acts.push(Act {
+            kind: ryeos_node_runtime::act_applier::GRANT_WITHDRAW_KIND.to_owned(),
+            actor: actor.clone(),
+            subject: withdrawal.subject,
+            act: withdrawal.act,
+            writes,
+        });
+    }
+    apply_acts(state, ctx, acts)
+}
+
+/// The path a grant file is written at, relative to the app root.
+fn grant_target(state: &AppState, fingerprint: &str) -> Result<std::path::PathBuf, HandlerError> {
     let app_root = &state.config.app_root;
     let auth_dir = &state.config.authorized_keys_dir;
-    let target = auth_dir
+    auth_dir
         .strip_prefix(app_root)
-        .map(|relative| relative.join(format!("{}.toml", write.fingerprint)))
+        .map(|relative| relative.join(format!("{fingerprint}.toml")))
         .map_err(|_| {
             HandlerError::Internal(format!(
                 "the authorized keys directory {} is not under the app root, so its grants \
                  cannot be written as authority acts",
                 auth_dir.display()
             ))
-        })?;
-    let actor = ctx
-        .grant_at_gate()
+        })
+}
+
+/// The identity the gate judged the call as.
+fn actor_of(ctx: &HandlerContext) -> Result<PrincipalId, HandlerError> {
+    ctx.grant_at_gate()
         .identity
         .ok_or_else(|| HandlerError::Structured {
             code: "capability_missing".to_owned(),
@@ -113,7 +185,17 @@ fn apply_blocking(
                 "error": "the caller has no identity to act as",
                 "error_code": "capability_missing",
             }),
-        })?;
+        })
+}
+
+/// Judge the caller once, then apply `acts` in order.
+fn apply_acts(
+    state: &AppState,
+    ctx: &HandlerContext,
+    acts: Vec<Act>,
+) -> Result<Vec<Envelope>, HandlerError> {
+    let app_root = &state.config.app_root;
+    let auth_dir = &state.config.authorized_keys_dir;
     // An act carries the window the log's head already states, so it needs
     // the node's retention only to start a log.
     let retention = state
@@ -133,16 +215,7 @@ fn apply_blocking(
         retention: retention.as_ref(),
         now: lillux::time::unix_secs_now(),
     }
-    .apply(
-        admission,
-        Act {
-            kind: kind.to_owned(),
-            actor,
-            subject,
-            act,
-            writes: vec![FileWrite::put(target, write.bytes, write.replaces)],
-        },
-    )
+    .apply_each(admission, acts)
     .map_err(refusal)
 }
 
