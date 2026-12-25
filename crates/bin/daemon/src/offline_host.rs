@@ -145,8 +145,8 @@ impl ComposedForInstall {
         app_root: &'b Path,
         node: &'b ryeos_node_runtime::identity::NodeIdentity,
         lease: &'b ryeos_node_runtime::state_lock::StateLockLease,
-    ) -> ryeos_api::handlers::bundle_install::InstallAuthority<'b> {
-        ryeos_api::handlers::bundle_install::InstallAuthority {
+    ) -> ryeos_node::bundle_install::InstallAuthority<'b> {
+        ryeos_node::bundle_install::InstallAuthority {
             app_root,
             node_signing_key: node.signing_key(),
             node_trust_store: &self.engine.node_trust_store,
