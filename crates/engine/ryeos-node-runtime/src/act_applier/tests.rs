@@ -490,3 +490,31 @@ fn an_act_carries_the_heads_window_and_needs_no_retention() {
         "a trim needs the policy's retention"
     );
 }
+
+#[test]
+fn an_act_on_a_node_with_no_log_and_no_window_is_refused_and_writes_nothing() {
+    // A node set up before the authority log has grant files and no log. The
+    // top-up applies its act with no retention of its own.
+    let node = node();
+    let none = Applier {
+        retention: None,
+        ..node.applier(10)
+    };
+    let outcome = none.open_settled().and_then(|mut log| {
+        none.write(&mut log, file_act(".ryeos/node/roles/a.yaml", None, b"one"))
+    });
+    assert!(outcome.is_err(), "the log has no window to start under");
+    assert!(!node.root.join(".ryeos/node/roles/a.yaml").exists());
+    assert!(node.entries().is_empty());
+}
+
+#[test]
+fn an_act_on_a_node_with_no_log_starts_it_under_the_policys_window() {
+    let node = node();
+    let applier = node.applier(11);
+    let mut log = applier.open_settled().unwrap();
+    applier
+        .write(&mut log, file_act(".ryeos/node/roles/b.yaml", None, b"two"))
+        .unwrap();
+    assert_eq!(node.entries().len(), 1);
+}

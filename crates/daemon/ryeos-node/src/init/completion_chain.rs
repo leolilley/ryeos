@@ -334,7 +334,7 @@ fn judge_link(
             check(pred, link, request, verifier)
         }
         SuccessorCheck::Receipted(check) => {
-            let proof = verified_proof(entry.operation, link, request, verifier)?;
+            let proof = verified_proof(entry.operation, entry.set_rule, link, request, verifier)?;
             check(pred, link, request, &proof, verifier)
         }
     }
@@ -359,6 +359,7 @@ fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
 /// The proof an update successor carries, checked with no ledger.
 fn verified_proof(
     operation: &str,
+    set_rule: SetRule,
     link: &Link,
     request: &SignedRequest,
     verifier: &Verifier<'_>,
@@ -382,11 +383,6 @@ fn verified_proof(
             "`authority.proof_digest` is not the digest of the canonical `update_proof`",
         ));
     }
-    let set_rule = if operation == applied_update::UPDATE_OPERATION {
-        SetRule::SignedArgument
-    } else {
-        SetRule::Unnamed
-    };
     verify_proof(
         operation,
         set_rule,
@@ -444,6 +440,9 @@ struct Successor {
     /// Whether the successor pins an active selection of its own. Only a
     /// bundle-set update does; every other successor holds its predecessor's.
     changes_selection: bool,
+    /// What the entry's proof says about the bundle set: the update names the
+    /// set its request signed; the others name none.
+    set_rule: SetRule,
 }
 
 /// Whether the successor for `operation` stands on its own proof, so boot
@@ -461,16 +460,19 @@ const SUCCESSORS: &[Successor] = &[
         operation: SUCCESSOR_OPERATION,
         check: SuccessorCheck::KeySigned(judge_apply_staged),
         changes_selection: false,
+        set_rule: SetRule::Unnamed,
     },
     Successor {
         operation: applied_update::UPDATE_OPERATION,
         check: SuccessorCheck::Receipted(judge_bundle_set_update),
         changes_selection: true,
+        set_rule: SetRule::SignedArgument,
     },
     Successor {
         operation: REISSUE_OPERATION,
         check: SuccessorCheck::Receipted(judge_registrations_reissue),
         changes_selection: false,
+        set_rule: SetRule::Unnamed,
     },
 ];
 

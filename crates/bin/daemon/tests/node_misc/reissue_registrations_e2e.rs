@@ -270,6 +270,13 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
             "CHANGED"
         }
     ));
+    notes.push(format!(
+        "the start's completion check after the confirmed init: {}",
+        match ryeos_node::init::verify_init_completion(&app_root) {
+            Ok(_) => "passes".to_owned(),
+            Err(error) => format!("REFUSED: {error:#}"),
+        }
+    ));
     // An init with a source reinstalls each bundle and republishes its
     // registration, so on a renamed node it points them at the new root; the
     // re-issue then has nothing left to move.
@@ -300,6 +307,24 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
         "{moved:?}"
     );
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+
+    // What the node's start verifies first (`verify_initialized` runs this):
+    // the init completion's chain and the registrations it pins. A CLI-set-up
+    // node cannot start on a runner (no delegated cgroup subtree to start in),
+    // so the start's own check is run here, after init and after the re-issue.
+    let verified = ryeos_node::init::verify_init_completion(&app_root);
+    notes.push(format!(
+        "the start's completion check after the re-issue: {}",
+        match &verified {
+            Ok(_) => "passes".to_owned(),
+            Err(error) => format!("REFUSED: {error:#}"),
+        }
+    ));
+    assert!(
+        verified.is_ok(),
+        "the node would not start after the top-up init and the re-issue:\n{}",
+        notes.join("\n")
+    );
 
     // Doctor, with its bundle checks, passes.
     let doctor = ryeos(
