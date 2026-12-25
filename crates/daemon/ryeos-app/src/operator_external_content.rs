@@ -1764,7 +1764,11 @@ pub async fn release(
     context: HandlerContext,
     request: ReleaseRequest,
 ) -> anyhow::Result<ReleaseResponse> {
-    let operator_fingerprint = context.fingerprint.clone();
+    let operator_fingerprint = context
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&context.fingerprint)
+        .to_owned();
     if !lillux::valid_hash(&request.binding_subject_id)
         || request
             .binding_subject_id
