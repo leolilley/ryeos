@@ -5,9 +5,11 @@
 //! execute that directive, the child's own declared capability is not covered
 //! by the parent, so the launch is refused with `caller_capability_not_covered`
 //! and the child runs nothing (the provider stub sees no request). The child is
-//! launched after the parent has suspended for it, so the refusal ends the
-//! parent's own thread, failed with that code; its `on_error` branch does not
-//! run. When the parent declares the tool capability too, the same child runs.
+//! launched after the parent has suspended for it, so the refusal is the
+//! follow step's failure: the parent resumes at the follow node, the graph's
+//! `on_error` branch runs with the code in `state._outcome.failure_code`, and
+//! a follow with no `on_error` fails carrying the same code. When the parent
+//! declares the tool capability too, the same child runs.
 //!
 //! The stub shows the mechanism, not a model's behaviour. These need the
 //! bundle bins, so run them with a bundle state that matches the branch.
@@ -23,7 +25,12 @@ const SCRIPT: &str = "steps:\n  - text: \"child ran\"\n";
 
 /// The parent graph, declaring `extra` capabilities beside the one that lets
 /// it execute the child directive.
-fn graph(extra: &[&str]) -> String {
+fn graph(extra: &[&str], on_error: bool) -> String {
+    let on_error_line = if on_error {
+        "      on_error: recover\n"
+    } else {
+        ""
+    };
     let extra: String = extra
         .iter()
         .map(|cap| format!("      - \"{cap}\"\n"))
@@ -45,8 +52,7 @@ requires:
         item_id: "directive:probe/run"
         ref_bindings: {{ model: "directive:probe/run" }}
         params: {{ name: child }}
-      on_error: recover
-      next: {{ type: unconditional, to: done }}
+{on_error_line}      next: {{ type: unconditional, to: done }}
     recover:
       node_type: return
       output:
@@ -60,7 +66,7 @@ requires:
     )
 }
 
-async fn run(extra: &[&str]) -> (Rig, Vec<(String, String, Value)>) {
+async fn run(extra: &[&str], on_error: bool) -> (Rig, Vec<(String, String, Value)>) {
     let rig = start_rig(
         SCRIPT,
         RigOptions {
@@ -70,7 +76,7 @@ async fn run(extra: &[&str]) -> (Rig, Vec<(String, String, Value)>) {
     )
     .await
     .expect("start rig");
-    plant_graph(&rig, "parent_caps", &graph(extra)).expect("plant graph");
+    plant_graph(&rig, "parent_caps", &graph(extra, on_error)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:parent_caps", json!({}))
         .await
         .expect("launch graph");
@@ -110,40 +116,26 @@ fn probe_declares_tool_capability(rig: &Rig) {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and_runs_nothing() {
-    let (rig, events) = run(&[]).await;
-    probe_declares_tool_capability(&rig);
-    // The parent reached the follow node and no further: the refusal comes
-    // after it suspended, so neither branch after `fetch` ran. This pins
-    // today's behaviour, until a refused follow resumes its parent with the
-    // typed failure so that its `on_error` branch can recover.
-    assert_eq!(nodes_started(&events), ["fetch"], "{events:#?}");
+/// The graph's terminal events after the parent resumed: the text of every
+/// event that closes a graph or a thread.
+fn closing_events(events: &[(String, String, Value)]) -> String {
+    events
+        .iter()
+        .filter(|(_, kind, _)| {
+            matches!(
+                kind.as_str(),
+                "graph_completed" | "thread_completed" | "thread_failed" | "graph_failed"
+            )
+        })
+        .map(|(_, kind, payload)| format!("{kind}: {payload}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The child launched for the follow left only its creation and its failure,
+/// and the provider stub saw no request.
+async fn child_ran_nothing(rig: &Rig) {
     let all = rig.h.principal_events().await;
-    // The parent's own thread failed with the typed coverage refusal, naming
-    // the child item and the capability the parent lacks.
-    let parent = events
-        .iter()
-        .find(|(_, kind, payload)| kind == "graph_step_started" && payload["node"] == "fetch")
-        .map(|(thread, _, _)| thread.clone())
-        .expect("a thread reached the follow node");
-    let failure = all
-        .iter()
-        .find(|(thread, kind, _)| *thread == parent && kind == "thread_failed")
-        .map(|(_, _, payload)| payload.to_string())
-        .unwrap_or_else(|| panic!("the parent never failed: {all:#?}"));
-    assert!(
-        failure.contains("caller_capability_not_covered"),
-        "the follow path refuses with the one code a root launch gets: {failure}"
-    );
-    assert!(
-        failure.contains("does not hold every capability"),
-        "{failure}"
-    );
-    assert!(failure.contains("directive:probe/run"), "{failure}");
-    assert!(failure.contains("ryeos.execute.tool.*"), "{failure}");
-    // The child started nothing: any thread it left holds only its creation
-    // and its failure, and the provider stub saw no request.
     let child_events: Vec<&str> = all
         .iter()
         .filter(|(thread, _, _)| {
@@ -165,8 +157,45 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_is_refused_and
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_declaring_a_capability_its_parent_lacks_reaches_the_on_error_branch_with_its_code()
+ {
+    let (rig, events) = run(&[], true).await;
+    probe_declares_tool_capability(&rig);
+    // The parent resumed at the follow node and its `on_error` branch ran;
+    // the `done` branch after a followed child did not.
+    assert_eq!(nodes_started(&events), ["fetch", "recover"], "{events:#?}");
+    let closing = closing_events(&events);
+    assert!(
+        closing.contains("graph_completed") && closing.contains("caller_capability_not_covered"),
+        "the graph ends on `recover` with the refusal's code in its state: {closing}"
+    );
+    assert!(
+        !closing.contains("thread_failed"),
+        "the refusal no longer ends the parent's thread: {closing}"
+    );
+    child_ran_nothing(&rig).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_refused_at_launch_with_no_on_error_fails_the_parent_with_its_code() {
+    let (rig, events) = run(&[], false).await;
+    probe_declares_tool_capability(&rig);
+    assert_eq!(nodes_started(&events), ["fetch"], "{events:#?}");
+    let closing = closing_events(&events);
+    assert!(
+        closing.contains("caller_capability_not_covered"),
+        "a follow step with no `on_error` fails as any failed step does, with the code: {closing}"
+    );
+    assert!(
+        closing.contains("directive:probe/run") && closing.contains("ryeos.execute.tool.*"),
+        "{closing}"
+    );
+    child_ran_nothing(&rig).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_followed_child_whose_capabilities_the_parent_covers_runs() {
-    let (rig, events) = run(&["ryeos.execute.tool.*"]).await;
+    let (rig, events) = run(&["ryeos.execute.tool.*"], true).await;
     let text = serde_json::to_string(&events).expect("events serialise");
     assert!(
         !text.contains("caller_capability_not_covered"),

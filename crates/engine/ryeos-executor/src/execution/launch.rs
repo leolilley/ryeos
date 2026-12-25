@@ -13168,13 +13168,16 @@ fn settle_claimed_launch_failure(
     if error.node_report_unreadable() {
         return error;
     }
-    match finalize_failed_and_kick_follow(
-        state,
-        thread_id,
-        chain_root_id,
-        launch_owner,
-        json!({ "error": error.to_string() }),
-    ) {
+    // A launch refused while it was being prepared leaves the typed failure
+    // a claimed root's refusal leaves (`launch_refusal_failure`), so a
+    // waiting follow parent reads the refusal's own code from its child.
+    let stored = match &error {
+        BuildAndLaunchError::LaunchPreparation(dispatch_error) => {
+            launch_refusal_failure(thread_id, dispatch_error.as_ref())
+        }
+        _ => json!({ "error": error.to_string() }),
+    };
+    match finalize_failed_and_kick_follow(state, thread_id, chain_root_id, launch_owner, stored) {
         Ok(()) => error,
         Err(cleanup_error) => BuildAndLaunchError::Internal(anyhow::anyhow!(
             "{launch} failed: {error}; terminal cleanup also failed: {cleanup_error}"

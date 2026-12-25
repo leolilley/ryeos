@@ -1012,7 +1012,10 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
             continue;
         };
         let (launch_handoff, launch_ready) = crate::execution::launch::LaunchHandoff::channel();
-        launch_receivers.push((launch_child_id.clone(), launch_ready));
+        // Sent when the launch task has returned, after a refused launch has
+        // settled its child, so the callback reads the child's row only then.
+        let (launch_settled, launch_settled_rx) = tokio::sync::oneshot::channel::<()>();
+        launch_receivers.push((launch_child_id.clone(), launch_ready, launch_settled_rx));
         // Spawned through the state-task tracker so shutdown joins it. The
         // launch future is built on this worker's stack before the task takes
         // it; its claim-and-run state machine is boxed so that build costs a
@@ -1032,19 +1035,39 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                     "follow child detached launch failed",
                 );
             }
+            let _ = launch_settled.send(());
         });
     }
-    for (expected_child_id, receiver) in launch_receivers {
-        let handed_off = receiver
+    for (expected_child_id, receiver, settled) in launch_receivers {
+        let handed_off = match receiver
             .await
             .context("follow: child launch task closed before spawn handoff")?
-            .map_err(|failure| {
-                anyhow::anyhow!(
+        {
+            Ok(handed_off) => handed_off,
+            Err(failure) => {
+                // The parent's successor and the cohort are already durable,
+                // so a refused launch is the member's failure, not the
+                // callback's: the launch task settled the child failed with
+                // the refusal's typed failure and woke the waiting parent.
+                // Only a member the daemon did settle is passed over; one it
+                // did not (a launch it left `created` for recovery) stays an
+                // error here.
+                let _ = settled.await;
+                if child_settled_failed(&state, &expected_child_id) {
+                    tracing::info!(
+                        child_thread_id = %expected_child_id,
+                        code = %failure.code,
+                        "follow child launch refused; the child is settled failed and the parent resumes with its failure",
+                    );
+                    continue;
+                }
+                bail!(
                     "follow: child launch rejected before handoff ({}): {}",
                     failure.code,
                     failure.message
-                )
-            })?;
+                );
+            }
+        };
         if handed_off != expected_child_id {
             bail!(
                 "follow: child launch handed off unexpected thread {handed_off} \
@@ -1081,6 +1104,16 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         "parent_successor_thread_id": parent_successor_thread_id,
         "idempotent": re_drive,
     }))
+}
+
+/// Whether the daemon has settled `child_id` failed: its row is terminal and
+/// failed. A child left `created` (or any other state) is not settled.
+fn child_settled_failed(state: &AppState, child_id: &str) -> bool {
+    matches!(
+        state.threads.get_thread(child_id),
+        Ok(Some(thread))
+            if thread.status == ryeos_state::objects::ThreadStatus::Failed.as_str()
+    )
 }
 
 /// The parent context follow children are launched with and persisted under:
