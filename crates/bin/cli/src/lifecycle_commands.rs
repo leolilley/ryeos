@@ -113,11 +113,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
-        tokens: &["codex", "login", "device"],
-        summary: "Log a Codex credential profile in with a device code, end to end",
-        category: "credentials",
-    },
-    LocalCommandDescriptor {
         tokens: &["help"],
         summary: "Open the compact TTY help screen",
         category: "meta",

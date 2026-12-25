@@ -445,6 +445,12 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         install_publisher_only: true,
         check_settings: |command| super::client_items::product_publish_settings(command).map(drop),
     },
+    BootstrapHandler {
+        name: "lifecycle_codex_login_device",
+        run: super::client_items::run_codex_login_device_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
 ];
 
 /// `stop`'s settings: the wait the item gives when the command names none.

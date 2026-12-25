@@ -558,6 +558,7 @@ pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
     &["node", "external-execution", "retire"],
     &["node", "external-execution", "provision-credential"],
     &["external-content", "product", "publish"],
+    &["codex", "login", "device"],
 ];
 
 /// With no installed package (`package` came from no install), refuse a
