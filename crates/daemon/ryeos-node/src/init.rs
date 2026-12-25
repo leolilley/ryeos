@@ -2279,6 +2279,8 @@ fn run_init_under_lock_on_storage(
         later.admit(&first_phase)?;
     }
     drop(bundle_registry_lock);
+    // Reported in the plan's order, whichever phase installed a bundle.
+    bundles_installed.sort_by_key(|name| plan.install_order.iter().position(|n| n == name));
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
     let capacity_issuance = crate::native_capacity::prepare_initial_capacity_binding(

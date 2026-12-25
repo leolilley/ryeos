@@ -525,6 +525,11 @@ fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundl
         },
         |progress| {
             if progress.phase == super::super::InitPhase::InstallingBundles {
+                eprintln!(
+                    "TOPUPDEBUG missing_now={} confirm_plan_now={:?}",
+                    missing_capabilities(&node.grant(&node.holder)).len(),
+                    node.plan().map(|p| p.additions.len())
+                );
                 held_before_the_first_bundle.set(Some(
                     node.grant(&node.holder)
                         .content

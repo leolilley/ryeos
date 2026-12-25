@@ -52,6 +52,7 @@ fn a_first_run_killed_after_every_bundle_was_admitted_finishes_on_rerun() {
     // The completion is the last thing a first run writes; taking it back
     // leaves a log of genesis and the admissions that followed it.
     std::fs::remove_file(init_completion_path(&state)).unwrap();
+    lillux::atomic_write(&init_transaction_marker_path(&state), b"open\n").unwrap();
     run_init(&opts).expect("a rerun over genesis and its admissions finishes");
     let after = std::fs::read_to_string(
         ryeos_node_runtime::authority_log::authority_log_dir(&state).join("log.jsonl"),
