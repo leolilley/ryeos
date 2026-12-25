@@ -180,11 +180,16 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
         .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
 
+    // A package item finds its node where the verb's own `--app-root` names
+    // it, as the verb did when it was a built-in, else where the CLI looks.
+    let package_app_root =
+        crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
+
     // Items that resolve from the installed package (the lifecycle verbs
     // among them) run before any built-in and before any node config loads,
     // with or without a node. See `package_dispatch`.
     if let Some(result) = crate::package_dispatch::dispatch_package_items(
-        &app_root,
+        &package_app_root,
         cli.project.as_deref(),
         &cli.rest,
         &load_package,
@@ -211,7 +216,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // node, the node's own registry below is the only path.
     if !cli.rest.is_empty()
         && let Some(result) = crate::package_dispatch::dispatch_before_node(
-            &app_root,
+            &package_app_root,
             cli.project.as_deref(),
             &cli.rest,
             &load_package,
