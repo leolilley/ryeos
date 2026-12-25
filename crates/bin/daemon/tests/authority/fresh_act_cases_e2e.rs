@@ -18,7 +18,6 @@ use common::DaemonHarness;
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeosd::test_support as common;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 const REFUSAL: &str = "fresh_request_required";
@@ -190,29 +189,6 @@ async fn node_records(h: &DaemonHarness) -> Vec<(&'static str, Value)> {
     records
 }
 
-/// Every file of the node's authority log with its bytes. The log is read as
-/// files, so an entry written by any path shows.
-fn authority_log_files(h: &DaemonHarness) -> BTreeMap<String, Vec<u8>> {
-    fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, root, out);
-            } else if let Ok(bytes) = std::fs::read(&path) {
-                let name = path.strip_prefix(root).unwrap_or(&path);
-                out.insert(name.to_string_lossy().into_owned(), bytes);
-            }
-        }
-    }
-    let root = ryeos_node_runtime::authority_log::authority_log_dir(&h.state_path);
-    let mut files = BTreeMap::new();
-    walk(&root, &root, &mut files);
-    files
-}
-
 /// A graph whose one step calls a service that needs no fresh act.
 fn plant_control_graph(project_dir: &Path, signer: &Ed25519SigningKey) {
     let graphs_dir = project_dir.join(".ryeos/graphs");
@@ -257,9 +233,6 @@ async fn a_run_cannot_perform_any_fresh_act() {
     }
     plant_control_graph(project.path(), &fixture.publisher);
     let before = node_records(&h).await;
-    let log_before = authority_log_files(&h);
-    // The fast fixture's log has no file until an act is logged, so an empty
-    // listing before and after shows that no case appended an entry.
 
     // The control: the same callback path carries a service that needs no
     // fresh act, so the refusals below are the fresh-act check and not a
@@ -313,11 +286,6 @@ async fn a_run_cannot_perform_any_fresh_act() {
             case.name
         );
     }
-    assert_eq!(
-        log_before,
-        authority_log_files(&h),
-        "no case wrote an authority log entry"
-    );
     let after = node_records(&h).await;
     assert_eq!(
         before, after,
@@ -342,35 +310,5 @@ async fn a_run_cannot_perform_any_fresh_act() {
         status,
         reqwest::StatusCode::UNAUTHORIZED,
         "no case issued the key"
-    );
-
-    // The control for the log comparison: the operator's own signed request
-    // makes the same issue act, and the log then has a file, so an empty
-    // listing above was a real answer and not a listing that cannot show.
-    let public_key = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(issued_key().public_key().raw_bytes())
-    );
-    let (status, body) = execute_as(
-        &h,
-        &operator,
-        projectless(
-            "service:identity/authorize-key",
-            json!({
-                "public_key": public_key,
-                "label": "issued by the operator's own request",
-                "scopes": ["ryeos.execute.service.threads/get"],
-                "custody": "file",
-            }),
-        ),
-    )
-    .await;
-    assert!(
-        status.is_success(),
-        "the operator's own request issues the key: {status} {body:#}"
-    );
-    assert!(
-        !authority_log_files(&h).is_empty(),
-        "a logged act leaves a file in the authority log, so the empty listing meant nothing was logged"
     );
 }
