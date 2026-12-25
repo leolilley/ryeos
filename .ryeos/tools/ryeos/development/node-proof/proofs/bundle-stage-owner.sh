@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T09:58:50Z:080c7e8f08371e24d1b9ccd64cf2619b3289cdbde43bcaccdf0979ba552468a6:ed25519.3zsAcURcU8Ezp0Mu/XtSJhjYC7Yuj2FDjEbj2uj0DJrkYj2kc/BQkvXpDKxBWYLPfaJgJGLmPZleqF+OR2BuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T10:49:59Z:a2f2882826996a474c5539cb9a66f1bac47afa1bed62c6dac92a919de8b2e8e6:ed25519.HqImg0yQ4yWb8+B2Un8z7El+E/Coz3iV0AXWVTy+Qv9tkAPXStlVDWnNirgeVRvjI79JHsHmMIJBdFKAOb14CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -53,7 +53,7 @@ sign_dev="$repo/.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"
 [[ -x "$sign_dev" ]] || { printf 'no signing helper at %s\n' "$sign_dev" >&2; exit 2; }
 work="$(mktemp -d)"
 chmod 0755 "$work"
-trap 'rm -rf "$work"' EXIT
+trap 'rc=$?; rm -rf "$work"; ((rc == 0)) || printf "FAIL the proof stopped with exit %s\n" "$rc" | tee -a "$transcript" >&2' EXIT
 # member.sh acts on $app_root: node 1, which hosts the members.
 app_root="$root1"
 # shellcheck source=../lib/member.sh
@@ -95,7 +95,8 @@ if isinstance(doc, dict) and len(doc) == 1:
 staging() {
     local dir="$root1/.ryeos/state/bundle-staging"
     { find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null \
-        || sudo -n find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null; } | sort
+        || sudo -n find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null \
+        || true; } | sort
 }
 body_field() { # NAME LINE: a field of the JSON body of an as_key line, or empty
     python3 -I -c '
