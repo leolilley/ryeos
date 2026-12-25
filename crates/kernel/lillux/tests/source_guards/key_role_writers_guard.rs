@@ -69,6 +69,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "create_authorized_key_toml_for_subject",
     ),
     (
+        "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
+        "handle",
+        "render_new_authorized_key_toml",
+    ),
+    (
         "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
         "handle",
         "write_remote_pin",
@@ -148,15 +153,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "plan",
         "SignerRecord::new",
     ),
-    // Matches the writer by name but writes nothing: it destructures a
-    // succession to see whether a rerun is already recorded. The successor
-    // key it reads was admitted from the role table when the succession was
-    // applied.
-    (
-        "crates/daemon/ryeos-node/src/trust_registry.rs",
-        "succession_already_recorded",
-        "Change::Succeed",
-    ),
     (
         "crates/daemon/ryeos-node/src/trust_registry.rs",
         "record_init_signers",
@@ -166,6 +162,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/daemon/ryeos-node/src/trust_registry.rs",
         "refuse_known_public_pin_on_mixed_node",
         "Change::Pin",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/trust_registry.rs",
+        "succession_already_recorded",
+        "Change::Succeed",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/act_applier/rotate.rs",
@@ -179,7 +180,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/end.rs",
-        "end_authorized_key_toml",
+        "plan_end_authorized_key_toml",
         "render_ending_authorized_key_toml_for_subject",
     ),
     (
@@ -198,9 +199,29 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "reconcile_authorized_key_toml_scopes_for_subject",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
+        "plan_renew_authorized_key_toml",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "create_authorized_key_toml",
         "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml_for_subject",
+        "render_new_authorized_key_toml",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "render_authorized_key_toml_for_subject",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "render_new_authorized_key_toml",
+        "render_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
@@ -209,33 +230,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "write_authorized_remote_node_key_toml",
-        "create_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
-        "renew_authorized_key_toml",
-        "render_ending_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "create_authorized_key_toml",
-        "render_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "create_authorized_key_toml_for_subject",
-        "render_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_key_toml_for_subject",
         "render_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "render_authorized_key_toml_for_subject",
-        "render_ending_authorized_key_toml_for_subject",
+        "write_authorized_remote_node_key_toml",
+        "create_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
