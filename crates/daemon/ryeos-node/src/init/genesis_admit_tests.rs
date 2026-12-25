@@ -93,3 +93,49 @@ fn a_third_keys_grant_still_ends_it() {
         Some(AdmitEnd::ForeignGrant)
     );
 }
+
+#[test]
+fn the_admission_still_holds_after_the_log_trims_both_windows() {
+    use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&options(&state)).expect("init");
+    let node_key =
+        lillux::crypto::load_signing_key(&state.join(".ryeos/node/identity/private_key.pem"))
+            .expect("node key");
+    let genesis =
+        ryeos_node_runtime::node_genesis::read_node_genesis(&state, &node_key.public_key())
+            .unwrap()
+            .expect("genesis record");
+    // Ten years on, with one-second windows: every body and every envelope
+    // the trim may drop is dropped, behind a checkpoint.
+    let lock = StateLock::acquire(&default_lock_path(&state)).unwrap();
+    let report = ryeos_node_runtime::act_applier::Applier {
+        app_root: &state,
+        held: &lock,
+        node_key: &node_key,
+        retention: Some(&ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 1,
+            envelope_retention_secs: 1,
+            max_bytes: u64::MAX,
+        }),
+        now: lillux::time::unix_secs_now() + 10 * 365 * 86_400,
+    }
+    .checkpoint(&genesis.node.identity)
+    .unwrap();
+    assert!(
+        report.checkpoint.is_some(),
+        "the trim dropped envelopes behind a checkpoint"
+    );
+    drop(lock);
+    let log =
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node_key.public_key())
+            .unwrap();
+    assert!(
+        log.entries()
+            .iter()
+            .all(|entry| entry.envelope.kind != ryeos_node_runtime::act_applier::GENESIS_GRANT_KIND),
+        "no genesis entry is left among the live entries"
+    );
+    assert_eq!(admit_end(&state, &grants(&state)), None);
+}
