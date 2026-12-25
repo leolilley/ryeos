@@ -342,6 +342,12 @@ paths = ["crates/daemon/ryeos-app/src/execution_history_reset.rs", "crates/daemo
 covers = ["lillux", "ryeos-codex-external-configuration", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector", "ryeos-external-candidate-launcher", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-state", "ryeos-synthetic-external-lifecycle-adapter"]
 paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/operator_external_content/**", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
 
+[tests.external_guest_qualification_e2e]
+covers = ["lillux", "ryeos-external-execution-contract", "ryeos-state"]
+paths = ["crates/daemon/ryeos-app/src/external_placement.rs", "crates/daemon/ryeos-app/src/external_placement/**", "crates/daemon/ryeos-app/src/operator_external_content/**"]
+isolation = "process_scope"
+synthetic_bins = true
+
 [tests.admitted_interpreter_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs", "crates/daemon/ryeos-app/src/external_content_admission.rs", "crates/engine/ryeos-engine/src/runtime/handlers/env_config.rs", "crates/engine/ryeos-engine/src/authority/isolation.rs"]
