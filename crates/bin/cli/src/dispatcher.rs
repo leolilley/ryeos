@@ -1216,6 +1216,20 @@ fn resolve_command_for_daemon(
     command_registration_policy: &ryeos_runtime::CommandRegistrationPolicy,
     default_project: Option<&Path>,
 ) -> Result<CliResolvedExecute, CliError> {
+    // A typed command the registry does not know but the node set aside is
+    // named as set aside; every other refusal (a bad argument of a registered
+    // command, a malformed registry) stays as it is.
+    if let Ok(registry) =
+        CommandRegistry::from_records(&snapshot.commands, command_registration_policy)
+        && registry.resolve(rest).is_err()
+        && let Some(command) =
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, rest)
+    {
+        return Err(CliError::Local {
+            detail: command.set_aside_text(),
+            fix: command.fix(),
+        });
+    }
     resolve_command_for_daemon_with_commands(
         rest,
         &snapshot.commands,
@@ -2775,6 +2789,69 @@ mod tests {
         }
     }
 
+    fn snapshot_with_set_aside(
+        commands: Vec<CommandDef>,
+    ) -> ryeos_app::node_config::NodeConfigSnapshot {
+        ryeos_app::node_config::NodeConfigSnapshot {
+            stale_bindings: Vec::new(),
+            unadmitted_commands: vec![ryeos_app::node_config::UnadmittedCommand {
+                bundle: "core".into(),
+                item: "status".into(),
+                tokens: s(&["status"]),
+                required_caps: vec!["ryeos.register.command.status".into()],
+                file: "status.yaml".into(),
+                digest: "d".into(),
+            }],
+            external_execution: Vec::new(),
+            runtime_snapshot_production: Vec::new(),
+            guest_runtime_materialization: Vec::new(),
+            runtime_snapshot_qualification: Vec::new(),
+            bundles: Vec::new(),
+            routes: Vec::new(),
+            commands,
+        }
+    }
+
+    // No admit step runs: a node started before `ryeos init` has registered
+    // nothing, and the typed command is named as set aside with its repair.
+    #[test]
+    fn a_set_aside_command_is_named_where_the_registry_has_no_match() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let snapshot = snapshot_with_set_aside(Vec::new());
+        let Err(CliError::Local { detail, fix }) =
+            resolve_command_for_daemon(&s(&["status", "--json"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(
+            detail.contains("is set aside") && detail.contains("bundle `core`"),
+            "{detail}"
+        );
+        assert!(fix.contains("ryeos.register.command.status"), "{fix}");
+        let Err(CliError::Local { detail, .. }) =
+            resolve_command_for_daemon(&s(&["other"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(!detail.contains("is set aside"), "{detail}");
+    }
+
+    // A registered command that fails on its own argument is never reported
+    // as set aside, even when a set-aside command has the same tokens.
+    #[test]
+    fn a_registered_command_with_a_bad_argument_is_not_reported_as_set_aside() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let mut registered = direct_execute_command();
+        registered.name = "status".into();
+        registered.tokens = s(&["status"]);
+        let snapshot = snapshot_with_set_aside(vec![registered]);
+        let error =
+            resolve_command_for_daemon(&s(&["status", "--no-such-flag"]), &snapshot, &policy, None)
+                .err()
+                .expect("a bad argument is refused");
+        assert!(!format!("{error:?}").contains("is set aside"), "{error:?}");
+    }
+
     #[test]
     fn local_artifact_handler_requires_exact_registered_core_command() {
         let root = tempfile::tempdir().unwrap();
@@ -2782,6 +2859,7 @@ mod tests {
         let expected = core.join(".ryeos/node/commands/artifact-export.yaml");
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),

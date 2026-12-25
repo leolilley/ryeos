@@ -95,6 +95,10 @@ pub struct Facts {
     /// How the installed bundles compare with the same-named bundles of the
     /// new bundle tree, or why they could not be compared.
     pub bundle_drift: Observed<BundleDrift>,
+    /// The installed bundles whose commands have no current admission record,
+    /// split by whether the policy names them (an init admits those), or why
+    /// that could not be read.
+    pub unadmitted_bundles: Observed<UnadmittedBundles>,
     /// Whether the profile the policy generation was built from still ships
     /// the content it had then.
     pub profile_drift: ProfileDrift,
@@ -682,6 +686,36 @@ pub fn build_plan(facts: &Facts) -> Plan {
         Health::NeedsReplacement { reason } => {
             findings.push(format!("installed bundles: need replacement ({reason})"));
             init_reasons.push(format!("bundles need replacement from {source}: {reason}"));
+        }
+    }
+    match &facts.unadmitted_bundles {
+        Ok(found) if found.admitted_by_init.is_empty() && found.not_named.is_empty() => {
+            findings.push("installed bundles' commands: admitted".to_owned());
+        }
+        Ok(found) => {
+            if !found.admitted_by_init.is_empty() {
+                let list = found.admitted_by_init.join(", ");
+                findings.push(format!(
+                    "installed bundles' commands: not admitted ({list})"
+                ));
+                init_reasons.push(format!(
+                    "the commands of these installed bundles are not admitted, and init admits them: {list}"
+                ));
+            }
+            for left in &found.not_named {
+                findings.push(format!(
+                    "installed bundle `{}`: its commands are not admitted and stay set aside ({}: {}); {}",
+                    left.bundle, left.code, left.reason, left.repair
+                ));
+            }
+        }
+        Err(reason) => {
+            findings.push(format!(
+                "installed bundles' commands: admission records could not be read ({reason})"
+            ));
+            init_reasons.push(format!(
+                "the admission records of the installed bundles could not be read ({reason}); init admits them"
+            ));
         }
     }
     match &facts.policy {
@@ -1446,6 +1480,49 @@ fn detect_host(app_root: &Path) -> (HostBinding, JournalState) {
 
 /// D3: the offline path the daemon takes at start to capture the installed
 /// bundle generation.
+/// The installed bundles whose commands no current admission record lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnadmittedBundles {
+    /// The node's first holder holds what their commands need: the init
+    /// admits them.
+    pub admitted_by_init: Vec<String>,
+    /// A command needs a capability the first holder lacks: no init admits
+    /// them. Each is the bundle and the refusal naming the capability.
+    pub not_named: Vec<ryeos_node_runtime::bundle_admission::BundleNotAdmitted>,
+}
+
+/// D9: the installed bundles whose commands no current admission record
+/// lists, by the test an init applies before it admits one.
+fn detect_unadmitted_bundles(app_root: &Path) -> Observed<UnadmittedBundles> {
+    let read = || -> Result<UnadmittedBundles> {
+        let (_, key) = ryeos_node_runtime::identity::node_identity_key(app_root)?;
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )?;
+        let policy =
+            ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
+                app_root, &node,
+            )?
+            .runtime_policy();
+        let holder_key = ryeos_node_runtime::bundle_admission::first_holder_key(app_root)?;
+        let scan = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+            app_root,
+            &node,
+            &key,
+            &holder_key,
+            &policy,
+            &ryeos_node::init::installed_bundle_names(app_root)?,
+        )?;
+        Ok(UnadmittedBundles {
+            admitted_by_init: scan.would_admit,
+            not_named: scan.not_admitted,
+        })
+    };
+    read().map_err(|error| format!("{error:#}"))
+}
+
 fn detect_bundles(app_root: &Path) -> Health {
     let capture = || -> Result<()> {
         let trust =
@@ -3057,6 +3134,7 @@ async fn observe(
         bundles: detect_bundles(&app_root),
         policy: detect_policy(&app_root),
         bundle_drift,
+        unadmitted_bundles: detect_unadmitted_bundles(&app_root),
         profile_drift,
         policy_generation: detect_policy_generation(&app_root),
         shipped_profile_digest: shipped_profile_digest_of(&named_profile),
@@ -3985,6 +4063,7 @@ mod tests {
             bundles: Health::Sound,
             policy: Health::Sound,
             bundle_drift: Ok(BundleDrift::default()),
+            unadmitted_bundles: Ok(UnadmittedBundles::default()),
             profile_drift: ProfileDrift::Unchanged,
             policy_generation: Ok(Some("sha256:generation-a".to_owned())),
             shipped_profile_digest: Ok(Some("sha256:profile-a".to_owned())),
@@ -4163,6 +4242,66 @@ mod tests {
         }));
         assert!(plan.steps.iter().any(|step| step.kind == "init"));
         assert!(plan.steps.iter().all(|step| step.kind != "epoch_reset"));
+    }
+
+    #[test]
+    fn an_identical_bundle_tree_still_plans_the_init_that_admits_unadmitted_commands() {
+        // Nothing differs from the new tree, but core's commands have no
+        // admission record: only an init writes it, and a node that starts
+        // without one sets every command of the bundle aside.
+        let mut facts = settled();
+        facts.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: vec!["core".to_owned(), "standard".to_owned()],
+            not_named: Vec::new(),
+        });
+        let plan = build_plan(&facts);
+        let inits: Vec<_> = plan.steps.iter().filter(|s| s.kind == "init").collect();
+        assert_eq!(inits.len(), 1, "{:?}", plan.steps);
+        assert!(
+            inits[0]
+                .notes
+                .iter()
+                .any(|note| note.contains("core, standard")),
+            "{:?}",
+            inits[0].notes
+        );
+        // Admitted, the same node plans no init.
+        assert!(
+            build_plan(&settled())
+                .steps
+                .iter()
+                .all(|step| step.kind != "init")
+        );
+        // A bundle whose command needs a capability the first holder lacks is a
+        // finding that says what to do; no init can admit it, so it plans none.
+        let mut unnamed = settled();
+        unnamed.unadmitted_bundles = Ok(UnadmittedBundles {
+            admitted_by_init: Vec::new(),
+            not_named: vec![
+                ryeos_node_runtime::bundle_admission::BundleNotAdmitted::capability_missing(
+                    "extra".to_owned(),
+                    "needs a capability".to_owned(),
+                ),
+            ],
+        });
+        let plan = build_plan(&unnamed);
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("`extra`") && finding.contains("bundle install")),
+            "{:?}",
+            plan.findings
+        );
+        // Records that cannot be read are a reason for the init too.
+        let mut unreadable = settled();
+        unreadable.unadmitted_bundles = Err("policy does not load".to_owned());
+        assert!(
+            build_plan(&unreadable)
+                .steps
+                .iter()
+                .any(|step| step.kind == "init")
+        );
     }
 
     #[test]
@@ -4626,6 +4765,60 @@ mod tests {
                 .any(step_replaces_policy_generation),
             "{:?}",
             settled_plan.steps
+        );
+    }
+
+    #[test]
+    fn a_stored_command_registration_policy_at_the_old_schema_plans_the_policy_replacement() {
+        use ryeos_node_runtime::node_policy::NodePolicySection;
+        use ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationPolicySection;
+        // What the node's policy compile says of a stored section that still
+        // carries the removed per-bundle list at the old schema: the typed
+        // schema refusal, naming the section and both numbers, read before
+        // the body.
+        let context = ryeos_node_runtime::node_policy::NodePolicyContext {
+            section: "command_registration".to_owned(),
+            source_file: std::path::PathBuf::from("/policies/command_registration.yaml"),
+            signer_fingerprint: String::new(),
+        };
+        let error = CommandRegistrationPolicySection
+            .parse_record(
+                &context,
+                &json!({
+                    "schema": 1,
+                    "claim_rules": [],
+                    "system_source_caps": [],
+                    "bundle_source_caps": {"core": []}
+                }),
+            )
+            .err()
+            .expect("the old schema is refused");
+        let reason = format!("{error:#}");
+        assert!(
+            reason.contains("`command_registration` node policy is stored at schema 1")
+                && reason.contains("requires schema 2"),
+            "{reason}"
+        );
+        let mut facts = settled();
+        facts.policy = Health::NeedsReplacement { reason };
+        let plan = build_plan(&facts);
+        let init_steps: Vec<&Step> = plan
+            .steps
+            .iter()
+            .filter(|step| step.kind == "init")
+            .collect();
+        assert!(!init_steps.is_empty(), "{:?}", plan.steps);
+        assert!(
+            init_steps
+                .iter()
+                .all(|step| step_replaces_policy_generation(step))
+        );
+        assert!(
+            plan.findings
+                .iter()
+                .any(|finding| finding.contains("stored at schema 1")),
+            "{:?}",
+            plan.findings
         );
     }
 
@@ -5745,19 +5938,18 @@ mod tests {
         );
     }
 
-    fn command_registration_body(bundles: serde_json::Value) -> serde_json::Value {
+    fn command_registration_body(system: serde_json::Value) -> serde_json::Value {
         json!({
-            "schema": 1,
+            "schema": 2,
             "claim_rules": [],
-            "system_source_caps": [],
-            "bundle_source_caps": bundles
+            "system_source_caps": system
         })
     }
 
     #[test]
-    fn a_retaken_section_gaining_an_empty_bundle_entry_needs_a_choice() {
-        let node = command_registration_body(json!({}));
-        let shipped = command_registration_body(json!({"x": []}));
+    fn a_retaken_section_gaining_a_system_capability_needs_a_choice() {
+        let node = command_registration_body(json!([]));
+        let shipped = command_registration_body(json!(["x"]));
         let sections = one_section("command_registration", node, Some(shipped), false);
         assert_eq!(sections[0].judgement, Judgement::Wider);
         let plan = build_plan(&with_sections(sections, true));
@@ -5771,10 +5963,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
+    fn a_new_command_registration_section_with_any_capability_needs_a_reset() {
         let new = only_in_profile(
             "command_registration",
-            command_registration_body(json!({"core": []})),
+            command_registration_body(json!(["core"])),
         );
         assert_eq!(new[0].judgement, Judgement::Wider);
         let mut facts = with_sections(new, true);

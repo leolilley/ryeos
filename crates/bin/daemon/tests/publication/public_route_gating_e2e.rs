@@ -1,5 +1,5 @@
-//! A route signed `public: true` is served only while the node's signed
-//! `public_routes` policy names it.
+//! A keyless route is served only while the node's signed `public_routes`
+//! policy names it with its limits.
 //!
 //! A fixture bundle carries one public static route. With the policy naming
 //! it, the node serves it. The policy is then replaced on the stopped node
@@ -28,7 +28,7 @@ fn plant_public_route(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result
     let dir = root.join(".ryeos/node/routes/public");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
-        "id: {ROUTE_ID}\npath: {ROUTE_PATH}\nmethods:\n  - GET\nauth: none\nrequired_caps:\n  - ryeos.serve.route.{ROUTE_ID}\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\npublic: true\n",
+        "id: {ROUTE_ID}\npath: {ROUTE_PATH}\nmethods:\n  - GET\nauth: none\nrequired_caps:\n  - ryeos.serve.route.{ROUTE_ID}\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\n",
         base64::engine::general_purpose::STANDARD.encode(BODY)
     );
     std::fs::write(
@@ -44,37 +44,31 @@ fn plant_public_route(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result
     Ok(())
 }
 
-/// Replace the node-signed `public_routes` section, as
-/// `ryeos node policy-apply public_routes` would on a stopped node.
-fn write_public_routes(
-    state_path: &Path,
-    node: &Ed25519SigningKey,
-    names: &[&str],
-) -> anyhow::Result<()> {
-    write_public_routes_with_cap(state_path, node, names, 1_048_576)
-}
-
+/// Name `names` with `daily_bytes` in the node-signed `public_routes`
+/// section, and drop [`ROUTE_ID`] when `names` leaves it out, keeping the
+/// profile's own keyless routes, as `ryeos node policy-apply public_routes`
+/// would on a stopped node.
 fn write_public_routes_with_cap(
     state_path: &Path,
     node: &Ed25519SigningKey,
     names: &[&str],
     daily_bytes: u64,
 ) -> anyhow::Result<()> {
-    let routes: serde_json::Map<String, Value> = names
-        .iter()
-        .map(|id| {
-            (
-                (*id).to_owned(),
-                json!({ "daily_bytes": daily_bytes, "concurrent_max": 4 }),
-            )
-        })
+    let set: Vec<(&str, Option<u64>, u32)> =
+        names.iter().map(|id| (*id, Some(daily_bytes), 4)).collect();
+    let remove: Vec<&str> = [ROUTE_ID]
+        .into_iter()
+        .filter(|id| !names.contains(id))
         .collect();
-    let body = serde_yaml::to_string(&json!({ "schema": 1, "routes": routes }))?;
-    std::fs::write(
-        state_path.join(".ryeos/node/policies/public_routes.yaml"),
-        lillux::signature::sign_content(&body, node, "#", None),
-    )?;
-    Ok(())
+    crate::public_page_e2e::edit_public_routes(state_path, node, &set, &remove)
+}
+
+fn write_public_routes(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    names: &[&str],
+) -> anyhow::Result<()> {
+    write_public_routes_with_cap(state_path, node, names, 1_048_576)
 }
 
 struct Answer {
@@ -183,11 +177,17 @@ async fn a_public_route_the_policy_stops_naming_is_not_served_and_the_node_says_
     assert_eq!(status.as_u16(), 200, "{routes:#}");
     let skipped = &routes["result"]["skipped_public_routes"];
     assert_eq!(skipped[0]["id"], ROUTE_ID, "{routes:#}");
-    assert_eq!(skipped[0]["code"], "public_route_not_named", "{routes:#}");
+    assert_eq!(
+        skipped[0]["code"], "public_route_limits_missing",
+        "{routes:#}"
+    );
 
     let row = doctor_row(&h);
     assert_eq!(row["status"], "warning", "{row:#}");
-    assert_eq!(row["detail"]["code"], "public_route_not_named", "{row:#}");
+    assert_eq!(
+        row["detail"]["code"], "public_route_limits_missing",
+        "{row:#}"
+    );
     assert_eq!(row["detail"]["skipped"][0]["id"], ROUTE_ID, "{row:#}");
 }
 

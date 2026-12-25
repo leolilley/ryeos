@@ -34,7 +34,7 @@ pub fn service_descriptors() -> &'static [ServiceDescriptor] {
 pub struct SkippedRoute {
     pub id: String,
     pub path: String,
-    /// Stable code: `public_route_not_named`.
+    /// Stable code: `public_route_limits_missing`.
     pub reason: &'static str,
 }
 
@@ -59,10 +59,10 @@ pub fn compose_route_table(
 /// Compile the route table for a set of route items, with the response
 /// modes, auth types and UI extensions this daemon provides.
 ///
-/// A route signed `public: true` is served only when `public_routes` names
-/// its id; one it does not name is left out of the table, so its path is
-/// answered as any unknown path is, and is returned in `skipped`. A public
-/// route must be keyless and static; one that is not refuses the table.
+/// A keyless route (`auth: none`) is served only when `public_routes` names
+/// its id with its limits; one it does not name is left out of the table, so
+/// its path is answered as any unknown path is, and is returned in `skipped`
+/// (`public_route_limits_missing`).
 ///
 /// `no_key_holds` is what the node's no-key role holds, read when the table
 /// is composed (at boot, and for a candidate configuration). A keyless route
@@ -92,23 +92,13 @@ pub fn compose_route_table_from(
             });
             continue;
         }
-        if raw.public {
-            if raw.auth != "none" || raw.response.mode != "static" {
-                anyhow::bail!(
-                    "route `{}` is signed public but is not a keyless static route (auth {}, mode {})",
-                    raw.id,
-                    raw.auth,
-                    raw.response.mode
-                );
-            }
-            if public_routes.limits_for(&raw.id).is_none() {
-                skipped.push(SkippedRoute {
-                    id: raw.id.clone(),
-                    path: raw.path.clone(),
-                    reason: PUBLIC_ROUTE_NOT_NAMED,
-                });
-                continue;
-            }
+        if raw.auth == "none" && public_routes.limits_for(&raw.id).is_none() {
+            skipped.push(SkippedRoute {
+                id: raw.id.clone(),
+                path: raw.path.clone(),
+                reason: PUBLIC_ROUTE_LIMITS_MISSING,
+            });
+            continue;
         }
         served.push(raw.clone());
     }
@@ -121,8 +111,9 @@ pub fn compose_route_table_from(
 pub const ROUTE_LENDS_BEYOND_NO_KEY_ROLE: &str =
     ryeos_api::routes::route_authority::ROUTE_LENDS_BEYOND_NO_KEY_ROLE;
 
-/// Stable code for a public route the node's policy does not name.
-pub const PUBLIC_ROUTE_NOT_NAMED: &str = "public_route_not_named";
+/// Stable code for a keyless route the node's `public_routes` policy does not
+/// name, so it has no limits.
+pub const PUBLIC_ROUTE_LIMITS_MISSING: &str = "public_route_limits_missing";
 
 fn build_table(
     routes: &[RawRouteSpec],
@@ -197,7 +188,7 @@ mod tests {
     fn the_same_routes_compose_to_the_same_table_fingerprint() {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
         let routes = shipped_routes();
-        let policy = PublicRoutesPolicy::as_shipped();
+        let policy = naming_keyless(&routes, &[]);
         let at_boot = compose_route_table_from(
             &routes,
             &policy,
@@ -243,7 +234,7 @@ mod tests {
 
     fn public_route(id: &str, path: &str) -> RawRouteSpec {
         let mut raw: RawRouteSpec = serde_yaml::from_str(&format!(
-            "id: {id}\npath: {path}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\npublic: true\nrequired_caps: [ryeos.serve.route.{id}]\n"
+            "id: {id}\npath: {path}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\nrequired_caps: [ryeos.serve.route.{id}]\n"
         ))
         .expect("a public route parses");
         raw.source_file = std::path::PathBuf::from(format!("/test/{id}.yaml"));
@@ -257,12 +248,23 @@ mod tests {
             policy.routes.insert(
                 (*id).to_owned(),
                 PublicRouteLimits {
-                    daily_bytes: 1 << 20,
+                    daily_bytes: Some(1 << 20),
                     concurrent_max: 4,
                 },
             );
         }
         policy
+    }
+
+    /// A policy naming every keyless route of `routes`, and `also`.
+    fn naming_keyless(routes: &[RawRouteSpec], also: &[&str]) -> PublicRoutesPolicy {
+        let mut ids: Vec<&str> = routes
+            .iter()
+            .filter(|raw| raw.auth == "none")
+            .map(|raw| raw.id.as_str())
+            .collect();
+        ids.extend_from_slice(also);
+        naming(&ids)
     }
 
     fn compose(routes: &[RawRouteSpec], policy: &PublicRoutesPolicy) -> ComposedRoutes {
@@ -278,19 +280,24 @@ mod tests {
     }
 
     #[test]
-    fn a_public_route_is_served_only_when_the_policy_names_it() {
-        let mut routes = shipped_routes();
+    fn a_keyless_route_is_served_only_when_the_policy_names_its_limits() {
+        let shipped_routes = shipped_routes();
+        let shipped_keyless = naming_keyless(&shipped_routes, &[]);
+        let mut routes = shipped_routes.clone();
         let shipped = routes.len();
         routes.push(public_route("public/front", "/"));
         routes.push(public_route("public/assets/style", "/assets/style.css"));
 
         // Named: both served, nothing skipped, every other route still served.
-        let named = compose(&routes, &naming(&["public/front", "public/assets/style"]));
+        let named = compose(
+            &routes,
+            &naming_keyless(&shipped_routes, &["public/front", "public/assets/style"]),
+        );
         assert!(named.skipped.is_empty());
         assert_eq!(named.table.all.len(), shipped + 2);
 
         // Not named: both left out, reported, and the rest of the table compiles.
-        let none = compose(&routes, &PublicRoutesPolicy::as_shipped());
+        let none = compose(&routes, &shipped_keyless);
         assert_eq!(none.table.all.len(), shipped);
         let mut skipped: Vec<&str> = none.skipped.iter().map(|s| s.id.as_str()).collect();
         skipped.sort();
@@ -298,32 +305,26 @@ mod tests {
         assert!(
             none.skipped
                 .iter()
-                .all(|s| s.reason == PUBLIC_ROUTE_NOT_NAMED)
+                .all(|s| s.reason == PUBLIC_ROUTE_LIMITS_MISSING)
         );
 
         // Partly named: the named one served, the other skipped.
-        let partly = compose(&routes, &naming(&["public/front"]));
+        let partly = compose(&routes, &naming_keyless(&shipped_routes, &["public/front"]));
         assert_eq!(partly.table.all.len(), shipped + 1);
         assert_eq!(partly.skipped.len(), 1);
         assert_eq!(partly.skipped[0].id, "public/assets/style");
         assert_eq!(partly.skipped[0].path, "/assets/style.css");
-    }
 
-    #[test]
-    fn a_public_route_that_is_not_keyless_static_refuses_the_table() {
-        let kinds = ryeos_engine::test_support::load_live_kind_registry();
-        let mut keyed = public_route("public/front", "/");
-        keyed.auth = "browser_session".into();
-        let error = compose_route_table_from(
-            &[keyed],
-            &naming(&["public/front"]),
-            &[],
-            Arc::new(ryeos_ui::UiState::new()),
-            &kinds,
-        )
-        .err()
-        .expect("a keyed public route is refused");
-        assert!(error.to_string().contains("signed public"), "{error:#}");
+        // A policy naming nothing sets aside every keyless route, shipped ones
+        // included, and serves every keyed one.
+        let bare = compose(&shipped_routes, &PublicRoutesPolicy::as_shipped());
+        let keyless = shipped_routes
+            .iter()
+            .filter(|raw| raw.auth == "none")
+            .count();
+        assert!(keyless > 0, "the shipped bundles have keyless routes");
+        assert_eq!(bare.skipped.len(), keyless);
+        assert_eq!(bare.table.all.len(), shipped - keyless);
     }
 
     fn keyless_lending_route(capability: &str) -> RawRouteSpec {
@@ -356,7 +357,7 @@ mod tests {
         let kinds = ryeos_engine::test_support::load_live_kind_registry();
         let composed = compose_route_table_from(
             &routes,
-            &PublicRoutesPolicy::as_shipped(),
+            &naming_keyless(&routes, &[]),
             &narrowed,
             Arc::new(ryeos_ui::UiState::new()),
             &kinds,
@@ -385,44 +386,5 @@ mod tests {
             ryeos_api::routes::route_authority::lent_beyond_no_key_role(&route, &[]),
             None
         );
-    }
-
-    /// Only the public-page bundle signs a route public. Every other shipped
-    /// bundle's routes stay out of the node's `public_routes` limits.
-    #[test]
-    fn only_the_public_page_bundle_signs_a_route_public() {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            let Ok(read) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in read {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, out);
-                } else if path.extension().is_some_and(|ext| ext == "yaml") {
-                    out.push(path);
-                }
-            }
-        }
-        let bundles = ryeos_engine::test_support::workspace_root().join("bundles");
-        let mut checked = 0usize;
-        for bundle in std::fs::read_dir(&bundles).unwrap() {
-            let bundle = bundle.unwrap().path();
-            let name = bundle.file_name().unwrap().to_string_lossy().into_owned();
-            let mut files = Vec::new();
-            walk(&bundle.join(".ryeos/node/routes"), &mut files);
-            for path in files {
-                let raw: RawRouteSpec =
-                    serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
-                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-                assert!(
-                    !raw.public || name == "ryeos-public",
-                    "{} is signed public, but only the ryeos-public bundle may sign a route public",
-                    path.display()
-                );
-                checked += 1;
-            }
-        }
-        assert!(checked > 0, "no shipped route was read");
     }
 }

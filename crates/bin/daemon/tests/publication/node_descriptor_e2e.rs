@@ -10,15 +10,12 @@ use serde_json::{Value, json};
 /// Name `published/node` in the node-signed `public_routes` policy, before the
 /// init completion seals the generation.
 fn name_node_route(state_path: &std::path::Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
-    let body = serde_yaml::to_string(&json!({
-        "schema": 1,
-        "routes": { "published/node": { "daily_bytes": 1_048_576, "concurrent_max": 4 } },
-    }))?;
-    std::fs::write(
-        state_path.join(".ryeos/node/policies/public_routes.yaml"),
-        lillux::signature::sign_content(&body, node, "#", None),
-    )?;
-    Ok(())
+    crate::public_page_e2e::edit_public_routes(
+        state_path,
+        node,
+        &[("published/node", Some(1_048_576), 4)],
+        &[],
+    )
 }
 
 /// A daemon whose policy names the node descriptor route.

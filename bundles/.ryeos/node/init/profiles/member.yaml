@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:2828157a20e091c55b41ee7ebd677c19b1a67d1a4d728050763227e1c4543113:ed25519.ENqtAmLIlsmflDgOXpbpfHCY7SAgASTn8pishAOcs2mXKHUKbLbQWfpqkEAffcD38awy+yDhJKBZyFvAhCl/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:856f1bd1972a115e4392d470f52bd9fdf9bd3ed7156e9a0d48717a53dee9f9c5:ed25519.2VD0+Wz+w/3RwDo07UM5pu78v/zKp79KUsmk4juwQk/3nNpwqVCWP5s+k0sg9VkasYcnOgS5rkDaLoS7A0yoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -100,7 +100,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -168,31 +168,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      browser: []
-      codex:
-        - ryeos.register.command.root.codex
-      opencode: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      ryeos-ui: []
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
-      web: []
   execution:
     schema: 4
     max_live_fanout: 8
@@ -267,12 +242,33 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/assets:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/index:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/launch:
+        daily_bytes: null
+        concurrent_max: 64
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -651,7 +647,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -695,6 +691,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

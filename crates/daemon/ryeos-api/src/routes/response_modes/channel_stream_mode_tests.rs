@@ -670,7 +670,6 @@ fn raw_route(auth: &str, methods: &[&str], path: &str) -> RawRouteSpec {
         request: ryeos_engine::route_raw::RawRequest::default(),
         source_file: std::path::PathBuf::new(),
         authority: None,
-        public: false,
         required_caps: Vec::new(),
     }
 }
