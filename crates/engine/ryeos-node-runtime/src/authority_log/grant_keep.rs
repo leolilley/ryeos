@@ -7,27 +7,59 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 
-use super::{Entry, Retained};
-use crate::act_applier::{GENESIS_GRANT_KIND, GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND, TOP_UP_KIND};
+use std::path::Path;
 
-/// What an entry does to the grants in force: the keys whose grant it ends,
-/// then the key whose grant it issues (the entry's `after` is that grant's
-/// digest). A top-up replaces its key's grant.
-fn grant_effects(entry: &Entry) -> (Vec<&str>, Option<&str>) {
+use super::{Entry, Retained};
+use crate::act_applier::{GENESIS_GRANT_KIND, GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND};
+
+/// Where a node keeps its grant files, relative to the app root.
+const GRANTS_DIR: &str = ".ryeos/node/auth/authorized_keys";
+
+/// What an entry did to one grant: the key, and the digest of the grant file
+/// it put, or none when it removed the file.
+type Change<'a> = (String, Option<String>);
+
+/// The grants an entry changed. An entry that put or removed a file in the
+/// grants directory changed that grant, whatever its kind, so a new kind of
+/// act is kept without an edit here. An entry that records no files is judged
+/// by its kind, as the genesis entries and the withdrawal are.
+fn grant_changes(entry: &Entry) -> Vec<Change<'_>> {
     let Some(body) = entry.body.as_ref() else {
-        return (Vec::new(), None);
+        return Vec::new();
     };
-    let named = |field: &str| body.act.get(field).and_then(|value| value.as_str());
+    if let Some(files) = body.act.get("files").and_then(|files| files.as_array()) {
+        let changes: Vec<Change<'_>> = files
+            .iter()
+            .filter_map(|file| {
+                let path = Path::new(file.get("file")?.as_str()?);
+                if path.parent() != Some(Path::new(GRANTS_DIR)) {
+                    return None;
+                }
+                let key = format!("fp:{}", path.file_stem()?.to_str()?);
+                let after = match file.get("change")?.as_str()? {
+                    "put" => Some(file.get("after")?.as_str()?.to_owned()),
+                    _ => None,
+                };
+                Some((key, after))
+            })
+            .collect();
+        if !changes.is_empty() {
+            return changes;
+        }
+    }
+    let Some(key) = body.act.get("key").and_then(|key| key.as_str()) else {
+        return Vec::new();
+    };
     match entry.envelope.kind.as_str() {
-        GENESIS_GRANT_KIND | GRANT_ISSUE_KIND | TOP_UP_KIND => (Vec::new(), named("key")),
-        GRANT_WITHDRAW_KIND => (named("key").into_iter().collect(), None),
-        _ => (Vec::new(), None),
+        GENESIS_GRANT_KIND | GRANT_ISSUE_KIND => vec![(key.to_owned(), body.after.clone())],
+        GRANT_WITHDRAW_KIND => vec![(key.to_owned(), None)],
+        _ => Vec::new(),
     }
 }
 
 /// The newest entry of each grant in force: the `carried` ones from the last
 /// checkpoint first, then `entries` oldest to newest, a newer entry replacing
-/// an older one and a withdrawal removing it.
+/// an older one and a removal ending it.
 pub(super) fn grants_in_force(
     carried: &[Retained],
     entries: &[Entry],
@@ -37,27 +69,22 @@ pub(super) fn grants_in_force(
         .map(|item| (item.key.clone(), item.clone()))
         .collect();
     for entry in entries {
-        let (ended, issued) = grant_effects(entry);
-        for key in ended {
-            kept.remove(key);
-        }
-        let Some(key) = issued else {
-            continue;
-        };
-        match entry.body.as_ref().and_then(|body| body.after.clone()) {
-            None => {
-                kept.remove(key);
-            }
-            Some(after) => {
-                kept.insert(
-                    key.to_owned(),
-                    Retained {
-                        seq: entry.envelope.seq,
-                        envelope_hash: entry.envelope.hash()?,
-                        key: key.to_owned(),
-                        after,
-                    },
-                );
+        for (key, after) in grant_changes(entry) {
+            match after {
+                None => {
+                    kept.remove(&key);
+                }
+                Some(after) => {
+                    kept.insert(
+                        key.clone(),
+                        Retained {
+                            seq: entry.envelope.seq,
+                            envelope_hash: entry.envelope.hash()?,
+                            key,
+                            after,
+                        },
+                    );
+                }
             }
         }
     }

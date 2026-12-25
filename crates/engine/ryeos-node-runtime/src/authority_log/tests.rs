@@ -786,7 +786,15 @@ fn a_topped_up_grant_stays_findable_through_both_trims() {
         &mut log,
         20,
         crate::act_applier::TOP_UP_KIND,
-        grant_act("fp:a", 2, Some(2)),
+        Body {
+            act: serde_json::json!({"files": [{
+                "file": ".ryeos/node/auth/authorized_keys/a.toml",
+                "change": "put",
+                "before": digest(1),
+                "after": digest(2),
+            }]}),
+            ..grant_act("fp:a", 2, Some(2))
+        },
     );
     append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
     trim_at(&node, &mut log, 100, 1_000, 7_000);
