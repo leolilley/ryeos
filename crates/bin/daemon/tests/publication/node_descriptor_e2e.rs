@@ -1,27 +1,69 @@
 //! `GET /published/node`: a stranger fetches the descriptor the operator
 //! issued, and only that. The route reads a stored document and never signs.
 
-use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::remote::descriptor::{RemoteDescriptor, descriptor_id};
+use ryeosd::test_support as common;
 use ryeosd::test_support::DaemonHarness;
-use ryeosd::test_support::fast_fixture::FastFixture;
+use ryeosd::test_support::fast_fixture::{
+    FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle,
+};
 use serde_json::{Value, json};
 
-/// Name `published/node` in the node-signed `public_routes` policy, before the
-/// init completion seals the generation.
-fn name_node_route(state_path: &std::path::Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
-    crate::public_page_e2e::edit_public_routes(
-        state_path,
-        node,
-        &[("published/node", Some(1_048_576), 4)],
-        &[],
+/// The no-key role of a node that serves its descriptor: the shipped core
+/// no-key role with the node descriptor shape added.
+const NODE_ROLE: &str = "no-key-published-node";
+
+fn node_role_body() -> String {
+    let shipped = std::fs::read_to_string(
+        common::workspace_root().join("bundles/core/.ryeos/node/roles/no-key.yaml"),
+    )
+    .expect("the shipped no-key role");
+    let body: String = shipped
+        .lines()
+        .filter(|line| !line.starts_with("# ryeos:signed:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    body.replace(
+        "expiry_required:",
+        "  - name: ryeos.read.published.node\n    scope: any\nexpiry_required:",
     )
 }
 
-/// A daemon whose policy names the node descriptor route.
+/// A synthetic bundle carrying [`NODE_ROLE`], and the policy that names it as
+/// the no-key role, both before the init completion seals the generation.
+fn name_node_role(state_path: &std::path::Path, fixture: &FastFixture) -> anyhow::Result<()> {
+    let bundle = state_path.join(".ryeos/bundles/published-node-fixture");
+    let roles = bundle.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles)?;
+    std::fs::write(
+        roles.join(format!("{NODE_ROLE}.yaml")),
+        lillux::signature::sign_content_at(
+            &node_role_body(),
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    let manifest = "name: published-node-fixture\nversion: 1.0.0\ndescription: a no-key role that also reads the node descriptor\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n";
+    std::fs::write(
+        bundle.join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            manifest,
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    register_presigned_fixture_bundle(state_path, "published-node-fixture", &bundle, fixture)?;
+    crate::public_page_e2e::name_no_key_role(state_path, &fixture.node, NODE_ROLE)
+}
+
+/// A daemon whose no-key role holds the node descriptor shape.
 async fn start_serving() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_with(
-        |state_path, _, fixture| name_node_route(state_path, &fixture.node),
+        |state_path, _, fixture| name_node_role(state_path, fixture),
         |_| {},
     )
     .await
@@ -194,8 +236,9 @@ async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_a
 
     // Nothing was kept on B: it serves no descriptor of its own, and the
     // fetches above stored no pin.
+    // Its no-key role does not hold the node shape, so the route is refused.
     let (status, _) = get(&b, "/published/node").await;
-    assert_eq!(status, 404);
+    assert_eq!(status, 403);
     assert_eq!(remotes(&b).await, json!([]));
 
     // Pinning the fetched text is the operator's separate act. The pin names
@@ -243,9 +286,9 @@ async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_a
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_route_is_off_unless_the_public_routes_policy_names_it() {
+async fn the_route_serves_only_where_the_no_key_role_holds_the_node_shape() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
-    // Issued, but the policy does not name the route.
+    // Issued, but the shipped no-key role does not hold the node shape.
     let (status, issued) = h
         .post_execute(
             "service:remote/descriptor",
@@ -255,9 +298,18 @@ async fn the_route_is_off_unless_the_public_routes_policy_names_it() {
         .await
         .expect("post /execute");
     assert_eq!(status.as_u16(), 200, "{issued:#}");
-    // Off, it answers byte for byte as a path that is not a route.
+    // Refused typed, naming the capability, whether or not a descriptor was
+    // issued; a path that is no route at all stays a plain not found.
     let (off_status, off_body) = get(&h, "/published/node").await;
-    let (none_status, none_body) = get(&h, "/published/node/extra").await;
-    assert_eq!(off_status, 404);
-    assert_eq!((off_status, off_body), (none_status, none_body));
+    let (none_status, _) = get(&h, "/published/node/extra").await;
+    assert_eq!(off_status, 403);
+    let refusal: Value =
+        serde_json::from_slice::<Value>(&off_body).expect("a JSON refusal")["error"].clone();
+    assert_eq!(refusal["code"], "missing_required_capability", "{refusal}");
+    assert_eq!(
+        refusal["required"],
+        json!(["ryeos.read.published.node"]),
+        "{refusal}"
+    );
+    assert_eq!(none_status, 404);
 }

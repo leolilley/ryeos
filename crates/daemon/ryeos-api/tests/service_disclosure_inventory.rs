@@ -1509,7 +1509,7 @@ fn code_built_routes_are_the_reviewed_set() {
     );
     let table: Vec<&str> = ryeos_api::published::PUBLISHED_ROUTES
         .iter()
-        .map(|(_, path)| *path)
+        .map(|(_, path, _)| *path)
         .collect();
     assert_eq!(
         table, PUBLISHED_TABLE,
