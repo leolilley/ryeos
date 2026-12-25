@@ -246,7 +246,10 @@ pub(super) fn judge(
         "policy".to_owned(),
         json!({
             "generation": facts.policy_generation,
-            "position": position(&facts.policy_generation)?,
+            "position": match log.policy_position(&facts.policy_generation) {
+                Some((seq, hash)) => json!({ "seq": seq, "envelope_hash": hash }),
+                None => Value::Null,
+            },
         }),
     );
     map.insert(

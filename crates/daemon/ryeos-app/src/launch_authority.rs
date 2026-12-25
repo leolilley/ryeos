@@ -252,16 +252,19 @@ pub fn identity_holds(
     capabilities: &[String],
     except: Option<&str>,
 ) -> anyhow::Result<bool> {
-    Ok(identity_holding_grant(state, identity, capabilities, except)?.is_some())
+    Ok(identity_holding_grant(state, identity, capabilities, except, false)?.is_some())
 }
 
 /// The key (bare fingerprint) of the first live grant that makes
-/// [`identity_holds`] true, or none when no grant of `identity` does.
+/// [`identity_holds`] true, or none when no grant of `identity` does. With
+/// `skip_enrolled`, a self-enrolled grant is not one: an enrolled key bounds
+/// no further enrolment.
 pub fn identity_holding_grant(
     state: &AppState,
     identity: &PrincipalId,
     capabilities: &[String],
     except: Option<&str>,
+    skip_enrolled: bool,
 ) -> anyhow::Result<Option<String>> {
     let reader = GrantReader::from_state(state);
     let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
@@ -270,11 +273,15 @@ pub fn identity_holding_grant(
         &state.identity,
     )? {
         let fingerprint = inspection.name.as_str();
+        let ryeos_node_runtime::identity::GrantFileState::Current(grant) = &inspection.state else {
+            continue;
+        };
         if Some(fingerprint) == except
-            || !matches!(
-                inspection.state,
-                ryeos_node_runtime::identity::GrantFileState::Current(_)
-            )
+            || (skip_enrolled
+                && ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence::parse(
+                    grant.evidence(),
+                )
+                .is_some())
         {
             continue;
         }

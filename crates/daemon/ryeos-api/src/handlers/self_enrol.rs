@@ -251,6 +251,7 @@ fn eligibility(
         &owner.principal,
         &admitted.policy().scopes,
         Some(&fingerprint),
+        true,
     )
     .map_err(|_| refuse("the owner's grants cannot be read"))?
     .ok_or_else(|| refuse("a policy scope is beyond the owner's own grants"))?;
@@ -1409,5 +1410,172 @@ mod tests {
             enrolled_step.cascaded_from.as_deref(),
             Some(node.operator.fingerprint())
         );
+    }
+
+    /// A real enrolled grant of `key` bounded by the owner's key `bound_by`,
+    /// admitted through the applier as the key's own request.
+    fn enrol_under(
+        node: &Node,
+        key: &lillux::crypto::Ed25519SigningKey,
+        bound_by: &str,
+    ) -> Result<(), HandlerError> {
+        let owner = node
+            .state
+            .engine
+            .trust_store
+            .owner_for(&fingerprint(key))
+            .unwrap()
+            .principal;
+        let scopes = vec![SCOPE.to_owned()];
+        let expires_at = lillux::time::unix_secs_now() + LIFETIME;
+        let evidence = EnrolmentEvidence {
+            owner: owner.to_string(),
+            policy_generation: node.state.node_policy.generation_digest().to_owned(),
+            via: "solo".to_owned(),
+            bound_by: bound_by.to_owned(),
+        };
+        let signed = ryeos_node_runtime::identity::render_new_authorized_key_toml(
+            &fingerprint(key),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::direct_any(
+                owner.clone(),
+                ENROLLED_LABEL,
+                &scopes,
+            ),
+            "2026-01-01T00:00:00Z",
+            &GrantTerms {
+                expires_at: GrantExpiry::At(expires_at),
+                authorized_by: AuthorizedBy::principal_request(&fingerprint(key), None),
+                issued: ryeos_node_runtime::identity::Issuance::admission(
+                    owner.clone(),
+                    evidence.to_granted_by(),
+                ),
+            },
+            node.state.identity.signing_key(),
+            ryeos_node_runtime::identity::AuthorizedKeySubject::LocalClient,
+        )
+        .unwrap();
+        super::super::self_enrol_act::apply(
+            &node.state,
+            &caller(key),
+            crate::handlers::self_enrol_act::Enrolled {
+                kind: "grant_issue",
+                owner,
+                scopes: &scopes,
+                expires_at,
+                bound_by,
+                fingerprint: &fingerprint(key),
+                service: "identity/self-enrol",
+            },
+            super::super::grant_acts::GrantWrite {
+                fingerprint: fingerprint(key),
+                bytes: signed.into_bytes(),
+                replaces: None,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn an_enrolled_key_bounds_no_further_enrolment() {
+        let mut node = node();
+        let (first, second) = (key(87), key(88));
+        add_to_record(&mut node, &first);
+        add_to_record(&mut node, &second);
+        handle(request(&first), caller(&first), node.state.clone())
+            .await
+            .unwrap();
+        let before = log_entries(&node).len();
+        let error = enrol_under(&node, &second, &fingerprint(&first)).unwrap_err();
+        assert_eq!(code_of(error), "issuer_not_holding");
+        assert!(grant_of(&node, &second).is_none());
+        assert_eq!(log_entries(&node).len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_grant_and_an_enrolment_landing_between_the_plan_and_the_apply_are_withdrawn_too() {
+        let mut node = node();
+        let (bounding, enrolled_key, passed_on) = (key(90), key(91), key(92));
+        add_to_record(&mut node, &bounding);
+        add_to_record(&mut node, &enrolled_key);
+        add_to_record(&mut node, &passed_on);
+        crate::test_support::grant_key(&node.state, &bounding, &[SCOPE]);
+        let bounding_fp = fingerprint(&bounding);
+        let operator_fp = node.operator.fingerprint().to_owned();
+        let call = crate::test_support::gated(
+            &node.state,
+            HandlerContext::new_with_authority(
+                format!("fp:{operator_fp}"),
+                vec!["*".to_owned()],
+                true,
+                Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+                None,
+            )
+            .with_signed_request_digest(Some("c".repeat(64))),
+            "ryeos.execute.service.identity/revoke-key",
+        );
+        let protected = [operator_fp.clone()];
+        let mut landed = false;
+        let revoked = super::super::revoke_pass::withdraw_all(
+            &node.state,
+            &call,
+            &super::super::revoke_pass::Revocation {
+                fingerprint: &bounding_fp,
+                reason: "key compromised",
+                revoked_by: &operator_fp,
+                keep_delegates: false,
+                protected: &protected,
+            },
+            |pass| {
+                if pass != 0 || landed {
+                    return;
+                }
+                landed = true;
+                // A grant the bounding key passes on, and an enrolment under
+                // it, both after the plan and before its apply.
+                let owner = node
+                    .state
+                    .engine
+                    .trust_store
+                    .owner_for(&fingerprint(&passed_on))
+                    .unwrap()
+                    .principal;
+                ryeos_node_runtime::identity::create_authorized_key_toml(
+                    &node.state.config.authorized_keys_dir,
+                    &fingerprint(&passed_on),
+                    &base64::engine::general_purpose::STANDARD
+                        .encode(passed_on.public_key().raw_bytes()),
+                    &ryeos_node_runtime::identity::GrantContent::for_tests(
+                        "passed-on",
+                        &[SCOPE.to_owned()],
+                    ),
+                    "2026-01-01T00:00:00Z",
+                    &GrantTerms {
+                        expires_at: GrantExpiry::At(4_000_000_000),
+                        authorized_by: AuthorizedBy::principal_request(&bounding_fp, None),
+                        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                            owner,
+                            &bounding_fp,
+                        ),
+                    },
+                    node.state.identity.signing_key(),
+                )
+                .unwrap();
+                enrol_under(&node, &enrolled_key, &bounding_fp).unwrap();
+            },
+        )
+        .unwrap();
+        for late in [&passed_on, &enrolled_key] {
+            assert!(
+                grant_of(&node, late).is_none(),
+                "the grant that landed in the gap is withdrawn"
+            );
+            let receipt = revoked
+                .iter()
+                .find(|receipt| receipt.fingerprint == fingerprint(late))
+                .expect("its withdrawal is reported");
+            assert_eq!(receipt.cascaded_from.as_deref(), Some(bounding_fp.as_str()));
+            assert!(!receipt.already_revoked);
+        }
+        assert!(grant_of(&node, &bounding).is_none());
     }
 }

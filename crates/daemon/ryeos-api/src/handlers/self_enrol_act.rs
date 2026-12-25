@@ -78,6 +78,17 @@ impl EnrolmentJudge for NodeJudge<'_> {
         )
         .map_err(|error| EnrolmentRefusal::Unavailable(format!("{error:#}")))?
         .ok_or_else(|| not_eligible("the owner's bounding grant is gone"))?;
+        // An enrolled key is no source of further enrolments.
+        if ryeos_node_runtime::node_policy::sections::self_enrolment::EnrolmentEvidence::parse(
+            grant.evidence(),
+        )
+        .is_some()
+        {
+            return Err(EnrolmentRefusal::Refused {
+                code: "issuer_not_holding",
+                detail: "a self-enrolled grant cannot bound another enrolment".to_owned(),
+            });
+        }
         Ok(EnrolmentFacts {
             owner: owner.principal,
             via: serde_json::to_string(&owner.via).unwrap_or_else(|_| "unrepresentable".to_owned()),
