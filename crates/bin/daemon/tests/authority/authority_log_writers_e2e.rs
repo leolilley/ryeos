@@ -102,7 +102,13 @@ async fn enrol(
     for (name, value) in common::build_signed_headers_for_bytes(key, node, "POST", path, &body) {
         request = request.header(name, value);
     }
-    Ok(request.send().await?.status().as_u16())
+    let response = request.send().await?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        let text = response.text().await.unwrap_or_default();
+        eprintln!("first contact refused {status}: {text}");
+    }
+    Ok(status)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
