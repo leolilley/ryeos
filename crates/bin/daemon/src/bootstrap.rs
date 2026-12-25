@@ -135,7 +135,7 @@ pub fn verify_initialized(config: &Config) -> Result<()> {
 ///
 /// Signer registry records and grants are NEVER written here.
 pub fn repair_daemon_local(config: &Config) -> Result<()> {
-    let completion = ryeos_node::verify_init_completion(&config.app_root)?
+    ryeos_node::verify_init_completion(&config.app_root)?
         .context("node has no complete signed initialization transaction")?;
 
     if !config.node_signing_key_path.exists() {
@@ -182,19 +182,9 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
     refuse_retired_key_links(&config.app_root)?;
 
     // ── 4b. Signer registry. A bad record refuses startup with its typed
-    //    code. The pinned operator must have a record in it. ──
-    let trust_store = TrustStore::load_node_registry(&config.app_root)
+    //    code. ──
+    TrustStore::load_node_registry(&config.app_root)
         .map_err(|e| anyhow::anyhow!("node signer registry refused ({}): {e}", e.code()))?;
-    if trust_store
-        .signer(&completion.operator_fingerprint)
-        .is_none()
-    {
-        bail!(
-            "pinned operator {} has no signer record in the node registry at {} — run: ryeos init",
-            completion.operator_fingerprint,
-            ryeos_engine::trust::signers_dir(&config.app_root).display()
-        );
-    }
 
     // ── 5. Vault X25519 keypair (daemon-local). Decoupled from node
     //    identity so node-key rotation does not brick the vault. ──

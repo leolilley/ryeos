@@ -391,6 +391,22 @@ pub(super) async fn run_init_command_planned(
 /// The list of capabilities a top-up of the first holder's grant adds, or
 /// would add, and the flag that confirms exactly that list.
 fn scope_additions_text(additions: &ryeos_node::ScopeAdditions) -> String {
+    if additions.additions.is_empty() {
+        return if additions.applied {
+            format!(
+                "Recorded the grant of the first holder {} in the authority log.",
+                additions.holder
+            )
+        } else {
+            format!(
+                "The grant of the first holder {} is not recorded in the node's authority \
+                 log, and the node will not start until it is. To record it, signed with the \
+                 first holder's key, run `ryeos init --confirm-first-holder-scope-additions \
+                 {}`.",
+                additions.holder, additions.confirmation
+            )
+        };
+    }
     let mut lines = vec![if additions.applied {
         format!(
             "Added to the grant of the first holder {}:",

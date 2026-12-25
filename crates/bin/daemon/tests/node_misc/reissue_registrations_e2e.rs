@@ -227,18 +227,16 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     // not it was as expected, so one run shows the whole order.
     let mut notes = vec![format!("planted: {planted:?}")];
 
-    // Without the top-up the command is refused, with the typed code and the
-    // missing scope.
+    // The grant was changed outside the authority log, as a node set up
+    // before the log has it, so the command is refused before it reads the
+    // grant's scopes: the completion names a grant the log does not hold.
     let refused = reissue(&app_root, &home);
     assert!(!refused.status.success(), "{}", printed(&refused));
     let refusal = printed(&refused);
     assert!(
-        refusal.contains(
-            ryeos_node::offline_operation::contract::RefusalReason::ScopeNotGranted.code()
-        ),
+        refusal.contains("completion_root_grant_unrecorded"),
         "{refusal}"
     );
-    assert!(refusal.contains(SCOPE), "{refusal}");
 
     // `ryeos init` on the renamed node: a bare run lists the addition and
     // changes nothing; the confirmed run adds it. Neither touches the
@@ -467,6 +465,17 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         head["body"]["previous_completion_digest"],
         format!("sha256:{}", lillux::sha256_hex(&root_completion))
     );
+    assert_eq!(chain_links(&app_root).len(), 2);
+    // The command again, signed afresh, has nothing left to move and writes
+    // no second link; the head is the same bytes.
+    let head_bytes = completion_bytes(&app_root);
+    let again = stopped_node_command(
+        &b,
+        &second_key,
+        &["node", "reissue-registrations", "--confirm"],
+    );
+    assert!(again.status.success(), "{}", printed(&again));
+    assert_eq!(completion_bytes(&app_root), head_bytes);
     assert_eq!(chain_links(&app_root).len(), 2);
     b.respawn_with(|_| {})
         .await

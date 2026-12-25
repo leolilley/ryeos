@@ -9,7 +9,7 @@ use crate::init::update_proof::{
 /// A successor a `node.registrations.reissue` request stands behind: signed
 /// under a request `person` signed, carrying its own proof. `proof_for` names
 /// another request in the prepared record.
-fn reissue_link(
+pub(super) fn reissue_link(
     k: &Keys,
     pred: &Link,
     regs: &BTreeMap<String, String>,
@@ -182,12 +182,11 @@ fn a_holder_outside_the_operator_lineage_re_issues_and_the_chain_still_reads_bac
     disk.publish_root(&pred);
     write_successor(disk.onboarding(), &disk.head(), &pred, &link).unwrap();
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|_| Ok(Receipt::Absent),
     )
     .unwrap();
     assert_eq!(chain.links.len(), 2);
@@ -198,17 +197,18 @@ fn a_holder_outside_the_operator_lineage_re_issues_and_the_chain_still_reads_bac
 fn a_run_killed_after_staging_leaves_a_link_the_rerun_sets_aside_and_the_chain_reads_back() {
     let k = keys();
     let disk = Disk::new();
-    let base = root(&k, &registrations(&[("core", 'a')]));
+    let base = root(&k, &registrations(&[("core", 'a'), ("extra", 'b')]));
     disk.publish_root(&base);
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     // The head is already a successor, so the stray sits beyond a real link.
-    let pred = successor(
+    let pred = reissue_link(
         &k,
         &base,
-        &registrations(&[("core", 'a'), ("extra", 'b')]),
-        "extra",
-        Shape::good(),
+        &registrations(&[("core", 'e'), ("extra", 'b')]),
+        "2026-12-04T00:00:00Z",
+        None,
+        None,
     );
     write_successor(disk.onboarding(), &disk.head(), &base, &pred).unwrap();
     let mut moved = pred.registrations.clone();
@@ -235,14 +235,6 @@ fn a_run_killed_after_staging_leaves_a_link_the_rerun_sets_aside_and_the_chain_r
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(&k, &node, &operator),
-        &|request: &str| {
-            let named = [&pred, &second]
-                .into_iter()
-                .find(|link| link.request.as_ref().unwrap().digest().unwrap() == request)
-                .map(|link| link.digest.clone())
-                .unwrap_or_default();
-            Ok(Receipt::Names(named))
-        },
     )
     .unwrap();
     assert_eq!(chain.links.len(), 3);
