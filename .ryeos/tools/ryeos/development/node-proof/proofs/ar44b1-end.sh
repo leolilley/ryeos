@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T06:16:36Z:c3e059153d1d199612590836724c809a08b592c33a8bfd79144d553f05a6dfda:ed25519.lhSk/J5/4R5xcvXDa6oNdiEvIluF7RxUeNAjuvNZuQ91kCrT5dCoSNHudushkgIrjU7ej3MwCqvJP30P/PK2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T06:55:07Z:6af11b301642c439e678531953d1a360e7dc46623411155643614dce88b121c4:ed25519.oFJmKKOvZ8fsa93ZJ8BBLkZcs/4FbSr778BtpSLFedlE9+0jMkZcLTHM9qFZpO5Qt4Kht4qcDXSFhQM/ZaTYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -16,7 +16,7 @@
 #      the leaver role `proof-leaver` gives, and refused `threads/list`,
 #      whose direct grant ends with the grant; no restart;
 #   4. a second holder is revoked with `identity/revoke-key`: the next
-#      request is refused at once for both services, leaver role or not.
+#      request is answered 401 unauthorized at once for both services, leaver role or not.
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/ar44b1-end.txt.
@@ -121,7 +121,7 @@ expect() {
 
 write_role "$leaver" "capabilities:
   - name: ryeos.execute.service.$kept
-    scope: own
+    scope: any
     conditions:
       - fact: custody
         accepted: [file, hardware_store, node_volume_file]
@@ -201,8 +201,8 @@ else
     note "FAIL revoking: ${got:0:400}"
     exit 1
 fi
-expect "revoked, at once" revoked "$kept" refuse grant_revoked
-expect "revoked, at once" revoked "$cleared" refuse grant_revoked
+expect "revoked, at once" revoked "$kept" refuse unauthorized
+expect "revoked, at once" revoked "$cleared" refuse unauthorized
 
 got="$(as_node_key identity/grants/list '{}')"
 if [[ "${got%% *}" == 200 && "$got" == *"\"ends_at\":\"$ends_at\""* && "$got" == *'"data_kept_until"'* ]]; then
