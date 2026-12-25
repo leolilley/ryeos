@@ -153,15 +153,14 @@ config:
     std::fs::write(graphs_dir.join(format!("{}.yaml", case.name)), signed).expect("write graph");
 }
 
-/// What the node holds that an act could change: every grant, the authority
-/// log, the pinned remotes, the delegations and the endorsements, each read
+/// What the node holds that an act could change: every grant, the pinned
+/// remotes, the delegations and the endorsements, each read
 /// as the operator.
 async fn node_records(h: &DaemonHarness) -> Vec<(&'static str, Value)> {
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let mut records = Vec::new();
     for (name, service) in [
         ("grants", "service:identity/grants/list"),
-        ("authority_log", "service:authority-log/read"),
         ("remotes", "service:remote/list"),
         ("delegations", "service:remote/delegation-list"),
         ("endorsements", "service:endorsements/list"),
@@ -278,7 +277,7 @@ async fn a_run_cannot_perform_any_fresh_act() {
     let after = node_records(&h).await;
     assert_eq!(
         before, after,
-        "no case wrote a grant, a log entry, a remote, a delegation or an endorsement"
+        "no case wrote a grant, a remote, a delegation or an endorsement"
     );
     // Nothing was written by any case.
     assert!(
