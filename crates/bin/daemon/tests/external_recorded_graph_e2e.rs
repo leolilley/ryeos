@@ -1,0 +1,228 @@
+#![recursion_limit = "512"]
+#![allow(dead_code, unused_imports)]
+//! A recorded ordinary external Tool, run through the daemon under enforced
+//! isolation with a guest runtime the daemon qualified itself: the graph's
+//! action executes once, replays from its effect record after a real daemon
+//! restart, and the varied graph misses on every new marker. The replay report
+//! and doctor read the same runs.
+
+use ryeosd::test_support as common;
+
+mod host_backed_qualification;
+
+#[path = "../../../../tests/e2e/external-execution/support/candidate_authoring.rs"]
+mod candidate_authoring;
+#[path = "../../../../tests/e2e/external-execution/support/candidate_requirement.rs"]
+mod candidate_requirement;
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[path = "../../../../tests/e2e/external-execution/support/guest_runtime_flow.rs"]
+mod guest_runtime_flow;
+#[path = "../../../../tests/e2e/external-execution/support/guest_runtime_producer.rs"]
+mod guest_runtime_producer;
+#[path = "../../../../tests/e2e/external-execution/support/ordinary_direct.rs"]
+mod ordinary_direct;
+#[path = "../../../../tests/e2e/external-execution/support/ordinary_evidence.rs"]
+mod ordinary_evidence;
+#[path = "../../../../tests/e2e/external-execution/support/ordinary_fixture.rs"]
+mod ordinary_fixture;
+#[path = "../../../../tests/e2e/external-execution/support/public_qualification.rs"]
+mod public_qualification;
+#[path = "../../../../tests/e2e/external-execution/support/qualification_fixture_node.rs"]
+mod qualification_fixture_node;
+#[path = "../../../../tests/e2e/external-execution/support/qualification_node.rs"]
+mod qualification_node;
+#[path = "../../../../tests/e2e/external-execution/support/retained_runtime_producer.rs"]
+mod retained_runtime_producer;
+#[path = "../../../../tests/e2e/external-execution/support/runtime_qualification.rs"]
+mod runtime_qualification;
+#[path = "../../../../tests/e2e/external-execution/support/signed_bundle.rs"]
+mod signed_bundle;
+
+use ordinary_fixture::*;
+use public_qualification::production_service;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use common::DaemonHarness;
+use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+use ryeos_state::external_content::products::ProductCaptureEvidence;
+use serde_json::{Value, json};
+
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::Result<()> {
+    use ryeos_runtime::callback_contract::{
+        RuntimeDispatchEffectClass, RuntimeDispatchPublication, RuntimeDispatchSource,
+    };
+    // SAFETY: set before any thread of this test runs; this test is run alone.
+    unsafe {
+        std::env::set_var(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_executor=debug,ryeos_graph_runtime=debug,ryeos_app::external_placement=debug,ryeos_app::thread_lifecycle=debug,ryeos_app::external_content_admission=debug",
+        );
+    }
+    let mut fixture = prepare_public_ordinary_fixture(true).await?;
+    let (first, executed, first_chain, first_root) =
+        ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444501").await?;
+    assert_eq!(executed.source, RuntimeDispatchSource::Executed);
+    assert_eq!(executed.effect_class, RuntimeDispatchEffectClass::Recorded);
+    assert_eq!(executed.publication, RuntimeDispatchPublication::Inserted);
+    assert!(executed.effect_identity.is_some() && executed.record_hash.is_some());
+    assert_eq!(executed.replayed_from, None);
+    let provider = fixture.provider.path().join("provider");
+    let contacts = ordinary_lifecycle_contacts(&provider)?;
+    let first_result = first
+        .pointer("/result/result/result")
+        .context("recorded graph return")?;
+    assert!(
+        first_result
+            .to_string()
+            .contains("selected-runtime-program-v1")
+    );
+    assert!(
+        !fixture.relay.0.is_finished(),
+        "channel relay stopped before restart"
+    );
+
+    // Only after authoritative completion and independently proved guest
+    // death. Restart this disposable daemon, preserving its exact state,
+    // endpoint, source, product binding and action. No installed node changes.
+    // The launch links are read while it is stopped.
+    fixture.harness.kill_daemon().await?;
+    let children = ordinary_linked_children(&fixture.harness.state_path, &first_root);
+    fixture.harness.respawn_with(|_| {}).await?;
+    assert_eq!(
+        ordinary_lifecycle_contacts(&provider)?,
+        contacts,
+        "restart contacted provider lifecycle"
+    );
+    assert!(
+        !fixture.relay.0.is_finished(),
+        "channel relay stopped during restart"
+    );
+    verify_ordinary_chain(&first_chain, &first_root, &children)?;
+    assert_eq!(
+        children.len(),
+        1,
+        "first action must launch exactly one external Tool"
+    );
+    let child = production_service(
+        &fixture.harness,
+        "service:threads/get",
+        json!({"thread_id":children[0]}),
+    )
+    .await?;
+    eprintln!("recorded external authoritative child: {child}");
+    assert_eq!(child["thread"]["status"], "completed");
+    assert_eq!(child["thread"]["item_ref"], ordinary_direct::TOOL_REF);
+    ordinary_evidence::verify(
+        &fixture.harness.state_path,
+        &child["thread"],
+        &child["result"]["result"],
+        &child["artifacts"],
+        &fixture.snapshot_hash,
+    )?;
+    let (second, replayed, second_chain, second_root) =
+        ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444502").await?;
+    assert_eq!(replayed.source, RuntimeDispatchSource::EffectRecord);
+    assert_eq!(replayed.effect_class, RuntimeDispatchEffectClass::Recorded);
+    assert_eq!(
+        replayed.publication,
+        RuntimeDispatchPublication::NotApplicable
+    );
+    assert_eq!(replayed.action_digest, executed.action_digest);
+    assert_eq!(replayed.effect_identity, executed.effect_identity);
+    assert_eq!(replayed.record_hash, executed.record_hash);
+    assert_eq!(replayed.replayed_from, executed.record_hash);
+    assert_eq!(second.pointer("/result/result/result"), Some(first_result));
+
+    fixture.harness.kill_daemon().await?;
+    let replay_children = ordinary_linked_children(&fixture.harness.state_path, &second_root);
+    verify_ordinary_chain(&second_chain, &second_root, &replay_children)?;
+    assert!(replay_children.is_empty(), "effect replay launched a child");
+    assert_eq!(
+        ordinary_lifecycle_contacts(&provider)?,
+        contacts,
+        "effect replay contacted provider lifecycle"
+    );
+
+    // The checks above are over. The varied launches below execute and so
+    // contact the provider; they come after the replay's own no-contact claim.
+    fixture.harness.respawn_with(|_| {}).await?;
+    // The replay report and `ryeos node doctor`'s graph_replay row, read on
+    // this recorded graph. The graph above ran twice: a Miss, then a Replay.
+    // Any replay among a node's newest observed runs clears it, so neither
+    // names the node.
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    assert_eq!(report["never_replayed_after_runs"], 3, "{report:#}");
+    assert_eq!(
+        report["nodes"],
+        json!([]),
+        "replayed node named: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "ok", "{row:#}");
+    assert_eq!(row["detail"]["nodes"], json!([]), "{row:#}");
+
+    // A second recorded graph whose one action carries a different marker on
+    // each run, so its effect identity is new every time: three Misses and no
+    // Replay. The never-replayed finding comes from the varied marker, so a
+    // later change to what the effect identity covers fails this test on
+    // purpose. The report and doctor name its node `run` by id.
+    for (launch, marker) in [
+        ("L-f87889391aeb628e19d2cf0ab3444503", "first"),
+        ("L-f87889391aeb628e19d2cf0ab3444504", "second"),
+        ("L-f87889391aeb628e19d2cf0ab3444505", "third"),
+    ] {
+        let request = ordinary_direct::varied_request(
+            fixture.project.path(),
+            &fixture.snapshot_hash,
+            ExecutionResponse::Accepted,
+            marker,
+        )?;
+        let (_, miss, _, _) = ordinary_recorded_pass_of(&fixture, launch, request).await?;
+        assert_eq!(miss.source, RuntimeDispatchSource::Executed, "{marker}");
+        assert_eq!(
+            miss.publication,
+            RuntimeDispatchPublication::Inserted,
+            "{marker}"
+        );
+    }
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    let named = report["nodes"].as_array().context("report nodes")?;
+    assert_eq!(
+        named.len(),
+        1,
+        "exactly the varied graph's node: {report:#}"
+    );
+    assert_eq!(named[0]["node"], "run", "{report:#}");
+    assert_eq!(named[0]["runs_observed"], 3, "{report:#}");
+    assert_eq!(named[0]["misses"], 3, "{report:#}");
+    assert!(
+        named[0]["graph"]
+            .as_str()
+            .is_some_and(|graph| graph.contains("ordinary-direct/varied")),
+        "the finding names the varied graph, not the replayed one: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "warn", "{row:#}");
+    let doctor_nodes = row["detail"]["nodes"].as_array().context("doctor nodes")?;
+    assert_eq!(doctor_nodes.len(), 1, "{row:#}");
+    assert_eq!(doctor_nodes[0]["node"], "run", "{row:#}");
+    assert_eq!(doctor_nodes[0]["graph"], named[0]["graph"], "{row:#}");
+    eprintln!(
+        "recorded external replay summary: {}",
+        json!({
+            "first_root":first["thread"]["thread_id"],"second_root":second["thread"]["thread_id"],
+            "snapshot":fixture.snapshot_hash,"executed":executed,"replayed":replayed,
+            "lifecycle_contact_witness_sha256":lillux::sha256_hex(&contacts),
+            "executed_count":1,"effect_record_count":1,"new_provider_lifecycle_calls":0,
+            "inspection_subprocesses_outside_contact_claim":true,
+        })
+    );
+    Ok(())
+}
