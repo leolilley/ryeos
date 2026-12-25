@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T11:57:48Z:399b85ef77bc041affbfbac5a07f9124adf74e590152fb2055e6dbbcda6d921a:ed25519.iCNlQzsPQ78ns57C0jEgVH7IUec8ZvUxKciR9IIF4ytVscqjFkVtkKUkELDKbG9B1bixPhXSbbzyg2YI7eUqBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T11:58:13Z:1caf7a9cdd0cf973f780f5d3d9166e89cf4cf5eaa95e41b27b691a8ae3b3ea82:ed25519.gnBxAsCLwpfmuBniYDCPkdTHi6oKKoHy61tTethd5FwZaboeufNADpVSxaqV65agaWNtSN9+lT/PlJWz0zTcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -229,7 +229,7 @@ section_with - >"$work/caller_roles-absent.json"
 before="$(sha256sum "$policy" | cut -c1-64)"
 "$here/../lib/node-stop.sh" --work "$node_work" >&2 || { note "FAIL the node did not stop"; exit 1; }
 set +e
-timeout 120 "$ryeos_bin" node policy-apply caller_roles "$work/caller_roles-absent.json" \
+RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos_bin" node policy-apply caller_roles "$work/caller_roles-absent.json" \
     --app-root "$app_root" --json >"$work/apply-absent.out" 2>&1
 code=$?
 set -e
