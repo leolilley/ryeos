@@ -218,11 +218,6 @@ path = "tests/launch_trust_scheduler_e2e.rs"
 name = "external_guest_qualification_e2e"
 path = "tests/external_guest_qualification_e2e.rs"
 
-# feature-gated (all(unix, feature = "handoff-test-support")): a crate-level cfg would empty a family binary; run by name by the process-scope routed job. Includes external-execution support modules by #[path] and a local mod host_backed_qualification.
-[[test]]
-name = "external_recorded_graph_e2e"
-path = "tests/external_recorded_graph_e2e.rs"
-
 # includes the external-execution signed_bundle support module by #[path], as external_adapter_restart_e2e does.
 [[test]]
 name = "leased_session_startup_e2e"
