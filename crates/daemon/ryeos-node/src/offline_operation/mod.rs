@@ -21,10 +21,12 @@
 //! signs what the operation produces. Receipts are signed with the node key.
 
 mod act;
+pub mod applied_update;
 pub mod apply;
 mod bundle_admission;
 pub mod bundle_apply;
 pub mod bundle_apply_plan;
+pub mod bundle_set_update_op;
 pub mod contract;
 pub mod deliver;
 mod envelope;
@@ -37,6 +39,8 @@ pub mod seed;
 pub mod sign;
 mod store;
 pub mod table;
+#[cfg(feature = "test-support")]
+pub mod test_stop;
 
 pub use act::{StartSettle, settle_authority_acts};
 pub use apply::{

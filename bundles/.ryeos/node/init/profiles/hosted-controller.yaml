@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T14:47:48Z:58069f98fcc1794249fbe2c2fd77f886d85a95725b79f144e00d6ae5ba73db47:ed25519.X09GdT+GiaJx7M/XOCtYHn1TqOjL/UHGPuPrdFRsd646qQug8WTjeRV5RITz/jBHJu83hGq91ZGMMtcqs+EyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:41599f9e05fcebaf5181abb0338d38e0cbd02703ac15147fa6e2fd1356a59340:ed25519.IuCFdpakSITALDV1qEw6lRODgHOK2G5yj4f9e+ckucPfbqSFNGoeulr1iXKiwIJKF3EYYfmBf3Hve1KIlG5HDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -231,12 +231,24 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the

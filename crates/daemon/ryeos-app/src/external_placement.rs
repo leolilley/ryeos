@@ -2133,6 +2133,15 @@ fn require_current_runtime_content_qualification(
         .runtime_content_qualification
         .as_ref()
         .context("external structured session has no qualified runtime content selection")?;
+    // A remote testimony's attester is judged first, as an acceptance and the
+    // launch emitter judge it; the owner step below is what this node's
+    // external-content checks still require of a named owner, and only narrows.
+    if selected.remote_testimony.is_some() {
+        crate::operator_external_content::qualification_testimony::current_attester_grant(
+            state,
+            &selected.owner_principal,
+        )?;
+    }
     let operator = crate::operator_authority::admitted_operator_authority_for_principal(
         state,
         &selected.owner_principal,
@@ -2144,6 +2153,7 @@ fn require_current_runtime_content_qualification(
                 crate::operator_external_content::content_qualification::load_current_qualified_content(
                     state,
                     &context,
+                    &selected.owner_principal,
                     &selected.activation_ref,
                     &selected.coordinate_id,
                     &selected.attestation_hash,

@@ -2782,9 +2782,10 @@ description: "fixed parser handler for preflight tests"
     }
 
     #[test]
-    fn validate_route_accepts_a_route_signed_public() {
-        // A public route is checked against the node's public_routes policy at
-        // install admission; generic preflight must read the field, not refuse it.
+    fn validate_route_refuses_the_retired_public_marker() {
+        // Every keyless route is held to the node's public_routes limits, so
+        // the `public: true` marker that once chose which were is gone: a
+        // route that still carries it is refused as an unknown field.
         let public_route = serde_json::json!({
             "id": "public/front",
             "path": "/",
@@ -2799,7 +2800,7 @@ description: "fixed parser handler for preflight tests"
             },
             "public": true
         });
-        validate_node_route_record(&public_route).expect("a public route passes preflight");
+        assert!(validate_node_route_record(&public_route).is_err());
     }
 
     #[test]

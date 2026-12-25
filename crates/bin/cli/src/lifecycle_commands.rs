@@ -3081,6 +3081,39 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         }
     }
 
+    // 1b2. How the head completion was authorized: the operator's own key, or
+    //      the node under a person's signed request (a bundle-set update). It
+    //      is information only; whether the chain verifies is the init check.
+    if initialized
+        && let Ok(Some(authority)) =
+            ryeos_node::init::update_completion::head_completion_authority(&config.app_root)
+    {
+        checks.push(check(
+            "active_selection_authority",
+            OK,
+            serde_json::json!({ "authorized_by": authority }),
+        ));
+    }
+
+    // 1b3. Updates that ended `abandoned` (the old set stayed live), shown
+    //      while the completion they restored is still the head, and outcome
+    //      records that do not verify. Information only: nothing here blocks
+    //      a start.
+    if initialized
+        && let Ok(Some(identity)) =
+            ryeos_node::bundle_set_update_outcome::node_public_key(&config.app_root)
+        && let Ok(findings) = ryeos_node::bundle_set_update_outcome::doctor_findings(
+            &config.app_root,
+            ryeos_node::bundle_set_update_outcome::head_completion_digest(&config.app_root)
+                .as_deref(),
+            &identity,
+        )
+    {
+        for finding in findings {
+            checks.push(check("bundle_set_update", WARN, finding));
+        }
+    }
+
     // 1c. The control directory. A root with only the superseded name never
     //     reaches here (the CLI refuses it at start); with both, the current
     //     one is the node's and the old one is ignored, never renamed.

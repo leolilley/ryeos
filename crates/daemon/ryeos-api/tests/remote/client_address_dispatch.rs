@@ -94,7 +94,6 @@ async fn dispatch_probe(
             body: RawRequestBody::None,
         },
         source_file: "/test/probe-source-address.yaml".into(),
-        public: false,
         required_caps: Vec::new(),
         authority: None,
     };
@@ -103,12 +102,15 @@ async fn dispatch_probe(
     let (mut composition, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
     composition.arm_from_app_generation(&state).unwrap();
     let publication = composition.publication(Arc::new(state.clone())).unwrap();
+    let public_routes = Arc::new(
+        ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(&table),
+    );
     let api_state = ApiState {
         app: publication.app().clone(),
         route_table: Arc::new(table),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
+        public_routes,
     };
 
     let mut builder = Request::builder().method(Method::GET).uri("/probe");

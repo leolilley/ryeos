@@ -6675,6 +6675,20 @@ pub async fn run_and_wait(
     guard.track_launch_owner(wait_launch_owner.clone());
 
     verify_fresh_root_admission(&params).context("revalidate exact admitted waiting root")?;
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::PreThread) {
+        return Err(anyhow::anyhow!(text).context(RunStep("admit")));
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Scope) {
+        return Err(anyhow::Error::new(
+            ryeos_app::execution_resources::JobMemoryLimitUnavailable {
+                limit_bytes: 1,
+                reason: text,
+            },
+        )
+        .context(RunStep("spawn")));
+    }
     // Prepare only the project facts selected at admission. Live authority
     // remains direct; pinned authority binds its admitted CAS generation.
     let PreparedCasContext {
@@ -9880,19 +9894,25 @@ fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, erro
 
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
-/// the failure path it describes.
+/// the failure path it describes; the answer says whether the reason is now
+/// held, so a caller points at diagnostics only when it is.
 pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
     error: &(dyn std::error::Error + 'static),
-) {
-    record_failure_reason(state, thread_id, step, engine_error_reason(error));
+) -> ryeos_app::runtime_db::FailureRecord {
+    record_failure_reason(state, thread_id, step, engine_error_reason(error))
 }
 
 /// Store an already-redacted operator-side reason for `step`. A failed write
 /// is logged and never fails the failure path it describes.
-fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: String) {
+fn record_failure_reason(
+    state: &AppState,
+    thread_id: &str,
+    step: &str,
+    reason: String,
+) -> ryeos_app::runtime_db::FailureRecord {
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
@@ -9902,6 +9922,7 @@ fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: 
     if let Some(fault) = failure_record_fault(thread_id, step, &outcome) {
         tracing::warn!(thread_id = %thread_id, step = %step, "{fault}");
     }
+    outcome.unwrap_or(ryeos_app::runtime_db::FailureRecord::NothingWritten)
 }
 
 /// The fault to log when recording a failure reason did not store it: a store

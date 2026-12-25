@@ -344,23 +344,23 @@ pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Exact scope that lets a caller make the node stop when it delivers an
-/// offline operation. Queueing a request and stopping the node are separate
-/// scopes: holding the queue scope, or a wildcard that would match this one,
-/// never grants it.
+/// The name the shipped `offline-operations/submit` item declares for the
+/// stop's capability. Fixtures and the guard that ties them to the item use
+/// it; no admission decision reads it, because each judges by what the item
+/// declares.
 pub const OFFLINE_STOP_SCOPE: &str = "ryeos.execute.service.offline-operations/stop";
 
-/// Whether `scopes` hold the stop, by the one authorizer's exact rule: only an
-/// entry that names [`OFFLINE_STOP_SCOPE`] meets it, never a wildcard. The
-/// submit handler judges a caller's and a forwarder's scopes with it, and the
-/// remote route judges what a delegation lends with the same call, so the
+/// Whether `scopes` hold `capability` by the one authorizer's exact rule: only
+/// an entry that names it meets it, never a wildcard. A capability a service
+/// item declares must be named is judged by this call wherever the grant is not
+/// the gate's own (a forwarding node's grant, what a delegation lends), so the
 /// origin and the remote refuse the same requests.
-pub fn holds_offline_stop_scope(scopes: &[String]) -> bool {
+pub fn holds_named_capability(scopes: &[String], capability: &str) -> bool {
     use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
     Authorizer::new()
         .check_thread(
             &ryeos_runtime::grant_check::ThreadCaps::from_minted(scopes),
-            &AuthorizationPolicy::require_all_exact(&[OFFLINE_STOP_SCOPE]),
+            &AuthorizationPolicy::require_all_exact(&[capability]),
         )
         .is_ok()
 }
@@ -1748,15 +1748,23 @@ mod stop_scope_tests {
     fn only_an_entry_naming_the_stop_holds_it() {
         let own =
             |scopes: &[&str]| -> Vec<String> { scopes.iter().map(|s| (*s).to_owned()).collect() };
-        assert!(holds_offline_stop_scope(&own(&[OFFLINE_STOP_SCOPE])));
-        assert!(holds_offline_stop_scope(&own(&["a", OFFLINE_STOP_SCOPE])));
-        assert!(!holds_offline_stop_scope(&own(&["*"])));
-        assert!(!holds_offline_stop_scope(&own(&[
-            "ryeos.execute.service.offline-operations/*"
-        ])));
-        assert!(!holds_offline_stop_scope(&own(&[
-            "ryeos.execute.service.offline-operations/submit"
-        ])));
-        assert!(!holds_offline_stop_scope(&[]));
+        assert!(holds_named_capability(
+            &own(&[OFFLINE_STOP_SCOPE]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(holds_named_capability(
+            &own(&["a", OFFLINE_STOP_SCOPE]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(&own(&["*"]), OFFLINE_STOP_SCOPE));
+        assert!(!holds_named_capability(
+            &own(&["ryeos.execute.service.offline-operations/*"]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(
+            &own(&["ryeos.execute.service.offline-operations/submit"]),
+            OFFLINE_STOP_SCOPE
+        ));
+        assert!(!holds_named_capability(&[], OFFLINE_STOP_SCOPE));
     }
 }

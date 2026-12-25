@@ -3898,6 +3898,26 @@ pub enum ProcessContainmentRequirement {
     AnyQualifiedContainment,
 }
 
+/// The node reports no qualified descendant containment for a launch whose
+/// signed policy demands one. A typed error, so a failed run's answer can name
+/// it by type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessContainmentUnavailable {
+    pid_namespace_detail: String,
+}
+
+impl std::fmt::Display for ProcessContainmentUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
+            self.pid_namespace_detail
+        )
+    }
+}
+
+impl std::error::Error for ProcessContainmentUnavailable {}
+
 impl ProcessContainmentRequirement {
     /// The containment a root settlement demands: `scope_empty` a cgroup
     /// scope, `containment_empty` any qualified mechanism, and the weaker
@@ -3969,10 +3989,9 @@ impl ProcessContainmentRequirement {
             Self::CgroupScope => Ok(Some(Guarantee::CgroupScope)),
             Self::AnyQualifiedContainment => match containment.enforced_guarantee() {
                 Some(guarantee) => Ok(Some(guarantee)),
-                None => bail!(
-                    "signed verifier policy demands `containment_empty` but this node reports no qualified descendant containment (cgroup scope: unavailable; PID-namespace init: {}); the trusted process-group lane is a weaker guarantee and is never a substitute",
-                    containment.pid_namespace.detail
-                ),
+                None => Err(anyhow::Error::new(ProcessContainmentUnavailable {
+                    pid_namespace_detail: containment.pid_namespace.detail.to_string(),
+                })),
             },
         }
     }
@@ -4580,6 +4599,29 @@ mod process_containment_requirement_tests {
         );
         assert!(error.contains("user namespaces refused"), "{error}");
         assert!(error.contains("never a substitute"), "{error}");
+    }
+
+    /// The refusal is a typed error, and it stays one through the wrapping a
+    /// failed spawn gets (the spawn failure and its `into_error`), so a
+    /// failed run's answer can name it by type and never by text.
+    #[test]
+    fn the_containment_refusal_stays_typed_through_the_spawn_failure() {
+        let refusal = Requirement::AnyQualifiedContainment
+            .select(&readiness(false, false))
+            .unwrap_err();
+        assert!(
+            refusal
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some(),
+            "{refusal:#}"
+        );
+        let wrapped = super::SpawnItemFailure::before_contact(refusal).into_error();
+        assert!(
+            wrapped.chain().any(|link| link
+                .downcast_ref::<super::ProcessContainmentUnavailable>()
+                .is_some()),
+            "{wrapped:#}"
+        );
     }
 }
 

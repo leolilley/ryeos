@@ -67,6 +67,7 @@ class ConsumerUpdateContract(unittest.TestCase):
         cli = (ROOT / "crates/bin/cli/src/bundle_set_update.rs").read_text()
         lifecycle = (ROOT / "crates/bin/cli/src/lifecycle_commands.rs").read_text()
         remote = (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update.rs").read_text()
+        remote += (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update_start.rs").read_text()
         self.assertIn('tokens: &["node", "bundle-set", "update"]', lifecycle)
         self.assertIn("update_stopped_bundle_set", cli)
         for marker in (

@@ -1761,6 +1761,7 @@ pub(crate) fn reset_execution_history_for_test(
         host: &BareHost,
         node: &node,
         arrived_local: false,
+        receipt: None,
     })
 }
 
@@ -1961,7 +1962,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     super::act::apply(
         ctx,
         ryeos_node_runtime::act_applier::Act {
-            kind: "grant_issue".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND.to_owned(),
             actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
             subject: Some(subject_identity),
             act: json!({
@@ -2845,9 +2846,7 @@ pub(super) fn bundle_state_remove_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
         &arguments.bundle_id,
         arguments.namespace.as_deref(),
     )?;
-    Ok(Prepared {
-        discarded_grant_digests: vec![digest],
-    })
+    Ok(Prepared::discarding(vec![digest]))
 }
 
 pub(super) fn bundle_state_remove_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -2904,9 +2903,7 @@ pub(super) fn authorization_reset_prepare(ctx: &HandlerContext<'_>) -> Result<Pr
     }
     // The operator must be known before the receipt promises the swap.
     operator_public(ctx)?;
-    Ok(Prepared {
-        discarded_grant_digests: digests,
-    })
+    Ok(Prepared::discarding(digests))
 }
 
 pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -3105,12 +3102,11 @@ pub(super) fn authorization_revoke_prepare(ctx: &HandlerContext<'_>) -> Result<P
             anyhow::bail!("{}: {error}", error.code());
         }
     }
-    Ok(Prepared {
-        discarded_grant_digests: plan
-            .into_iter()
+    Ok(Prepared::discarding(
+        plan.into_iter()
             .filter_map(|step| step.grant_digest)
             .collect(),
-    })
+    ))
 }
 
 pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -3165,7 +3161,7 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
         }
         let receipt = &withdrawal.receipt;
         acts.push(ryeos_node_runtime::act_applier::Act {
-            kind: "grant_withdraw".to_owned(),
+            kind: ryeos_node_runtime::act_applier::GRANT_WITHDRAW_KIND.to_owned(),
             actor: actor.clone(),
             subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
             act: json!({
@@ -3365,6 +3361,7 @@ managed_activation:
                 host: &BareHost,
                 node: &node,
                 arrived_local: false,
+                receipt: None,
             })
         };
         // A node whose bindings already match its bundles: the effect and its
@@ -3449,6 +3446,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: false,
+            receipt: None,
         })
         .unwrap_err();
         assert!(
@@ -3590,6 +3588,7 @@ managed_activation:
             host: &BareHost,
             node: &node,
             arrived_local: true,
+            receipt: None,
         };
         let logged = || {
             ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, node.verifying_key())

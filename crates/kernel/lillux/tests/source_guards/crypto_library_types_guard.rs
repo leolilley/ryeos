@@ -216,6 +216,11 @@ const PINNED_SEED_CALLERS: &[SeedCaller] = &[
         reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(any(test, feature = \"test-support\")) in its parent",
     },
     SeedCaller {
+        path: "crates/daemon/ryeos-app/src/bundle_publication/test_publication.rs",
+        function: "from_seed",
+        reason: "a fixed-seed signing key for a test publisher; the module is declared under cfg(any(test, feature = \"test-support\")) in its parent",
+    },
+    SeedCaller {
         path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
         function: "composed_test_fixture_with_settings_and_timeout",
         reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",

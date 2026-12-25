@@ -27,9 +27,9 @@ use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// A bundle with no command registration, which the publisher installs.
-const BUNDLE: &str = "ryeos-docs";
+pub(super) const BUNDLE: &str = "ryeos-docs";
 
-fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
+pub(super) fn ryeos(h: &DaemonHarness, args: &[&str]) -> Output {
     // The node is named by RYEOS_APP_ROOT alone: a flag after the verb of a
     // command that binds its flags as parameters is sent as a parameter.
     std::process::Command::new(common::ryeos_binary())
@@ -54,7 +54,7 @@ fn printed(output: &Output) -> String {
 }
 
 /// The JSON a successful command printed.
-fn succeeded(output: &Output, what: &str) -> Value {
+pub(super) fn succeeded(output: &Output, what: &str) -> Value {
     assert!(
         output.status.success(),
         "{what} failed: {}",
@@ -66,7 +66,7 @@ fn succeeded(output: &Output, what: &str) -> Value {
 
 /// A field of the command's answer, whether the CLI printed the service's
 /// result alone or the whole `/execute` answer around it.
-fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
     match value.get(name) {
         Some(found) => found,
         None => &value["result"][name],
@@ -90,7 +90,7 @@ fn assert_refused(output: &Output, codes: &[&str]) {
 }
 
 /// Nothing was staged, installed or registered on the pulling node.
-fn assert_nothing_staged(b: &DaemonHarness) {
+pub(super) fn assert_nothing_staged(b: &DaemonHarness) {
     assert_nothing_staged_named(b, BUNDLE);
 }
 
@@ -116,7 +116,7 @@ fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
     );
 }
 
-async fn start_publisher() -> (DaemonHarness, FastFixture) {
+pub(super) async fn start_publisher() -> (DaemonHarness, FastFixture) {
     start_publisher_with(|_, _| Ok(())).await
 }
 
@@ -137,7 +137,7 @@ where
 
 /// A second node with its own node and operator keys and only the
 /// Core-knowledge profile: it has never seen the published bundle.
-async fn start_puller() -> (DaemonHarness, FastFixture) {
+pub(super) async fn start_puller() -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
         Ed25519SigningKey::from_seed(&[0x6b; 32]),
         Ed25519SigningKey::from_seed(&[0x6c; 32]),
@@ -147,15 +147,15 @@ async fn start_puller() -> (DaemonHarness, FastFixture) {
 }
 
 /// What `ryeos publish` hands the operator to share.
-struct Shared {
-    id: String,
-    url: String,
-    node: String,
-    expect: String,
-    version: String,
+pub(super) struct Shared {
+    pub(super) id: String,
+    pub(super) url: String,
+    pub(super) node: String,
+    pub(super) expect: String,
+    pub(super) version: String,
 }
 
-fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
+pub(super) fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
     publish_named(a, BUNDLE, not_after)
 }
 
@@ -190,7 +190,7 @@ fn instant(unix_secs: u64) -> String {
     lillux::time::iso8601_from_unix_secs(unix_secs)
 }
 
-fn an_hour_from_now() -> String {
+pub(super) fn an_hour_from_now() -> String {
     instant(lillux::time::unix_secs_now() + 3600)
 }
 

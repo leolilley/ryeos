@@ -83,18 +83,27 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .context("product accept task stopped")?
 }
 
+/// The owner a product is accepted for: the key that holds the stage, never
+/// the key that is calling. A scope-any holder accepting another identity's
+/// stage leaves the product that identity's.
+fn accepted_owner(holder: &str) -> String {
+    format!("fp:{holder}")
+}
+
 fn accept_blocking(
     state: &Arc<AppState>,
     authority: &PushAuthority,
     req: &Request,
 ) -> Result<Value> {
-    let digest = stage_request_digest(
-        &req.witness_hash,
-        &req.origin_admission_hash,
-        &authority.owner_principal,
-    )?;
-    let publication_key = ryeos_state::DurableCasPublicationKey::external_content_import(&digest)?;
     let pinned = state.state_store.pinned_state_authority()?;
+    // The stage is judged at its owner at the gate and opened under the key
+    // that holds it, whichever key of that identity is calling.
+    let holder = pinned
+        .require_recovery()?
+        .durable_cas_upload_owner(&req.staging_id)?
+        .ok_or_else(|| typed_refusal("upload_stage_absent", 404, "no such upload stage"))?;
+    let digest = stage_request_digest(&req.witness_hash, &req.origin_admission_hash, &holder)?;
+    let publication_key = ryeos_state::DurableCasPublicationKey::external_content_import(&digest)?;
 
     // The stage lock is not held across the acceptance core: that core takes
     // the write permit itself, and permit-before-stage is the lock order the
@@ -104,11 +113,7 @@ fn accept_blocking(
         let guard = pinned.acquire_shared_guard()?;
         let stage = pinned
             .require_recovery()?
-            .open_durable_cas_upload_admitted(
-                &guard,
-                &req.staging_id,
-                &authority.owner_principal,
-            )?;
+            .open_durable_cas_upload_admitted(&guard, &req.staging_id, &holder)?;
         stage.ensure_publication_contract(&publication_key, None)?;
         // Every large object the offer protected must already be resident
         // with its sidecar: the acceptance core verifies the payload later,
@@ -140,7 +145,7 @@ fn accept_blocking(
     let (accepted, product) =
         ryeos_app::operator_external_content::product_receipt::accept_product_for_owner(
             state,
-            &authority.owner_principal,
+            &accepted_owner(&holder),
             &req.origin_admission_hash,
             &req.witness_hash,
             &authority.origin_key,
@@ -165,11 +170,7 @@ fn accept_blocking(
             })?;
         let mut stage = pinned
             .require_recovery()?
-            .open_durable_cas_upload_admitted(
-                &guard,
-                &req.staging_id,
-                &authority.owner_principal,
-            )?;
+            .open_durable_cas_upload_admitted(&guard, &req.staging_id, &holder)?;
         stage.ensure_publication_contract(&publication_key, None)?;
         let settled = stage.admitted_target_hash().map(str::to_owned);
         match settled.as_deref() {
@@ -318,28 +319,31 @@ mod tests {
     }
 
     #[test]
-    fn accept_authentication_refuses_every_non_remote_principal_shape() {
+    fn a_product_is_accepted_for_the_stage_holder_not_the_caller() {
+        let holder = "33".repeat(32);
+        let caller = format!("fp:{}", "22".repeat(32));
+        let owner = accepted_owner(&holder);
+        assert_eq!(owner, format!("fp:{holder}"));
+        assert_ne!(owner, caller);
+    }
+
+    #[test]
+    fn accept_authentication_needs_a_verified_key_and_an_authenticated_origin_site() {
         let root = tempfile::tempdir().unwrap();
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let fingerprint = format!("fp:{}", "22".repeat(32));
         let refusals = [
-            (Some(AuthorizedKeyPrincipalClass::LocalClient), None, true),
             (
-                Some(AuthorizedKeyPrincipalClass::RemoteNode),
+                Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
                 Some("site:o"),
-                true,
+                false,
             ),
             (
                 Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
                 None,
                 true,
             ),
-            (
-                Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
-                Some("site:o"),
-                false,
-            ),
-            (None, Some("site:o"), true),
+            (None, None, true),
         ];
         for (class, site, verified) in refusals {
             let ctx = HandlerContext::new_with_authority(

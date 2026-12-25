@@ -2886,6 +2886,8 @@ fn awaited_root_terminal_failure(
         item_ref: item_ref.to_owned(),
         step: "producer".to_owned(),
         detail: format!("retained producer thread {thread_id} ended with status {status}"),
+        thread_id: None,
+        cause: None,
     })
 }
 
