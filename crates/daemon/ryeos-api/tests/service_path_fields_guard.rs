@@ -291,14 +291,14 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "external-content/bindings",
         "product_owner_principal",
-        Class::LocalOnly,
+        Class::ScopeAnyOnly,
         "",
         "",
     ),
     (
         "external-content/bindings",
         "project_path",
-        Class::LocalOnly,
+        Class::ScopeAnyOnly,
         "",
         "",
     ),
@@ -319,14 +319,14 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "external-content/rebind",
         "product_owner_principal",
-        Class::LocalOnly,
+        Class::ScopeAnyOnly,
         "",
         "",
     ),
     (
         "external-content/rebind",
         "project_path",
-        Class::LocalOnly,
+        Class::ScopeAnyOnly,
         "",
         "",
     ),
