@@ -5,8 +5,8 @@ use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{BundleLane, IndexEntry, IndexLane};
 use serde_json::json;
 
-use super::lane_update::Held;
 use super::registry_index::{INDEX_TOO_LARGE, Judged, entry_view, refuse_too_large};
+use ryeos_node_runtime::node_config_source::BundleRecord;
 
 const NODE: &str = "nodefp";
 const PUBLISHER: &str = "fp:pinned";
@@ -31,13 +31,23 @@ fn entry(name: &str, version: &str, hash: char, requires: &[(&str, &str)]) -> In
 }
 
 /// A publication-lane marker for the bundle this node holds.
-fn marker(version: &str, hash: char) -> Held {
-    Held::Laned(BundleLane::publication(
+fn marker(version: &str, hash: char) -> Option<BundleRecord> {
+    registration(Some(BundleLane::publication(
         PUBLISHER,
         hash.to_string().repeat(64),
         NODE,
         version,
-    ))
+    )))
+}
+
+/// The record a node holds for `demo`, with the lane marker it was written with.
+fn registration(lane: Option<BundleLane>) -> Option<BundleRecord> {
+    Some(BundleRecord {
+        name: "demo".to_owned(),
+        lane,
+        path: "/bundles/demo".into(),
+        source_file: "/nodes/bundles/demo.yaml".into(),
+    })
 }
 
 fn judged<'a>(
@@ -89,7 +99,7 @@ fn each_entry_names_what_the_node_holds_and_what_a_pull_would_do() {
         json!({"action": "already_current", "version": "2.0.0"})
     );
 
-    let third = entry_view(&judged, &entries[2], Held::Absent, &[]).unwrap();
+    let third = entry_view(&judged, &entries[2], None, &[]).unwrap();
     assert_eq!(third["held"], json!({"state": "none"}));
     assert_eq!(third["pull_would"]["action"], json!("refused"));
     assert_eq!(third["pull_would"]["code"], json!(MISSING_DEPENDENCY));
@@ -105,7 +115,7 @@ fn a_name_not_held_lists_the_bundles_a_pull_would_fetch_dependencies_first() {
     let pinned = |publisher: &str| publisher == PUBLISHER;
     let judged = judged(&entries, &installed, &pinned);
 
-    let view = entry_view(&judged, &entries[0], Held::Absent, &[]).unwrap();
+    let view = entry_view(&judged, &entries[0], None, &[]).unwrap();
     assert_eq!(view["pull_would"]["action"], json!("fetch"), "{view}");
     let fetched: Vec<_> = view["pull_would"]["fetch"]
         .as_array()
@@ -133,7 +143,7 @@ fn a_pull_the_update_rules_refuse_is_listed_with_their_code() {
         json!(ryeos_bundle::update::UPDATE_ROLLBACK_REFUSED)
     );
 
-    let native_held = entry_view(&judged, &entries[0], Held::Native, &[]).unwrap();
+    let native_held = entry_view(&judged, &entries[0], registration(None), &[]).unwrap();
     assert_eq!(native_held["held"], json!({"state": "native"}));
     assert_eq!(
         native_held["pull_would"]["code"],
@@ -142,7 +152,7 @@ fn a_pull_the_update_rules_refuse_is_listed_with_their_code() {
 
     let mut native_entry = entries[0].clone();
     native_entry.lane = IndexLane::Native;
-    let native = entry_view(&judged, &native_entry, Held::Absent, &[]).unwrap();
+    let native = entry_view(&judged, &native_entry, None, &[]).unwrap();
     assert_eq!(native["lane"], json!("native"));
     assert_eq!(
         native["pull_would"]["code"],

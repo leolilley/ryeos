@@ -18,42 +18,26 @@ use ryeos_bundle::update::{
 };
 use ryeos_engine::trust::{BundleLane, TrustStore};
 use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
+use ryeos_node_runtime::node_config_source::BundleRecord;
 
 use super::bundle_install::LaneInstall;
 
-/// What a name is registered as on this node.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Held {
-    /// No registration holds the name.
-    Absent,
-    /// A native install holds it.
-    Native,
-    /// A publication-lane bundle holds it, with its marker.
-    Laned(BundleLane),
-}
-
 /// What `name` is registered as, read through the verified registrations with
-/// no lane audit: a laned bundle the boot audit skips is still laned.
-pub(crate) fn held_registration(
+/// no lane audit: a laned bundle the boot audit skips is still laned. No
+/// record means the name is free; a record with no lane marker is a native
+/// install; a record with its marker is a publication-lane bundle.
+pub(crate) fn registration_of(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
-) -> Result<Held> {
+) -> Result<Option<BundleRecord>> {
     let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root,
         trust_store,
     }
     .load_registrations()
     .context("load current bundle registrations to read the lane marker")?;
-    Ok(
-        match records.into_iter().find(|record| record.name == name) {
-            None => Held::Absent,
-            Some(record) => match record.lane {
-                None => Held::Native,
-                Some(marker) => Held::Laned(marker),
-            },
-        },
-    )
+    Ok(records.into_iter().find(|record| record.name == name))
 }
 
 pub(crate) fn coordinate(marker: &BundleLane) -> LaneCoordinate {
@@ -81,14 +65,14 @@ pub(crate) fn judge_lane_update(
     target: &LaneInstall,
     allow_rollback: bool,
 ) -> Result<()> {
-    let installed = match held_registration(app_root, trust_store, name)? {
-        Held::Absent => {
+    let installed = match registration_of(app_root, trust_store, name)? {
+        None => {
             return Err(refusal(
                 ApplyRefusalCode::BundleNotInstalled,
                 format!("`{name}` is not installed, so there is nothing to replace"),
             ));
         }
-        Held::Native => {
+        Some(BundleRecord { lane: None, .. }) => {
             return Err(refusal(
                 ApplyRefusalCode::LaneNameRefused,
                 format!(
@@ -96,7 +80,9 @@ pub(crate) fn judge_lane_update(
                 ),
             ));
         }
-        Held::Laned(marker) => marker,
+        Some(BundleRecord {
+            lane: Some(marker), ..
+        }) => marker,
     };
     match judge_update(
         name,

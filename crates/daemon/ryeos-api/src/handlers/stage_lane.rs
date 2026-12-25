@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::bundle_install::{InstallAuthority, LaneInstall};
 use super::bundle_pull::{
-    Pins, PublicKeyDoc, check_manifest_standing, check_publisher_pinned, export_response,
-    lane_receipt, publisher_fingerprint, verify_publication_at,
+    Pins, PublicKeyDoc, check_signer_standing, export_response, lane_receipt,
+    publisher_fingerprint, verify_publication_at,
 };
 
 /// The evidence files a publication stage carries. Apply reads only the bytes
@@ -116,19 +116,14 @@ fn standing_refused(detail: impl Into<String>) -> anyhow::Error {
 
 /// Whether the stage's publisher still stands on this node: pinned, neither
 /// retired nor revoked, and with standing for the manifest's digest. Any
-/// refusal is `publisher_standing_refused`, whose detail carries the check's
+/// refusal is `publisher_standing_refused`, whose text carries the check's
 /// own stable code.
 fn check_publisher_standing(
     trust: &ryeos_engine::trust::TrustStore,
     manifest: &ryeos_engine::trust::PublicationManifest,
 ) -> Result<()> {
-    check_publisher_pinned(trust, manifest).map_err(|error| {
-        standing_refused(format!(
-            "the publisher is not a signer this node trusts now: {error}"
-        ))
-    })?;
-    check_manifest_standing(trust, manifest)
-        .map_err(|error| standing_refused(format!("the publisher has no standing now: {error}")))
+    check_signer_standing(trust, Some(manifest), None)
+        .map_err(|refusal| standing_refused(refusal.to_string()))
 }
 
 fn evidence<'a>(files: &'a BTreeMap<String, Vec<u8>>, name: &str) -> Result<&'a [u8]> {

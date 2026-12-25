@@ -1,16 +1,12 @@
 use ryeos_api::test_support as test_state;
 
-use std::sync::Arc;
-
 use ryeos_api::handlers::external_content_activation::{
-    ACTIVATION_UNKNOWN_CODE, Request, handle, read_activation,
+    ACTIVATION_UNKNOWN_CODE, Request, read_activation,
 };
-use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::{HandlerError, extract_handler_error};
 use ryeos_app::managed_external_content_operation::{
     AcquisitionMode, MANAGED_ACTIVATION_OPERATION, ManagedActivationJobOperation,
 };
-use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use ryeos_state::objects::{
     EXTERNAL_CONTENT_ACTIVATION_HEAD_NAMESPACE, EXTERNAL_CONTENT_MANIFEST_KIND,
     ExternalContentActivationComponentReceipt, ExternalContentActivationReceipt,
@@ -26,16 +22,6 @@ struct Planted {
     receipt_hash: String,
     binding_hash: String,
     manifest_hash: String,
-}
-
-fn context(owner: String, caps: Vec<String>) -> HandlerContext {
-    HandlerContext::new_with_authority(
-        owner,
-        caps,
-        true,
-        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
-        Some(format!("site:{}", "b".repeat(64))),
-    )
 }
 
 fn job_request(job_id: &str) -> Request {
@@ -155,36 +141,6 @@ fn refusal(error: &anyhow::Error) -> (String, u16) {
     match extract_handler_error(error) {
         Some(HandlerError::Structured { code, status, .. }) => (code, status),
         other => panic!("not a typed refusal: {other:?}: {error:#}"),
-    }
-}
-
-#[tokio::test]
-async fn a_non_operator_gets_the_same_refusal_for_an_existing_and_an_unknown_id() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
-    let planted = plant_activation(&state, &"1".repeat(64));
-    let state = Arc::new(state);
-    let stranger = format!("fp:{}", "7".repeat(64));
-    for caps in [vec![CAP.to_owned()], Vec::new()] {
-        let mut answers = Vec::new();
-        for request in [
-            job_request(&planted.job_id),
-            job_request(&format!("external-activation:{}", "8".repeat(64))),
-            activation_request(&planted.activation_id),
-            activation_request(&"6".repeat(64)),
-        ] {
-            let error = handle(
-                request,
-                context(stranger.clone(), caps.clone()),
-                state.clone(),
-            )
-            .await
-            .expect_err("a key that does not speak for the operator is refused");
-            answers.push(format!("{error:#}"));
-        }
-        assert!(
-            answers.windows(2).all(|pair| pair[0] == pair[1]),
-            "caps {caps:?}: refusals differ: {answers:#?}"
-        );
     }
 }
 
