@@ -1858,6 +1858,11 @@ fn run_init_under_lock_on_storage(
                 &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
             )
         }
+        (false, None) if start != StartKind::Existing => bail!(
+            "profile_genesis_role_missing: a first initialization without the roles the \
+             selected node profile names for genesis cannot judge its bundles, so none is \
+             copied"
+        ),
         _ => BTreeSet::new(),
     };
     let make_judge = || {
