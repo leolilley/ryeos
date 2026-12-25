@@ -1059,7 +1059,11 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let operations: Vec<&str> = SUCCESSORS.iter().map(|entry| entry.operation).collect();
     assert_eq!(
         operations,
-        [SUCCESSOR_OPERATION, applied_update::UPDATE_OPERATION]
+        [
+            SUCCESSOR_OPERATION,
+            applied_update::UPDATE_OPERATION,
+            REISSUE_OPERATION
+        ]
     );
 }
 
@@ -1089,3 +1093,4 @@ const GOLDEN_APPLY_STAGED: &str =
 
 mod pin;
 mod publish;
+mod reissue;

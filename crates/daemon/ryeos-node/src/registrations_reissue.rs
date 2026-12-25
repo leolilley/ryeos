@@ -20,6 +20,9 @@ use ryeos_node_runtime::node_config_source::{scan_yaml_files, verify_and_parse};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::init::reissue_completion::RECEIPT_SUCCESSOR_KEY;
+use crate::offline_operation::table::{HandlerContext, Prepared};
+
 /// The `.ai` directory is still the only control directory.
 pub const CONTROL_DIRECTORY_NOT_RENAMED: &str = "control_directory_not_renamed";
 /// A registration's `path` is not under the node's old control directory.
@@ -49,7 +52,9 @@ struct Planned {
 }
 
 /// Plan, and unless `dry_run` write, the re-issue. Every registration is
-/// checked before any is written, so a refusal changes nothing.
+/// checked before any is written, so a refusal changes nothing. This is the
+/// form for a node with no init completion; an initialized node's operation
+/// goes through [`prepare`] and [`effect`], which also advance the completion.
 pub fn reissue_bundle_registrations(
     app_root: &Path,
     node: &NodeIdentity,
@@ -66,6 +71,22 @@ fn reissue_with_trust(
     trust: &TrustStore,
     dry_run: bool,
 ) -> Result<RegistrationReissue> {
+    let planned = plan(app_root, node, trust, &lillux::time::iso8601_now())?;
+    if !dry_run {
+        write_planned(&planned)?;
+    }
+    Ok(report_of(&planned))
+}
+
+/// Verify every registration and decide what each becomes. `signed_at` is the
+/// time the new signatures carry: the operation passes its request's issue
+/// time, so the same request always plans the same bytes.
+fn plan(
+    app_root: &Path,
+    node: &NodeIdentity,
+    trust: &TrustStore,
+    signed_at: &str,
+) -> Result<Vec<Planned>> {
     let observed = ControlDirectories::observe(app_root);
     if observed.superseded && !observed.current {
         return Err(refusal(
@@ -156,27 +177,131 @@ fn reissue_with_trust(
         })?;
         body["path"] = Value::String(moved_text.to_owned());
         let yaml = serde_yaml::to_string(&body)?;
-        let signed = lillux::signature::sign_content(&yaml, node.signing_key(), "#", None);
+        let signed =
+            lillux::signature::sign_content_at(&yaml, node.signing_key(), "#", None, signed_at);
         planned.push(Planned {
             file: path,
             name,
             signed: Some(signed),
         });
     }
+    Ok(planned)
+}
+
+fn report_of(planned: &[Planned]) -> RegistrationReissue {
     let mut report = RegistrationReissue::default();
-    for item in &planned {
-        match &item.signed {
-            Some(signed) => {
-                if !dry_run {
-                    lillux::atomic_write_private(&item.file, signed.as_bytes())
-                        .with_context(|| format!("write the registration {}", item.name))?;
-                }
-                report.reissued.push(item.name.clone());
-            }
+    for item in planned {
+        match item.signed {
+            Some(_) => report.reissued.push(item.name.clone()),
             None => report.already_current.push(item.name.clone()),
         }
     }
-    Ok(report)
+    report
+}
+
+fn write_planned(planned: &[Planned]) -> Result<()> {
+    for item in planned {
+        if let Some(signed) = &item.signed {
+            lillux::atomic_write_private(&item.file, signed.as_bytes())
+                .with_context(|| format!("write the registration {}", item.name))?;
+        }
+    }
+    Ok(())
+}
+
+fn plan_for(ctx: &HandlerContext<'_>) -> Result<Vec<Planned>> {
+    let trust = TrustStore::load_node_registry(ctx.app_root)
+        .context("load the node's trust registry to read its registrations")?;
+    plan(ctx.app_root, ctx.node, &trust, &ctx.request.issued_at)
+}
+
+/// The registration digests once the plan is written: the files as they are,
+/// with each planned file as it will be.
+fn digests_after(
+    app_root: &Path,
+    planned: &[Planned],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut digests = crate::init::registration_digests(app_root)?;
+    for item in planned {
+        if let Some(signed) = &item.signed {
+            let name = item
+                .file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .context("a registration file name is not UTF-8")?;
+            digests.insert(name.to_owned(), lillux::sha256_hex(signed.as_bytes()));
+        }
+    }
+    Ok(digests)
+}
+
+/// The successor completion this request would write, or none when the node
+/// has no completion or the registrations already are what its head pins.
+fn successor_of(
+    ctx: &HandlerContext<'_>,
+    planned: &[Planned],
+) -> Result<Option<crate::init::ProspectiveInitCompletion>> {
+    let digests = digests_after(ctx.app_root, planned)?;
+    crate::init::reissue_completion::prepare_reissue_completion(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        ctx.signed,
+        digests,
+    )
+}
+
+/// The receipt-first half: verify every registration, build the successor
+/// completion the re-issue leaves, and name its digest in the receipt.
+pub(crate) fn prepare(ctx: &HandlerContext<'_>) -> Result<Prepared> {
+    let planned = plan_for(ctx)?;
+    let receipt_result = successor_of(ctx, &planned)?.map(|successor| {
+        serde_json::json!({ RECEIPT_SUCCESSOR_KEY: successor.document_hash })
+    });
+    Ok(Prepared {
+        discarded_grant_digests: Vec::new(),
+        receipt_result,
+        signer_public_key: None,
+    })
+}
+
+/// The effect: stage the successor as an unpublished link, re-sign the
+/// registrations, then publish the link as the head. A kill at any step is
+/// finished by a rerun, which plans the same bytes and finds the same
+/// successor.
+pub(crate) fn effect(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let receipt = ctx
+        .receipt
+        .context("a receipt-first effect runs after its receipt")?;
+    let named = receipt
+        .body
+        .result
+        .get(RECEIPT_SUCCESSOR_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let planned = plan_for(ctx)?;
+    let report = report_of(&planned);
+    if let Some(named) = &named {
+        if crate::init::reissue_completion::head_digest(ctx.app_root)?.as_deref()
+            != Some(named.as_str())
+        {
+            let successor = successor_of(ctx, &planned)?
+                .context("the registrations already match the completion the receipt succeeds")?;
+            anyhow::ensure!(
+                &successor.document_hash == named,
+                "the successor this re-issue builds is not the one its receipt names"
+            );
+            crate::init::reissue_completion::stage_reissue_successor(ctx.app_root, &successor)?;
+            write_planned(&planned)?;
+            crate::init::reissue_completion::publish_reissue_successor(ctx.app_root, &successor)?;
+        }
+    } else {
+        write_planned(&planned)?;
+    }
+    let mut result = serde_json::to_value(report)?;
+    if let Some(named) = named {
+        result[RECEIPT_SUCCESSOR_KEY] = Value::String(named);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

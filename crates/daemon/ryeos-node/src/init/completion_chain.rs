@@ -45,6 +45,7 @@ use crate::offline_operation::bundle_apply::{
     ApplyMode, BundleApplyStagedArguments, bundle_set_after,
 };
 use crate::offline_operation::contract::SignedRequest;
+use crate::init::reissue_completion::REISSUE_OPERATION;
 use crate::offline_operation::facts::FACT_INIT_COMPLETION;
 use ryeos_node_runtime::authority_log::position::PositionRefusal;
 
@@ -445,6 +446,10 @@ const SUCCESSORS: &[Successor] = &[
         operation: applied_update::UPDATE_OPERATION,
         check: SuccessorCheck::Receipted(judge_bundle_set_update),
     },
+    Successor {
+        operation: REISSUE_OPERATION,
+        check: SuccessorCheck::KeySigned(judge_registrations_reissue),
+    },
 ];
 
 /// A successor a `node.bundle-set.update` request stands behind. The proof
@@ -480,15 +485,15 @@ fn judge_bundle_set_update(
     Ok(())
 }
 
-/// A successor an operator-signed `node.bundle.apply-staged` request stands
-/// behind.
-fn judge_apply_staged(
-    pred: &Link,
+/// The request behind a successor verifies under the key it names, for the
+/// one operation that authorizes this kind of successor, and the node signed
+/// the successor under it.
+fn verify_request_authority(
     link: &Link,
     request: &SignedRequest,
     verifier: &Verifier<'_>,
+    operation: &str,
 ) -> std::result::Result<(), ChainRefusal> {
-    let claimed = request.body.signer_fingerprint.as_str();
     apply_authority::verify(
         &link.canonical,
         &link.signature,
@@ -497,14 +502,77 @@ fn judge_apply_staged(
         &Acceptance {
             node_key: verifier.node_key,
             operator_key: verifier.operator_key,
-            operations: &[SUCCESSOR_OPERATION],
+            operations: &[operation],
             allow_node_alone: false,
-            claimed_operator: claimed,
+            claimed_operator: request.body.signer_fingerprint.as_str(),
         },
     )
+    .map(|_| ())
     .map_err(|error| {
         ChainRefusal::new("completion_successor_request_invalid", format!("{error:#}"))
-    })?;
+    })
+}
+
+/// The request was judged against the completion this successor replaces.
+fn require_judged_against(
+    pred: &Link,
+    request: &SignedRequest,
+) -> std::result::Result<(), ChainRefusal> {
+    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
+    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
+        return Err(ChainRefusal::new(
+            "completion_successor_judged_against",
+            "the request was judged against another completion than the one this succeeds",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor an operator-signed `node.registrations.reissue` request stands
+/// behind. It changes the digest of registrations the completion already
+/// names, and nothing else: no registration is added or dropped.
+fn judge_registrations_reissue(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_request_authority(link, request, verifier, REISSUE_OPERATION)?;
+    require_judged_against(pred, request)?;
+    for name in pred.registrations.keys() {
+        if !link.registrations.contains_key(name) {
+            return Err(ChainRefusal::new(
+                "completion_successor_registration_removed",
+                format!("the successor drops the registration of `{name}`"),
+            ));
+        }
+    }
+    for name in link.registrations.keys() {
+        if !pred.registrations.contains_key(name) {
+            return Err(ChainRefusal::new(
+                "completion_successor_registration_added",
+                format!("the successor adds the registration of `{name}`; a re-issue adds none"),
+            ));
+        }
+    }
+    if link.registrations == pred.registrations {
+        return Err(ChainRefusal::new(
+            "completion_successor_no_change",
+            "the successor changes no registration",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor an operator-signed `node.bundle.apply-staged` request stands
+/// behind.
+fn judge_apply_staged(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_request_authority(link, request, verifier, SUCCESSOR_OPERATION)?;
     let arguments = parse_arguments(request)?;
     if arguments.mode != ApplyMode::Live {
         return Err(ChainRefusal::new(
@@ -512,13 +580,7 @@ fn judge_apply_staged(
             "the apply request says `next_start`; only a request that says `live` authorizes a successor",
         ));
     }
-    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
-    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
-        return Err(ChainRefusal::new(
-            "completion_successor_judged_against",
-            "the apply request was judged against another completion than the one this succeeds",
-        ));
-    }
+    require_judged_against(pred, request)?;
     check_registrations(pred, link, &arguments.name)?;
     let names = link.registrations.keys().cloned().collect();
     let after =
@@ -802,6 +864,19 @@ pub(super) fn write_successor(
     pinned: &Link,
     successor: &Link,
 ) -> Result<()> {
+    stage_successor(onboarding, head_path, pinned, successor)?;
+    publish_head(head_path, successor)
+}
+
+/// Write the successor's link file beside the chain without publishing it.
+/// A link file beyond the pinned head that a crashed run left is set aside
+/// first, so the new link follows the head.
+pub(super) fn stage_successor(
+    onboarding: &Path,
+    head_path: &Path,
+    pinned: &Link,
+    successor: &Link,
+) -> Result<()> {
     let current =
         lillux::read_regular_file_bounded_no_follow(head_path, super::INIT_COMPLETION_MAX_BYTES)?;
     if current != pinned.bytes {
@@ -817,23 +892,33 @@ pub(super) fn write_successor(
     }
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("create {}", directory.display()))?;
-    // The next link follows the highest sequence in the link names, not the
-    // number of entries.
     let mut highest: Option<u64> = None;
+    let mut pinned_sequence: Option<u64> = None;
+    let mut present = false;
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(&directory)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if let Some((sequence, _)) = parse_link_file_name(&name) {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some((sequence, digest)) = parse_link_file_name(&name) {
             highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
+            if digest == pinned.digest {
+                pinned_sequence = Some(sequence);
+            }
+            present |= digest == successor.digest;
+            files.push((sequence, digest.to_owned(), name, entry.path()));
         }
     }
-    // A link a crashed publication already wrote stays; only the head is
-    // missing.
-    let present = std::fs::read_dir(&directory)?.any(|entry| {
-        entry.is_ok_and(|entry| {
-            parse_link_file_name(&entry.file_name().to_string_lossy())
-                .is_some_and(|(_, digest)| digest == successor.digest)
-        })
-    });
+    // Links after the pinned head belong to a run that never published.
+    if let Some(head_sequence) = pinned_sequence {
+        let aside = onboarding.join(UNPUBLISHED_DIRECTORY);
+        for (sequence, digest, name, path) in &files {
+            if *sequence > head_sequence && *digest != successor.digest {
+                std::fs::create_dir_all(&aside)?;
+                std::fs::rename(path, aside.join(name))?;
+            }
+        }
+        highest = Some(head_sequence);
+    }
     if !present {
         let sequence = match highest {
             Some(held) => held + 1,
@@ -844,6 +929,11 @@ pub(super) fn write_successor(
         };
         write_link_file(&directory, sequence, successor)?;
     }
+    Ok(())
+}
+
+/// Publish a staged successor as the head record: the commit point.
+pub(super) fn publish_head(head_path: &Path, successor: &Link) -> Result<()> {
     lillux::atomic_write(head_path, &successor.bytes)
         .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
 }

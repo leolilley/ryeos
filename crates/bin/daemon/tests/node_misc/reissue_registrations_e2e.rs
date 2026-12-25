@@ -326,6 +326,13 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
     b.stop_gracefully().await.expect("stop to plant");
     let app_root = b.state_path.clone();
     let key = b.user_key.clone().expect("operator key");
+    let node_fingerprint = fingerprint_of_key(&app_root);
+    // The node as it stood before the rename: its registrations name the old
+    // directory and its init completion pins exactly those bytes, so the
+    // completion is sealed again after the plant.
+    plant_old_registrations(&app_root);
+    common::fast_fixture::seal_initialized_state(&app_root)
+        .expect("the completion pins the registrations as planted");
     common::fast_fixture::write_authorized_key_with_scopes(
         &app_root,
         &key,
@@ -333,13 +340,13 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         &["*", SCOPE],
     )
     .expect("the first holder holds the re-issue capability");
-    let node_fingerprint = fingerprint_of_key(&app_root);
-    plant_old_registrations(&app_root);
     let planted = registration_paths(&app_root);
     assert!(
         planted.iter().all(|path| path.contains("/.ai/")),
         "{planted:?}"
     );
+    let root_completion = completion_bytes(&app_root);
+    assert!(chain_links(&app_root).is_empty(), "a root has no chain");
 
     // The node does not boot on registrations that name the old directory.
     b.respawn_with(|_| {})
@@ -369,11 +376,38 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         moved.iter().all(|path| path.contains("/.ryeos/")),
         "{moved:?}"
     );
+    // The root completion was not rewritten: the chain holds it and one
+    // successor, made under the re-issue request.
+    let head: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
+    assert_ne!(completion_bytes(&app_root), root_completion);
+    assert_eq!(
+        head["request"]["body"]["operation"],
+        "node.registrations.reissue"
+    );
+    assert_eq!(
+        head["body"]["previous_completion_digest"],
+        format!("sha256:{}", lillux::sha256_hex(&root_completion))
+    );
+    assert_eq!(chain_links(&app_root).len(), 2);
     b.respawn_with(|_| {})
         .await
         .expect("the node boots after the re-issue");
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
     b.stop_gracefully().await.expect("stop");
+}
+
+fn completion_bytes(app_root: &Path) -> Vec<u8> {
+    std::fs::read(app_root.join(".ryeos/config/onboarding/init-completion.json"))
+        .expect("the init completion")
+}
+
+fn chain_links(app_root: &Path) -> Vec<String> {
+    match std::fs::read_dir(app_root.join(".ryeos/config/onboarding/completion-chain")) {
+        Ok(entries) => entries
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 fn registration_bytes(app_root: &Path) -> Vec<(String, Vec<u8>)> {

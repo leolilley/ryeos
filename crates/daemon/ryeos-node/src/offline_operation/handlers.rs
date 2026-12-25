@@ -1822,13 +1822,6 @@ pub(super) fn reset_external_content_bindings(ctx: &HandlerContext<'_>) -> Resul
     }))
 }
 
-pub(super) fn reissue_registrations(ctx: &HandlerContext<'_>) -> Result<Value> {
-    let _: EmptyArguments = ctx.arguments()?;
-    let report =
-        crate::registrations_reissue::reissue_bundle_registrations(ctx.app_root, ctx.node, false)?;
-    Ok(serde_json::to_value(report)?)
-}
-
 pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
