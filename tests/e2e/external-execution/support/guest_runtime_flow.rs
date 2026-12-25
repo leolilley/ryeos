@@ -300,13 +300,13 @@ impl GuestFlow {
             evidence.product_witness_hash == witness_hash,
             "the qualification names a different product witness than the capture"
         );
-        // The attesting principal is the attestation's own issuer, read from
-        // the store the daemon published it into.
-        let cas = lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"));
-        let attestation: ryeos_state::objects::Attestation = serde_json::from_value(
-            cas.get_object(&attestation_hash)?
-                .context("published attestation is missing from CAS")?,
-        )?;
+        // The qualification's owner is the operator whose grant the node
+        // rechecks when a run starts (the key that asked for it), not the
+        // node key that signed the attestation.
+        let owner_principal = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&fixture.user.public_key())
+        );
         let mut required_claims: Vec<String> = GUEST_RUNTIME_REQUIRED_CLAIMS
             .iter()
             .map(|claim| (*claim).to_owned())
@@ -315,7 +315,7 @@ impl GuestFlow {
         Ok(QualifiedGuest {
             guest_runtime_manifest_hash: self.guest_hash.clone(),
             attestation_hash,
-            owner_principal: attestation.issuer,
+            owner_principal,
             policy_ref: runtime_qualification::GUEST_RUNTIME_POLICY_REF.to_owned(),
             required_claims,
             witness_hash,
