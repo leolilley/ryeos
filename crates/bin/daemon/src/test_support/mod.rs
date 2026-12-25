@@ -743,6 +743,7 @@ enum FastBundleSelection {
     CoreScheduling,
     CoreKnowledge,
     Standard,
+    StandardLocal,
     StandardCentralAuth,
     Development,
     DevelopmentHosted,
@@ -1029,6 +1030,28 @@ impl DaemonHarness {
         .await
     }
 
+    /// Like [`start_fast_with`], but the node is initialized under its `local`
+    /// host class: enforced namespace isolation, so a realization-member
+    /// command can run. The host must be able to run the namespace sandbox;
+    /// where it cannot, the node fails to start and says why.
+    pub async fn start_fast_standard_local_with<S, F>(
+        plant: S,
+        tweak: F,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+        F: FnOnce(&mut Command),
+    {
+        Self::start_fast_with_optional_identities(
+            None,
+            None,
+            FastBundleSelection::StandardLocal,
+            plant,
+            tweak,
+        )
+        .await
+    }
+
     /// Like [`start_fast_with`], but under the authored Standard-central-auth
     /// composition: Core, Scheduling, the workflow bundles and central-auth.
     pub async fn start_fast_standard_central_auth_with<S, F>(
@@ -1302,7 +1325,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 copy_core_to_temp_prepared(&["core", "knowledge"])?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 let names = fast_fixture::FastFixtureProfile::Standard.exact_bundles()?;
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 copy_core_to_temp_prepared(&names)?
@@ -1335,6 +1358,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreScheduling => fast_fixture::FastFixtureProfile::CoreScheduling,
             FastBundleSelection::CoreKnowledge => fast_fixture::FastFixtureProfile::CoreKnowledge,
             FastBundleSelection::Standard => fast_fixture::FastFixtureProfile::Standard,
+            FastBundleSelection::StandardLocal => fast_fixture::FastFixtureProfile::StandardLocal,
             FastBundleSelection::StandardCentralAuth => {
                 fast_fixture::FastFixtureProfile::StandardCentralAuth
             }
@@ -1382,7 +1406,7 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 fast_fixture::register_core_knowledge_composition(&state_path, &fixture)?
             }
-            FastBundleSelection::Standard => {
+            FastBundleSelection::Standard | FastBundleSelection::StandardLocal => {
                 fast_fixture::register_standard_composition(&state_path, &fixture)?
             }
             FastBundleSelection::StandardCentralAuth => {
@@ -2401,25 +2425,12 @@ impl StandaloneHarness {
     /// is started once as a daemon and stopped in order before any
     /// `run_service()` call.
     pub async fn new_initialized() -> anyhow::Result<Self> {
-        Self::new_initialized_authorizing(&[]).await
-    }
-
-    /// Like [`Self::new_initialized`], but the sealed node policy also grants
-    /// explicit command-registration authority to each named bundle. A bundle
-    /// installed later by `bundle/install` must already hold that authority:
-    /// installation refuses a prospective bundle set the node policy does not
-    /// cover, and the policy generation cannot change after initialization.
-    pub async fn new_initialized_authorizing(bundle_names: &[&str]) -> anyhow::Result<Self> {
         let (mut node, fixture) = DaemonHarness::start_fast_with_optional_identities(
             None,
             None,
             FastBundleSelection::Standard,
             |state_path, _user_space, fixture| {
-                fast_fixture::register_standard_composition(state_path, fixture)?;
-                for bundle_name in bundle_names {
-                    fast_fixture::authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
-                }
-                Ok(())
+                fast_fixture::register_standard_composition(state_path, fixture)
             },
             |_| {},
         )

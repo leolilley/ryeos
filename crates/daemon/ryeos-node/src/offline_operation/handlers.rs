@@ -2489,6 +2489,7 @@ pub(super) fn bundle_replace(ctx: &HandlerContext<'_>) -> Result<Value> {
         archive: ctx.inputs.require("archive")?,
         preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
     })?;
+    super::bundle_admission::admit_installed(ctx, &arguments.name)?;
     // The registration digests before and after, so a receipt reader sees
     // what was replaced without re-deriving it.
     let after = registration_digest()?;

@@ -9485,6 +9485,9 @@ pub(crate) fn require_guest_package_artifact_floor_bytes(
 }
 
 #[cfg(test)]
+mod guest_selection_tests;
+
+#[cfg(test)]
 mod session_lease_tests;
 
 #[cfg(test)]
@@ -10177,6 +10180,7 @@ pub mod test_support {
         )?;
         state.node_config = Arc::new(crate::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: vec![binding],
             runtime_snapshot_production: state.node_config.runtime_snapshot_production.clone(),
             guest_runtime_materialization: state.node_config.guest_runtime_materialization.clone(),

@@ -23,6 +23,7 @@
 mod act;
 pub mod applied_update;
 pub mod apply;
+mod bundle_admission;
 pub mod bundle_apply;
 pub mod bundle_apply_plan;
 pub mod bundle_set_update_op;

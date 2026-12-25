@@ -68,6 +68,10 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// An act of an operation the one service gate already judged: the gate
+    /// admitted the caller's grant for the operation's capability before the
+    /// handler ran, so the applier judges nothing more.
+    Gated,
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -240,6 +244,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
                 node,

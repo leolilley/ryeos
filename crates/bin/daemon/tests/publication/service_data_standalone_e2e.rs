@@ -189,7 +189,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
     // `testbundle` is granted explicit (empty) command-registration
     // authority in the sealed node policy; install refuses any active bundle
     // the node policy does not name.
-    let harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
 
@@ -259,7 +259,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
 /// stderr after the one-line error.
 #[tokio::test(flavor = "multi_thread")]
 async fn standalone_structured_refusal_prints_its_body() {
-    let harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_testbundle_source(&harness);
@@ -305,7 +305,7 @@ async fn standalone_structured_refusal_prints_its_body() {
 /// after each change; a refusal to boot fails the test at the restart.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_boots_after_a_stopped_node_install_and_after_a_stopped_node_remove() {
-    let mut harness = StandaloneHarness::new_initialized_authorizing(&["testbundle"])
+    let mut harness = StandaloneHarness::new_initialized()
         .await
         .expect("standalone harness init");
     let src = write_testbundle_source(&harness);

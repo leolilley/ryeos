@@ -157,6 +157,11 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The Standard composition initialized under its `local` host class, the
+    /// namespace sandbox with enforced filesystem isolation. The default
+    /// fixtures run `local_unconfined`, whose isolation is disabled and which
+    /// refuses a realization-member command. A test opts in to this one.
+    StandardLocal,
     /// The shipped `release-authority` composition: Core, the bundle-release
     /// bundle and the bundles its release graphs run.
     ReleaseAuthority,
@@ -171,7 +176,7 @@ impl FastFixtureProfile {
             Self::Core => "core",
             Self::CoreScheduling => "core-scheduling",
             Self::CoreKnowledge => "core-knowledge",
-            Self::Standard => "standard",
+            Self::Standard | Self::StandardLocal => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
             Self::ReleaseAuthority => "release-authority",
@@ -186,6 +191,7 @@ impl FastFixtureProfile {
             Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
             Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
             Self::Standard
+            | Self::StandardLocal
             | Self::StandardCentralAuth
             | Self::Development
             | Self::DevelopmentHosted
@@ -207,6 +213,15 @@ impl FastFixtureProfile {
                     declared.join(", ")
                 );
                 Ok("hosted")
+            }
+            Self::StandardLocal => {
+                anyhow::ensure!(
+                    declared.contains(&"local"),
+                    "profile {} declares no local host class; it declares {}",
+                    self.name(),
+                    declared.join(", ")
+                );
+                Ok("local")
             }
             _ => fixture_host_class(declared),
         }
@@ -784,6 +799,7 @@ pub fn register_core_bundle_at_state(state_path: &Path, fixture: &FastFixture) -
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("core.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "core", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -926,7 +942,7 @@ pub fn register_presigned_fixture_bundle(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1021,7 +1037,7 @@ pub fn register_fixture_bundle_with_sync_roots(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(registration_dir.join(format!("{bundle_name}.yaml")), signed)?;
-    authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
+    admit_fixture_bundle(state_path, bundle_name, &absolute_root, &fixture.node)?;
     Ok(())
 }
 
@@ -1151,6 +1167,7 @@ pub(super) fn register_bundle_record_at(
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join(format!("{bundle_name}.yaml")), signed)?;
+    admit_fixture_bundle(state_path, bundle_name, &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1169,6 +1186,7 @@ pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Res
     let signed =
         lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME);
     fs::write(dir.join("ryeos-ui.yaml"), signed)?;
+    admit_fixture_bundle(state_path, "ryeos-ui", &abs, &fixture.node)?;
     Ok(())
 }
 
@@ -1430,6 +1448,11 @@ fn materialize_seed_node_policy_generation(
             selected_profile.name()
         )
     })?;
+    // The product's own host check, as `ryeos init` runs it before it mints a
+    // key: a host that cannot give the enforced class a user namespace fails
+    // the harness start with `init_host_check_refused`, naming the cause and
+    // the cure, not a readiness timeout. Classes that do not enforce pass.
+    ryeos_node::init::require_profile_host_check(selected_profile.name(), &profile)?;
     let isolation = profile
         .policies
         .get_mut("isolation")
@@ -1775,34 +1798,32 @@ fn direct_host_isolation(isolation: &mut serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-/// Grant `bundle_name` an explicit (empty) command-registration authority in
-/// the node policy. The policy generation is sealed by initialization, so a
-/// bundle a test installs later must be granted here, before the seal.
-pub fn authorize_fixture_bundle(
+/// Write the node-signed admission record for the bundle installed at
+/// `bundle_root`, as an install's act leaves it.
+pub fn admit_fixture_bundle(
     state_path: &Path,
     bundle_name: &str,
+    bundle_root: &Path,
     node: &Ed25519SigningKey,
 ) -> Result<()> {
-    let path = state_path
-        .join(AI_DIR)
-        .join("node")
-        .join("policies")
-        .join("command_registration.yaml");
-    let raw = fs::read_to_string(&path)
-        .with_context(|| format!("read test command-registration policy {}", path.display()))?;
-    let body = lillux::signature::strip_signature_lines(&raw);
-    let mut policy: serde_json::Value =
-        serde_yaml::from_str(&body).context("parse test command-registration policy")?;
-    let bundle_caps = policy
-        .get_mut("bundle_source_caps")
-        .and_then(serde_json::Value::as_object_mut)
-        .context("test command-registration policy has no bundle_source_caps mapping")?;
-    bundle_caps
-        .entry(bundle_name.to_owned())
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-    let body = serde_yaml::to_string(&policy).context("serialize test command policy")?;
-    let signed = lillux::signature::sign_content_at(&body, node, "#", None, FAST_FIXTURE_TIME);
-    fs::write(&path, signed).context("publish test command policy")
+    let installer = format!("pid:v1:{}", "ab".repeat(32)).parse()?;
+    let act = ryeos_node_runtime::bundle_admission::admission_act(
+        state_path,
+        node,
+        bundle_name,
+        bundle_root,
+        installer,
+        &[],
+    )?;
+    let write = &act.writes[0];
+    let target = state_path.join(&write.target);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+        anyhow::bail!("an admission record is put");
+    };
+    fs::write(target, bytes).context("write the fixture admission record")
 }
 
 /// Narrow the `hosted` class floor to what a directly spawned test daemon can
@@ -1864,4 +1885,32 @@ fn fixture_substrate_digest() -> Result<String> {
     }
     ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
         .context("compute the fixture's native substrate digest")
+}
+
+#[cfg(test)]
+mod host_class_tests {
+    use super::FastFixtureProfile;
+
+    #[test]
+    fn selecting_local_from_a_profile_that_declares_it_gives_local() {
+        let class = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(class, "local");
+        // The default selection of the same profile stays unconfined.
+        let default = FastFixtureProfile::Standard
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(default, "local_unconfined");
+    }
+
+    #[test]
+    fn a_profile_that_does_not_declare_local_is_refused_naming_the_class() {
+        let error = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local_unconfined"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("declares no local host class"), "{error}");
+        assert!(error.contains("hosted, local_unconfined"), "{error}");
+    }
 }

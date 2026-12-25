@@ -108,7 +108,7 @@ pub struct GuestProductStorage {
     pub maximum_total_bytes: u64,
 }
 
-fn guest_runtime_recipe_source(
+pub fn guest_runtime_recipe_source(
     guest_runtime_manifest_hash: &str,
     required_claims: &[&str],
     product: &GuestProductStorage,

@@ -1056,7 +1056,7 @@ mod tests {
             SeatPolicy, SharedPresentationPolicyLimits, UiBrowserSessionPolicy,
         };
         UiBrowserSessionPolicy {
-            schema: 7,
+            schema: 8,
             session_ttl_secs: 28800,
             session_idle_secs: 3600,
             launch_token_ttl_secs: 60,
@@ -1080,6 +1080,8 @@ mod tests {
             },
             public_origin: None,
             frame_ancestors: Vec::new(),
+            page_origins: Vec::new(),
+            preflight_max_age_secs: 600,
         }
     }
 

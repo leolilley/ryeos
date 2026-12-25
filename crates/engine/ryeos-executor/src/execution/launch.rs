@@ -15103,6 +15103,40 @@ mod tests {
         assert_eq!(refusal_parts(follow), refusal_parts(root));
     }
 
+    #[test]
+    fn a_child_keeps_the_authority_its_own_manifest_grants_and_the_parent_need_not_hold_it() {
+        // The one coverage judgment the follow and inline (root admission)
+        // paths share: the parent covers the child's declared cap, holds none
+        // of the manifest runtime authority the child's own signed manifest
+        // grants, and the child is admitted with both in its effective set.
+        let declared = ["ryeos.execute.tool.echo"];
+        let manifest = ["ryeos.append.bundle-events.echo/some_event"];
+        let held = caps(&["ryeos.execute.tool.echo"]);
+        assert!(!held.iter().any(|cap| cap == manifest[0]));
+        let expected = caps(&[declared[0], manifest[0]]);
+        let follow = apply_policy(&declared, &manifest, hybrid(&held)).unwrap();
+        let inline = apply_policy(
+            &declared,
+            &manifest,
+            CapabilityPolicy::RootAdmission {
+                caller_scopes: &held,
+            },
+        )
+        .unwrap();
+        for admitted in [follow, inline] {
+            let mut admitted = admitted;
+            admitted.sort();
+            let mut expected = expected.clone();
+            expected.sort();
+            assert_eq!(admitted, expected);
+        }
+        // The same parent still refuses a declared cap it lacks, whatever the
+        // manifest grants.
+        let lacking =
+            apply_policy(&["ryeos.execute.tool.other"], &manifest, hybrid(&held)).unwrap_err();
+        assert_eq!(refusal_parts(lacking).0, "caller_capability_not_covered");
+    }
+
     fn write_materializer_fixture(
         bundle_root: &Path,
         bare_name: &str,
