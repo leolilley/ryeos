@@ -11,9 +11,9 @@
 //! `authority_act_lock_reentered` instead of waiting on itself.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{Result, bail};
 
@@ -21,45 +21,65 @@ thread_local! {
     static HELD_HERE: RefCell<HashSet<PathBuf>> = RefCell::new(HashSet::new());
 }
 
+/// The app roots whose lock some thread holds, and the wake for a thread
+/// waiting on one of them.
+struct Held {
+    roots: Mutex<HashSet<PathBuf>>,
+    released: Condvar,
+}
+
+fn held() -> &'static Held {
+    static HELD: OnceLock<Held> = OnceLock::new();
+    HELD.get_or_init(|| Held {
+        roots: Mutex::new(HashSet::new()),
+        released: Condvar::new(),
+    })
+}
+
+/// The held set itself. A holder that panicked still dropped its guard, so
+/// the set stays true and a poisoned mutex is taken.
+fn roots(held: &Held) -> MutexGuard<'_, HashSet<PathBuf>> {
+    held.roots
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The held lock; it is let go when dropped.
 pub(super) struct ActLockGuard {
     key: PathBuf,
-    _guard: MutexGuard<'static, ()>,
 }
 
 impl Drop for ActLockGuard {
     fn drop(&mut self) {
-        HELD_HERE.with(|held| held.borrow_mut().remove(&self.key));
+        HELD_HERE.with(|here| here.borrow_mut().remove(&self.key));
+        let held = held();
+        roots(held).remove(&self.key);
+        held.released.notify_all();
     }
-}
-
-fn lock_of(key: &Path) -> &'static Mutex<()> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, &'static Mutex<()>>>> = OnceLock::new();
-    let mut locks = LOCKS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // One lock per app root for the process's life: a node has few roots.
-    locks
-        .entry(key.to_path_buf())
-        .or_insert_with(|| Box::leak(Box::new(Mutex::new(()))))
 }
 
 /// Take the authority-act lock of `app_root`, waiting for another thread's
 /// act to finish. A writer that panicked left nothing half-written the next
-/// writer cannot settle, so a poisoned lock is taken.
+/// writer cannot settle, so its lock is let go as it unwinds.
 pub(super) fn take(app_root: &Path) -> Result<ActLockGuard> {
     let key = std::fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf());
-    if HELD_HERE.with(|held| held.borrow().contains(&key)) {
+    if HELD_HERE.with(|here| here.borrow().contains(&key)) {
         bail!(
             "authority_act_lock_reentered: this thread already holds the authority-act lock of \
              {}; an act runs inside another act's write",
             app_root.display()
         );
     }
-    let guard = lock_of(&key)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    HELD_HERE.with(|held| held.borrow_mut().insert(key.clone()));
-    Ok(ActLockGuard { key, _guard: guard })
+    let held = held();
+    let mut roots = roots(held);
+    while roots.contains(&key) {
+        roots = held
+            .released
+            .wait(roots)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    roots.insert(key.clone());
+    drop(roots);
+    HELD_HERE.with(|here| here.borrow_mut().insert(key.clone()));
+    Ok(ActLockGuard { key })
 }
