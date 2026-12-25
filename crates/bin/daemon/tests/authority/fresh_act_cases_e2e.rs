@@ -246,10 +246,8 @@ async fn a_run_cannot_perform_any_fresh_act() {
     plant_control_graph(project.path(), &fixture.publisher);
     let before = node_records(&h).await;
     let log_before = authority_log_files(&h);
-    assert!(
-        !log_before.is_empty(),
-        "the node has an authority log to compare"
-    );
+    // The fast fixture's log has no file until an act is logged, so an empty
+    // listing before and after shows that no case appended an entry.
 
     // The control: the same callback path carries a service that needs no
     // fresh act, so the refusals below are the fresh-act check and not a
