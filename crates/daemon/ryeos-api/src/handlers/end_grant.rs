@@ -102,7 +102,7 @@ pub async fn handle(
     let engine = state.engine.clone();
     let now = lillux::time::unix_secs_now();
     let authorized_by = super::grant_terms::caller_authorized_by(&ctx);
-    let ended = ryeos_node_runtime::identity::end_authorized_key_toml(
+    let planned = ryeos_node_runtime::identity::plan_end_authorized_key_toml(
         &auth_dir,
         &fingerprint,
         ends_at,
@@ -140,6 +140,28 @@ pub async fn handle(
             Err(error) => HandlerError::Internal(format!("{error:#}")),
         }
     })?;
+    // The re-signed file is written with its authority log entry as the
+    // caller's act.
+    let ended = planned.outcome.clone();
+    super::grant_acts::apply(
+        &state,
+        &ctx,
+        ryeos_node_runtime::act_applier::GRANT_END_KIND,
+        Some(super::grant_terms::identity_of(&state, &fingerprint)?),
+        serde_json::json!({
+            "service": "identity/end-grant",
+            "key": format!("fp:{fingerprint}"),
+            "previous_ends_at": ended.previous_ends_at,
+            "ends_at": ended.ends_at,
+            "previous_grant_digest": ended.previous_grant_digest,
+            "grant_digest": ended.grant_digest,
+        }),
+        super::grant_acts::GrantWrite {
+            fingerprint: fingerprint.clone(),
+            bytes: planned.bytes,
+            replaces: Some(planned.replaces),
+        },
+    )?;
 
     tracing::info!(
         caller = %ctx.fingerprint,

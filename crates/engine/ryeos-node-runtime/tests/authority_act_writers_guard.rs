@@ -2,7 +2,8 @@
 //! applier is where an act is written with its log entry. This guard lists
 //! every product file that still calls one of the writers directly, each
 //! with why; the sweep fails on any file the list does not name, so a new
-//! writer is either routed through the applier or added here on purpose.
+//! writer is either routed through the applier or added here on purpose. A
+//! file's inline test module plants grants for its tests and is not read.
 
 use std::path::{Path, PathBuf};
 
@@ -15,17 +16,38 @@ const WRITER_CALLS: &[&str] = &[
     "revoke_authorized_key(",
     "write_tombstone(",
     "publish_policy_update(",
+    "create_authorized_key_toml(",
+    "create_authorized_key_toml_for_subject(",
+    "renew_authorized_key_toml(",
+    "end_authorized_key_toml(",
+    "run_authorize_client_with_authority(",
 ];
+
+/// A file's product text: the file up to its inline test module, which
+/// plants grants for its tests and writes nothing a node runs.
+fn product_text(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    match text.find("\n#[cfg(test)]\nmod tests {") {
+        Some(at) => text[..at].to_owned(),
+        None => text,
+    }
+}
+
+/// Whether `text` calls `call` itself, not a longer name ending in it.
+fn calls(text: &str, call: &str) -> bool {
+    text.match_indices(call).any(|(at, _)| {
+        !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_')
+    })
+}
 
 /// Every product file that calls a writer directly, and why.
 const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
-        "crates/daemon/ryeos-api/src/auth.rs",
-        "live admission claim; moves with the live grant handlers",
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/remote_admit_principal.rs",
-        "live remote admission; moves with the live grant handlers",
+        "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
+        "live admission claim; moves with the claim's token admission",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
@@ -38,10 +60,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
         "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
         "live self-enrolment; moves with the live grant handlers",
-    ),
-    (
-        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "a schedule's own grant; moves with the live grant handlers",
     ),
     (
         "crates/daemon/ryeos-node/src/init.rs",
@@ -84,16 +102,16 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "defines the tombstone writer",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
-        "its tests call the grant writers",
-    ),
-    (
         "crates/engine/ryeos-node-runtime/src/node_policy/generation.rs",
         "defines the policy publisher",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/remote_delegation.rs",
         "defines the delegation store",
+    ),
+    (
+        "crates/tools/core-tools/src/actions/authorize.rs",
+        "defines the client grant reconcile the stopped-node authorize writes; a live call plans it for the act applier",
     ),
 ];
 
@@ -124,8 +142,8 @@ fn only_the_named_files_call_a_grant_or_policy_writer_directly() {
     let mut found: Vec<String> = files
         .iter()
         .filter(|path| {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            WRITER_CALLS.iter().any(|call| text.contains(call))
+            let text = product_text(path);
+            WRITER_CALLS.iter().any(|call| calls(&text, call))
         })
         .map(|path| {
             path.strip_prefix(&root)
@@ -285,4 +303,28 @@ fn only_the_route_code_sets_the_no_key_mark() {
         1,
         "the route code sets the mark at one site"
     );
+}
+
+/// The files that may make a live act's admission: only the handler
+/// context's record of the call, so no handler states that its call was a
+/// fresh act, or names a request digest, itself.
+const LIVE_ADMISSION_MAKERS: &[&str] = &["crates/daemon/ryeos-app/src/live_act.rs"];
+
+#[test]
+fn only_the_handler_context_makes_a_live_admission() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| calls(&product_text(path), "LiveAct::from_gate("))
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    assert_eq!(found, LIVE_ADMISSION_MAKERS);
 }
