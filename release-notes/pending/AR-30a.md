@@ -27,8 +27,8 @@ Operator steps: none.
 Init judges every bundle's commands against the first holder's grant before the bundle is copied, and admits them once it is in place, instead of scanning the installed bundles at the end. On a node's first run the bundles that provide the roles genesis and the caller-role policy name install first, unjudged, because genesis writes the grant they are judged by; the others are judged by that grant. Three things change:
 - A run over an initialized node whose first holder's key lacks a capability a bundle's command needs is refused before anything is copied, with `bundle_command_capability_missing` naming the capability and the command item; before, init copied the bundle and reported it unadmitted.
 - `ryeos init` no longer reports `bundles_not_admitted`, on the console or in `--json`; a bundle it cannot admit fails the run.
-- A run over an initialized node whose authority log holds no entry is refused with `authority_log_missing`; before, its bundles stayed unadmitted.
+- A run over an initialized node whose authority log holds no entry and whose first holder's grant lacks nothing a top-up would record is refused with `authority_log_missing`; before, its bundles stayed unadmitted. A node made before the authority log is not refused: its bare `ryeos init` shows the first holder's top-up list and changes nothing, and the confirmed run starts the log (the steps are in R-59's release note).
 Detector: `bundle_command_capability_missing` or `authority_log_missing` from `ryeos init`.
 Operator steps:
 - Run `ryeos init` with a key that holds the install capabilities the finding names; the node's first holder's key does.
-- For `authority_log_missing`, set the node up again from a fresh app root.
+- For `authority_log_missing`, restore the node's authority log from a backup, or set the node up again from a fresh app root.

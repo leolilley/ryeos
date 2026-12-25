@@ -1841,11 +1841,55 @@ fn run_init_under_lock_on_storage(
     // its roles: those install first, unjudged, and are admitted after
     // genesis by their record.
     let log_headed = bundle_judge::log_has_head(&opts.app_root, state_lock, &node_key)?;
+    // A node made before the authority log has no entry until a first holder's
+    // top-up writes the first. A bare run only shows that top-up's list: it
+    // returns the list and changes nothing, and the confirmed run that applies
+    // it gives the log its head and judges every bundle. With no top-up to
+    // give, nothing can be judged: the first holder runs `ryeos init` again.
     if start == StartKind::Existing && !log_headed {
-        bail!(
-            "authority_log_missing: this node is initialized but its authority log holds no \
-             entry, so no bundle can be judged; set the node up again from a fresh app root"
-        );
+        if first_holder_scope_additions
+            .as_ref()
+            .is_none_or(|additions| additions.applied)
+        {
+            bail!(
+                "authority_log_missing: this node is initialized but its authority log holds no \
+                 entry, and the first holder's grant lacks nothing a top-up would record, so \
+                 init has nothing to start the log with and no bundle can be judged; restore the \
+                 log from a backup or set the node up again from a fresh app root"
+            );
+        }
+        let vault_public = lillux::vault::read_public_key(
+            &opts
+                .app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node")
+                .join("vault")
+                .join("public_key.pem"),
+        )
+        .context("read the node's vault public key")?;
+        return Ok(InitReport {
+            app_root: opts.app_root.clone(),
+            user_key_fingerprint: user_fp,
+            operator_key: if operator_key_supplied {
+                "supplied"
+            } else {
+                "created"
+            },
+            node_key_fingerprint: node_fp,
+            authoring_key_fingerprint: authoring_fp,
+            official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
+            vault_pubkey_fingerprint: vault_public.fingerprint(),
+            bundles_installed: Vec::new(),
+            node_profile: opts.node_profile.clone(),
+            host_class: opts.host_class.clone(),
+            substrate_identity: load_substrate_identity_record(&opts.app_root)?,
+            substrate_image_replacement: None,
+            offline_limits_replacement: None,
+            capacity_amendment: None,
+            invalidated_bindings,
+            first_holder_scope_additions,
+            next_steps: Vec::new(),
+        });
     }
     // On a node with a log, the first holder's installed roles judge every
     // bundle. A role the installed bundles cannot provide holds nothing, so

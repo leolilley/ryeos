@@ -525,11 +525,6 @@ fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundl
         },
         |progress| {
             if progress.phase == super::super::InitPhase::InstallingBundles {
-                eprintln!(
-                    "TOPUPDEBUG missing_now={} confirm_plan_now={:?}",
-                    missing_capabilities(&node.grant(&node.holder)).len(),
-                    node.plan().map(|p| p.additions.len())
-                );
                 held_before_the_first_bundle.set(Some(
                     node.grant(&node.holder)
                         .content
@@ -594,4 +589,61 @@ fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
         .expect("the topped-up grant is found through the checkpoint");
     log.position_holds(seq, &hash, &new).unwrap();
     assert_eq!(log.grant_position(&old).unwrap(), None);
+}
+
+#[test]
+fn a_bare_init_over_a_node_with_no_log_shows_the_list_and_changes_nothing_then_a_confirmed_one_succeeds()
+ {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
+    std::fs::remove_dir_all(&log).unwrap();
+    let completion = super::super::init_completion_path(&node.root);
+    let before = std::fs::read(&completion).unwrap();
+    let grant = node.file_digest(&node.holder);
+    let opts = set_up_options(&node.root);
+    let shown = super::super::run_init(&opts)
+        .expect("a bare run shows the list")
+        .first_holder_scope_additions
+        .expect("the list");
+    assert!(!shown.applied);
+    assert_eq!(std::fs::read(&completion).unwrap(), before);
+    assert_eq!(node.file_digest(&node.holder), grant);
+    assert!(!log.exists(), "a bare run starts no log");
+    let report = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(shown.confirmation),
+        },
+        |_| Ok(()),
+    )
+    .expect("the confirmed run succeeds");
+    assert!(
+        report
+            .first_holder_scope_additions
+            .is_some_and(|added| added.applied)
+    );
+    assert!(log.exists(), "the top-up gave the log its first entry");
+}
+
+#[test]
+fn an_init_over_a_node_with_no_log_and_nothing_to_record_is_refused_with_the_cure() {
+    let node = set_up();
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+    let refused = format!(
+        "{:#}",
+        super::super::run_init(&set_up_options(&node.root)).unwrap_err()
+    );
+    assert!(refused.contains("authority_log_missing"), "{refused}");
+    assert!(
+        refused.contains("restore the log from a backup"),
+        "{refused}"
+    );
 }
