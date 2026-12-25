@@ -18,6 +18,7 @@ use common::DaemonHarness;
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeosd::test_support as common;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const REFUSAL: &str = "fresh_request_required";
@@ -175,6 +176,29 @@ async fn node_records(h: &DaemonHarness) -> Vec<(&'static str, Value)> {
     records
 }
 
+/// Every file of the node's authority log with its bytes. The log is read as
+/// files, so an entry written by any path shows.
+fn authority_log_files(h: &DaemonHarness) -> BTreeMap<String, Vec<u8>> {
+    fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                let name = path.strip_prefix(root).unwrap_or(&path);
+                out.insert(name.to_string_lossy().into_owned(), bytes);
+            }
+        }
+    }
+    let root = ryeos_node_runtime::authority_log::authority_log_dir(&h.state_path);
+    let mut files = BTreeMap::new();
+    walk(&root, &root, &mut files);
+    files
+}
+
 /// A graph whose one step calls a service that needs no fresh act.
 fn plant_control_graph(project_dir: &Path, signer: &Ed25519SigningKey) {
     let graphs_dir = project_dir.join(".ryeos/graphs");
@@ -221,6 +245,11 @@ async fn a_run_cannot_perform_any_fresh_act() {
     }
     plant_control_graph(project.path(), &fixture.publisher);
     let before = node_records(&h).await;
+    let log_before = authority_log_files(&h);
+    assert!(
+        !log_before.is_empty(),
+        "the node has an authority log to compare"
+    );
 
     // The control: the same callback path carries a service that needs no
     // fresh act, so the refusals below are the fresh-act check and not a
@@ -274,6 +303,11 @@ async fn a_run_cannot_perform_any_fresh_act() {
             case.name
         );
     }
+    assert_eq!(
+        log_before,
+        authority_log_files(&h),
+        "no case wrote an authority log entry"
+    );
     let after = node_records(&h).await;
     assert_eq!(
         before, after,
