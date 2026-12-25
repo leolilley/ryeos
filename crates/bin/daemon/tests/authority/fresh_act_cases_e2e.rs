@@ -331,4 +331,33 @@ async fn a_run_cannot_perform_any_fresh_act() {
         reqwest::StatusCode::UNAUTHORIZED,
         "no case issued the key"
     );
+
+    // The control for the log comparison: the operator's own signed request
+    // makes the same issue act, and the log then has a file, so an empty
+    // listing above was a real answer and not a listing that cannot show.
+    let public_key = format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(issued_key().public_key().raw_bytes())
+    );
+    let (status, body) = execute_as(
+        &h,
+        &operator,
+        projectless(
+            "service:identity/authorize-key",
+            json!({
+                "public_key": public_key,
+                "label": "issued by the operator's own request",
+                "scopes": ["ryeos.execute.service.threads/get"],
+            }),
+        ),
+    )
+    .await;
+    assert!(
+        status.is_success(),
+        "the operator's own request issues the key: {status} {body:#}"
+    );
+    assert!(
+        !authority_log_files(&h).is_empty(),
+        "a logged act leaves a file in the authority log, so the empty listing meant nothing was logged"
+    );
 }
