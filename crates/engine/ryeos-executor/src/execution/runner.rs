@@ -5915,7 +5915,6 @@ fn admitted_root_launch_metadata(
     finalized: FinalizedDirectAdmission,
     prepared_plan: &mut thread_lifecycle::PreparedItemPlan,
     protocol: &ryeos_engine::protocols::VerifiedProtocol,
-    admission_guard: &ryeos_state::CasMutationGuard,
     preflighted: Option<&ryeos_app::external_placement::PreflightedExternalEndpoint>,
 ) -> Result<(
     ryeos_app::launch_metadata::RuntimeLaunchMetadata,
@@ -6033,14 +6032,8 @@ fn admitted_root_launch_metadata(
         &params.resolved.item_ref,
         direct_executable_identity,
     )?;
-    let authority = state.state_store.pinned_state_authority()?;
-    let cas = authority.cas_store()?;
-    prepared_plan.confirm_external_preflight_guarded(
-        state,
-        &authority,
-        admission_guard,
-        preflighted,
-    )?;
+    let cas = state.state_store.pinned_state_authority()?.cas_store()?;
+    prepared_plan.confirm_external_preflight_guarded(state, preflighted)?;
     let execution_closure = prepared_plan.admit_execution_closure(
         &cas,
         isolation,
@@ -6790,7 +6783,6 @@ pub async fn run_and_wait(
         finalized_direct,
         &mut prepared_plan,
         protocol,
-        &wait_cas_guard,
         wait_preflighted.as_ref(),
     )?;
     let wait_requires_process_scope = with_host_access_containment(
@@ -8075,7 +8067,6 @@ pub async fn run_detached(
         finalized_direct,
         &mut prepared_plan,
         protocol,
-        &bg_cas_guard,
         bg_preflighted.as_ref(),
     )?;
     let (created, inherited_stop) = birth_direct_root(

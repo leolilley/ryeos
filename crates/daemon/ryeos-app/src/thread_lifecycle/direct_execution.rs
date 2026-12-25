@@ -745,12 +745,11 @@ impl PreparedItemPlan {
     }
 
     /// Inside the admission guard: confirm what `preflight_external_execution`
-    /// admitted has not moved. Starts no process.
+    /// admitted has not moved. It reads state under its own shared guard,
+    /// which nests inside the launch's. Starts no process.
     pub fn confirm_external_preflight_guarded(
         &self,
         state: &crate::state::AppState,
-        authority: &ryeos_state::PinnedStateAuthority,
-        guard: &ryeos_state::CasMutationGuard,
         preflighted: Option<&crate::external_placement::PreflightedExternalEndpoint>,
     ) -> Result<()> {
         match (&self.plan.endpoint_requirement, preflighted) {
@@ -758,12 +757,16 @@ impl PreparedItemPlan {
             (
                 ryeos_engine::contracts::ExecutionEndpointRequirement::External { .. },
                 Some(seen),
-            ) => crate::external_placement::start_confirm::confirm_preflighted_binding_unmoved(
-                state,
-                authority,
-                guard,
-                seen.binding(),
-            ),
+            ) => {
+                let authority = state.state_store.pinned_state_authority()?;
+                let guard = authority.acquire_shared_guard()?;
+                crate::external_placement::start_confirm::confirm_preflighted_binding_unmoved(
+                    state,
+                    &authority,
+                    &guard,
+                    seen.binding(),
+                )
+            }
             _ => bail!("external direct start check does not match the launch endpoint"),
         }
     }
