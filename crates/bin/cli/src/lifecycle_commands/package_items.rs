@@ -439,6 +439,18 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
             super::external_items::provision_credential_settings(command).map(drop)
         },
     },
+    BootstrapHandler {
+        name: "lifecycle_external_content_product_publish",
+        run: super::client_items::run_external_content_product_publish_item,
+        install_publisher_only: true,
+        check_settings: |command| super::client_items::product_publish_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_codex_login_device",
+        run: super::client_items::run_codex_login_device_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
 ];
 
 /// `stop`'s settings: the wait the item gives when the command names none.
@@ -544,6 +556,7 @@ fn stop_settings(command: &CommandDef) -> Result<StopSettings, CliError> {
 fn run_init_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings = init_settings(command)?;
@@ -766,6 +779,7 @@ pub(super) fn init_argv(
 fn run_start_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;
@@ -778,6 +792,7 @@ fn run_start_item(
 fn run_stop_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings = stop_settings(command)?;
@@ -807,6 +822,7 @@ pub(super) fn stop_argv(tail: &[String], settings: &StopSettings) -> Vec<String>
 fn run_node_host_setup_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;

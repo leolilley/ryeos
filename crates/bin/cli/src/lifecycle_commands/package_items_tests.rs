@@ -297,6 +297,8 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_node_external_execution_recompose" => crate::lifecycle_external_recompose::RecomposeArgs::command(),
         "lifecycle_node_external_execution_retire" => crate::lifecycle_external_retire::RetireArgs::command(),
         "lifecycle_node_external_execution_provision_credential" => crate::lifecycle_external_credential::ExternalProvisionCredentialArgs::command(),
+        "lifecycle_external_content_product_publish" => crate::product_publish::Args::command(),
+        "lifecycle_codex_login_device" => crate::codex_device_login::Args::command(),
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }
@@ -310,12 +312,24 @@ fn parsed_flags(handler: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// Every command item file the shipped bundles carry.
+fn shipped_command_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for bundle in std::fs::read_dir(workspace().join("bundles")).unwrap() {
+        let commands = bundle.unwrap().path().join(".ryeos/node/commands");
+        let Ok(entries) = std::fs::read_dir(&commands) else {
+            continue;
+        };
+        files.extend(entries.map(|entry| entry.unwrap().path()));
+    }
+    files.sort();
+    files
+}
+
 /// The shipped item whose dispatch names `handler`.
 fn shipped_item_for(handler: &str) -> ryeos_runtime::CommandDef {
-    let dir = workspace().join("bundles/core/.ryeos/node/commands");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
+    for path in shipped_command_files() {
         let text = std::fs::read_to_string(&path).unwrap();
         let Ok(mut command) = serde_yaml::from_str::<ryeos_runtime::CommandDef>(&text) else {
             continue;
@@ -416,9 +430,7 @@ fn every_shipped_package_item_has_its_handler_and_settings_its_handler_reads() {
         let item = shipped_item_for(handler.name);
         (handler.check_settings)(&item).unwrap_or_else(|error| panic!("{}: {error}", item.name));
     }
-    let dir = workspace().join("bundles/core/.ryeos/node/commands");
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
+    for path in shipped_command_files() {
         let text = std::fs::read_to_string(&path).unwrap();
         let command: ryeos_runtime::CommandDef = serde_yaml::from_str(&text)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));

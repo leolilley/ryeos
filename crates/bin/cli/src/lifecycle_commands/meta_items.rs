@@ -49,6 +49,7 @@ pub(super) fn bundle_seal_argv(tail: &[String], settings: &BundleSealSettings) -
 pub(super) fn run_bundle_seal_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings = bundle_seal_settings(command)?;

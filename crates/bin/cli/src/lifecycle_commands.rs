@@ -67,6 +67,7 @@ use ryeos_node::{LifecycleController, LifecycleStatus, LocalLifecycleEnv, StopOp
 
 use crate::error::CliError;
 
+mod client_items;
 mod external_items;
 mod first_run_plan;
 mod host_setup;
@@ -110,16 +111,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["node", "reissue-registrations"],
         summary: "Re-point bundle registrations at the .ryeos control directory",
         category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["external-content", "product", "publish"],
-        summary: "Produce a named product, capture and admit it, and push it when asked",
-        category: "external-content",
-    },
-    LocalCommandDescriptor {
-        tokens: &["codex", "login", "device"],
-        summary: "Log a Codex credential profile in with a device code, end to end",
-        category: "credentials",
     },
     LocalCommandDescriptor {
         tokens: &["help"],

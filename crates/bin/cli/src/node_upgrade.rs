@@ -3597,6 +3597,10 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
         anyhow::bail!("the step has no command line");
     };
+    // The step names its node with `--app-root`; the steps' own verbs read
+    // no more of the context than that.
+    let app_root = crate::help_source::explicit_app_root(verb_argv)
+        .unwrap_or_else(crate::lifecycle_commands::default_app_root);
     // A verb that is a package command item (init, start, stop, node host
     // setup) runs through its item, as the dispatcher would run it on a node.
     if crate::package_dispatch::run_package_resolved(
@@ -3604,6 +3608,7 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
         &crate::help_source::load_installed_package_commands(),
         crate::package_dispatch::NodePresence::Present,
         crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        &crate::package_dispatch::CommandContext::new(&app_root, None),
         console,
     )
     .map_err(anyhow::Error::new)?

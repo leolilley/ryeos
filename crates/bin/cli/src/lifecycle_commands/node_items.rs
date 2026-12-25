@@ -72,6 +72,7 @@ fn no_settings(command: &CommandDef) -> Result<(), CliError> {
 pub(super) fn run_status_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     no_settings(command)?;
@@ -83,6 +84,7 @@ pub(super) fn run_status_item(
 pub(super) fn run_doctor_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     no_settings(command)?;
@@ -94,6 +96,7 @@ pub(super) fn run_doctor_item(
 pub(super) fn run_backup_create_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     no_settings(command)?;
@@ -104,6 +107,7 @@ pub(super) fn run_backup_create_item(
 pub(super) fn run_backup_verify_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     no_settings(command)?;
@@ -114,6 +118,7 @@ pub(super) fn run_backup_verify_item(
 pub(super) fn run_recovery_key_create_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     no_settings(command)?;
@@ -124,6 +129,7 @@ pub(super) fn run_recovery_key_create_item(
 pub(super) fn run_policy_apply_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings = policy_apply_settings(command)?;

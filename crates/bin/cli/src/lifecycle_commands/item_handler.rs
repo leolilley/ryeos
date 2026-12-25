@@ -7,6 +7,7 @@ macro_rules! item_handler {
         pub(super) fn $name(
             command: &ryeos_runtime::CommandDef,
             tail: &[String],
+            _context: &$crate::package_dispatch::CommandContext<'_>,
             console: &crate::tty::Console,
         ) -> Result<serde_json::Value, $crate::error::CliError> {
             let $crate::lifecycle_commands::package_items::NoSettings {} =
@@ -19,6 +20,7 @@ macro_rules! item_handler {
         pub(super) fn $name(
             command: &ryeos_runtime::CommandDef,
             tail: &[String],
+            _context: &$crate::package_dispatch::CommandContext<'_>,
             console: &crate::tty::Console,
         ) -> Result<serde_json::Value, $crate::error::CliError> {
             let $crate::lifecycle_commands::package_items::NoSettings {} =
@@ -32,6 +34,7 @@ macro_rules! item_handler {
         pub(super) fn $name(
             command: &ryeos_runtime::CommandDef,
             tail: &[String],
+            _context: &$crate::package_dispatch::CommandContext<'_>,
             console: &crate::tty::Console,
         ) -> Result<serde_json::Value, $crate::error::CliError> {
             let $crate::lifecycle_commands::package_items::NoSettings {} =

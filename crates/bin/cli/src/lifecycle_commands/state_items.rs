@@ -76,6 +76,7 @@ pub(super) fn host_access_grant_argv(
 pub(super) fn run_node_host_access_grant_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let settings = host_access_grant_settings(command)?;

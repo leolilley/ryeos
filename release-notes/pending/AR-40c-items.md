@@ -10,6 +10,8 @@ So are `ryeos identity`, `ryeos setup`, `ryeos node operator rotate`, `ryeos nod
 
 So are the seven `ryeos node external-execution` verbs: `compose`, `provision-credential`, `qualification-session-compose`, `snapshot-compose`, `snapshot-qualification-compose`, `recompose` and `retire`. Each runs with or without a node, as before, and keeps its own refusal for a running node; their flags, output and refusal codes are unchanged, and their help comes from their items. The section `provision-credential` stores a credential under when the command names no `--section` (`external_execution`, unchanged) is now its item's `section` setting.
 
+So are the two client composites, `ryeos external-content product publish` (a core item) and `ryeos codex login device` (an item of the codex bundle, which owns the `codex` command root). Both need a node (`command_needs_node` without one) and read its verified config and command-registration policy once, through the same load and refusals as every other command. `product publish` still reads the global `--project` written before the verb. The wait `product publish` takes when the command names no `--timeout-secs` (3600 seconds, unchanged) is now its item's `timeout_secs` setting. Their flags, output and refusal codes are otherwise unchanged; their help comes from their items.
+
 The owner label `ryeos bundle seal` writes into the trust document when the command names no `--owner` (`sealed-seed`, unchanged) is now the seal item's `owner` setting.
 
 The containment `ryeos node host-access grant` gives a grant when the command names no `--containment` (`scope_required`, unchanged) is now the grant item's `containment` setting.

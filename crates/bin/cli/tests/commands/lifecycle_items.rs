@@ -9,7 +9,7 @@ use lillux::crypto::Ed25519SigningKey;
 use ryeos_cli::error::CliError;
 use ryeos_cli::help_source::load_package_commands;
 use ryeos_cli::package_dispatch::{
-    BOOTSTRAP_HANDLERS, BootstrapHandler, NodePresence, run_package_resolved,
+    BOOTSTRAP_HANDLERS, BootstrapHandler, CommandContext, NodePresence, run_package_resolved,
 };
 use ryeos_cli::tty::Console;
 use ryeos_runtime::CommandDef;
@@ -62,7 +62,12 @@ fn item(tokens: &str, handler: &str, extra: &str) -> String {
     )
 }
 
-fn probe(command: &CommandDef, _: &[String], _: &Console) -> Result<Value, CliError> {
+fn probe(
+    command: &CommandDef,
+    _: &[String],
+    _: &CommandContext<'_>,
+    _: &Console,
+) -> Result<Value, CliError> {
     Ok(json!({ "ran": command.name }))
 }
 
@@ -72,6 +77,10 @@ const PROBE: &[BootstrapHandler] = &[BootstrapHandler {
     install_publisher_only: false,
     check_settings: |_| Ok(()),
 }];
+
+fn context() -> CommandContext<'static> {
+    CommandContext::new(Path::new("/nonexistent/app-root"), None)
+}
 
 fn console() -> Console {
     Console::detect(true)
@@ -101,6 +110,7 @@ fn a_package_item_that_declares_no_availability_is_refused_at_load() {
             &package,
             presence,
             PROBE,
+            &context(),
             &console(),
         )
         .unwrap_err();
@@ -112,6 +122,7 @@ fn a_package_item_that_declares_no_availability_is_refused_at_load() {
             &package,
             presence,
             PROBE,
+            &context(),
             &console(),
         )
         .unwrap()
@@ -136,6 +147,7 @@ fn an_item_that_needs_a_node_is_refused_with_none_before_its_handler_runs() {
         &package,
         NodePresence::Absent,
         PROBE,
+        &context(),
         &console(),
     )
     .unwrap_err();
@@ -146,6 +158,7 @@ fn an_item_that_needs_a_node_is_refused_with_none_before_its_handler_runs() {
         &package,
         NodePresence::Present,
         PROBE,
+        &context(),
         &console(),
     )
     .unwrap()
@@ -170,6 +183,7 @@ fn an_item_naming_a_handler_this_binary_lacks_is_refused_as_not_built() {
             &package,
             presence,
             PROBE,
+            &context(),
             &console(),
         )
         .unwrap_err();
@@ -212,6 +226,7 @@ fn apply(share: &Path, app_root: &Path, source: &Path) -> CliError {
         &load_package_commands(share),
         NodePresence::Present,
         BOOTSTRAP_HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap_err()
@@ -271,6 +286,7 @@ fn a_policy_apply_item_missing_its_bound_is_refused_before_the_command_is_read()
             &load_package_commands(share.path()),
             NodePresence::Present,
             BOOTSTRAP_HANDLERS,
+            &context(),
             &console(),
         )
         .unwrap_err();
@@ -454,4 +470,179 @@ fn bundle_resign_reports_its_typed_refusal_code() {
         value["error"]["code"], "bundle_resign_registry_root_required",
         "{value}"
     );
+}
+
+/// A probe that answers with the global `--project` its context carries.
+fn project_probe(
+    command: &CommandDef,
+    _: &[String],
+    context: &CommandContext<'_>,
+    _: &Console,
+) -> Result<Value, CliError> {
+    Ok(json!({
+        "ran": command.name,
+        "project": context.project().map(|project| project.display().to_string()),
+    }))
+}
+
+#[test]
+fn the_global_project_written_before_the_verb_reaches_the_handler() {
+    let share = tempfile::tempdir().unwrap();
+    install(
+        share.path(),
+        &[(
+            "external-content-product-publish.yaml",
+            item(
+                "external-content, product, publish",
+                "project_probe",
+                "  availability: node\n",
+            ),
+        )],
+    );
+    let handlers = [BootstrapHandler {
+        name: "project_probe",
+        run: project_probe,
+        install_publisher_only: false,
+        check_settings: |_| Ok(()),
+    }];
+    let project = Path::new("/work/acme");
+    let ran = run_package_resolved(
+        &args(&[
+            "external-content",
+            "product",
+            "publish",
+            "graph:x",
+            "runtime",
+        ]),
+        &load_package_commands(share.path()),
+        NodePresence::Present,
+        &handlers,
+        &CommandContext::new(Path::new("/nonexistent/app-root"), Some(project)),
+        &console(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(ran["ran"], "external-content-product-publish");
+    assert_eq!(ran["project"], "/work/acme");
+}
+
+#[test]
+fn a_client_composite_needs_a_node_and_reads_its_config_through_the_context() {
+    let root = tempfile::tempdir().unwrap();
+    let share = root.path().join("share");
+    install(
+        &share,
+        &[(
+            "codex-login-device.yaml",
+            item(
+                "codex, login, device",
+                "lifecycle_codex_login_device",
+                "  availability: node\n",
+            ),
+        )],
+    );
+    let package = load_package_commands(&share);
+    let command = args(&["codex", "login", "device", "personal"]);
+    let error = run_package_resolved(
+        &command,
+        &package,
+        NodePresence::Absent,
+        BOOTSTRAP_HANDLERS,
+        &context(),
+        &console(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "command_needs_node", "{error}");
+    // With a node directory but no verified config, the context's one load
+    // refuses as the rest of dispatch does, before the composite runs.
+    let app_root = root.path().join("app");
+    std::fs::create_dir_all(app_root.join(".ryeos/node")).unwrap();
+    let error = run_package_resolved(
+        &command,
+        &package,
+        NodePresence::Present,
+        BOOTSTRAP_HANDLERS,
+        &CommandContext::new(&app_root, None),
+        &console(),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("load verified node config"),
+        "{error}"
+    );
+}
+
+/// A seal item planted with `settings`; the seal reads no node.
+fn seal_share(root: &Path, settings: &str) -> std::path::PathBuf {
+    let share = root.join(format!("share-{}", settings.len()));
+    install(
+        &share,
+        &[(
+            "bundle-seal.yaml",
+            item(
+                "bundle, seal",
+                "lifecycle_bundle_seal",
+                &format!("  availability: any\n{settings}"),
+            ),
+        )],
+    );
+    share
+}
+
+fn seal(share: &Path, root: &Path, extra: &[&str]) -> CliError {
+    let trust_out = root.join("PUBLISHER_TRUST.toml");
+    let source = root.join("source");
+    let profile = root.join("profile.yaml");
+    let mut words = vec![
+        "bundle".to_owned(),
+        "seal".to_owned(),
+        "--source".to_owned(),
+        source.display().to_string(),
+        "--profile".to_owned(),
+        profile.display().to_string(),
+        "--trust-out".to_owned(),
+        trust_out.display().to_string(),
+    ];
+    words.extend(extra.iter().map(|word| (*word).to_owned()));
+    run_package_resolved(
+        &words,
+        &load_package_commands(share),
+        NodePresence::Absent,
+        BOOTSTRAP_HANDLERS,
+        &context(),
+        &console(),
+    )
+    .unwrap_err()
+}
+
+#[test]
+fn the_owner_a_seal_writes_follows_the_planted_item() {
+    let root = tempfile::tempdir().unwrap();
+    // The trust document already exists, so a seal whose owner passes
+    // stops there, before anything is signed.
+    std::fs::write(root.path().join("PUBLISHER_TRUST.toml"), b"existing").unwrap();
+    let good = seal_share(root.path(), "  settings:\n    owner: lab-seed\n");
+    let error = seal(&good, root.path(), &[]);
+    assert!(
+        error.to_string().contains("bundle_seal_trust_out_exists"),
+        "{error}"
+    );
+    // A planted owner the trust document cannot hold is the seal's own
+    // refusal: the verb read the item's owner.
+    let bad = seal_share(root.path(), "  settings:\n    owner: 'bad\"owner'\n");
+    let error = seal(&bad, root.path(), &[]);
+    assert!(
+        error.to_string().contains("bundle_seal_owner_invalid"),
+        "{error}"
+    );
+    // An owner the command names wins over the item's.
+    let error = seal(&bad, root.path(), &["--owner", "mine"]);
+    assert!(
+        error.to_string().contains("bundle_seal_trust_out_exists"),
+        "{error}"
+    );
+    // An item with no owner is refused before the seal runs.
+    let none = seal_share(root.path(), "");
+    let error = seal(&none, root.path(), &["--owner", "mine"]);
+    assert_eq!(error.code(), "command_item_setting_missing", "{error}");
 }
