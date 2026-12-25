@@ -676,3 +676,56 @@ fn an_act_inside_another_act_on_the_same_thread_is_refused_not_hung() {
         .unwrap();
     assert_eq!(node.entries().len(), 1);
 }
+
+/// An act asked for while a trim is between its read of the entries and
+/// its rewrite of the log waits for the trim and is then written after it:
+/// it is in the log, and the chain verifies. Without the act lock the act
+/// would append during the pause and the rewrite would drop it.
+#[test]
+fn an_act_asked_for_mid_trim_lands_after_the_trim_and_is_kept() {
+    let node = node();
+    for n in 0..4 {
+        node.applier(10)
+            .apply(
+                Admission::Gated,
+                file_act(&format!(".ryeos/node/roles/old{n}.yaml"), None, b"role"),
+            )
+            .unwrap();
+    }
+    let (go, asked) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let node = &node;
+        let act = scope.spawn(move || {
+            asked.recv().unwrap();
+            node.applier(5_000)
+                .apply(
+                    Admission::Gated,
+                    file_act(".ryeos/node/roles/mid.yaml", None, b"role"),
+                )
+                .unwrap();
+        });
+        crate::authority_log::trim::MID_TRIM.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                go.send(()).unwrap();
+                // Time for the act to write, had nothing held it back.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }));
+        });
+        let report = node.applier(5_000).checkpoint(&identity(7)).unwrap();
+        assert!(report.checkpoint.is_some());
+        act.join().unwrap();
+    });
+    node.applier(5_000).open_settled().unwrap();
+    let entries = node.entries();
+    let last = entries.last().unwrap();
+    assert_eq!(last.envelope.kind, "role_change");
+    assert_eq!(
+        last.body.as_ref().unwrap().act["files"][0]["file"],
+        ".ryeos/node/roles/mid.yaml"
+    );
+    assert_eq!(
+        entries[entries.len() - 2].envelope.kind,
+        crate::authority_log::CHECKPOINT_KIND
+    );
+    assert!(node.root.join(".ryeos/node/roles/mid.yaml").exists());
+}
