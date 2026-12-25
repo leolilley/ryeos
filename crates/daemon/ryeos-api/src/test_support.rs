@@ -784,6 +784,22 @@ pub fn grant_key(state: &AppState, key: &lillux::crypto::Ed25519SigningKey, scop
 
 /// Start the fixture node's authority log, as a node's genesis starts it:
 /// a live act appends under the window its first head states.
+/// The kinds of the node's authority log entries, oldest first.
+pub fn authority_log_kinds(state: &AppState) -> Vec<String> {
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    }
+    .entries()
+    .expect("read the authority log")
+    .into_iter()
+    .map(|entry| entry.envelope.kind)
+    .collect()
+}
+
 pub fn start_authority_log(state: &AppState) {
     const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
         ryeos_node_runtime::authority_log::trim::Retention {
