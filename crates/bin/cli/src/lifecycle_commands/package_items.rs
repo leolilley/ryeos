@@ -518,6 +518,21 @@ pub(super) fn names_flag(tail: &[String], flag: &str) -> bool {
         .any(|token| token == flag || token.starts_with(&format!("{flag}=")))
 }
 
+/// The value the verb's own parser reads for `id` from `argv`: the check
+/// that a default the handler puts in front reaches the verb as given.
+#[cfg(test)]
+pub(super) fn parsed_value(command: clap::Command, argv: &[String], id: &str) -> String {
+    let matches = command
+        .try_get_matches_from(argv)
+        .unwrap_or_else(|error| panic!("{argv:?}: {error}"));
+    let mut values = matches
+        .get_raw(id)
+        .unwrap_or_else(|| panic!("{argv:?}: no {id}"));
+    let value = values.next().unwrap().to_string_lossy().into_owned();
+    assert!(values.next().is_none(), "{argv:?}: {id} given twice");
+    value
+}
+
 /// No settings at all: a handler that reads none refuses an item that gives
 /// some, rather than ignore them.
 #[derive(Debug, serde::Deserialize)]

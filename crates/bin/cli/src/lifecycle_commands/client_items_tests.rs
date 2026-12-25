@@ -30,8 +30,14 @@ fn the_wait_a_publish_takes_follows_the_item_unless_the_command_names_one() {
                 .unwrap();
         let argv = product_publish_argv(&tail, &settings);
         assert_eq!(argv[..2], words(&["--timeout-secs", &wait.to_string()]));
-        let parsed = <crate::product_publish::Args as clap::Parser>::try_parse_from(&argv);
-        assert!(parsed.is_ok(), "{argv:?}");
+        assert_eq!(
+            super::super::package_items::parsed_value(
+                <crate::product_publish::Args as clap::CommandFactory>::command(),
+                &argv,
+                "timeout_secs",
+            ),
+            wait.to_string(),
+        );
     }
     let settings =
         product_publish_settings(&publish_item(serde_json::json!({ "timeout_secs": 3600 })))
@@ -39,6 +45,14 @@ fn the_wait_a_publish_takes_follows_the_item_unless_the_command_names_one() {
     let mut named = tail.clone();
     named.extend(words(&["--timeout-secs", "5"]));
     assert_eq!(product_publish_argv(&named, &settings), named);
+    assert_eq!(
+        super::super::package_items::parsed_value(
+            <crate::product_publish::Args as clap::CommandFactory>::command(),
+            &product_publish_argv(&named, &settings),
+            "timeout_secs",
+        ),
+        "5",
+    );
     // The parser itself takes no default.
     assert!(<crate::product_publish::Args as clap::Parser>::try_parse_from(&tail).is_err());
 }

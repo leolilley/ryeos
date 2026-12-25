@@ -36,15 +36,28 @@ fn the_owner_a_seal_writes_follows_the_item_unless_the_command_names_one() {
             bundle_seal_settings(&seal_item(serde_json::json!({ "owner": owner }))).unwrap();
         let argv = bundle_seal_argv(&tail, &settings);
         assert_eq!(argv[..2], words(&["--owner", owner]));
-        let parsed =
-            <crate::lifecycle_bundle_seal::SealArgs as clap::Parser>::try_parse_from(&argv);
-        assert!(parsed.is_ok(), "{argv:?}");
+        assert_eq!(
+            super::super::package_items::parsed_value(
+                <crate::lifecycle_bundle_seal::SealArgs as clap::CommandFactory>::command(),
+                &argv,
+                "owner",
+            ),
+            owner,
+        );
     }
     let settings =
         bundle_seal_settings(&seal_item(serde_json::json!({ "owner": "sealed-seed" }))).unwrap();
     let mut named = tail.clone();
     named.extend(words(&["--owner=mine"]));
     assert_eq!(bundle_seal_argv(&named, &settings), named);
+    assert_eq!(
+        super::super::package_items::parsed_value(
+            <crate::lifecycle_bundle_seal::SealArgs as clap::CommandFactory>::command(),
+            &bundle_seal_argv(&named, &settings),
+            "owner",
+        ),
+        "mine",
+    );
     // With no owner and no item, the parser itself takes none.
     assert!(
         <crate::lifecycle_bundle_seal::SealArgs as clap::Parser>::try_parse_from(&tail).is_err()

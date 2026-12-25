@@ -31,8 +31,14 @@ fn the_section_a_credential_goes_under_follows_the_item_unless_the_command_names
         .unwrap();
         let argv = provision_credential_argv(&tail, &settings);
         assert_eq!(argv[..2], words(&["--section", section]));
-        let parsed = <crate::lifecycle_external_credential::ExternalProvisionCredentialArgs as clap::Parser>::try_parse_from(&argv);
-        assert!(parsed.is_ok(), "{argv:?}");
+        assert_eq!(
+            super::super::package_items::parsed_value(
+                <crate::lifecycle_external_credential::ExternalProvisionCredentialArgs as clap::CommandFactory>::command(),
+                &argv,
+                "section",
+            ),
+            section,
+        );
     }
     let settings = provision_credential_settings(&provision_item(
         serde_json::json!({ "section": "external_execution" }),
@@ -40,6 +46,14 @@ fn the_section_a_credential_goes_under_follows_the_item_unless_the_command_names
     .unwrap();
     let named = words(&["--binding", "b", "--section", "runtime_snapshot_production"]);
     assert_eq!(provision_credential_argv(&named, &settings), named);
+    assert_eq!(
+        super::super::package_items::parsed_value(
+            <crate::lifecycle_external_credential::ExternalProvisionCredentialArgs as clap::CommandFactory>::command(),
+            &provision_credential_argv(&named, &settings),
+            "section",
+        ),
+        "runtime_snapshot_production",
+    );
 }
 
 #[test]

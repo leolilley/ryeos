@@ -31,19 +31,36 @@ fn the_containment_a_grant_takes_follows_the_item_unless_the_command_names_one()
         .unwrap();
         let argv = host_access_grant_argv(&tail, &settings);
         assert_eq!(argv[..2], words(&["--containment", containment]));
-        let parsed =
-            <crate::lifecycle_host_access::HostAccessGrantArgs as clap::Parser>::try_parse_from(
+        assert_eq!(
+            super::super::package_items::parsed_value(
+                <crate::lifecycle_host_access::HostAccessGrantArgs as clap::CommandFactory>::command(),
                 &argv,
-            );
-        assert!(parsed.is_ok(), "{argv:?}");
+                "containment",
+            ),
+            containment,
+        );
     }
     // A containment the command names wins.
     let settings = host_access_grant_settings(&grant_item(
         serde_json::json!({ "containment": "scope_required" }),
     ))
     .unwrap();
-    let named = words(&["tool:x/y", "--containment", "group_allowed"]);
+    let named = words(&[
+        "tool:x/y",
+        "--project",
+        "/tmp/p",
+        "--containment",
+        "group_allowed",
+    ]);
     assert_eq!(host_access_grant_argv(&named, &settings), named);
+    assert_eq!(
+        super::super::package_items::parsed_value(
+            <crate::lifecycle_host_access::HostAccessGrantArgs as clap::CommandFactory>::command(),
+            &host_access_grant_argv(&named, &settings),
+            "containment",
+        ),
+        "group_allowed",
+    );
 }
 
 #[test]
