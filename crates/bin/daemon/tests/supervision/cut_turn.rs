@@ -485,11 +485,22 @@ async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented
         ],
     )
     .await?;
-    anyhow::ensure!(
-        started.status.success(),
-        "ryeos start failed: {}",
-        String::from_utf8_lossy(&started.stderr)
-    );
+    if !started.status.success() {
+        let inhibited = std::fs::read_to_string(
+            daemon
+                .state_path
+                .join(".ryeos/state/restart-inhibited.json"),
+        )
+        .unwrap_or_default();
+        let doctor = ryeos(&daemon, &["node", "doctor", "--app-root", &app_root]).await?;
+        anyhow::bail!(
+            "ryeos start failed: {}\n--- restart-inhibited.json ---\n{inhibited}\n--- node doctor ---\n{}{}\n--- daemon stderr tail ---\n{}",
+            String::from_utf8_lossy(&started.stderr),
+            String::from_utf8_lossy(&doctor.stdout),
+            String::from_utf8_lossy(&doctor.stderr),
+            daemon.stderr_tail(300),
+        );
+    }
     wait_ready(&daemon, "after the start").await?;
 
     // The run is the same run and ends under the new incarnation.
