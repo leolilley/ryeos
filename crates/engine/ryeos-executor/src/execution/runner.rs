@@ -6790,6 +6790,8 @@ pub async fn run_and_wait(
         finalized_direct,
         &mut prepared_plan,
         protocol,
+        &wait_cas_guard,
+        wait_preflighted.as_ref(),
     )?;
     let wait_requires_process_scope = with_host_access_containment(
         admitted_root_requires_process_scope(&wait_launch_metadata, state.isolation.is_enforced())?,
