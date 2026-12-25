@@ -547,3 +547,44 @@ fn an_act_on_a_node_with_no_log_starts_it_under_the_policys_window() {
         .unwrap();
     assert_eq!(node.entries().len(), 1);
 }
+
+#[test]
+fn settle_finishes_a_two_file_act_whose_head_write_failed_and_writes_no_second_entry() {
+    // A rotation's shape: the old file goes and the new one is put, as one
+    // act. The head cannot be written, so both files stay staged.
+    let node = node();
+    let old = ".ryeos/node/auth/authorized_keys/old.toml";
+    let new = ".ryeos/node/auth/authorized_keys/new.toml";
+    node.applier(10)
+        .write(
+            &mut node.applier(10).open_log().unwrap(),
+            file_act(old, None, b"old"),
+        )
+        .unwrap();
+    let applier = node.applier(11);
+    let mut log = applier.open_log().unwrap();
+    let head = authority_log_dir(&node.root).join("head.json");
+    let saved = head.with_extension("saved");
+    std::fs::rename(&head, &saved).unwrap();
+    std::fs::create_dir_all(&head).unwrap();
+    let act = Act {
+        kind: "grant_rotate".to_owned(),
+        actor: identity(1),
+        subject: None,
+        act: serde_json::json!({"rotation": true}),
+        writes: vec![
+            FileWrite::remove(old.into(), lillux::cas::sha256_hex(b"old")),
+            FileWrite::put(new.into(), b"new".to_vec(), None),
+        ],
+    };
+    assert!(applier.write(&mut log, act).is_err());
+    std::fs::remove_dir(&head).unwrap();
+    std::fs::rename(&saved, &head).unwrap();
+    // The crash took the old file before the new one was published.
+    let _ = std::fs::remove_file(node.root.join(old));
+    node.applier(12).settle().unwrap();
+    assert_eq!(std::fs::read(node.root.join(new)).unwrap(), b"new");
+    assert!(!node.root.join(old).exists());
+    assert_eq!(node.entries().len(), 2, "the settle writes no second entry");
+    assert!(node.pending().is_empty());
+}
