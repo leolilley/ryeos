@@ -168,14 +168,24 @@ fn a_head_that_is_not_a_link_of_the_chain_is_refused() {
     assert!(error.contains("completion_chain_head_mismatch"), "{error}");
 }
 
-#[test]
-fn a_restart_class_reseal_ends_the_chain_and_the_node_verifies_from_the_new_root() {
+/// A node with a successor whose live apply left its receipt.
+fn node_with_receipted_successor() -> (Node, String) {
     let node = sealed_node();
     add_registration(&node, "docs");
     let request = live_request(&node, "docs");
     ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
         .expect("write the successor");
-    let successor_digest = lillux::sha256_hex(&std::fs::read(completion(&node)).unwrap());
+    let digest = lillux::sha256_hex(&std::fs::read(completion(&node)).unwrap());
+    ryeos_node::init::write_test_fixture_apply_receipt(&node.app_root, &request)
+        .expect("record the apply receipt");
+    (node, digest)
+}
+
+#[test]
+fn a_restart_class_reseal_ends_the_chain_and_the_node_verifies_from_the_new_root() {
+    let (node, successor_digest) = node_with_receipted_successor();
+    ryeos_node::init::verify_init_completion(&node.app_root)
+        .expect("boot accepts the chain with its receipt");
     // `ryeos init` (and every root writer) writes a new root completion.
     common::fast_fixture::seal_initialized_state(&node.app_root).expect("reseal as a new root");
     let report = ryeos_node::init::verify_init_completion(&node.app_root)
@@ -191,6 +201,35 @@ fn a_restart_class_reseal_ends_the_chain_and_the_node_verifies_from_the_new_root
         ended.is_dir(),
         "the earlier chain is set aside by its last digest"
     );
+    let root: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(completion(&node)).unwrap()).unwrap();
+    assert_eq!(root["body"]["previous_completion_digest"], json!(null));
+}
+
+#[test]
+fn a_reseal_over_a_chain_whose_link_has_no_receipt_and_none_dropped_is_refused_like_boot() {
+    let node = sealed_node();
+    add_registration(&node, "docs");
+    let request = live_request(&node, "docs");
+    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
+        .expect("write the successor");
+    let head = std::fs::read(completion(&node)).unwrap();
+    let boot = verification_error(&node);
+    assert!(boot.contains("no receipt"), "{boot}");
+    let error = common::fast_fixture::seal_initialized_state(&node.app_root)
+        .expect_err("the reseal judges the chain as boot does");
+    assert!(format!("{error:#}").contains("no receipt"), "{error:#}");
+    assert_eq!(std::fs::read(completion(&node)).unwrap(), head);
+}
+
+#[test]
+fn a_receipt_the_ledger_dropped_by_age_is_accepted_by_boot_and_the_reseal_alike() {
+    let (node, _) = node_with_receipted_successor();
+    ryeos_node::init::write_test_fixture_aged_out_receipts(&node.app_root)
+        .expect("rotate the ledger past the receipt");
+    ryeos_node::init::verify_init_completion(&node.app_root)
+        .expect("boot reads the missing receipt as dropped");
+    common::fast_fixture::seal_initialized_state(&node.app_root).expect("the reseal agrees");
     let root: serde_json::Value =
         serde_json::from_slice(&std::fs::read(completion(&node)).unwrap()).unwrap();
     assert_eq!(root["body"]["previous_completion_digest"], json!(null));

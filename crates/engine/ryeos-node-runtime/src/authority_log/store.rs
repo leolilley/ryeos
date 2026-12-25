@@ -113,6 +113,18 @@ impl AuthorityLog {
             })?;
             entries.push(entry);
         }
+        for entry in &entries {
+            if entry.envelope.kind == CHECKPOINT_KIND
+                && let Some(body) = &entry.body
+                && let Err(error) = serde_json::from_value::<Checkpoint>(body.act.clone())
+            {
+                return Err(LogError::CheckpointOldForm {
+                    seq: entry.envelope.seq,
+                    reason: error.to_string(),
+                }
+                .into());
+            }
+        }
         verify_chain(&entries)?;
         let head = read_head(dir)?;
         if let Some(head) = &head {

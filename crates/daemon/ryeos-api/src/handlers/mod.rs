@@ -104,6 +104,7 @@ pub mod objects_has;
 pub mod objects_put;
 pub mod objects_stage_chunk;
 pub mod offline_operations;
+pub(crate) mod offline_stop_declaration;
 pub mod product_qualification_launch;
 pub mod project_apply_published;
 pub mod project_apply_snapshot;
@@ -313,7 +314,10 @@ pub const ALL: &[ServiceDescriptor] = &[
     models_set_routing::DESCRIPTOR,
     events_replay::DESCRIPTOR,
     events_chain_replay::DESCRIPTOR,
-    external_content_import::DESCRIPTOR,
+    external_content_import::FILESYSTEM,
+    external_content_import::RETAINED_RESULT,
+    external_content_import::RETAINED_BINDING,
+    external_content_import::RETAINED_PRODUCT,
     external_content_product_receive::DESCRIPTOR,
     external_content_product_offer::DESCRIPTOR,
     external_content_product_accept::DESCRIPTOR,
@@ -346,7 +350,9 @@ pub const ALL: &[ServiceDescriptor] = &[
     product_qualification_launch::CONTENT_DESCRIPTOR,
     external_content_activate::DESCRIPTOR,
     external_content_activation::DESCRIPTOR,
-    external_content_bind::DESCRIPTOR,
+    external_content_bind::INSTALLED,
+    external_content_bind::PROJECT_PRODUCT,
+    external_content_bind::SELECTED,
     external_content_rebind::BINDINGS_DESCRIPTOR,
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
@@ -392,6 +398,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     worker_placements::ABORT_DESCRIPTOR,
     bundle_install::DESCRIPTOR,
     bundle_pull::DESCRIPTOR,
+    bundle_pull::registry_index::DESCRIPTOR,
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
     bundle_stage_clear::DESCRIPTOR,

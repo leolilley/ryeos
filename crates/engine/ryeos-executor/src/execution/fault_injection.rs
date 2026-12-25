@@ -21,6 +21,11 @@ pub enum Site {
     Observe,
     /// Settling the reaped process fails.
     Settle,
+    /// A waited run fails after its thread id is fixed and before its thread
+    /// row is published.
+    PreThread,
+    /// The same point, failing as an unusable process scope does.
+    Scope,
 }
 
 impl Site {
@@ -30,6 +35,8 @@ impl Site {
             Site::Spawn => "spawn",
             Site::Observe => "observe",
             Site::Settle => "settle",
+            Site::PreThread => "pre_thread",
+            Site::Scope => "scope",
         }
     }
 
@@ -38,11 +45,15 @@ impl Site {
         static SPAWN: AtomicBool = AtomicBool::new(false);
         static OBSERVE: AtomicBool = AtomicBool::new(false);
         static SETTLE: AtomicBool = AtomicBool::new(false);
+        static PRE_THREAD: AtomicBool = AtomicBool::new(false);
+        static SCOPE: AtomicBool = AtomicBool::new(false);
         match self {
             Site::PreRuntime => &PRE_RUNTIME,
             Site::Spawn => &SPAWN,
             Site::Observe => &OBSERVE,
             Site::Settle => &SETTLE,
+            Site::PreThread => &PRE_THREAD,
+            Site::Scope => &SCOPE,
         }
     }
 }

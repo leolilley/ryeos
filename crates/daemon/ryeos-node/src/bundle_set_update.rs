@@ -79,6 +79,8 @@ pub struct StoppedBundleSetUpdateReport {
     pub catalog_rollback: Option<CatalogRollback>,
     pub selection_hash: String,
     pub installed_set_digest: String,
+    /// The signed-set digest the update applied.
+    pub bundle_set: String,
     pub actions: ExactSetActionCounts,
 }
 
@@ -110,6 +112,10 @@ pub struct PreparedStoppedBundleSetUpdate {
     pub plan: ExactSetPlan,
     pub apply: StoppedBundleSetApplyRequest,
     pub installed_set_digest: String,
+    /// The set a person signs for this update (bundle names and tree
+    /// digests), which the command prints so the key's holder sees what it
+    /// authorised.
+    pub bundle_set: String,
 }
 
 /// Immutable local deployment authority produced with the operator key. Both
@@ -170,6 +176,10 @@ pub fn load_current_consumer_publication_policy(
     )
 }
 
+/// The code of the refusal of an active-selection record the completion does
+/// not pin.
+pub const ACTIVE_SELECTION_UNPINNED: &str = "active_selection_unpinned";
+
 /// Reconstruct the exact installed generation map through the active
 /// selection's immutable CAS chain. Once a published selection exists, the
 /// mutable registry is never treated as generation authority.
@@ -188,6 +198,16 @@ pub fn load_active_published_set(
     else {
         return Ok(None);
     };
+    // The record is read only as the node's verified completion pins it, so a
+    // swapped file, or one with its catalog high-water lowered, is refused.
+    let pinned = crate::init::pinned_active_selection_digest(app_root)?;
+    if pinned.as_deref() != Some(active.digest()?.as_str()) {
+        bail!(
+            "{ACTIVE_SELECTION_UNPINNED}: the active bundle-selection record is not the one the \
+             node's completion pins; with the node stopped, restore the record the last update \
+             wrote, or re-run the update"
+        );
+    }
     let selection_value = ryeos_app::bundle_publication::PublicationObjectReader::get_object(
         cas,
         &active.selection_hash,
@@ -230,18 +250,42 @@ pub fn installed_generation_map(
         .collect()
 }
 
-/// Sign the exact local deployment decision. This is intentionally separate
-/// from publisher authorization: only the explicitly supplied operator key
-/// can authorize a published set for this node and policy generation.
+/// Read the key a stopped-node update is signed with, from the one explicit
+/// regular file its holder names. Its grant is judged next, before anything
+/// is signed.
+pub fn load_offline_update_signing_key(
+    key_path: &Path,
+) -> anyhow::Result<lillux::crypto::Ed25519SigningKey> {
+    require_explicit_private_key(key_path)?;
+    let signer = ryeos_node_runtime::identity::NodeIdentity::load(key_path)
+        .context("load explicit offline deployment-selection signer")?;
+    Ok(signer.signing_key().clone())
+}
+
+/// Sign the exact local deployment decision with `judged`, the key whose
+/// grant was judged for `node.bundle.replace` before this call. This is
+/// separate from publisher authorization: only a key holding that grant can
+/// select a published set for this node and policy generation.
 pub fn prepare_offline_deployment_selection(
-    operator_key_path: &Path,
+    judged: &crate::apply_authority::JudgedKey<'_>,
     coordinate: &ResolvedSetCoordinate,
     input: OfflineDeploymentSelectionInput,
 ) -> anyhow::Result<OfflineDeploymentSelection> {
-    require_explicit_private_key(operator_key_path)?;
-    let signer = ryeos_node_runtime::identity::NodeIdentity::load(operator_key_path)
-        .context("load explicit offline deployment-selection signer")?;
-    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&signer);
+    let signer =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(judged.key().clone())?;
+    sign_deployment_selection(&signer, coordinate, input, None)
+}
+
+/// The selection and its authorization, signed by `signer`. `applied_update`
+/// is the evidence a node-signed selection carries to name the request that
+/// stands behind it; the operator's own carries none.
+pub(crate) fn sign_deployment_selection(
+    signer: &ryeos_node_runtime::identity::NodeIdentity,
+    coordinate: &ResolvedSetCoordinate,
+    input: OfflineDeploymentSelectionInput,
+    applied_update: Option<serde_json::Value>,
+) -> anyhow::Result<OfflineDeploymentSelection> {
+    let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(signer);
     let selection = NodeBundleSelection {
         schema: NODE_BUNDLE_SELECTION_SCHEMA.to_owned(),
         kind: NODE_BUNDLE_SELECTION_KIND.to_owned(),
@@ -260,23 +304,27 @@ pub fn prepare_offline_deployment_selection(
     let selection_hash =
         lillux::cas::sha256_hex(lillux::canonical_json(&selection_value)?.as_bytes());
     let catalog_rollback = serde_json::to_value(&input.catalog_rollback)?;
+    let mut evidence = serde_json::json!({
+        "catalog_publication_attestation_hash": coordinate.catalog_publication_attestation_hash,
+        "catalog_publication_hash": coordinate.catalog_publication_hash,
+        "catalog_publication_sequence": input.catalog_publication_sequence,
+        "catalog_snapshot_hash": coordinate.catalog_snapshot_hash,
+        "set_attestation_hash": coordinate.set_attestation_hash,
+        "set_hash": coordinate.set_hash,
+        // The signature over an allowed rollback is its durable record; the
+        // transaction journal is consumed on commit.
+        "catalog_rollback": catalog_rollback,
+    });
+    if let Some(applied) = applied_update {
+        evidence[ryeos_app::bundle_publication::consumer::APPLIED_UPDATE_EVIDENCE_KEY] = applied;
+    }
     let authorization = Attestation::unsigned(
         selection_hash.clone(),
         ryeos_app::bundle_publication::consumer::DEPLOYMENT_SELECTION_CLAIM.to_owned(),
         ryeos_app::bundle_publication::consumer::BUNDLE_DEPLOYMENT_POLICY.to_owned(),
         input.issued_at,
         None,
-        serde_json::json!({
-            "catalog_publication_attestation_hash": coordinate.catalog_publication_attestation_hash,
-            "catalog_publication_hash": coordinate.catalog_publication_hash,
-            "catalog_publication_sequence": input.catalog_publication_sequence,
-            "catalog_snapshot_hash": coordinate.catalog_snapshot_hash,
-            "set_attestation_hash": coordinate.set_attestation_hash,
-            "set_hash": coordinate.set_hash,
-            // The operator's signature over an allowed rollback is its
-            // durable record; the transaction journal is consumed on commit.
-            "catalog_rollback": catalog_rollback,
-        }),
+        evidence,
     )
     .sign(&signer)?;
     let authorization_value = serde_json::to_value(&authorization)?;
@@ -288,6 +336,27 @@ pub fn prepare_offline_deployment_selection(
         authorization,
         authorization_hash,
     })
+}
+
+/// Sign the deployment decision of an update the person asked for with a
+/// signed request. The node signs it, and the evidence names the request and
+/// its signer so a verifier can ask whether that request was applied.
+pub fn prepare_request_signed_deployment_selection(
+    node: &ryeos_node_runtime::identity::NodeIdentity,
+    request_digest: &str,
+    signer_fingerprint: &str,
+    coordinate: &ResolvedSetCoordinate,
+    input: OfflineDeploymentSelectionInput,
+) -> anyhow::Result<OfflineDeploymentSelection> {
+    sign_deployment_selection(
+        node,
+        coordinate,
+        input,
+        Some(serde_json::json!({
+            "request_digest": request_digest,
+            "signer_fingerprint": signer_fingerprint,
+        })),
+    )
 }
 
 pub trait StoppedBundleSetUpdateAuthority {
@@ -353,11 +422,12 @@ pub async fn update_stopped_bundle_set(
         catalog_rollback: prepared.apply.catalog_rollback,
         selection_hash,
         installed_set_digest: prepared.installed_set_digest,
+        bundle_set: prepared.bundle_set,
         actions: counts,
     })
 }
 
-fn bind_requested_coordinate(
+pub fn bind_requested_coordinate(
     requested: &BundleSetUpdateSelection,
     resolved: &ResolvedSetCoordinate,
 ) -> anyhow::Result<()> {
@@ -636,6 +706,7 @@ mod catalog_rollback_tests {
                     actions: Vec::new(),
                 },
                 installed_set_digest: hash('7'),
+                bundle_set: hash('8'),
             })
         }
 
@@ -757,5 +828,88 @@ mod catalog_rollback_tests {
         assert!(!parsed.allow_catalog_rollback);
         document["allow_catalog_rollback"] = serde_json::Value::Bool(true);
         assert!(serde_json::from_value::<StoppedBundleSetUpdateRequest>(document).is_err());
+    }
+
+    /// The active-selection record has one reader, the loader that checks the
+    /// completion's pin, and one writer. No other source file touches it.
+    #[test]
+    fn only_the_loader_and_the_transaction_touch_the_active_selection_record() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    if text.contains("ActiveBundleSelectionStore")
+                        || text.contains("active_selection_path")
+                    {
+                        found.push(path.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        walk(&crates, &mut found);
+        let allowed = [
+            "ryeos-app/src/bundle_set_transaction.rs",
+            "ryeos-node/src/bundle_set_apply.rs",
+            "ryeos-node/src/bundle_set_update.rs",
+            "bin/daemon/src/test_support/respawn_retry.rs",
+            "bin/daemon/tests/bundle_runtime/update_chain_e2e.rs",
+        ];
+        let stray: Vec<_> = found
+            .iter()
+            .filter(|path| !allowed.iter().any(|ok| path.contains(ok)))
+            .collect();
+        assert!(stray.is_empty(), "reads the active selection: {stray:?}");
+    }
+
+    /// The completion file is written by the init flow (a root), the chain
+    /// publisher (every successor) and the transaction's rollback (the old
+    /// bytes), and by test fixtures listed below. No other source file that names its path writes a file.
+    #[test]
+    fn nothing_else_writes_the_completion_file() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "target") {
+                        walk(&path, found);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    if text.contains("init_completion_path")
+                        && (text.contains("atomic_write") || text.contains("fs::write"))
+                    {
+                        found.push(path.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        walk(&crates, &mut found);
+        let allowed = [
+            "ryeos-app/src/bundle_set_transaction.rs",
+            "ryeos-node/src/bundle_set_update.rs",
+            "ryeos-node/src/init.rs",
+            "ryeos-node/src/init/completion_chain.rs",
+            "ryeos-node/src/bundle_set_update_outcome.rs",
+            "ryeos-api/src/remote/bundle_set_update.rs",
+            "ryeos-node-runtime/src/act_applier/tests.rs",
+            // Test fixtures that plant a completion, a seal or a document
+            // signed by a key, to read what the node does with it.
+            "ryeos-node/src/init/completion_seal_tests.rs",
+            "ryeos-node/src/init/genesis_init_tests.rs",
+        ];
+        let stray: Vec<_> = found
+            .iter()
+            .filter(|path| !allowed.iter().any(|ok| path.contains(ok)))
+            .collect();
+        assert!(stray.is_empty(), "writes the completion file: {stray:?}");
     }
 }

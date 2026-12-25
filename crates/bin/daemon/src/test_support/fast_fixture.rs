@@ -157,6 +157,11 @@ pub enum FastFixtureProfile {
     /// default Development fixture runs `local`, whose enforced isolation
     /// refuses `sessions:trusted_process_group`.
     DevelopmentHosted,
+    /// The Standard composition initialized under its `local` host class, the
+    /// namespace sandbox with enforced filesystem isolation. The default
+    /// fixtures run `local_unconfined`, whose isolation is disabled and which
+    /// refuses a realization-member command. A test opts in to this one.
+    StandardLocal,
     /// The shipped `release-authority` composition: Core, the bundle-release
     /// bundle and the bundles its release graphs run.
     ReleaseAuthority,
@@ -171,7 +176,7 @@ impl FastFixtureProfile {
             Self::Core => "core",
             Self::CoreScheduling => "core-scheduling",
             Self::CoreKnowledge => "core-knowledge",
-            Self::Standard => "standard",
+            Self::Standard | Self::StandardLocal => "standard",
             Self::StandardCentralAuth => "standard-central-auth",
             Self::Development | Self::DevelopmentHosted => "development",
             Self::ReleaseAuthority => "release-authority",
@@ -186,6 +191,7 @@ impl FastFixtureProfile {
             Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
             Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
             Self::Standard
+            | Self::StandardLocal
             | Self::StandardCentralAuth
             | Self::Development
             | Self::DevelopmentHosted
@@ -207,6 +213,15 @@ impl FastFixtureProfile {
                     declared.join(", ")
                 );
                 Ok("hosted")
+            }
+            Self::StandardLocal => {
+                anyhow::ensure!(
+                    declared.contains(&"local"),
+                    "profile {} declares no local host class; it declares {}",
+                    self.name(),
+                    declared.join(", ")
+                );
+                Ok("local")
             }
             _ => fixture_host_class(declared),
         }
@@ -691,6 +706,49 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
         fs::write(&operator_grant, bytes).context("put back the test's operator grant")?;
     }
     sealed
+}
+
+/// Give a node that has not sealed its completion the authority-log entries a
+/// real first run leaves: the node's own grant and the operator's, each logged
+/// by the function `ryeos init` logs its genesis grants with. Call it before
+/// [`seal_initialized_state`]; that step then finds the operator's grant
+/// already written and leaves it alone.
+pub fn log_genesis_for_operator(state_path: &Path) -> Result<()> {
+    let operator = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
+            .operator_signing_key_path(),
+    )
+    .context("load the fixture operator key")?;
+    let node = lillux::crypto::load_signing_key(
+        &state_path
+            .join(AI_DIR)
+            .join("node/identity/private_key.pem"),
+    )
+    .context("load the fixture node key")?;
+    write_authorized_key_with_capabilities(
+        state_path,
+        &operator,
+        &node,
+        &operator_first_holder_capabilities(),
+    )
+    .context("write the fixture operator's grant")?;
+    write_authorized_key_with_capabilities(state_path, &node, &node, &[])
+        .context("write the fixture node's own grant")?;
+    let fingerprint =
+        |key: &Ed25519SigningKey| lillux::signature::compute_fingerprint(&key.public_key());
+    let (node_fp, operator_fp) = (fingerprint(&node), fingerprint(&operator));
+    let (node_id, operator_id) = (solo_identity(&node_fp)?, solo_identity(&operator_fp)?);
+    ryeos_node::init::genesis::log_fixture_genesis(
+        state_path,
+        &node,
+        (&node_id, &node_fp),
+        (&operator_id, &operator_fp),
+        &ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 90 * 86_400,
+            envelope_retention_secs: 400 * 86_400,
+            max_bytes: 1 << 30,
+        },
+    )
 }
 
 /// Write a `kind: node` bundle record registering the core
@@ -1209,6 +1267,36 @@ pub fn write_authorized_key_with_scopes(
     write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
 }
 
+/// Record `key` as an operator signer in the node's signer registry, through
+/// the registry's own writer: the second act a key that signs node documents
+/// needs beside its grant. `node_sk` MUST be the node identity.
+pub fn record_operator_signer(
+    state_path: &Path,
+    key: &Ed25519SigningKey,
+    node_sk: &Ed25519SigningKey,
+) -> Result<()> {
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state_path),
+    )?;
+    let operator = lillux::signature::compute_fingerprint(&key.public_key());
+    ryeos_node::trust_registry::apply_change(
+        state_path,
+        &lock,
+        &ryeos_node::trust_registry::Actor {
+            node_key: node_sk,
+            operator: &operator,
+            request_digest: "fast-fixture-record-signer",
+        },
+        &ryeos_node::trust_registry::Change::Pin {
+            key: key.public_key(),
+            label: "fast-fixture-signer".to_owned(),
+            role: ryeos_engine::trust::SignerRole::Operator,
+            scope: ryeos_engine::trust::SignerScope::operator_default(),
+        },
+    )?;
+    Ok(())
+}
+
 /// Like [`write_authorized_key_with_scopes`] with each capability's scope
 /// stated, for tests that judge scope own against another identity's record.
 /// `signer_sk` MUST be the node identity.
@@ -1328,6 +1416,11 @@ fn materialize_seed_node_policy_generation(
             selected_profile.name()
         )
     })?;
+    // The product's own host check, as `ryeos init` runs it before it mints a
+    // key: a host that cannot give the enforced class a user namespace fails
+    // the harness start with `init_host_check_refused`, naming the cause and
+    // the cure, not a readiness timeout. Classes that do not enforce pass.
+    ryeos_node::init::require_profile_host_check(selected_profile.name(), &profile)?;
     let isolation = profile
         .policies
         .get_mut("isolation")
@@ -1762,4 +1855,32 @@ fn fixture_substrate_digest() -> Result<String> {
     }
     ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
         .context("compute the fixture's native substrate digest")
+}
+
+#[cfg(test)]
+mod host_class_tests {
+    use super::FastFixtureProfile;
+
+    #[test]
+    fn selecting_local_from_a_profile_that_declares_it_gives_local() {
+        let class = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(class, "local");
+        // The default selection of the same profile stays unconfined.
+        let default = FastFixtureProfile::Standard
+            .host_class(["hosted", "local", "local_unconfined"])
+            .unwrap();
+        assert_eq!(default, "local_unconfined");
+    }
+
+    #[test]
+    fn a_profile_that_does_not_declare_local_is_refused_naming_the_class() {
+        let error = FastFixtureProfile::StandardLocal
+            .host_class(["hosted", "local_unconfined"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("declares no local host class"), "{error}");
+        assert!(error.contains("hosted, local_unconfined"), "{error}");
+    }
 }

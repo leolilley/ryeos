@@ -111,6 +111,11 @@ pub(super) struct BundleState {
 }
 
 impl BundleState {
+    /// Where the active-selection record lives, for the tests that plant one.
+    pub(super) fn selection_path(app_root: &Path) -> PathBuf {
+        ryeos_app::bundle_set_transaction::active_selection_path(app_root)
+    }
+
     pub(super) fn of(app_root: &Path) -> Self {
         use ryeos_app::bundle_set_transaction as set;
         let read = |path: PathBuf| std::fs::read(path).ok();
@@ -122,7 +127,7 @@ impl BundleState {
         transactions.sort();
         Self {
             journal: read(set::journal_path(app_root)),
-            selection: read(set::active_selection_path(app_root)),
+            selection: read(Self::selection_path(app_root)),
             init_completion: read(set::init_completion_path(app_root)),
             transactions,
         }

@@ -23,7 +23,8 @@ pub struct Request {
     /// Only the moves with this peer, named by its configured remote name.
     #[serde(default)]
     pub peer: Option<String>,
-    /// Only the moves of this project (its name).
+    /// Only the moves of this project, named by its whole identity
+    /// (`pid:v1:<owner>/<name>`): the moves the node recorded under exactly it.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -36,11 +37,11 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         let project = req
             .project
             .as_deref()
-            .map(ryeos_state::project_identity::ProjectName::new)
+            .map(str::parse::<ryeos_state::project_identity::ProjectIdentity>)
             .transpose()
             .map_err(|error| {
                 ryeos_app::handler_error::typed_refusal(
-                    "project_name_invalid",
+                    "project_identity_invalid",
                     400,
                     format!("{error:#}"),
                 )

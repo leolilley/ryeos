@@ -1173,7 +1173,6 @@ mod tests {
             request: RawRequest::default(),
             source_file: PathBuf::from("/tmp/ryeos-email/.ryeos/node/routes/click.yaml"),
             authority: None,
-            public: false,
             required_caps: Vec::new(),
         }
     }

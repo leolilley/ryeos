@@ -955,6 +955,7 @@ fn rejected_verified_sync_payload_cannot_poison_a_same_process_retry() {
     store
         .with_state_db(|db| {
             db.create_sync_job(&ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.to_owned(),
                 operation_type: "verified_sync_retry".to_owned(),
                 operation: serde_json::json!({
@@ -1162,6 +1163,7 @@ fn target_abort_claim_is_durable_for_existing_prepared_job_and_hash_exact() {
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                         .to_owned(),
@@ -1178,6 +1180,7 @@ fn target_abort_claim_is_durable_for_existing_prepared_job_and_hash_exact() {
         })
         .unwrap();
     let request = ryeos_state::NewSyncJob {
+        project_identity: None,
         job_id: job_id.clone(),
         operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
         operation: operation.to_value().unwrap(),
@@ -1288,6 +1291,7 @@ fn active_source_handoff_query_fails_closed_on_duplicate_placement_owner() {
             .with_state_db(|db| {
                 db.create_sync_job_with_initial_progress(
                     &ryeos_state::NewSyncJob {
+                        project_identity: None,
                         job_id: format!("worker-handoff-source:{}", operation.operation_id),
                         operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                             .to_owned(),
