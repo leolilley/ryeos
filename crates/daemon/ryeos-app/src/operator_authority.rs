@@ -349,12 +349,7 @@ pub fn admitted_operator_authority_digest(
     state: &AppState,
     operator_fingerprint: &str,
 ) -> anyhow::Result<String> {
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        operator_fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?
-    .ok_or_else(|| anyhow::anyhow!("operator grant was revoked"))?;
+    let grant = current_grant(state, operator_fingerprint, "durable operation owner")?;
     match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
             require_operator_key(
@@ -406,6 +401,37 @@ pub fn admitted_binding_owner_authority_for_principal(
     admitted_operator_authority_for_named_role(state, operator_principal, "binding owner")
 }
 
+/// The current node-signed grant of `fingerprint`, or the reason there is none:
+/// the grants directory is absent, or it holds no file for this key. A grant
+/// that was revoked is a typed error from the load itself. The path stays in
+/// the daemon's own log; the caller's text carries no path.
+fn current_grant(
+    state: &AppState,
+    fingerprint: &str,
+    subject: &str,
+) -> anyhow::Result<ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant> {
+    let directory = &state.config.authorized_keys_dir;
+    if let Some(grant) = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        directory,
+        &state.identity,
+    )? {
+        return Ok(grant);
+    }
+    let directory_present = matches!(lillux::PinnedDirectory::open(directory), Ok(Some(_)));
+    tracing::warn!(
+        subject,
+        fingerprint,
+        directory = %directory.display(),
+        directory_present,
+        "no current grant for the key"
+    );
+    if directory_present {
+        bail!("no grant file for the {subject} key")
+    }
+    bail!("the grants directory is absent, so the {subject} key has no grant")
+}
+
 fn admitted_operator_authority_for_named_role(
     state: &AppState,
     operator_principal: &str,
@@ -417,12 +443,7 @@ fn admitted_operator_authority_for_named_role(
     if let Err(error) = lillux::crypto::Fingerprint::parse(operator_fingerprint) {
         bail!("{role} principal is not canonical: {error}");
     }
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        operator_fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?
-    .ok_or_else(|| anyhow::anyhow!("{role} operator grant was revoked"))?;
+    let grant = current_grant(state, operator_fingerprint, role)?;
     let origin_site_id = match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
             require_operator_key(
@@ -499,12 +520,7 @@ pub fn retained_admitted_operator_authority(
     if let Err(error) = lillux::crypto::Fingerprint::parse(operator_fingerprint) {
         bail!("retained operator fingerprint is not canonical: {error}");
     }
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-        operator_fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?
-    .ok_or_else(|| anyhow::anyhow!("retained operator grant was revoked"))?;
+    let grant = current_grant(state, operator_fingerprint, "retained binding owner")?;
     match grant.principal_class {
         AuthorizedKeyPrincipalClass::LocalClient => {
             require_operator_key(

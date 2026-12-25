@@ -224,6 +224,10 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
             config.authorized_keys_dir.display()
         )
     })?;
+    tracing::info!(
+        directory = %config.authorized_keys_dir.display(),
+        "grants are read from this directory"
+    );
 
     Ok(())
 }

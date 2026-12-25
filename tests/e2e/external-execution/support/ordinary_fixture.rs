@@ -687,7 +687,24 @@ pub async fn ordinary_recorded_pass_of(
         // holds, wherever it sits under the state path.
         let requested_by = detail["thread"]["requested_by"].as_str().unwrap_or("");
         let owner_file = format!("{}.toml", requested_by.trim_start_matches("fp:"));
-        let mut stack = vec![(fixture.harness.state_path.clone(), 0usize)];
+        let search_root = fixture
+            .harness
+            .state_path
+            .parent()
+            .map_or_else(|| fixture.harness.state_path.clone(), Path::to_path_buf);
+        eprintln!(
+            "recorded external node config at {}: {}",
+            fixture.harness.state_path.display(),
+            std::fs::read_to_string(
+                fixture
+                    .harness
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/config.yaml")
+            )
+            .unwrap_or_else(|error| format!("unreadable: {error}"))
+        );
+        let mut stack = vec![(search_root, 0usize)];
         while let Some((dir, depth)) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
