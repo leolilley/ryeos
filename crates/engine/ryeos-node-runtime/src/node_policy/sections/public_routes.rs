@@ -9,6 +9,15 @@
 //! set aside at route load. Each shipped profile names the keyless routes of
 //! the bundles it installs.
 //!
+//! The route file's own `limits.concurrent_max` is enforced too: a request
+//! is held to both, so the lower applies, and a `concurrent_max` here above
+//! the route's own changes nothing (doctor's `public_routes` row shows each
+//! route where the two differ, with the one that applies). A byte limit is
+//! charged on a body's exact length before it is sent, so a keyless route
+//! whose answer streams (the channel stream) takes `daily_bytes: null`; one
+//! given a number is set aside when the route table is composed,
+//! `public_route_byte_limit_on_stream`.
+//!
 //! Schema 1 (which named only routes signed `public: true`, with a required
 //! byte limit) is no longer read: a stored schema 1 section is refused by its
 //! number, as every section stored at an older schema is.

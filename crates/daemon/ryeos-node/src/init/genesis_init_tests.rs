@@ -57,6 +57,7 @@ fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
         entropy_contribution: None,
         supplied_key: Some(supplied),
         holders: Vec::new(),
+        confirm_first_holder_scope_additions: None,
     }
 }
 
@@ -398,8 +399,8 @@ fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let subjects: Vec<_> = log
         .entries()
         .iter()
+        .filter(|entry| entry.envelope.kind == genesis::GENESIS_GRANT_KIND)
         .map(|entry| {
-            assert_eq!(entry.envelope.kind, genesis::GENESIS_GRANT_KIND);
             let body = entry.body.as_ref().expect("a kept body");
             assert_eq!(body.actor, genesis.node.identity);
             body.subject.clone().expect("a subject")
@@ -408,7 +409,14 @@ fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let mut expected = vec![genesis.node.identity.clone()];
     expected.extend(genesis.holders.iter().map(|holder| holder.identity.clone()));
     assert_eq!(subjects, expected);
-    assert_eq!(log.head().unwrap().body.seq, expected.len() as u64);
+    // The grants come first; what follows is init's admission of the bundles.
+    assert!(
+        log.entries()[expected.len()..]
+            .iter()
+            .all(|entry| entry.envelope.kind
+                == ryeos_node_runtime::bundle_admission::BUNDLE_INSTALL_KIND)
+    );
+    assert_eq!(log.head().unwrap().body.seq, log.entries().len() as u64);
     // Each entry's after is the digest of the grant file it issued.
     let keys = std::iter::once(&genesis.node.key).chain(genesis.holders.iter().map(|h| &h.key));
     for (entry, key) in log.entries().iter().zip(keys) {
@@ -450,6 +458,16 @@ fn cut_authority_log(state: &Path, keep: usize) {
 /// before completing leaves it: genesis is admitted only then.
 fn as_if_first_run_crashed(state: &Path) {
     fs::remove_file(state.join(".ryeos/config/onboarding/init-completion.json")).unwrap();
+    // The crash came before init admitted any bundle, so the log holds only
+    // the genesis grants.
+    let dir = ryeos_node_runtime::authority_log::authority_log_dir(state);
+    let log = fs::read_to_string(dir.join("log.jsonl")).unwrap();
+    let genesis = log
+        .lines()
+        .take_while(|line| line.contains(genesis::GENESIS_GRANT_KIND))
+        .count();
+    cut_authority_log(state, genesis);
+    rewrite_genesis_log(state).unwrap();
 }
 
 fn rewrite_genesis_log(state: &Path) -> Result<()> {
@@ -704,6 +722,7 @@ fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCere
         entropy_contribution: None,
         supplied_key: None,
         holders,
+        confirm_first_holder_scope_additions: None,
     }
 }
 
@@ -877,4 +896,346 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
             "{field}: {error:#}"
         );
     }
+}
+
+#[test]
+fn an_init_admits_the_commands_of_every_installed_bundle_and_an_upgrade_restores_lost_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let key = node.public_key();
+    let core = state.join(".ryeos/bundles/core");
+    let commands = ryeos_node_runtime::bundle_admission::command_items(&core).unwrap();
+    assert!(!commands.is_empty(), "core ships command items");
+    let record = ryeos_node_runtime::bundle_admission::read_record(&state, "core", &key)
+        .expect("a first init writes core's record");
+    assert_eq!(record.commands, commands);
+    let entries = |state: &Path| {
+        ryeos_node_runtime::act_applier::Applier {
+            app_root: state,
+            held: &ryeos_node_runtime::state_lock::StateLock::acquire(
+                &ryeos_node_runtime::state_lock::default_lock_path(state),
+            )
+            .unwrap(),
+            node_key: &node,
+            retention: None,
+            now: 1,
+        }
+        .entries()
+        .unwrap()
+        .iter()
+        .filter(|entry| {
+            entry.envelope.kind == ryeos_node_runtime::bundle_admission::BUNDLE_INSTALL_KIND
+        })
+        .count()
+    };
+    let logged = entries(&state);
+    assert!(logged >= 1);
+
+    // A rerun that finds every record current writes nothing.
+    run_init(&make_opts(&state)).expect("init again");
+    assert_eq!(entries(&state), logged);
+
+    // An upgraded node whose records are missing gets them from the init the
+    // upgrade runs, for the bundles it already holds.
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    assert!(
+        ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
+    );
+    run_init(&make_opts(&state)).expect("the upgrade's init");
+    let restored = ryeos_node_runtime::bundle_admission::read_record(&state, "core", &key)
+        .expect("the upgrade's init writes the record again");
+    assert_eq!(restored.commands, commands);
+}
+
+fn init_policy_authority(
+    state: &Path,
+) -> ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority {
+    let node =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(state)).unwrap();
+    ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(state, &node)
+        .unwrap()
+}
+
+#[test]
+fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_command_needs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let key = node.public_key();
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    let authority = init_policy_authority(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    // The node's own grant holds the node-own role, which carries no
+    // command-registration capability.
+    let unadmitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        identity.fingerprint(),
+        &authority,
+    )
+    .unwrap();
+    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
+    assert_eq!(unadmitted[0].bundle, "core");
+    assert!(
+        unadmitted[0].code == "bundle_command_capability_missing"
+            && unadmitted[0].reason.contains("ryeos.register.command.")
+            && unadmitted[0].repair.contains("ryeos bundle install"),
+        "{unadmitted:?}"
+    );
+    assert!(!record.exists(), "a refused bundle writes no record");
+    assert!(
+        ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
+    );
+    // The first holder's grant covers them, so the same call admits.
+    let admitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        &report.user_key_fingerprint,
+        &authority,
+    )
+    .unwrap();
+    assert!(admitted.is_empty(), "{admitted:?}");
+    assert!(record.exists());
+}
+
+#[test]
+fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    fs::remove_file(
+        state
+            .join(".ryeos/node/auth/authorized_keys")
+            .join(format!("{}.toml", report.user_key_fingerprint)),
+    )
+    .unwrap();
+    let authority = init_policy_authority(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    let applier = ryeos_node_runtime::act_applier::Applier {
+        app_root: &state,
+        held: &lock,
+        node_key: &node,
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    };
+    let head_before = applier.head().unwrap();
+    let unadmitted = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        &report.user_key_fingerprint,
+        &authority,
+    )
+    .unwrap();
+    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
+    assert_eq!(unadmitted[0].bundle, "core");
+    assert_eq!(
+        unadmitted[0].code,
+        ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
+    );
+    assert!(
+        unadmitted[0].reason.contains("holds no grant")
+            && unadmitted[0].repair.contains("no other identity"),
+        "{unadmitted:?}"
+    );
+    assert!(!record.exists(), "no record is written");
+    assert_eq!(
+        applier.head().unwrap(),
+        head_before,
+        "the authority log is unchanged"
+    );
+}
+
+#[test]
+fn the_shared_scan_names_the_lost_first_holder_grant_and_counts_no_node_own_grant_as_another_installer()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let policy = init_policy_authority(&state).runtime_policy();
+    let names = installed_bundle_names(&state).unwrap();
+    let grants = state.join(".ryeos/node/auth/authorized_keys");
+    fs::remove_file(grants.join(format!("{}.toml", report.user_key_fingerprint))).unwrap();
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    let scan = ryeos_node_runtime::bundle_admission::scan_installed_bundles(
+        &state,
+        &identity,
+        &node.public_key(),
+        &report.user_key_fingerprint,
+        &policy,
+        &names,
+    )
+    .unwrap();
+    assert!(scan.installer.is_none() && scan.would_admit.is_empty());
+    let core = scan.not_admitted.iter().find(|left| left.bundle == "core");
+    let core = core.expect("core is reported");
+    assert_eq!(
+        core.code,
+        ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
+    );
+    assert!(core.repair.contains("no other identity"), "{core:?}");
+}
+
+#[test]
+fn a_first_holder_grant_that_states_no_custody_still_admits_core() {
+    // A grant written before custody was stated on issuance carries none; the
+    // node finds where the operator key is held (on its own volume), so the
+    // full role's custody condition is met.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let keys_dir = ryeos_engine::roots::RuntimeRoot::new(state.clone()).authorized_keys_dir();
+    let fingerprint = &report.user_key_fingerprint;
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
+    let held = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        &keys_dir,
+        &identity,
+    )
+    .unwrap()
+    .expect("the first holder's grant");
+    let node_principal = ryeos_node_runtime::identity::identity_of_key(
+        &TrustStore::load_node_registry(&state).unwrap(),
+        identity.fingerprint(),
+    )
+    .unwrap();
+    super::genesis::write_genesis_grant(
+        &keys_dir,
+        &held.public_key,
+        &held.content,
+        None,
+        &node_principal,
+        &node,
+        &lillux::time::iso8601_now(),
+        None,
+    )
+    .unwrap();
+    let held = ryeos_node_runtime::identity::load_verified_authorized_key(
+        fingerprint,
+        &keys_dir,
+        &identity,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        held.issued.custody.is_none(),
+        "the rewritten grant states no custody"
+    );
+    let record = state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+        "core",
+    ));
+    fs::remove_file(&record).unwrap();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    let left = bundle_admit::admit_installed_bundles(
+        &state,
+        &lock,
+        &node,
+        &identity,
+        fingerprint,
+        &init_policy_authority(&state),
+    )
+    .unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(record.exists());
+}
+
+#[test]
+fn a_node_started_before_init_sets_core_commands_aside_and_init_recovers_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let load = || {
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: &state,
+            trust_store: &trust,
+        }
+        .load_bundle_section()
+        .unwrap();
+        ryeos_app::node_config::loader::NodeConfigLoader {
+            app_root: &state,
+            trust_store: &trust,
+        }
+        .load_full(
+            &ryeos_app::node_config::NodeConfigTable::new(),
+            &records,
+            &init_policy_authority(&state),
+            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        )
+        .expect("the node still loads")
+    };
+    let admitted = load();
+    assert!(admitted.unadmitted_commands.is_empty());
+    let registered = admitted.commands.len();
+    assert!(registered > 0);
+
+    fs::remove_file(
+        state.join(ryeos_node_runtime::bundle_admission::record_relative_path(
+            "core",
+        )),
+    )
+    .unwrap();
+    let before_init = load();
+    assert!(before_init.commands.len() < registered);
+    assert!(
+        before_init
+            .unadmitted_commands
+            .iter()
+            .all(|command| command.bundle == "core"
+                && command.code() == "bundle_command_not_admitted"),
+        "doctor's bundle_commands row lists exactly core's commands"
+    );
+    assert_eq!(
+        before_init.unadmitted_commands.len(),
+        registered - before_init.commands.len()
+    );
+
+    run_init(&make_opts(&state)).expect("init recovers it");
+    let recovered = load();
+    assert!(recovered.unadmitted_commands.is_empty());
+    assert_eq!(recovered.commands.len(), registered);
 }

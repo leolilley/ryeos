@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T21:13:07Z:5c9d09b558afac3899b66590e65d9bbc896f21effb9b0b9dba3644cc5b37965a:ed25519.OXL3U5VRgUX3SZfIzE1sS/dZowDaCgfi2oE56kDpwFJpPqErLjYuVISUAKEZU+eihze+ENgoGmOeq5utvK6pCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:6a2ee34eae8b79228cb483175d7e0d996e555bc7b5d3c370876e6e4dabee32b3:ed25519.9egfYvXnqBCeo/MBQXzlANKxutb5kJ9l/Lh2f+utjX2sBHBuJ2f96Xzu9P2fRC9R02J2QLNqqPsra7Zr5XXlBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -94,7 +94,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -162,28 +162,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      codex:
-        - ryeos.register.command.root.codex
-      opencode: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
   execution:
     schema: 4
     max_live_fanout: 8
@@ -649,7 +627,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -697,6 +675,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

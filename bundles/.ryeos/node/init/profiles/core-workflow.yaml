@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T21:13:07Z:8bb03abaa8a55e8775a55a56c6276822792f0018c132c6dca2a7ecd1c342cb5e:ed25519.5plDatqzw2g3xLBqfkzoR1+tu363YpZ+sayAr3Vfyt+WsS6/FCymHYRCEjeHDtzosuk3QHGuATmBq9M8LLibCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:33e134dd638c7533abf0c4941f32a423ceb990e5c68923ab1f90c3e946a32705:ed25519.qqHf7q2yZwullCLdD4BMygWNbx5WcexXrsqFDfo4CHRbcDZATw0PvhJvnD/w7Wl8qmkLcnoKohp3mrqkHSmICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -92,7 +92,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -155,20 +155,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
   execution:
     schema: 4
     max_live_fanout: 8
@@ -618,7 +604,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -669,6 +655,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

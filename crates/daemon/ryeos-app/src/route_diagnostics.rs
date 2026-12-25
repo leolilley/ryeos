@@ -22,6 +22,10 @@ pub struct RouteDiagnosticEntry {
     pub response_mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_source: Option<String>,
+    /// The route file's own `limits.concurrent_max`. For a keyless route the
+    /// node's `public_routes` limit applies too, and the lower of the two
+    /// wins.
+    pub concurrent_max: u32,
 }
 
 /// A keyless route the node left out at boot, and why.
@@ -99,6 +103,7 @@ mod tests {
                 source_file: "/x/execute.yaml".into(),
                 response_mode: "execute".into(),
                 response_source: None,
+                concurrent_max: 100,
             }],
             vec![SkippedRouteDiagnostic {
                 id: "public/front".into(),

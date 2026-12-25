@@ -170,6 +170,7 @@ mod tests {
         ));
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             guest_runtime_materialization: Vec::new(),
             runtime_snapshot_production: Vec::new(),
