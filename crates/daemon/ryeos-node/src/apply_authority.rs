@@ -27,6 +27,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use lillux::crypto::{Ed25519SigningKey, PublicKey};
+use ryeos_node_runtime::startup_refusal::StartupRefused;
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{SignedRequest, decode_signature, encode_signature};
@@ -197,16 +198,23 @@ pub fn require_node_seal(
     if !matches!(authority, Authority::Key { .. }) {
         return Ok(());
     }
-    let seal = node_seal.with_context(|| {
-        format!("{code}: {what} is signed by a key and carries no node seal, so this node never installed it")
+    // What the document carries is what is judged: a missing or wrong seal is
+    // a fact about the file, and the same file is refused again until a person
+    // sets the node up again.
+    let refuse =
+        |text: String| anyhow::Error::new(StartupRefused::new(code, format!("{code}: {text}")));
+    let seal = node_seal.ok_or_else(|| {
+        refuse(format!(
+            "{what} is signed by a key and carries no node seal, so this node never installed it"
+        ))
     })?;
     let seal = crate::offline_operation::contract::decode_signature(seal)
-        .with_context(|| format!("{code}: the node seal on {what} is not readable"))?;
-    node_key.verify(canonical, &seal).with_context(|| {
-        format!(
-            "{code}: the node seal on {what} does not verify under this node's key, so this \
-             node never installed it"
-        )
+        .map_err(|_| refuse(format!("the node seal on {what} is not readable")))?;
+    node_key.verify(canonical, &seal).map_err(|_| {
+        refuse(format!(
+            "the node seal on {what} does not verify under this node's key, so this node never \
+             installed it"
+        ))
     })
 }
 

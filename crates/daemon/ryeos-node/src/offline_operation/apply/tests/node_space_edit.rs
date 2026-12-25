@@ -60,8 +60,7 @@ fn settle(fx: &Fixture) -> Result<crate::offline_operation::StartSettle> {
 }
 
 fn refusal(error: &anyhow::Error) -> crate::offline_operation::node_space_edit::EditRefusal {
-    error
-        .downcast_ref::<crate::offline_operation::node_space_edit::EditRefusal>()
+    crate::offline_operation::node_space_edit::EditRefusal::of(error)
         .unwrap_or_else(|| panic!("not an edit refusal: {error:#}"))
         .clone()
 }
@@ -178,6 +177,22 @@ fn a_hand_edit_with_no_edit_line_refuses_the_start_naming_the_file() {
     let error = settle(&fx).unwrap_err();
     let refused = refusal(&error);
     assert_eq!(refused.code(), "node_space_role_not_logged");
+    // A refusal of what the file says: the daemon stops its supervisor on it,
+    // and the text a status shows begins with the code and names the cure.
+    assert!(
+        ryeos_node_runtime::startup_refusal::StartupRefused::find(&error).is_some(),
+        "{error:#}"
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with("node_space_role_not_logged: "),
+        "{error:#}"
+    );
+    assert!(
+        error.to_string().contains("ryeos node sign-edit"),
+        "{error:#}"
+    );
     assert!(
         error.to_string().contains(".ryeos/node/roles/editors.yaml"),
         "{error:#}"
