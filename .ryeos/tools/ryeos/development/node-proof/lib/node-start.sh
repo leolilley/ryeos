@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T01:16:27Z:4ed1da570ff249388ed9b18479c578ec832cce0bd03f844f9441d20cf120221d:ed25519./3YnVPW51MSjt5sqsrozQoc8OQ6rFfYNDESvWaOhDdFPUsEvxpOjBDyDj765LZ4eyeBNfcyIBEf/8V6I2RIXBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T02:15:59Z:9398353fab7c3b845486c68f208a43a74820a2bec43212958dfcdd211dd1b48a:ed25519.2S8eciTtsdd0G6Az1JYHsNmFf3n3ep4z8jm/bjp/jtwmXjR5FEjUT/AfC8x4RwoWHH7tXKxxrjH3Sp3oYzISCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -73,7 +73,7 @@ if [[ "$mode" == hosted ]]; then
 else
     # PROBE: dump what the node and its start are doing 45 s in, while the start runs on.
     (
-        sleep 45
+        sleep 40
         {
             printf 'PROBE %s: 45 s into start, processes:\n' "$name"
             ps -eo pid,ppid,stat,etime,wchan:20,comm,args 2>/dev/null | grep -E 'ryeos|tini' | grep -v grep | cut -c1-220 | sed 's/^/PROBE   /'
@@ -83,6 +83,8 @@ else
             done
             printf 'PROBE   node status: %s\n' "$(RYEOS_APP_ROOT="$app_root" timeout 20 "$ryeos_bin" node status --json --app-root "$app_root" 2>&1 | tr '\n' ' ' | head -c 500)"
             printf 'PROBE   start.log tail:\n'; tail -n 25 "$work/start.log" 2>/dev/null | sed 's/^/PROBE   | /'
+            printf 'PROBE   host service log (svlogd current):\n'
+            for lf in /var/log/lillux-host-service/ryeos-*/current; do { sudo -n tail -n 40 "$lf" 2>&1 || tail -n 40 "$lf" 2>&1; } | sed 's/^/PROBE   | /'; done
             printf 'PROBE   daemon log files:\n'; ls -la "$app_root/.ryeos/state/daemon" 2>/dev/null | sed 's/^/PROBE   /'
             for lf in "$app_root"/.ryeos/state/daemon/*.log "$work/node.log"; do [[ -f "$lf" ]] && { printf 'PROBE   %s:\n' "$lf"; tail -n 25 "$lf" | sed 's/^/PROBE   | /'; }; done
         } >&2
