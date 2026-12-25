@@ -227,12 +227,10 @@ config:
     std::fs::write(graphs_dir.join("callback_control.yaml"), signed).expect("write graph");
 }
 
-/// The refusal's own code, named in the run's answer as the code of the
-/// refusal, not only mentioned in some text.
+/// The refusal's own code, in the place a run's failure carries it: the step's
+/// error reads `dispatch failed: <code>: <message>`.
 fn names_refusal_code(text: &str) -> bool {
-    ["code", "error_code"]
-        .iter()
-        .any(|field| text.contains(&format!("\"{field}\":\"{REFUSAL}\"")))
+    text.contains(&format!("dispatch failed: {REFUSAL}: "))
 }
 
 #[tokio::test(flavor = "multi_thread")]
