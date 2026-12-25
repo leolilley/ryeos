@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-25T05:01:08Z:3d18d6dfbad1542412c587924949316b78b4dbe22a20ba377229dd16a4ba59ea:ed25519.EYKU4taoqo/TlEp1yg4NXS7iH0g54gx+q+WYGLhVod5wcziuEU+4Q6NPekjaBxqMnm5GmVfMaX39YbUAYQvHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T05:46:30Z:49c69bd3593b7e1fd74b7f27fbea2bddc57ab615d28da412653df788db82353e:ed25519.XvBfKTzJgAQ7dARN4NMt+Om2I6FhRFNc5vhY5GmUaHFwmb1ERL3mWVT9qHJp9KPUk/kKFArXQ5Qr7ClGtZEyDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, supervision, embedding, start, stop, status, restart, readiness]
@@ -97,8 +97,13 @@ settle everything it held before it exited, and `ryeos stop` still reported
 the node stopped. For that reason `ryeos node doctor` shows only the record, not
 what was left unsettled, so a person has nothing to resolve. `ryeos node
 allow-restart` clears the record; it checks nothing about what was left, and
-that a node starts soundly after it has not been proved. Treat a refusal with
-this reason as a fault to report, not as a step to clear.
+that a node starts soundly after it has not been fully proved. On a CI
+runner, in trials where the start was refused for this reason, `ryeos node
+allow-restart` followed by `ryeos start` started the node, and the run's record
+afterwards was the one the case above expects (one end, no turn or step run
+twice). Whether the node's capacity ledger settles after such a recovery
+was not checked. Treat a refusal with this reason as a fault to report; a
+person may clear it and start only knowing that.
 
 ## Not covered here
 
