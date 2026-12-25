@@ -13122,15 +13122,36 @@ async fn launch_follow_child_with_claim(
     // authority, envelope and managed-runtime launch across its awaits; it
     // lives on the heap so building it inside a runtime worker never costs
     // that worker's stack.
-    let result = Box::pin(launch_claimed_follow_child(
-        &state,
-        thread,
-        provenance_override,
-        parent_context,
-        launch_handoff,
-        prepared_child,
-    ))
-    .await;
+    #[cfg(feature = "test-support")]
+    let planted_refusal = super::fault_injection::take(super::fault_injection::Site::FollowLaunch)
+        .is_some()
+        .then(|| {
+            BuildAndLaunchError::LaunchPreparation(Box::new(
+                DispatchError::LaunchPreparationFailed {
+                    code: "follow_launch_planted_refusal".to_owned(),
+                    message: "a test seam refused this follow child's launch".to_owned(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(std::collections::BTreeMap::new()),
+                },
+            ))
+        });
+    #[cfg(not(feature = "test-support"))]
+    let planted_refusal: Option<BuildAndLaunchError> = None;
+    let result = match planted_refusal {
+        Some(refusal) => Err(refusal),
+        None => {
+            Box::pin(launch_claimed_follow_child(
+                &state,
+                thread,
+                provenance_override,
+                parent_context,
+                launch_handoff,
+                prepared_child,
+            ))
+            .await
+        }
+    };
 
     match result {
         Ok(native) => Ok(SuccessorLaunchOutcome::Launched(native)),

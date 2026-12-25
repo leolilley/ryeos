@@ -19,9 +19,7 @@ use crate::stub_rig;
 use crate::staged_cache_prefix_e2e::wait_chain_settled;
 
 use serde_json::{Value, json};
-use stub_rig::{
-    Rig, RigOptions, chain_event_list, launch_graph_on, plant_directive, plant_graph, start_rig,
-};
+use stub_rig::{Rig, RigOptions, chain_event_list, launch_graph_on, plant_graph, start_rig};
 
 const SCRIPT: &str = "steps:\n  - text: \"child ran\"\n";
 
@@ -72,26 +70,31 @@ async fn run(extra: &[&str], on_error: bool) -> (Rig, Vec<(String, String, Value
     run_with(extra, on_error, None).await
 }
 
-/// As [`run`], with the child directive's header lines replaced by
-/// `child_header` when given (the child still declares the tool capability).
+/// As [`run`], with the daemon's launch fault seam armed at `fault` when
+/// given (compiled only under the test feature, set only on this daemon).
 async fn run_with(
     extra: &[&str],
     on_error: bool,
-    child_header: Option<&str>,
+    fault: Option<&str>,
 ) -> (Rig, Vec<(String, String, Value)>) {
+    let daemon_env = fault
+        .map(|site| {
+            vec![(
+                ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV.to_owned(),
+                site.to_owned(),
+            )]
+        })
+        .unwrap_or_default();
     let rig = start_rig(
         SCRIPT,
         RigOptions {
             graph_vault: true,
+            daemon_env,
             ..RigOptions::default()
         },
     )
     .await
     .expect("start rig");
-    if let Some(header) = child_header {
-        plant_directive(rig.project.path(), header, None, &rig.publisher)
-            .expect("plant the child directive");
-    }
     plant_graph(&rig, "parent_caps", &graph(extra, on_error)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:parent_caps", json!({}))
         .await
@@ -217,17 +220,12 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_reaches_the_on
 }
 
 /// A child refused after the parent suspended for it (it is admitted, then
-/// its launch fails for a secret the vault does not hold): the parent
+/// its launch is refused by the test seam, as a launch-time refusal is): the parent
 /// resumes once, through its successor, with the member failed. The
 /// predecessor does not also run `on_error`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_refused_after_the_parent_suspended_resumes_the_parent_once() {
-    let (rig, events) = run_with(
-        &["ryeos.execute.tool.*"],
-        true,
-        Some("required_secrets:\n  - FOLLOW_MISSING_SECRET\n"),
-    )
-    .await;
+    let (rig, events) = run_with(&["ryeos.execute.tool.*"], true, Some("follow_launch")).await;
     assert_eq!(starts_of(&events, "fetch"), 1, "{events:#?}");
     assert_eq!(starts_of(&events, "recover"), 1, "{events:#?}");
     assert_eq!(starts_of(&events, "done"), 0, "{events:#?}");
