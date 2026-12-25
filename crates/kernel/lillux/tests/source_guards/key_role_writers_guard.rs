@@ -173,6 +173,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Change::Pin",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/act_applier/rotate.rs",
+        "rotate_grant",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/act_applier/top_up.rs",
         "extend_first_holder_grant",
         "render_authorized_key_toml_for_subject",
