@@ -533,16 +533,22 @@ fn a_client_composite_needs_a_node_and_reads_its_config_through_the_context() {
     install(
         &share,
         &[(
-            "codex-login-device.yaml",
+            "external-content-product-publish.yaml",
             item(
-                "codex, login, device",
-                "lifecycle_codex_login_device",
-                "  availability: node\n",
+                "external-content, product, publish",
+                "lifecycle_external_content_product_publish",
+                "  availability: node\n  settings:\n    timeout_secs: 3600\n",
             ),
         )],
     );
     let package = load_package_commands(&share);
-    let command = args(&["codex", "login", "device", "personal"]);
+    let command = args(&[
+        "external-content",
+        "product",
+        "publish",
+        "graph:x",
+        "runtime",
+    ]);
     let error = run_package_resolved(
         &command,
         &package,

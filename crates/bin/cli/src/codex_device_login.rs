@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 use crate::error::CliError;
 
+pub(crate) const TOKENS: [&str; 3] = ["codex", "login", "device"];
+
 /// The command a failed login's fix tells the operator to run again.
 const LOGIN_VERB: &str = "ryeos codex login device";
 
@@ -33,15 +35,18 @@ fn run_again_or_doctor() -> String {
 /// The device code window is at most 15 minutes on the node.
 const MAX_LOGIN_WINDOW_MS: i64 = 15 * 60 * 1000;
 
+pub(crate) fn matches(rest: &[String]) -> bool {
+    rest.len() >= TOKENS.len() && rest.iter().zip(TOKENS).all(|(token, want)| token == want)
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos codex login device",
     about = "Log a Codex credential profile in with a device code: open the login session, \
              show the code, wait for the account, end the session, and confirm the account.",
-    no_binary_name = true,
-    disable_help_flag = true
+    no_binary_name = true
 )]
-pub(crate) struct Args {
+struct Args {
     /// Credential profile to log in. It must be unauthenticated and unlocked.
     profile_id: String,
 
@@ -893,5 +898,13 @@ mod tests {
         .to_string();
         assert!(error.contains("account not confirmed"));
         assert!(node.replies.is_empty());
+    }
+
+    #[test]
+    fn composite_tokens_match_only_the_device_verb() {
+        let rest = |tokens: &[&str]| argv(tokens);
+        assert!(matches(&rest(&["codex", "login", "device", "personal"])));
+        assert!(!matches(&rest(&["codex", "login", "open", "personal"])));
+        assert!(!matches(&rest(&["codex", "login"])));
     }
 }

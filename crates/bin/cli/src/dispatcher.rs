@@ -265,6 +265,20 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // so every dispatch path observes one data-driven project policy.
     let dispatch_rest = rest_with_global_no_project(&cli.rest, cli.no_project);
 
+    // `codex login device` is a client composite: it sequences verified node
+    // commands and needs the terminal for the device code and confirmation.
+    // Every step is an ordinary signed request the daemon authorizes itself.
+    if crate::codex_device_login::matches(&cli.rest) {
+        return crate::codex_device_login::run(
+            &cli.rest[crate::codex_device_login::TOKENS.len()..],
+            &app_root,
+            snapshot,
+            command_registration_policy,
+            console,
+        )
+        .await;
+    }
+
     // Node-registered client handlers own local byte-oriented UX that cannot
     // be represented as an `/execute` JSON result. The verified command is
     // still only routing: the handler's signed daemon requests carry the

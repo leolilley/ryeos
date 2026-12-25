@@ -871,6 +871,10 @@ fn descriptor_detail(entry: &HelpEntry) -> String {
 
 fn local_detail(tokens: &str, description: &str) -> String {
     let (usage, options) = match tokens {
+        "codex login device" => (
+            "ryeos codex login device <profile-id> [--create] [--trusted] [--yes] [--json]",
+            "--create   create the profile first\n--trusted  open the login on an explicitly trusted process-group node\n--yes      confirm the observed account without asking\n--json     emit the final result as JSON",
+        ),
         "node status" => (
             "ryeos node status [--json] [--app-root <DIR>]",
             "--json            emit structured status\n--app-root <DIR>  application root",

@@ -1,7 +1,7 @@
-//! The client composites, `external-content product publish` and `codex
-//! login device`, as handlers of the installed package's command items.
+//! The client composite `external-content product publish` as the handler
+//! of the installed package's command item.
 //!
-//! Each runs against the node: it reads the node's verified config and
+//! It runs against the node: it reads the node's verified config and
 //! command-registration policy from the command's context, which loads them
 //! once, and the global `--project` from the same context.
 
@@ -9,24 +9,6 @@ use super::*;
 use crate::command_settings::item_settings;
 use crate::package_dispatch::{CommandContext, on_current_runtime};
 use ryeos_runtime::CommandDef;
-
-pub(super) fn run_codex_login_device_item(
-    command: &CommandDef,
-    tail: &[String],
-    context: &CommandContext<'_>,
-    console: &crate::tty::Console,
-) -> Result<serde_json::Value, CliError> {
-    let super::package_items::NoSettings {} = item_settings(command, &[])?;
-    let node = context.node_config()?;
-    on_current_runtime(crate::codex_device_login::run(
-        tail,
-        context.app_root(),
-        &node.snapshot,
-        &node.registration,
-        console,
-    ))?;
-    Ok(serde_json::Value::Null)
-}
 
 /// `external-content product publish`'s settings: how long it waits for the
 /// activation or the producer when the command names no `--timeout-secs`.
