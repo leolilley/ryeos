@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T20:01:47Z:99a9f951108c91c92d9d344db9f23942c0b2c9610c69e9f13f1e14d853814980:ed25519.tSMUMyrSenc/mH2PI5itmKImuqhdq1mQtLz5DMjysFhXlhWCEaLFnDLen7gIhSHzyh8QzqwqQXEHQxNqyyk0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-24T21:55:07Z:1c199c9d4c27df3e7bfa7dbf9e9e843bd60df2427f2d9bd71b80bc01b4972014:ed25519.9VkiQEk7v4T/uWxR+HBc+c/Es31qM7+pvnHK29bpHeBdcgJaNf8o4YVwQabD50wt2bxV7pDDf8xdwTxDXo0PAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -125,6 +125,7 @@ only before any `--`.
 | File | Holds |
 |---|---|
 | [Lifecycle verbs](cli/lifecycle.md) | init, start, stop, host setup and retire (under runit or systemd, chosen by probing the host), node status |
+| [Supervising a node](supervision.md) | the steps an embedding application takes: init, start, the readiness read, a planned restart as stop then start |
 | [node doctor](cli/doctor.md) | what `ryeos node doctor` checks and prints |
 | [Node maintenance verbs](cli/maintenance.md) | capacity repair, bundle-release records, execution-history reset, host access |
 | [External execution verbs](cli/external-execution.md) | `node external-execution` and `external-content` verbs |
