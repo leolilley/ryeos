@@ -177,6 +177,17 @@ pub(super) fn a_table_scope(local_only: bool) -> String {
         .scope()
 }
 
+/// A capability of the table that is not the one a completion's signer needs:
+/// a holder lacking that one cannot sign the run's completion at all, whatever
+/// a top-up would add.
+pub(super) fn a_table_scope_the_completion_does_not_need() -> String {
+    table::operations()
+        .iter()
+        .find(|spec| !spec.local_socket_only && spec.id != super::super::COMPLETION_OPERATION)
+        .expect("an operation of this kind")
+        .scope()
+}
+
 #[test]
 fn a_grant_that_holds_every_table_capability_needs_no_top_up() {
     let node = set_up();
@@ -611,7 +622,7 @@ fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_bo
 #[test]
 fn a_node_before_the_log_whose_grant_lacks_a_capability_boots_after_the_confirmed_init() {
     let node = set_up();
-    node.without(&a_table_scope(false));
+    node.without(&a_table_scope_the_completion_does_not_need());
     before_the_log(&node);
     let shown = rerun(&node, None)
         .first_holder_scope_additions
@@ -703,11 +714,7 @@ fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
 fn files_of(node: &SetUp) -> Vec<Vec<u8>> {
     vec![
         std::fs::read(super::super::init_completion_path(&node.root)).unwrap(),
-        std::fs::read(
-            node.keys()
-                .join(format!("{}.toml", node.holder)),
-        )
-        .unwrap(),
+        std::fs::read(node.keys().join(format!("{}.toml", node.holder))).unwrap(),
     ]
 }
 
