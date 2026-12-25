@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-23T08:05:53Z:696fbdb601f78cf97cd74788e17cbc903b4782c49caf1a8087fbe58bc212255a:ed25519.l9ehWBcO6nao3eIlcqXHTyv50+6cMwV0tlIPU0QGYmwtBwkqgaTpFCdC/+20ZCbCqt7NWb4fbUKkPN8cdxx9Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:1754026e93b015a29ee2dd9ab4fb461bdbf158ad2c4fff7d958f7515e1d0f8eb:ed25519.uIJzb8WghqelhLvo0yZXmtC1AWDWB4H2VEzDVR26yZgg4pkE6SOLiXw9ewSRi8AIzVNPFORbaqCD99ovSQ9UDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-offer
 owner:
-  none: true
+  record_kind: product_witness
+  request_field: witness_hash
+  when_record_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/product-offer"]

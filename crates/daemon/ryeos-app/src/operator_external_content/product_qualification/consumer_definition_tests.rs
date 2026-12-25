@@ -505,10 +505,7 @@ product_qualification_policy:
         state.identity.signing_key(),
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
     )?;
-    let grant = crate::operator_authority::admitted_operator_authority_digest(
-        &state,
-        operator.fingerprint(),
-    )?;
+    let grant = "ryeos.execute.service.node/status".to_owned();
     let wrong_consumer = ryeos_state::objects::ExternalContentConsumerAuthority::installed_bundle(
         "config:test/other".into(),
         consumer

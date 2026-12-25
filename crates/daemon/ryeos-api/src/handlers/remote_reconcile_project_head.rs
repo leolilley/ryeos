@@ -28,7 +28,7 @@ use ryeos_state::{
     NewSyncJobAttempt, SyncJobAttemptState, SyncJobRecord, SyncJobState, SyncJobUpdate,
 };
 
-const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
+pub(crate) const OPERATION_TYPE: &str = "remote_project_head_reconciliation";
 const OPERATION_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_operation.v1";
 const PROGRESS_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_progress.v1";
 const RESPONSE_SCHEMA: &str = "ryeos.remote_project_head_reconciliation_result.v1";
@@ -86,6 +86,9 @@ struct ReconciliationOperation {
     expected_remote_head: String,
     winner: ReconciliationWinner,
     merge_created_at: String,
+    /// When the operation was admitted, in milliseconds, so a list of moves
+    /// orders it among the others of its second. Not part of the intent.
+    started_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +355,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         expected_remote_head: req.expected_remote_head,
         winner: req.winner,
         merge_created_at: lillux::time::iso8601_now(),
+        started_at_ms: Some(crate::remote::move_job::now_ms()),
     };
     operation.validate()?;
     // A completed/retryable operation is addressed by its authority tuple,
@@ -397,8 +401,13 @@ async fn execute_operation(
                 proposed.expected_local_head.clone(),
                 proposed.expected_remote_head.clone(),
             ]);
+            let project_identity = crate::remote::move_job::checkout_identity(
+                &state,
+                Path::new(&proposed.local_project_path),
+            )?;
             match state.state_store.with_state_db(|db| {
                 db.create_sync_job(&NewSyncJob {
+                    project_identity: project_identity.map(|identity| identity.to_string()),
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: proposed.to_value()?,
@@ -544,7 +553,10 @@ async fn execute_operation(
                     },
                     phase: if retryable { "retryable" } else { "failed" },
                     error: Some(message),
-                    result: serde_json::to_value(&progress)?,
+                    result: crate::remote::move_job::with_error_code(
+                        Some(serde_json::to_value(&progress)?),
+                        &crate::remote::move_job::error_code(&failure.error),
+                    ),
                     heads: progress.merge_snapshot_hash.clone().into_iter().collect(),
                 },
             )?;
@@ -1204,7 +1216,10 @@ fn terminalize_without_attempt(
                 uploaded_hashes: job.uploaded_hashes.clone(),
                 fetched_hashes: job.fetched_hashes.clone(),
                 last_error: Some(bounded_error(&format!("{error:#}"))),
-                result: job.result.clone(),
+                result: Some(crate::remote::move_job::with_error_code(
+                    job.result.clone(),
+                    &crate::remote::move_job::error_code(error),
+                )),
             },
         )
     })
@@ -1229,7 +1244,10 @@ fn terminalize_if_exhausted(state: &AppState, job_id: &str) -> Result<()> {
                     last_error: Some(
                         "project-head reconciliation exhausted its admitted attempts".to_owned(),
                     ),
-                    result: job.result,
+                    result: Some(crate::remote::move_job::with_error_code(
+                        job.result,
+                        "attempts_exhausted",
+                    )),
                 },
             )
         })?;
@@ -1418,6 +1436,7 @@ mod tests {
             expected_remote_head: "b".repeat(64),
             winner: ReconciliationWinner::Remote,
             merge_created_at: "2026-08-29T00:00:00Z".to_owned(),
+            started_at_ms: None,
         }
     }
 

@@ -14,7 +14,12 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedBindingImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = super::require_every_owner(&context)?;
+    // The service gate judged the caller against the identity that owns the
+    // binding; the stage is owned by the key the call signed with.
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let operator = crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)?;
     validate_request(&request)?;
     let policy = state
         .node_policy
@@ -42,21 +47,6 @@ pub(super) fn import(
             closure_policy.max_object_bytes,
         )?,
     )?;
-    let binding_owner = match request.binding_owner_principal.as_deref() {
-        Some(principal) => {
-            crate::operator_authority::admitted_binding_owner_authority_for_principal(
-                &state, principal,
-            )?
-            .owner_principal
-            .strip_prefix("fp:")
-            .expect("validated admitted binding owner is canonical")
-            .to_owned()
-        }
-        None => operator.clone(),
-    };
-    if binding.authorized_by != binding_owner {
-        bail!("retained binding is not owned by the declared binding operator");
-    }
     let current = active_binding_from_store(
         &state.state_store,
         &cas,
@@ -201,14 +191,6 @@ fn validate_request(request: &RetainedBindingImportRequest) -> anyhow::Result<()
             "retained binding import requires a canonical binding hash and positive byte ceiling"
         );
     }
-    if let Some(principal) = &request.binding_owner_principal {
-        let fingerprint = principal
-            .strip_prefix("fp:")
-            .ok_or_else(|| anyhow::anyhow!("retained binding owner principal is not canonical"))?;
-        if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
-            bail!("retained binding owner principal is not canonical: {error}");
-        }
-    }
     Ok(())
 }
 
@@ -263,7 +245,6 @@ mod tests {
                 validate_request(&RetainedBindingImportRequest {
                     binding_hash: hash,
                     maximum_bytes: 1,
-                    binding_owner_principal: None,
                 })
                 .is_err()
             );
@@ -272,40 +253,9 @@ mod tests {
             validate_request(&RetainedBindingImportRequest {
                 binding_hash: "a".repeat(64),
                 maximum_bytes: 0,
-                binding_owner_principal: None,
             })
             .is_err()
         );
-        for principal in [
-            "a".repeat(64),
-            format!("fp:{}", "A".repeat(64)),
-            format!("fp:{}", "a".repeat(63)),
-        ] {
-            assert!(
-                validate_request(&RetainedBindingImportRequest {
-                    binding_hash: "a".repeat(64),
-                    maximum_bytes: 1,
-                    binding_owner_principal: Some(principal),
-                })
-                .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn an_uppercase_owner_principal_is_refused_with_the_fingerprint_reason() {
-        let error = validate_request(&RetainedBindingImportRequest {
-            binding_hash: "a".repeat(64),
-            maximum_bytes: 1,
-            binding_owner_principal: Some(format!("fp:{}", "A".repeat(64))),
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(
-            error.contains("retained binding owner principal is not canonical"),
-            "{error}"
-        );
-        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

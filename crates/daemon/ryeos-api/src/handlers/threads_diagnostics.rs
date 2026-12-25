@@ -3,7 +3,8 @@
 //! A launch that ends in `engine_error` stores on the thread only the code and
 //! the step that failed, because the thread is readable by its owner. The
 //! redacted, bounded reason is kept beside the thread's runtime row and is
-//! served here. The item declares no owner, so the service gate admits only
+//! served here, including for a run that failed before its thread row
+//! existed. The item declares no owner, so the service gate admits only
 //! a caller holding the capability at scope any.
 
 use std::sync::Arc;
@@ -23,15 +24,20 @@ pub struct Request {
 }
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
-    state
-        .state_store
-        .get_thread(&req.thread_id)
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
-        .ok_or(HandlerError::NotFound)?;
+    // A run that failed before its thread row was published keeps its reason
+    // under the id alone, so the stored record is read first; an id with
+    // neither a thread nor a record is not found.
     let diagnostics = state
         .state_store
         .read_thread_failure_diagnostics(&req.thread_id)
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    if diagnostics.is_none() {
+        state
+            .state_store
+            .get_thread(&req.thread_id)
+            .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+            .ok_or(HandlerError::NotFound)?;
+    }
     Ok(json!({
         "thread_id": req.thread_id,
         "diagnostics": diagnostics,

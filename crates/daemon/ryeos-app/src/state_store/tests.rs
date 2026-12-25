@@ -809,6 +809,7 @@ pub(super) fn seed_projected_target_adoption_job(
         .with_state_db(|db| {
             db.create_sync_job_with_initial_progress(
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type: crate::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                         .to_owned(),

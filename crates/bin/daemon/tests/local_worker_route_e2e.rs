@@ -168,6 +168,62 @@ async fn the_same_request_replays_from_its_record_without_asking_the_worker() {
     h.stop_gracefully().await.expect("stop the node");
 }
 
+/// Live worker contacts the node recorded so far: the provider-call
+/// observations whose source is a live execution (a replay is `replay`).
+async fn live_contacts(h: &DaemonHarness) -> usize {
+    provider_observations(h)
+        .await
+        .iter()
+        .filter(|(_, _, source)| source.as_deref() == Some("executed"))
+        .count()
+}
+
+/// The replay does not reach the worker, counted from the node's own
+/// records: the first run is one live contact, the replay returns the same
+/// bytes and leaves the count at one, and a request with no record makes it
+/// two, which shows the counter can move.
+/// The route has no network to cut (its worker is a local process on an
+/// inherited socket), so "no contact" is what the replay can be shown to be.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_makes_no_live_contact() {
+    let (mut h, fixture, project) = start_with_route().await;
+    let first = run_directive(&mut h, project.path(), ROUTE_A).await;
+    assert_eq!(
+        live_contacts(&h).await,
+        1,
+        "the first run is one live contact"
+    );
+
+    let replayed = run_directive(&mut h, project.path(), ROUTE_A).await;
+    assert_eq!(replayed, first, "the replay returns the recorded bytes");
+    assert_eq!(
+        live_contacts(&h).await,
+        1,
+        "the replay left the count as it was"
+    );
+
+    // A request the record does not cover: the same route, another prompt.
+    local_worker_route::plant_directive_saying(
+        project.path(),
+        "test/local_route_new",
+        &fixture,
+        local_worker_route::PROVIDER_ID,
+        local_worker_route::MODEL_A,
+        "Say something else.",
+    )
+    .expect("plant the uncovered request");
+    common::process_scopes::hand_over(project.path())
+        .expect("hand the project to the node account");
+    let fresh = run_directive(&mut h, project.path(), "directive:test/local_route_new").await;
+    assert_ne!(fresh, first, "a new request is answered live");
+    assert_eq!(
+        live_contacts(&h).await,
+        2,
+        "a request with no record is a second live contact, so the count can move"
+    );
+    h.stop_gracefully().await.expect("stop the node");
+}
+
 /// A second signed route, another provider record naming another model and
 /// another worker item, is recorded and replayed the same way: its records
 /// are its own, and nothing engine-side knows either route by name.

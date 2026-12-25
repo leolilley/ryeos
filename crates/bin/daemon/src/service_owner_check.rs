@@ -23,7 +23,20 @@ pub fn check_service_owner(
                 "service_owner_kind_unresolvable: {service_ref}: the item names record kind `{record_kind}` but no owner resolver is registered for it"
             ));
         }
-        Ok(owner) => owner,
+        Ok(owner) => {
+            if let ryeos_app::service_owner::ServiceOwner::Records { records, .. } = &owner {
+                let known: Vec<_> = ryeos_api::owner_resolvers::registry().kinds().collect();
+                if let Some((kind, _)) = records
+                    .iter()
+                    .find(|(kind, _)| !known.contains(&kind.as_str()))
+                {
+                    return Err(format!(
+                        "service_owner_kind_unresolvable: {service_ref}: the item names record kind `{kind}` but no owner resolver is registered for it"
+                    ));
+                }
+            }
+            owner
+        }
     };
     let refused = |refusal: ryeos_app::service_capability_clause::ClauseRefusal| {
         format!("{}: {service_ref}: {refusal}", refusal.code())
@@ -280,7 +293,7 @@ mod tests {
             json!({
                 "request_field": "intent",
                 "applies": "record_named",
-                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt"}],
+                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "nothing",
             }),
@@ -301,7 +314,7 @@ mod tests {
                 "request_field": "route_id",
                 "declared_by": {"resolver": "no_such_resolver", "record_field": "chain_root_id"},
                 "applies": "always",
-                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "refused",
             }),

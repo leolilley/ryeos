@@ -264,7 +264,6 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         },
         source_file: "/test/identity-public-key.yaml".into(),
         authority: None,
-        public: false,
         required_caps: Vec::new(),
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
@@ -275,8 +274,12 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
     let publication = composition.publication(Arc::new(state.clone())).unwrap();
     let api_state = ApiState {
         app: publication.app().clone(),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };
@@ -339,7 +342,6 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         },
         source_file: "/test/identity-public-key-failure.yaml".into(),
         authority: None,
-        public: false,
         required_caps: Vec::new(),
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
@@ -347,8 +349,12 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         .expect("compile failing recorded public route");
     let api_state = ApiState {
         app: Arc::new(state.clone()),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };

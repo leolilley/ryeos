@@ -274,7 +274,10 @@ fn plant_handler_bundle(
         write_signed(&tools.join("probe/report.py"), PROBE_TOOL, fixture)?;
     }
 
-    common::fast_fixture::register_fixture_bundle(state, bundle_name, &bundle_root, fixture)
+    common::fast_fixture::register_fixture_bundle(state, bundle_name, &bundle_root, fixture)?;
+    // The node serves a keyless route only once its limits are named.
+    common::public_routes::name_planted_keyless_routes(state, &fixture.node)?;
+    Ok(())
 }
 
 /// Plant a second registered bundle that ships a tool under the handler
@@ -1054,7 +1057,9 @@ fn plant_vault_route_bundle(
         ),
         fixture,
     )?;
-    common::fast_fixture::register_presigned_fixture_bundle(state, bundle, &bundle_root, fixture)
+    common::fast_fixture::register_presigned_fixture_bundle(state, bundle, &bundle_root, fixture)?;
+    common::public_routes::name_planted_keyless_routes(state, &fixture.node)?;
+    Ok(())
 }
 
 /// Seal the operator vault before daemon boot so delivery has a value to read.

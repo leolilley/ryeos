@@ -15,8 +15,8 @@ fn submit_clause() -> Value {
         "request_field": "command_type",
         "applies": "always",
         "cases": [
-            {"value": "interrupt", "adds": INTERRUPT},
-            {"value": "continue", "adds": FOLLOWUP},
+            {"value": "interrupt", "adds": INTERRUPT, "must_be_named": false},
+            {"value": "continue", "adds": FOLLOWUP, "must_be_named": false},
             {"value": "cancel", "adds": "nothing"},
         ],
         "other_value": "refused",
@@ -46,11 +46,11 @@ fn a_string_map_adds_the_mapped_capability_and_the_words_answer_the_rest() {
     let clause = parsed(submit_clause());
     assert_eq!(
         clause.requires(Some(&json!("interrupt"))),
-        &Requires::Capability(INTERRUPT.to_owned())
+        &Requires::Capability(Added::plain(INTERRUPT))
     );
     assert_eq!(
         clause.requires(Some(&json!("continue"))),
-        &Requires::Capability(FOLLOWUP.to_owned())
+        &Requires::Capability(Added::plain(FOLLOWUP))
     );
     assert_eq!(clause.requires(Some(&json!("cancel"))), &Requires::Nothing);
     assert_eq!(clause.requires(Some(&json!("detach"))), &Requires::Refused);
@@ -67,7 +67,7 @@ fn a_boolean_map_adds_the_mapped_capability_and_absent_takes_its_word() {
         "request_field": "accept",
         "applies": "always",
         "cases": [
-            {"value": false, "adds": decline},
+            {"value": false, "adds": decline, "must_be_named": false},
             {"value": true, "adds": "nothing"},
         ],
         "other_value": "refused",
@@ -75,13 +75,13 @@ fn a_boolean_map_adds_the_mapped_capability_and_absent_takes_its_word() {
     }));
     assert_eq!(
         clause.requires(Some(&json!(false))),
-        &Requires::Capability(decline.to_owned())
+        &Requires::Capability(Added::plain(decline))
     );
     assert_eq!(clause.requires(Some(&json!(true))), &Requires::Nothing);
     assert_eq!(clause.requires(Some(&json!("false"))), &Requires::Refused);
     assert_eq!(
         clause.requires(None),
-        &Requires::Capability(FOLLOWUP.to_owned())
+        &Requires::Capability(Added::plain(FOLLOWUP))
     );
 }
 
@@ -142,12 +142,15 @@ fn each_malformed_form_is_refused_with_its_own_code() {
         (
             with(
                 "cases",
-                json!([{"value": "a", "adds": "nothing"}, {"value": "a", "adds": INTERRUPT}]),
+                json!([{"value": "a", "adds": "nothing"}, {"value": "a", "adds": INTERRUPT, "must_be_named": false}]),
             ),
             "service_capability_clause_value_duplicate",
         ),
         (
-            with("cases", json!([{"value": "a", "adds": "interrupt"}])),
+            with(
+                "cases",
+                json!([{"value": "a", "adds": "interrupt", "must_be_named": false}]),
+            ),
             "service_capability_clause_capability_invalid",
         ),
         (
@@ -178,7 +181,7 @@ fn the_reserved_words_are_never_capabilities() {
         assert!(ryeos_runtime::authorizer::Capability::parse(word).is_err());
     }
     let mut clause = submit_clause();
-    clause["cases"] = json!([{"value": "a", "adds": "refused"}]);
+    clause["cases"] = json!([{"value": "a", "adds": "refused", "must_be_named": false}]);
     assert_eq!(
         refused(clause),
         "service_capability_clause_capability_invalid"
@@ -228,7 +231,7 @@ fn a_declared_word_names_its_resolver_and_record_field() {
             "request_field": "route_id",
             "declared_by": {"resolver": "session_route", "record_field": "chain_root_id"},
             "applies": "always",
-            "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+            "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup", "must_be_named": false}],
             "other_value": "refused",
             "absent": "refused",
         }),
@@ -261,4 +264,48 @@ fn a_declared_word_names_its_resolver_and_record_field() {
         bad.get_mut("capability_by_value").unwrap()["declared_by"] = declared_by.clone();
         assert!(extract_capability_by_value(&bad).is_err(), "{declared_by}");
     }
+}
+
+fn stop_clause() -> Value {
+    json!({
+        "request_field": "stop",
+        "applies": "always",
+        "cases": [
+            {"value": "now", "adds": "ryeos.execute.service.x/stop",
+             "must_be_named": true, "refusal_code": "x_stop_required"},
+        ],
+        "other_value": "nothing",
+        "absent": "nothing",
+    })
+}
+
+#[test]
+fn a_case_names_the_capability_it_declares_must_be_named_and_its_refusal_code() {
+    let clause = parsed(stop_clause());
+    assert_eq!(
+        clause.named(),
+        vec![Added {
+            capability: "ryeos.execute.service.x/stop".to_owned(),
+            must_be_named: true,
+            refusal_code: Some("x_stop_required".to_owned()),
+        }]
+    );
+    assert!(parsed(submit_clause()).named().is_empty());
+}
+
+#[test]
+fn a_case_that_adds_a_capability_must_state_must_be_named() {
+    let mut clause = stop_clause();
+    clause["cases"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("must_be_named");
+    assert_eq!(refused(clause), "service_capability_clause_invalid");
+}
+
+#[test]
+fn a_case_that_adds_nothing_carries_no_must_be_named() {
+    let mut clause = stop_clause();
+    clause["cases"] = json!([{"value": "now", "adds": "nothing", "must_be_named": true}]);
+    assert_eq!(refused(clause), "service_capability_clause_invalid");
 }

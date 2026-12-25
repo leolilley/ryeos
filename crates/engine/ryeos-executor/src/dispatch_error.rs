@@ -210,6 +210,12 @@ pub enum DispatchError {
         /// answered as a typed field.
         step: String,
         detail: String,
+        /// The thread whose diagnostics hold the reason, set only when that
+        /// record was stored.
+        thread_id: Option<String>,
+        /// A code from a closed set naming what failed, never text from the
+        /// cause chain.
+        cause: Option<&'static str>,
     },
     /// A daemon-owned restartable launch resolved only mutable node-policy
     /// executable authority. Refuse before thread birth rather than silently
