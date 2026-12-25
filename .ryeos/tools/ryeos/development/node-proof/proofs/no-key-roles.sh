@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T11:58:13Z:1caf7a9cdd0cf973f780f5d3d9166e89cf4cf5eaa95e41b27b691a8ae3b3ea82:ed25519.gnBxAsCLwpfmuBniYDCPkdTHi6oKKoHy61tTethd5FwZaboeufNADpVSxaqV65agaWNtSN9+lT/PlJWz0zTcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:05:56Z:cacff416cb0c260eb5eed08dced3f74045cec5b8915e9b1b5fb666c21e1cb80c:ed25519.Z20DhyANDf8yj7l7xTZ7Vvc+h3Asp3/JtTjFITAcHFCWd4HhEYoasTHNkasllmGA5uBvUt1Sn1NwIQdjpPPmBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -141,29 +141,30 @@ public_answers() {
 
 # ui_answers ROLE served|refused: the UI index, an asset and a launch token.
 ui_answers() {
-    local role="$1" want="$2" path capability out status body
-    for entry in "/ui ryeos.serve.route.ui/index" \
-        "/ui/assets/index.js ryeos.serve.route.ui/assets" \
-        "/ui/launch/proof-token ryeos.execute.service.ui/launch"; do
-        path="${entry%% *}"
-        capability="${entry#* }"
+    local role="$1" want="$2" path capability expect out status body
+    # Each route with the refusal the narrow role gets there: a static route
+    # answers 403 naming the capability it requires; a service a keyless
+    # caller's role does not cover asks it to authenticate, a bare 401.
+    for entry in "/ui ryeos.serve.route.ui/index 403" \
+        "$asset ryeos.serve.route.ui/assets 403" \
+        "/ui/launch/proof-token ryeos.execute.service.ui/launch 401"; do
+        read -r path capability expect <<<"$entry"
         out="$(request GET "$path")"
         status="$(head -1 <<<"$out")"
         body="$(tail -n +2 <<<"$out")"
         if [[ "$want" == refused ]]; then
-            # A static route names its capability in the refusal; a keyless
-            # caller whose role does not cover a service is asked to
-            # authenticate before anything runs.
-            if [[ "$status" == 401 ]] || { [[ "$status" == 403 ]] && grep -qF "$capability" <<<"$body"; }; then
-                pass "$role: GET $path is refused $status for the role, which lacks $capability"
+            if [[ "$expect" == 403 && "$status" == 403 ]] && grep -qF "$capability" <<<"$body"; then
+                pass "$role: GET $path is refused 403 naming $capability"
+            elif [[ "$expect" == 401 && "$status" == 401 ]]; then
+                pass "$role: GET $path is refused 401: the role lacks $capability"
             else
-                fail_check "$role: GET $path answered $status, not the role's refusal for $capability"
+                fail_check "$role: GET $path answered $status, not $expect for $capability"
             fi
         else
-            if [[ "$status" == 401 ]] || grep -qF "$capability" <<<"$body"; then
+            if [[ "$status" == "$expect" ]] || grep -qF "$capability" <<<"$body"; then
                 fail_check "$role: GET $path is still refused for the role ($status)"
-            elif [[ "$path" == /ui && "$status" != 200 ]]; then
-                fail_check "$role: GET /ui answered $status, not 200"
+            elif [[ "$path" != /ui/launch/* && "$status" != 200 ]]; then
+                fail_check "$role: GET $path answered $status, not 200"
             else
                 pass "$role: GET $path is not refused for the role ($status)"
             fi
@@ -211,6 +212,17 @@ signed_only() {
         fail_check "$role: a thread was written"
     fi
 }
+
+# An asset the build serves: the first /ui/assets/ path the shipped page names,
+# read while the shipped wide role serves the page.
+asset="$(curl -sS --max-time 30 "http://$bind/ui" | grep -o '/ui/assets/[A-Za-z0-9._/-]*' | head -n 1 || true)"
+if [[ -n "$asset" ]]; then
+    note "the page names the asset $asset"
+else
+    note "FAIL the shipped page names no /ui/assets/ path"
+    failed=1
+    asset=/ui/assets/missing
+fi
 
 note "1. narrow: no_key: no-key"
 apply_role no-key
