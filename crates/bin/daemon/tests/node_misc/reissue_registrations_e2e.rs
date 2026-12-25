@@ -397,6 +397,7 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         mut b,
         root_completion,
         second_key,
+        _keys,
         ..
     } = node_before_the_rename().await;
     let app_root = b.state_path.clone();
@@ -458,6 +459,7 @@ async fn a_holder_granted_online_is_refused_before_anything_is_written() {
         b,
         root_completion,
         online_key,
+        _keys,
         ..
     } = node_before_the_rename().await;
     let app_root = b.state_path.clone();
@@ -488,7 +490,10 @@ async fn a_holder_granted_online_is_refused_before_anything_is_written() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
     let OldNode {
-        mut b, second_key, ..
+        mut b,
+        second_key,
+        _keys,
+        ..
     } = node_before_the_rename().await;
     let app_root = b.state_path.clone();
     let done = stopped_node_command(
