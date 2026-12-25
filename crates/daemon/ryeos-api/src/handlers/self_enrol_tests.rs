@@ -147,6 +147,9 @@ fn node_with(scopes: &[&str]) -> Node {
             LISTED_ROLE,
             &capabilities,
         )));
+    // The grant is an authority act: the log is started the way the node
+    // starts it.
+    crate::test_support::start_authority_log(&state);
     Node {
         _tmp: tmp,
         _store: store,
@@ -634,10 +637,10 @@ fn self_enrol_the_node_admits_no_listed_capability_the_caps_refuse() {
         }
     }
     for (scope, code) in [
-        // A service the test node does not install, and a capability of a
-        // family that names no item at all.
+        // A service no bundle installs, and a capability of a family that
+        // names no item at all.
         (
-            "ryeos.execute.service.vault/list",
+            "ryeos.execute.service.not-installed/list",
             SELF_ENROLMENT_SCOPE_UNKNOWN,
         ),
         ("ryeos.execute.tool.example", SELF_ENROLMENT_SCOPE_UNKNOWN),
