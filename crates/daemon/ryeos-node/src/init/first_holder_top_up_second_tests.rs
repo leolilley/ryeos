@@ -244,3 +244,20 @@ fn a_second_holders_key_over_a_node_whose_operator_key_is_off_its_volume_is_refu
     );
     assert_eq!(tree(&node.root), before);
 }
+
+#[test]
+fn a_genesis_that_names_no_operator_is_unreadable_not_absent() {
+    let node = set_up_naming(Vec::new());
+    let genesis = ryeos_engine::roots::RuntimeRoot::new(node.root.clone()).operator_genesis_path();
+    std::fs::write(&genesis, b"{}").unwrap();
+    let error = super::super::recorded_operator_fingerprint(&node.root).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("operator_genesis_unreadable"),
+        "{error:#}"
+    );
+    std::fs::remove_file(&genesis).unwrap();
+    assert_eq!(
+        super::super::recorded_operator_fingerprint(&node.root).unwrap(),
+        None
+    );
+}

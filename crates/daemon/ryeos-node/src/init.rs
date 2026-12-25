@@ -4016,8 +4016,7 @@ fn split_second_holder_key(
                 .with_context(|| format!("inspect key {}", volume_key_path.display()));
         }
     };
-    let named = recorded_operator_fingerprint(app_root)
-        .map_err(|error| anyhow!("operator_genesis_unreadable: {error:#}"))?;
+    let named = recorded_operator_fingerprint(app_root)?;
     if on_volume.as_deref() == Some(fingerprint.as_str())
         || named.as_deref() == Some(fingerprint.as_str())
         || (on_volume.is_none() && named.is_none())
@@ -4032,21 +4031,32 @@ fn split_second_holder_key(
 }
 
 /// The fingerprint the node's operator genesis records, or `None` for a root
-/// that has none yet.
+/// that has no genesis file yet. A file that cannot be read, parsed or that
+/// names no operator is `operator_genesis_unreadable`, never "no genesis".
 fn recorded_operator_fingerprint(app_root: &Path) -> Result<Option<String>> {
     let path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
     let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
-        .with_context(|| format!("read {}", path.display()))?
+        .with_context(|| format!("operator_genesis_unreadable: read {}", path.display()))?
     else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("parse operator genesis {}", path.display()))?;
-    Ok(value
+    let value: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| {
+        format!(
+            "operator_genesis_unreadable: parse operator genesis {}",
+            path.display()
+        )
+    })?;
+    let named = value
         .get("operator_fingerprint")
         .and_then(serde_json::Value::as_str)
-        .map(str::to_owned))
+        .with_context(|| {
+            format!(
+                "operator_genesis_unreadable: the operator genesis {} names no operator",
+                path.display()
+            )
+        })?;
+    Ok(Some(named.to_owned()))
 }
 
 /// Refuses a key on the node's volume that is not the operator genesis's: a
