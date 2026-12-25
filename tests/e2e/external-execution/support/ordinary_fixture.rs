@@ -682,6 +682,42 @@ pub async fn ordinary_recorded_pass_of(
                 named.push(id);
             }
         }
+        // The run's start recheck reads the product owner's grant file from
+        // the daemon's authorized-keys directory; say what that directory
+        // holds, wherever it sits under the state path.
+        let requested_by = detail["thread"]["requested_by"].as_str().unwrap_or("");
+        let owner_file = format!("{}.toml", requested_by.trim_start_matches("fp:"));
+        let mut stack = vec![(fixture.harness.state_path.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name == "authorized_keys" {
+                    let held: Vec<String> = std::fs::read_dir(&path)
+                        .map(|read| {
+                            read.flatten()
+                                .map(|file| file.file_name().to_string_lossy().into_owned())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    eprintln!(
+                        "recorded external authorized keys at {}: owner grant {owner_file} present={} holds {held:?}",
+                        path.display(),
+                        held.contains(&owner_file),
+                    );
+                } else if depth < 8
+                    && name != "objects"
+                    && name != "cache"
+                    && path.is_dir()
+                    && !path.is_symlink()
+                {
+                    stack.push((path, depth + 1));
+                }
+            }
+        }
         for id in &named {
             for service in ["service:threads/get", "service:threads/diagnostics"] {
                 let answer =
