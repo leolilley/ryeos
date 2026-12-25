@@ -37,9 +37,11 @@ use crate::state_lock::HeldStateLock;
 
 mod act_lock;
 mod recover;
+mod rotate;
 mod top_up;
 
 pub use recover::RecoverReport;
+pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
 /// The kind of a node's genesis grant entry.
@@ -214,6 +216,13 @@ impl Applier<'_> {
         let log = self.open_log()?;
         recover::recover(self.app_root, &log)?;
         Ok(log)
+    }
+
+    /// Finish what a crash left staged, under the held lock, before anything
+    /// reads the files an act changes.
+    pub fn settle(&self) -> Result<()> {
+        let _held = act_lock::take(self.app_root)?;
+        self.open_settled().map(|_| ())
     }
 
     /// The log's head, verified under the node key and against the stored

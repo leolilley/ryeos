@@ -1,15 +1,26 @@
 //! The init completion's successor chain on a real fixture node's state: a
-//! successor the node signs under an operator's live apply request is walked
-//! from the root at boot, a broken or foreign chain refuses, and a new root
-//! ends the chain. No daemon starts: the checks are the ones `ryeos start`
+//! successor the node signs under a person's bundle-set update request is
+//! walked from the root at boot, a broken or foreign chain refuses, and a new
+//! root ends the chain. No daemon starts: the checks are the ones `ryeos start`
 //! and every stopped-node tool make before they trust a registration set.
 
 use std::collections::BTreeMap;
 
-use ryeos_node::offline_operation::bundle_apply::{ApplyMode, BundleApplyStagedArguments};
+use lillux::crypto::{Ed25519SigningKey, signing_key_from_seed};
+use ryeos_node::init::update_proof::GrantPosition;
 use ryeos_node::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
+use ryeos_node_runtime::authority_log::trim::Retention;
+use ryeos_node_runtime::authority_log::{AuthorityLog, Body};
+use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 use ryeosd::test_support as common;
 use serde_json::json;
+
+const GRANT: &str = "9999999999999999999999999999999999999999999999999999999999999999";
+const RETENTION: Retention = Retention {
+    body_retention_secs: 30 * 86_400,
+    envelope_retention_secs: 90 * 86_400,
+    max_bytes: 1 << 30,
+};
 
 struct Node {
     _node_dir: tempfile::TempDir,
@@ -48,60 +59,92 @@ fn chain_dir(node: &Node) -> std::path::PathBuf {
         .join(".ryeos/config/onboarding/completion-chain")
 }
 
-/// A registration the live apply adds: its bytes only need to be a new file
-/// under the registration directory, which the completion digests.
-fn add_registration(node: &Node, name: &str) {
-    let directory = node.app_root.join(".ryeos/node/bundles");
-    std::fs::write(
-        directory.join(format!("{name}.yaml")),
-        format!("path: /x/{name}\n"),
-    )
-    .expect("write a registration");
+fn person() -> Ed25519SigningKey {
+    signing_key_from_seed(&[9; 32])
 }
 
-fn live_request(node: &Node, name: &str) -> SignedRequest {
-    let operator = lillux::crypto::load_signing_key(
-        &ryeos_engine::roots::RuntimeRoot::new(node.app_root.clone()).operator_signing_key_path(),
-    )
-    .expect("operator key");
-    let head = std::fs::read(completion(node)).expect("head record");
-    let mut precondition = BTreeMap::new();
-    precondition.insert("init_completion".to_owned(), lillux::sha256_hex(&head));
-    precondition.insert("ledger_head".to_owned(), "0".repeat(64));
-    let installed: std::collections::BTreeSet<String> =
-        ryeos_node::offline_operation::bundle_apply::installed_bundle_names(&node.app_root)
-            .expect("installed names");
-    let staged = "5".repeat(64);
-    let arguments = BundleApplyStagedArguments {
-        mode: ApplyMode::Live,
-        name: name.to_owned(),
-        staged_digest: staged.clone(),
-        replace: false,
-        expected_bundle_set: ryeos_node::offline_operation::bundle_apply::bundle_set_after(
-            &installed, name, &staged,
+/// The registration the update adds: its bytes are what the successor digests.
+fn registration_bytes(name: &str) -> Vec<u8> {
+    format!("path: /x/{name}\n").into_bytes()
+}
+
+/// Put the signer's grant digest in the node's authority log, as grant
+/// issuance does, and say where it stands.
+fn record_grant(node: &Node) -> GrantPosition {
+    let lock = StateLock::acquire(&default_lock_path(&node.app_root)).expect("state lock");
+    let mut log = AuthorityLog::open(&node.app_root, &lock, &node.fixture.node, &RETENTION, 1_000)
+        .expect("open the authority log");
+    let actor: ryeos_state::principal_id::PrincipalId =
+        format!("pid:v1:{}", "01".repeat(32)).parse().unwrap();
+    let envelope = log
+        .append(
+            &lock,
+            &node.fixture.node,
+            &RETENTION,
+            1_000,
+            "grant_issue",
+            Body {
+                actor,
+                subject: None,
+                act: json!({"grant": "issue"}),
+                before: None,
+                after: Some(GRANT.to_owned()),
+            },
         )
-        .expect("bundle set"),
-    };
+        .expect("append the grant");
+    GrantPosition {
+        seq: envelope.seq,
+        envelope_hash: envelope.hash().expect("envelope hash"),
+    }
+}
+
+fn update_request(node: &Node, expected_set: &str) -> SignedRequest {
+    let signer = person();
     SignedRequest::sign(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: ryeos_engine::trust::compute_fingerprint(
                 &node.fixture.node.public_key(),
             ),
-            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&operator.public_key()),
-            signer_grant_digest: None,
+            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&signer.public_key()),
+            signer_grant_digest: Some(GRANT.to_owned()),
             signer_origin_site_id: None,
-            operation: "node.bundle.apply-staged".to_owned(),
-            arguments: serde_json::to_value(&arguments).expect("arguments"),
+            operation: "node.bundle-set.update".to_owned(),
+            arguments: json!({ "expected_bundle_set": expected_set }),
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
-            precondition,
-            issued_at: "2026-12-04T00:00:00Z".to_owned(),
-            not_after: "2026-12-04T01:00:00Z".to_owned(),
+            precondition: BTreeMap::new(),
+            issued_at: "2026-12-24T00:00:00Z".to_owned(),
+            not_after: "2026-12-24T01:00:00Z".to_owned(),
         },
-        &operator,
+        &signer,
     )
     .expect("sign the request")
+}
+
+/// Write the update's successor as the head, then the registration it adds.
+fn apply_update(node: &Node, name: &str) {
+    let position = record_grant(node);
+    let set = "b".repeat(64);
+    let request = update_request(node, &set);
+    let digest = lillux::sha256_hex(&registration_bytes(name));
+    ryeos_node::init::write_test_fixture_update_successor(
+        &node.app_root,
+        &node.fixture.node,
+        &request,
+        person().public_key().to_tagged_string(),
+        position,
+        set,
+        &[(name, &digest)],
+    )
+    .expect("write the update's successor");
+    std::fs::write(
+        node.app_root
+            .join(".ryeos/node/bundles")
+            .join(format!("{name}.yaml")),
+        registration_bytes(name),
+    )
+    .expect("write the registration");
 }
 
 fn verification_error(node: &Node) -> String {
@@ -127,27 +170,9 @@ fn a_fresh_root_completion_verifies_with_no_chain() {
 }
 
 #[test]
-fn boot_walks_a_successor_to_its_root_and_refuses_one_whose_apply_has_no_receipt() {
-    let node = sealed_node();
-    add_registration(&node, "docs");
-    let request = live_request(&node, "docs");
-    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
-        .expect("write the successor");
-    assert_eq!(std::fs::read_dir(chain_dir(&node)).unwrap().count(), 2);
-    // The successor is a well-formed link, and the ledger holds no receipt of
-    // the request that authorized it: the chain is broken, typed.
-    let error = verification_error(&node);
-    assert!(error.contains("completion_chain_broken"), "{error}");
-    assert!(error.contains("no receipt"), "{error}");
-}
-
-#[test]
 fn a_successor_whose_chain_directory_is_gone_has_no_root_to_stand_on() {
     let node = sealed_node();
-    add_registration(&node, "docs");
-    let request = live_request(&node, "docs");
-    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
-        .expect("write the successor");
+    apply_update(&node, "docs");
     std::fs::remove_dir_all(chain_dir(&node)).expect("remove the links");
     let error = verification_error(&node);
     assert!(error.contains("completion_chain_broken"), "{error}");
@@ -156,10 +181,7 @@ fn a_successor_whose_chain_directory_is_gone_has_no_root_to_stand_on() {
 #[test]
 fn a_head_that_is_not_a_link_of_the_chain_is_refused() {
     let node = sealed_node();
-    add_registration(&node, "docs");
-    let request = live_request(&node, "docs");
-    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
-        .expect("write the successor");
+    apply_update(&node, "docs");
     // Change one byte of the head: it is no longer any link of the chain.
     let mut head = std::fs::read(completion(&node)).unwrap();
     head.extend_from_slice(b"\n");
@@ -168,24 +190,20 @@ fn a_head_that_is_not_a_link_of_the_chain_is_refused() {
     assert!(error.contains("completion_chain_head_mismatch"), "{error}");
 }
 
-/// A node with a successor whose live apply left its receipt.
-fn node_with_receipted_successor() -> (Node, String) {
+/// A node with an update's successor as its head. No receipt is recorded:
+/// the successor stands on its own proof.
+fn node_with_successor() -> (Node, String) {
     let node = sealed_node();
-    add_registration(&node, "docs");
-    let request = live_request(&node, "docs");
-    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
-        .expect("write the successor");
+    apply_update(&node, "docs");
     let digest = lillux::sha256_hex(&std::fs::read(completion(&node)).unwrap());
-    ryeos_node::init::write_test_fixture_apply_receipt(&node.app_root, &request)
-        .expect("record the apply receipt");
     (node, digest)
 }
 
 #[test]
 fn a_restart_class_reseal_ends_the_chain_and_the_node_verifies_from_the_new_root() {
-    let (node, successor_digest) = node_with_receipted_successor();
+    let (node, successor_digest) = node_with_successor();
     ryeos_node::init::verify_init_completion(&node.app_root)
-        .expect("boot accepts the chain with its receipt");
+        .expect("boot accepts the chain with no receipt");
     // `ryeos init` (and every root writer) writes a new root completion.
     common::fast_fixture::seal_initialized_state(&node.app_root).expect("reseal as a new root");
     let report = ryeos_node::init::verify_init_completion(&node.app_root)
@@ -207,28 +225,12 @@ fn a_restart_class_reseal_ends_the_chain_and_the_node_verifies_from_the_new_root
 }
 
 #[test]
-fn a_reseal_over_a_chain_whose_link_has_no_receipt_and_none_dropped_is_refused_like_boot() {
-    let node = sealed_node();
-    add_registration(&node, "docs");
-    let request = live_request(&node, "docs");
-    ryeos_node::init::write_test_fixture_successor(&node.app_root, &node.fixture.node, &request)
-        .expect("write the successor");
-    let head = std::fs::read(completion(&node)).unwrap();
-    let boot = verification_error(&node);
-    assert!(boot.contains("no receipt"), "{boot}");
-    let error = common::fast_fixture::seal_initialized_state(&node.app_root)
-        .expect_err("the reseal judges the chain as boot does");
-    assert!(format!("{error:#}").contains("no receipt"), "{error:#}");
-    assert_eq!(std::fs::read(completion(&node)).unwrap(), head);
-}
-
-#[test]
-fn a_receipt_the_ledger_dropped_by_age_is_accepted_by_boot_and_the_reseal_alike() {
-    let (node, _) = node_with_receipted_successor();
+fn a_ledger_rotated_past_every_receipt_changes_nothing_for_boot_and_the_reseal() {
+    let (node, _) = node_with_successor();
     ryeos_node::init::write_test_fixture_aged_out_receipts(&node.app_root)
         .expect("rotate the ledger past the receipt");
     ryeos_node::init::verify_init_completion(&node.app_root)
-        .expect("boot reads the missing receipt as dropped");
+        .expect("boot reads no ledger for the successor");
     common::fast_fixture::seal_initialized_state(&node.app_root).expect("the reseal agrees");
     let root: serde_json::Value =
         serde_json::from_slice(&std::fs::read(completion(&node)).unwrap()).unwrap();

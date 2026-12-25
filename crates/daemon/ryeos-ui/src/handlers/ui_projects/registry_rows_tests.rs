@@ -102,6 +102,87 @@ async fn records_keyed_by_the_earlier_local_id_are_deleted_at_load() {
     assert!(!serde_yaml::to_string(&loaded).unwrap().contains("local_id"));
 }
 
+fn saved_surface(id: &str, project: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "title": id,
+        "origin": {"surface_ref": "surface:test/origin", "project": project},
+        "view_sets": [{"id": "one", "name": "One", "relationships": [],
+            "composition": {"schema": 2, "id": "one", "title": "One", "root": null}}],
+        "tab_origins": {"one": {"surface_ref": "surface:test/tab", "project": project}},
+        "active_view_set_id": "one"
+    })
+}
+
+#[tokio::test]
+async fn a_saved_surface_names_the_same_checkout_after_its_folder_moves() {
+    let (_tmp, _store, state) = build_test_state();
+    let from = tempfile::tempdir().unwrap();
+    let to = tempfile::tempdir().unwrap();
+    let key = add_fixture_project(&state, from.path()).await;
+    let store = operator_store(&state).await;
+    let mut config = RyeosConfigFile::default();
+    config.reusable_surfaces.push(
+        serde_json::from_value(saved_surface(
+            "kept",
+            serde_json::json!({"project_key": key}),
+        ))
+        .unwrap(),
+    );
+    store
+        .write_yaml(&store.paths().ryeos_config(), &config)
+        .unwrap();
+
+    let registrations = registry_rows::registrations(&state).unwrap();
+    let identity = registrations[0].registration.identity.clone();
+    ryeos_node::project_registry::move_checkout(&ryeos_node::project_registry::RegistrationMove {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"2".repeat(64),
+        from: &from.path().canonicalize().unwrap(),
+        to: &to.path().canonicalize().unwrap(),
+        identity: &identity,
+    })
+    .unwrap();
+
+    let loaded = store.load_ui_config().unwrap();
+    assert_eq!(loaded.reusable_surfaces.len(), 1);
+    let record = &loaded.reusable_surfaces[0];
+    assert_eq!(record.origin.project.as_ref().unwrap().project_key, key);
+    assert_eq!(
+        record.tab_origins["one"]
+            .project
+            .as_ref()
+            .unwrap()
+            .project_key,
+        key
+    );
+    let root = registry_rows::root_of(&registry_rows::registrations(&state).unwrap(), &key);
+    assert_eq!(
+        root,
+        Some(to.path().canonicalize().unwrap().display().to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_saved_surface_keyed_by_the_earlier_local_id_is_deleted_at_load_and_the_rest_is_kept() {
+    let mut config = serde_yaml::to_value(RyeosConfigFile::default()).unwrap();
+    config["version"] = serde_yaml::Value::from(RYEOS_UI_CONFIG_VERSION - 1);
+    let old = saved_surface("old", serde_json::json!({"local_id": "prj_old"}));
+    let mut tab_only = saved_surface("tab_only", serde_json::Value::Null);
+    tab_only["origin"] = serde_json::json!({"surface_ref": "surface:test/origin"});
+    tab_only["tab_origins"]["one"]["project"] = serde_json::json!({"local_id": "prj_old"});
+    let plain = saved_surface("plain", serde_json::Value::Null);
+    config["reusable_surfaces"] = serde_yaml::to_value(vec![old, tab_only, plain]).unwrap();
+    let loaded = keyed_by_project_key(config).unwrap();
+    assert_eq!(loaded.version, RYEOS_UI_CONFIG_VERSION);
+    let ids: Vec<&str> = loaded
+        .reusable_surfaces
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect();
+    assert_eq!(ids, ["plain"]);
+}
+
 /// A stored file reads as unwritten only when it does not exist; an empty,
 /// `null`, versionless or broken file is refused with its name.
 fn check_loader<T: std::fmt::Debug>(
