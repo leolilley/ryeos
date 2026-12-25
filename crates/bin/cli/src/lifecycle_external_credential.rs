@@ -23,16 +23,18 @@ use zeroize::Zeroizing;
              node vault. Pipe the secret on stdin (or pass a sealed memfd with --secret-fd). \
              Insert-only: the same secret again is a no-op; a different secret for the \
              same credential generation is refused. Works with the daemon stopped or running.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExternalProvisionCredentialArgs {
+pub(crate) struct ExternalProvisionCredentialArgs {
     /// Installed binding id (the file stem under the section directory).
     #[arg(long)]
     binding: String,
 
     /// Section the binding is installed under: `external_execution` or
-    /// `runtime_snapshot_production`.
-    #[arg(long, default_value = "external_execution")]
+    /// `runtime_snapshot_production`. Without it, the provision-credential
+    /// item's `section` setting.
+    #[arg(long)]
     section: String,
 
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
@@ -162,13 +164,9 @@ mod tests {
     }
 
     #[test]
-    fn section_defaults_to_external_execution_and_is_validated() {
-        let args = ExternalProvisionCredentialArgs::try_parse_from(["--binding", "b"]).unwrap();
-        assert_eq!(args.section, "external_execution");
-        assert_eq!(
-            ProvisionSection::parse(&args.section).unwrap(),
-            ProvisionSection::ExternalExecution
-        );
+    fn section_is_required_of_the_parser_and_is_validated() {
+        // The default section is the item's; the parser itself takes none.
+        assert!(ExternalProvisionCredentialArgs::try_parse_from(["--binding", "b"]).is_err());
         let args = ExternalProvisionCredentialArgs::try_parse_from([
             "--binding",
             "b",

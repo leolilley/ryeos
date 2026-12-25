@@ -20,21 +20,436 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         name: "lifecycle_init",
         run: run_init_item,
         install_publisher_only: true,
+        check_settings: |command| init_settings(command).map(drop),
     },
     BootstrapHandler {
         name: "lifecycle_node_host_setup",
         run: run_node_host_setup_item,
         install_publisher_only: true,
+        check_settings: check_no_settings,
     },
     BootstrapHandler {
         name: "lifecycle_start",
         run: run_start_item,
         install_publisher_only: true,
+        check_settings: check_no_settings,
     },
     BootstrapHandler {
         name: "lifecycle_stop",
         run: run_stop_item,
         install_publisher_only: true,
+        check_settings: |command| stop_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_status",
+        run: super::node_items::run_status_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_doctor",
+        run: super::node_items::run_doctor_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_create",
+        run: super::node_items::run_backup_create_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_verify",
+        run: super::node_items::run_backup_verify_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_backup_recovery_key_create",
+        run: super::node_items::run_recovery_key_create_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_policy_apply",
+        run: super::node_items::run_policy_apply_item,
+        install_publisher_only: true,
+        check_settings: |command| super::node_items::policy_apply_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_execution_history",
+        run: super::maintenance_items::run_node_reset_execution_history_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_execution_history_scratch",
+        run: super::maintenance_items::run_node_reset_execution_history_scratch_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_authorization",
+        run: super::maintenance_items::run_node_reset_authorization_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_authorization_revoke",
+        run: super::maintenance_items::run_node_authorization_revoke_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_authorization_export_revocations",
+        run: super::maintenance_items::run_node_authorization_export_revocations_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_accounting_ledger",
+        run: super::maintenance_items::run_node_reset_accounting_ledger_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_replay_indexes",
+        run: super::maintenance_items::run_node_reset_replay_indexes_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_external_content_bindings",
+        run: super::maintenance_items::run_node_reset_external_content_bindings_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_bundle_events",
+        run: super::maintenance_items::run_node_reset_bundle_events_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_large_objects_purge_quarantine",
+        run: super::maintenance_items::run_node_large_objects_purge_quarantine_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_reset_policy_generation",
+        run: super::maintenance_items::run_node_reset_policy_generation_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_capacity_reissue",
+        run: super::maintenance_items::run_node_capacity_reissue_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_capacity_repair_account",
+        run: super::maintenance_items::run_node_capacity_repair_account_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_capacity_reanchor",
+        run: super::maintenance_items::run_node_capacity_reanchor_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_offline_operation_facts",
+        run: super::maintenance_items::run_node_offline_operation_facts_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_offline_operation_sign",
+        run: super::maintenance_items::run_node_offline_operation_sign_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_offline_operation_submit",
+        run: super::maintenance_items::run_node_offline_operation_submit_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_offline_operation_list",
+        run: super::maintenance_items::run_node_offline_operation_list_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_allow_restart",
+        run: super::maintenance_items::run_node_allow_restart_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_substrate_digest",
+        run: super::maintenance_items::run_node_substrate_digest_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_authority_log_check",
+        run: super::maintenance_items::run_node_authority_log_check_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_sign_edit",
+        run: super::maintenance_items::run_node_sign_edit_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_state_export",
+        run: super::state_items::run_node_bundle_state_export_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_state_import",
+        run: super::state_items::run_node_bundle_state_import_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_state_remove",
+        run: super::state_items::run_node_bundle_state_remove_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_release_abandon_record",
+        run: super::state_items::run_node_bundle_release_abandon_record_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_staging_apply",
+        run: super::state_items::run_node_bundle_staging_apply_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_staging_apply_plan",
+        run: super::state_items::run_node_bundle_staging_apply_plan_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_registry_add",
+        run: super::state_items::run_registry_add_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_registry_remove",
+        run: super::state_items::run_registry_remove_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_principal_pin",
+        run: super::state_items::run_trust_principal_pin_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_principal_unpin",
+        run: super::state_items::run_trust_principal_unpin_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_pin",
+        run: super::state_items::run_trust_pin_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_scope",
+        run: super::state_items::run_trust_scope_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_retire",
+        run: super::state_items::run_trust_retire_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_revoke",
+        run: super::state_items::run_trust_revoke_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_succeed",
+        run: super::state_items::run_trust_succeed_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_trust_succession_statement",
+        run: super::state_items::run_trust_succession_statement_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_project_register",
+        run: super::state_items::run_project_register_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_project_unregister",
+        run: super::state_items::run_project_unregister_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_project_move",
+        run: super::state_items::run_project_move_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_host_access_revoke",
+        run: super::state_items::run_node_host_access_revoke_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_host_access_list",
+        run: super::state_items::run_node_host_access_list_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_bundle_set_update",
+        run: super::state_items::run_node_bundle_set_update_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_host_retire",
+        run: super::state_items::run_node_host_retire_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_upgrade",
+        run: super::state_items::run_node_upgrade_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_host_access_grant",
+        run: super::state_items::run_node_host_access_grant_item,
+        install_publisher_only: true,
+        check_settings: |command| super::state_items::host_access_grant_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_identity",
+        run: super::meta_items::run_identity_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    #[cfg(feature = "model-provider-setup")]
+    BootstrapHandler {
+        name: "lifecycle_setup",
+        run: super::meta_items::run_setup_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_operator_rotate",
+        run: super::meta_items::run_node_operator_rotate_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_authoring_rotate",
+        run: super::meta_items::run_node_authoring_rotate_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_bundle_resign",
+        run: super::meta_items::run_bundle_resign_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_bundle_seal",
+        run: super::meta_items::run_bundle_seal_item,
+        install_publisher_only: true,
+        check_settings: |command| super::meta_items::bundle_seal_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_compose",
+        run: super::external_items::run_node_external_execution_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_qualification_session_compose",
+        run: super::external_items::run_node_external_execution_qualification_session_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_snapshot_compose",
+        run: super::external_items::run_node_external_execution_snapshot_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_snapshot_qualification_compose",
+        run: super::external_items::run_node_external_execution_snapshot_qualification_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_recompose",
+        run: super::external_items::run_node_external_execution_recompose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_retire",
+        run: super::external_items::run_node_external_execution_retire_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_provision_credential",
+        run: super::external_items::run_node_external_execution_provision_credential_item,
+        install_publisher_only: true,
+        check_settings: |command| {
+            super::external_items::provision_credential_settings(command).map(drop)
+        },
+    },
+    BootstrapHandler {
+        name: "lifecycle_external_content_product_publish",
+        run: super::client_items::run_external_content_product_publish_item,
+        install_publisher_only: true,
+        check_settings: |command| super::client_items::product_publish_settings(command).map(drop),
+    },
+    BootstrapHandler {
+        name: "lifecycle_codex_login_device",
+        run: super::client_items::run_codex_login_device_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
     },
 ];
 
@@ -97,29 +512,69 @@ impl BundleSourceRule {
 }
 
 /// Whether the command's own arguments name `flag` (before any `--`).
-fn names_flag(tail: &[String], flag: &str) -> bool {
+pub(super) fn names_flag(tail: &[String], flag: &str) -> bool {
     tail.iter()
         .take_while(|token| token.as_str() != "--")
         .any(|token| token == flag || token.starts_with(&format!("{flag}=")))
+}
+
+/// The value the verb's own parser reads for `id` from `argv`: the check
+/// that a default the handler puts in front reaches the verb as given.
+#[cfg(test)]
+pub(super) fn parsed_value(command: clap::Command, argv: &[String], id: &str) -> String {
+    let matches = command
+        .try_get_matches_from(argv)
+        .unwrap_or_else(|error| panic!("{argv:?}: {error}"));
+    let mut values = matches
+        .get_raw(id)
+        .unwrap_or_else(|| panic!("{argv:?}: no {id}"));
+    let value = values.next().unwrap().to_string_lossy().into_owned();
+    assert!(values.next().is_none(), "{argv:?}: {id} given twice");
+    value
 }
 
 /// No settings at all: a handler that reads none refuses an item that gives
 /// some, rather than ignore them.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NoSettings {}
+pub(super) struct NoSettings {}
 
-fn run_init_item(
-    command: &CommandDef,
-    tail: &[String],
-    console: &crate::tty::Console,
-) -> Result<serde_json::Value, CliError> {
+/// The settings check of a handler that reads none.
+pub(super) fn check_no_settings(command: &CommandDef) -> Result<(), CliError> {
+    let NoSettings {} = item_settings(command, &[])?;
+    Ok(())
+}
+
+/// `init`'s settings, typed, with the profile name checked.
+fn init_settings(command: &CommandDef) -> Result<InitSettings, CliError> {
     let settings: InitSettings = item_settings(command, &["profile", "bundle_source"])?;
     ryeos_node_runtime::node_policy::generation::validate_init_profile_name(&settings.profile)
         .map_err(|error| CliError::CommandItemSettingInvalid {
             item: command.name.clone(),
             reason: format!("profile: {error:#}"),
         })?;
+    Ok(settings)
+}
+
+/// `stop`'s settings, typed, with a positive wait.
+fn stop_settings(command: &CommandDef) -> Result<StopSettings, CliError> {
+    let settings: StopSettings = item_settings(command, &["timeout_secs"])?;
+    if settings.timeout_secs == 0 {
+        return Err(CliError::CommandItemSettingInvalid {
+            item: command.name.clone(),
+            reason: "timeout_secs is 0; a stop needs a positive wait".to_owned(),
+        });
+    }
+    Ok(settings)
+}
+
+fn run_init_item(
+    command: &CommandDef,
+    tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
+    console: &crate::tty::Console,
+) -> Result<serde_json::Value, CliError> {
+    let settings = init_settings(command)?;
     let executable = std::env::current_exe()?;
     let source = settings
         .bundle_source
@@ -339,6 +794,7 @@ pub(super) fn init_argv(
 fn run_start_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;
@@ -351,15 +807,10 @@ fn run_start_item(
 fn run_stop_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
-    let settings: StopSettings = item_settings(command, &["timeout_secs"])?;
-    if settings.timeout_secs == 0 {
-        return Err(CliError::CommandItemSettingInvalid {
-            item: command.name.clone(),
-            reason: "timeout_secs is 0; a stop needs a positive wait".to_owned(),
-        });
-    }
+    let settings = stop_settings(command)?;
     let argv = stop_argv(tail, &settings);
     on_current_runtime(run_stop_command(&argv, console)).map_err(map_local_err_with(
         "run `ryeos node status`; if the node is still running, retry `ryeos stop`",
@@ -386,6 +837,7 @@ pub(super) fn stop_argv(tail: &[String], settings: &StopSettings) -> Vec<String>
 fn run_node_host_setup_item(
     command: &CommandDef,
     tail: &[String],
+    _context: &crate::package_dispatch::CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<serde_json::Value, CliError> {
     let NoSettings {} = item_settings(command, &[])?;

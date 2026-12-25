@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:56ed0f8ab40d1f4175bbd37531b65250d2dc1c4e9f26e2e7ea7d707f1cdc18a0:ed25519.ulG4vc3HQopySUm6bPsLNkoIm9WNFT87Kfr4gz00idtZCiTD+C8Gvm7YHBCqP38/iOKQI7vh98eHyShL94WfAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [project, move]
+description: "Record that a registered checkout now lives at a new path on a stopped node, keeping its identity"
+help:
+  usage: "ryeos project move [OPTIONS] <FROM> <TO>"
+  examples:
+    - "ryeos project move"
+  options:
+    - flag: --name
+      summary: "The registered project name; defaults to the name TO declares"
+    - flag: --owner
+      summary: "The owning principal, pid:v1:<64 hex>; defaults to the node's operator"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_project_move
+  resolve: package
+  availability: any

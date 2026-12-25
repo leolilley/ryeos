@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-25T01:39:48Z:658d77e2608a5531923cdec3643d943e885247c1cf44714a97f6f839f2ab7c9b:ed25519.aGduZRijOwzog+bSDeqXBfGquqTzDU4qUy8RtruoZxjeK76fmzuW0SPeO58M+yZ1zGj7z+AovQic7T0yqD2HBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, upgrade]
+description: "Plan the upgrade of an existing node to newly installed binaries and bundles: read-only detectors, the ordered commands, and a plan digest"
+help:
+  usage: "ryeos node upgrade [OPTIONS]"
+  examples:
+    - "ryeos node upgrade"
+  options:
+    - flag: --source
+      summary: "Bundle tree to install from. Defaults to the bundle tree beside the running binary (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`)"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --dry-run
+      summary: "Print the plan and change nothing, even with --confirm"
+    - flag: --confirm
+      summary: "Apply the plan with this digest (`sha256:<hex>`, from a plan print)"
+    - flag: --node-memory-bytes
+      summary: "Finite enclosing memory ceiling for host setup, in bytes or with a unit; used only when the host association must be set up again"
+    - flag: --node-processes
+      summary: "Finite enclosing task ceiling for host setup"
+    - flag: --controller-reserve-bytes
+      summary: "Memory kept for the daemon inside the memory ceiling, for host setup"
+    - flag: --controller-oom-score-adj
+      summary: "The daemon's oom_score_adj for host setup, -999 to -1"
+    - flag: --reset-execution-history
+      summary: "Allow the plan's execution-history reset, which discards the node's execution history. Required when the plan has that step"
+    - flag: --replace-node-policy-generation
+      summary: "Allow the plan's init to replace the node policy generation with the shipped profile. Required when the plan's init carries that flag"
+    - flag: --replace-substrate-identity
+      summary: "Allow the plan's init to replace the recorded substrate identity. Required when the plan's init carries that flag"
+    - flag: --keep-section
+      summary: "Keep this section's installed policy through the init's policy replacement (repeatable), as `ryeos init --keep-section` takes it. Required for each changed operator section that is judged wider or has no judge, and for each differing section of a generation that predates the operator record"
+    - flag: --reset-section
+      summary: "Take this section from the shipped profile even if an operator applied it (repeatable), as `ryeos init --reset-section` takes it"
+    - flag: --json
+      summary: "Emit the plan as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_upgrade
+  resolve: package
+  availability: any

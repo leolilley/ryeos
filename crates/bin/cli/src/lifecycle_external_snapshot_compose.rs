@@ -32,9 +32,10 @@ const MAX_INPUT_BYTES: u64 = 256 * 1024;
              sessions, from --backend, --account, --owner-id and --roots together; the adapter \
              artifact comes from the installed bundles either way and the credential generation \
              is fresh on every run. Restart the node to load the binding.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SnapshotComposeArgs {
+pub(crate) struct SnapshotComposeArgs {
     /// Production binding id (the file stem under `.ryeos/node/runtime_snapshot_production/`).
     #[arg(long)]
     id: String,
@@ -103,9 +104,10 @@ struct SnapshotComposeArgs {
     about = "Compose and install a node-signed runtime snapshot qualification binding on a \
              stopped node, anchored to an installed production binding whose provider scope it \
              reuses. Restart the node to load the binding.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SnapshotQualificationComposeArgs {
+pub(crate) struct SnapshotQualificationComposeArgs {
     /// Qualification binding id (the file stem under `.ryeos/node/runtime_snapshot_qualification/`).
     #[arg(long)]
     id: String,
