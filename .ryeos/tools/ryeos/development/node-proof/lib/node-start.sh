@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:a2aaea1287bec5bc99b7be407dc4e8196b0cda1dc65b482c7edaf03b3389c695:ed25519.yajC4hYDb30PVNePe5l9AajZ5PXBljJK+m4xE4fTR9BoMqUmPYxqLQnCdgmZhi0d/CkuMIR10lp0/oNQ6l98Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T01:16:27Z:4ed1da570ff249388ed9b18479c578ec832cce0bd03f844f9441d20cf120221d:ed25519./3YnVPW51MSjt5sqsrozQoc8OQ6rFfYNDESvWaOhDdFPUsEvxpOjBDyDj765LZ4eyeBNfcyIBEf/8V6I2RIXBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -71,6 +71,22 @@ if [[ "$mode" == hosted ]]; then
     sed -i "s/^wrapper_pid=.*/wrapper_pid=$wrapper_pid/" "$work/node-up.state"
     printf 'node-start: %s enclosure wrapper pid %s in %s\n' "$name" "$wrapper_pid" "$cgroup" >&2
 else
+    # PROBE: dump what the node and its start are doing 45 s in, while the start runs on.
+    (
+        sleep 45
+        {
+            printf 'PROBE %s: 45 s into start, processes:\n' "$name"
+            ps -eo pid,ppid,stat,etime,wchan:20,comm,args 2>/dev/null | grep -E 'ryeos|tini' | grep -v grep | cut -c1-220 | sed 's/^/PROBE   /'
+            for p in $(pgrep -f "ryeosd" | head -n 4); do
+                printf 'PROBE   pid %s status: %s\n' "$p" "$(grep -E 'State|Threads' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
+                for th in /proc/$p/task/*; do printf 'PROBE     thread %s %s %s\n' "$(basename "$th")" "$(cat "$th/comm" 2>/dev/null)" "$(cat "$th/wchan" 2>/dev/null)"; done | head -n 30
+            done
+            printf 'PROBE   node status: %s\n' "$(RYEOS_APP_ROOT="$app_root" timeout 20 "$ryeos_bin" node status --json --app-root "$app_root" 2>&1 | tr '\n' ' ' | head -c 500)"
+            printf 'PROBE   start.log tail:\n'; tail -n 25 "$work/start.log" 2>/dev/null | sed 's/^/PROBE   | /'
+            printf 'PROBE   daemon log files:\n'; ls -la "$app_root/.ryeos/state/daemon" 2>/dev/null | sed 's/^/PROBE   /'
+            for lf in "$app_root"/.ryeos/state/daemon/*.log "$work/node.log"; do [[ -f "$lf" ]] && { printf 'PROBE   %s:\n' "$lf"; tail -n 25 "$lf" | sed 's/^/PROBE   | /'; }; done
+        } >&2
+    ) &
     RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos_bin" start >>"$work/start.log" 2>&1 || {
         tail -n 40 "$work/start.log" >&2 || true
         printf 'node-start: ryeos start failed for %s\n' "$name" >&2
