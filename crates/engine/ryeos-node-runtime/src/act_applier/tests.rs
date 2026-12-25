@@ -550,10 +550,12 @@ fn acts_at_once_take_one_log_position_each_and_the_log_verifies() {
     assert_eq!(seqs, (1..=8).collect::<Vec<u64>>());
 }
 
-/// A bundle install's admission racing the gc's retention checkpoint: both
-/// write the log, one at a time, and the log still verifies.
+/// An open-role self-enrolment racing the gc's retention checkpoint, the
+/// live pair: the enrolment reads the log to count open grants, then
+/// writes; the checkpoint rewrites it. Both write one at a time, and the log
+/// still verifies.
 #[test]
-fn an_act_and_the_retention_checkpoint_at_once_leave_a_log_that_verifies() {
+fn an_open_enrolment_and_the_retention_checkpoint_at_once_leave_a_log_that_verifies() {
     let node = node();
     node.applier(10)
         .apply(
@@ -562,13 +564,14 @@ fn an_act_and_the_retention_checkpoint_at_once_leave_a_log_that_verifies() {
         )
         .unwrap();
     std::thread::scope(|scope| {
-        let installs = &node;
+        let enrols = &node;
         scope.spawn(move || {
             for n in 0..20 {
-                installs
-                    .applier(10)
+                let applier = enrols.applier(10);
+                applier.entries().unwrap();
+                applier
                     .apply(
-                        Admission::Gated,
+                        Admission::OpenContact,
                         file_act(&format!(".ryeos/node/roles/i{n}.yaml"), None, b"role"),
                     )
                     .unwrap();

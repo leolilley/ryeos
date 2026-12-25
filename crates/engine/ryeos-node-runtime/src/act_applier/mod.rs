@@ -226,6 +226,8 @@ impl Applier<'_> {
 
     /// The log's entries, read under the held lock.
     pub fn entries(&self) -> Result<Vec<Entry>> {
+        // Opening the log can settle a crash's leftovers, a write.
+        let _held = act_lock::take(self.app_root)?;
         Ok(self.open_log()?.entries().to_vec())
     }
 

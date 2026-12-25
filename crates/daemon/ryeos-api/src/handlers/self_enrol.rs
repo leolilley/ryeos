@@ -426,7 +426,16 @@ pub async fn handle(
     if !owner_listed(&state, &presented)
         && let Some(open) = state.extensions.get::<AdmittedOpenRole>()
     {
-        return super::self_enrol_open::grant(&state, &ctx, presented, &open);
+        // The grant is an authority act, which takes the node's blocking
+        // act lock, so it runs on a blocking thread.
+        let state = Arc::clone(&state);
+        return tokio::task::spawn_blocking(move || {
+            super::self_enrol_open::grant(&state, &ctx, presented, &open)
+        })
+        .await
+        .map_err(|error| {
+            HandlerError::Internal(format!("the open grant task panicked: {error}"))
+        })?;
     }
     let eligible = listed_eligibility(&state, presented)?;
     let now = lillux::time::unix_secs_now();
