@@ -19,7 +19,9 @@ use crate::stub_rig;
 use crate::staged_cache_prefix_e2e::wait_chain_settled;
 
 use serde_json::{Value, json};
-use stub_rig::{Rig, RigOptions, chain_event_list, launch_graph_on, plant_graph, start_rig};
+use stub_rig::{
+    Rig, RigOptions, chain_event_list, launch_graph_on, plant_directive, plant_graph, start_rig,
+};
 
 const SCRIPT: &str = "steps:\n  - text: \"child ran\"\n";
 
@@ -67,6 +69,16 @@ requires:
 }
 
 async fn run(extra: &[&str], on_error: bool) -> (Rig, Vec<(String, String, Value)>) {
+    run_with(extra, on_error, None).await
+}
+
+/// As [`run`], with the child directive's header lines replaced by
+/// `child_header` when given (the child still declares the tool capability).
+async fn run_with(
+    extra: &[&str],
+    on_error: bool,
+    child_header: Option<&str>,
+) -> (Rig, Vec<(String, String, Value)>) {
     let rig = start_rig(
         SCRIPT,
         RigOptions {
@@ -76,6 +88,10 @@ async fn run(extra: &[&str], on_error: bool) -> (Rig, Vec<(String, String, Value
     )
     .await
     .expect("start rig");
+    if let Some(header) = child_header {
+        plant_directive(rig.project.path(), header, None, &rig.publisher)
+            .expect("plant the child directive");
+    }
     plant_graph(&rig, "parent_caps", &graph(extra, on_error)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:parent_caps", json!({}))
         .await
@@ -83,6 +99,15 @@ async fn run(extra: &[&str], on_error: bool) -> (Rig, Vec<(String, String, Value
     wait_chain_settled(&rig, &id).await;
     let events = chain_event_list(&rig.h, &id).await;
     (rig, events)
+}
+
+/// How many `graph_step_started` events `node` has across the chain: a step
+/// is started once, however it ends.
+fn starts_of(events: &[(String, String, Value)], node: &str) -> usize {
+    events
+        .iter()
+        .filter(|(_, kind, payload)| kind == "graph_step_started" && payload["node"] == node)
+        .count()
 }
 
 fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
@@ -186,7 +211,32 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_reaches_the_on
         thread.to_string().contains("caller_capability_not_covered"),
         "the graph's result carries the refusal's code: {thread:#}"
     );
+    assert_eq!(starts_of(&events, "fetch"), 1, "{events:#?}");
+    assert_eq!(starts_of(&events, "recover"), 1, "{events:#?}");
     child_ran_nothing(&rig).await;
+}
+
+/// A child refused after the parent suspended for it (it is admitted, then
+/// its launch fails for a secret the vault does not hold): the parent
+/// resumes once, through its successor, with the member failed. The
+/// predecessor does not also run `on_error`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_refused_after_the_parent_suspended_resumes_the_parent_once() {
+    let (rig, events) = run_with(
+        &["ryeos.execute.tool.*"],
+        true,
+        Some("required_secrets:\n  - FOLLOW_MISSING_SECRET\n"),
+    )
+    .await;
+    assert_eq!(starts_of(&events, "fetch"), 1, "{events:#?}");
+    assert_eq!(starts_of(&events, "recover"), 1, "{events:#?}");
+    assert_eq!(starts_of(&events, "done"), 0, "{events:#?}");
+    let completed = events
+        .iter()
+        .filter(|(_, kind, _)| kind == "graph_completed")
+        .count();
+    assert_eq!(completed, 1, "one resume, not two: {events:#?}");
+    assert_eq!(rig.stub.requests().await.len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

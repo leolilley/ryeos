@@ -984,9 +984,17 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
     let mut launch_receivers = Vec::new();
     for launch_child_id in admitted {
         let launch_state = state.clone();
-        let prepared = prepared_by_child
-            .remove(&launch_child_id)
-            .ok_or_else(|| anyhow::anyhow!("follow: admitted unknown child {launch_child_id}"))?;
+        let Some(prepared) = prepared_by_child.remove(&launch_child_id) else {
+            // The parent's successor is durable: this member is settled failed,
+            // never the callback's error.
+            settle_member_failed(
+                state,
+                &launch_child_id,
+                "follow_member_unprepared",
+                "the follow's member had no prepared launch",
+            );
+            continue;
+        };
         // The cohort's membership and admission are already durable. A child
         // the shutting-down daemon cannot launch goes back to the queue, so
         // the next global admission offers it again: an admitted member has
@@ -1039,39 +1047,63 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         });
     }
     for (expected_child_id, receiver, settled) in launch_receivers {
-        let handed_off = match receiver
-            .await
-            .context("follow: child launch task closed before spawn handoff")?
-        {
-            Ok(handed_off) => handed_off,
-            Err(failure) => {
-                // The parent's successor and the cohort are already durable,
-                // so a refused launch is the member's failure, not the
-                // callback's: the launch task settled the child failed with
-                // the refusal's typed failure and woke the waiting parent.
-                // Only a member the daemon did settle is passed over; one it
-                // did not (a launch it left `created` for recovery) stays an
-                // error here.
+        // The parent's successor and the cohort are already durable, so no
+        // member's launch outcome is the callback's error: a member whose
+        // launch failed is settled failed and the waiting parent resumes with
+        // its failure through the successor.
+        let handoff = receiver.await;
+        let handed_off = match handoff {
+            Ok(Ok(handed_off)) => handed_off,
+            Ok(Err(failure)) => {
                 let _ = settled.await;
-                if child_settled_failed(state, &expected_child_id) {
-                    tracing::info!(
-                        child_thread_id = %expected_child_id,
-                        code = %failure.code,
-                        "follow child launch refused; the child is settled failed and the parent resumes with its failure",
+                // A launch the daemon left `created` for recovery (a node
+                // report it could not read just now) is re-driven by the
+                // follow reconciler, which the cohort is waiting for. Any
+                // other refusal is final for the member.
+                let retryable = failure
+                    .body
+                    .get("retryable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !child_is_settled(state, &expected_child_id) && !retryable {
+                    settle_member_failed(
+                        state,
+                        &expected_child_id,
+                        &failure.code,
+                        &failure.message,
                     );
-                    continue;
                 }
-                bail!(
-                    "follow: child launch rejected before handoff ({}): {}",
-                    failure.code,
-                    failure.message
+                tracing::info!(
+                    child_thread_id = %expected_child_id,
+                    code = %failure.code,
+                    "follow child launch refused; the member failed and the parent resumes with its failure",
                 );
+                continue;
+            }
+            Err(_) => {
+                let _ = settled.await;
+                if !child_is_settled(state, &expected_child_id) {
+                    settle_member_failed(
+                        state,
+                        &expected_child_id,
+                        "follow_launch_task_closed",
+                        "the member's launch task ended before it handed off",
+                    );
+                }
+                continue;
             }
         };
         if handed_off != expected_child_id {
-            bail!(
-                "follow: child launch handed off unexpected thread {handed_off} \
-                 (expected {expected_child_id})"
+            tracing::error!(
+                child_thread_id = %expected_child_id,
+                handed_off = %handed_off,
+                "follow child launch handed off an unexpected thread; the member is settled failed",
+            );
+            settle_member_failed(
+                state,
+                &expected_child_id,
+                "follow_member_handoff_mismatch",
+                "the member's launch handed off a different thread",
             );
         }
     }
@@ -1106,14 +1138,61 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
     }))
 }
 
-/// Whether the daemon has settled `child_id` failed: its row is terminal and
-/// failed. A child left `created` (or any other state) is not settled.
-fn child_settled_failed(state: &AppState, child_id: &str) -> bool {
+/// Whether `child_id`'s row is terminal. A row that cannot be read counts as
+/// not settled, so the caller settles it.
+fn child_is_settled(state: &AppState, child_id: &str) -> bool {
     matches!(
         state.threads.get_thread(child_id),
         Ok(Some(thread))
-            if thread.status == ryeos_state::objects::ThreadStatus::Failed.as_str()
+            if ryeos_state::objects::ThreadStatus::from_str_lossy(&thread.status)
+                .is_some_and(|status| status.is_terminal())
     )
+}
+
+/// Settle a follow member failed with a platform failure carrying `code`,
+/// and wake the parent waiting on it. The member is claimed first, so a
+/// recovery launch cannot start it afterwards; a member another launcher
+/// holds is that launcher's to settle. A failure here is logged and never
+/// returned: the callback has no error to give once the successor exists.
+fn settle_member_failed(state: &AppState, child_id: &str, code: &str, message: &str) {
+    use crate::execution::launch_claim::{ThreadLaunchClaim, ThreadLaunchClaimOutcome};
+    let failure = serde_json::to_value(ryeos_runtime::RuntimeFailure::platform(
+        child_id,
+        code,
+        "launch_refused",
+        message,
+        false,
+    ))
+    .expect("runtime failure serializes");
+    match ThreadLaunchClaim::acquire(state, child_id) {
+        Ok(ThreadLaunchClaimOutcome::Claimed(claim)) => match claim.canonical_owner() {
+            Ok(owner) => {
+                if let Err(error) = crate::execution::launch::finalize_failed_and_kick_follow(
+                    state, child_id, child_id, &owner, failure,
+                ) {
+                    tracing::error!(
+                        child_thread_id = %child_id,
+                        error = %format!("{error:#}"),
+                        "follow member could not be settled failed",
+                    );
+                }
+            }
+            Err(error) => tracing::error!(
+                child_thread_id = %child_id,
+                error = %format!("{error:#}"),
+                "follow member's launch owner could not be read",
+            ),
+        },
+        Ok(ThreadLaunchClaimOutcome::AlreadyClaimed) => tracing::info!(
+            child_thread_id = %child_id,
+            "follow member is held by another launcher, which settles it",
+        ),
+        Err(error) => tracing::error!(
+            child_thread_id = %child_id,
+            error = %format!("{error:#}"),
+            "follow member's launch claim failed",
+        ),
+    }
 }
 
 /// The parent context follow children are launched with and persisted under:

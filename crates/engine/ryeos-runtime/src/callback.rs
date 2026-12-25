@@ -113,6 +113,10 @@ pub const ATTACHMENT_REFUSED_CODE: &str = "attachment_refused";
 #[error("attachment_refused: {0}")]
 pub struct AttachmentRefused(pub String);
 
+/// The code the daemon answers a callback with when the error behind it is
+/// not one it classifies. Any other code is a classified answer.
+pub const UNCLASSIFIED_CALLBACK_CODE: &str = "request_failed";
+
 #[derive(Debug, thiserror::Error)]
 pub enum CallbackError {
     #[error("{code}: {message}")]

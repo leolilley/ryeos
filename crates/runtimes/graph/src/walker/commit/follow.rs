@@ -140,7 +140,7 @@ impl Walker {
                 // with the code in `state._outcome`, as for any failed step.
                 if let Some(outcome) = refused_follow_outcome(&e) {
                     return self
-                        .commit_leaf_soft_error(
+                        .commit_leaf_soft_error_after_start(
                             CommitStepContext {
                                 graph_run_id,
                                 step,
@@ -518,9 +518,11 @@ impl Walker {
 /// message and retry flag when it refused, a fixed platform code when the
 /// handoff never reached it.
 /// The structured outcome of a follow the daemon refused before the parent
-/// suspended: its own code, as the outcome of a failed child carries it. A
-/// failure that is not a coded answer (a transport fault, a code that does
-/// not fit) is not a refusal and ends the graph as before.
+/// suspended: its own code, as the outcome of a failed child carries it. The
+/// daemon never answers the handoff with an error once the parent's successor
+/// exists, so a classified answer is a refusal before the suspend. A failure
+/// that is not classified (a transport fault, the daemon's unclassified
+/// `request_failed`, a code that does not fit) ends the graph as before.
 fn refused_follow_outcome(error: &anyhow::Error) -> Option<Value> {
     use ryeos_runtime::envelope::{RuntimeResultStatus, status_outcome_kind};
     let Some(ryeos_runtime::callback::CallbackError::ActionFailed {
@@ -531,7 +533,11 @@ fn refused_follow_outcome(error: &anyhow::Error) -> Option<Value> {
     else {
         return None;
     };
-    if !ryeos_runtime::RuntimeFailure::code_fits(code) {
+    // `request_failed` is the daemon's answer to an error it did not classify:
+    // a fault, not a refusal, so it ends the graph as it always has.
+    if code == ryeos_runtime::callback::UNCLASSIFIED_CALLBACK_CODE
+        || !ryeos_runtime::RuntimeFailure::code_fits(code)
+    {
         return None;
     }
     Some(serde_json::json!({

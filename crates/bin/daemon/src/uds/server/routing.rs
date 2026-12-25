@@ -483,7 +483,11 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
                     json!({ "code": refusal.code() }),
                 );
             }
-            RpcResponse::err(request_id, "request_failed", format!("{err:#}"))
+            RpcResponse::err(
+                request_id,
+                ryeos_runtime::callback::UNCLASSIFIED_CALLBACK_CODE,
+                format!("{err:#}"),
+            )
         }
     }
 }
