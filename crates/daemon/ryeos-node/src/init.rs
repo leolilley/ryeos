@@ -1838,8 +1838,12 @@ fn run_init_under_lock_on_storage(
     // authority log, because a node from before the log holds a completion
     // whose root names a grant the log does not yet hold. A record that fails
     // its integrity check is an error here, never "no limits": sealing
-    // nothing would drop every limit offline requests are judged by.
-    let previous_offline_limits = sealed_offline_limits(&opts.app_root)?;
+    // nothing would drop every limit offline requests are judged by. The
+    // read waives only that the signer's grant is in the log: a bare run
+    // over a node from before the log has not recorded it yet, and what is
+    // read is carried into a completion that is judged afresh.
+    let previous_offline_limits =
+        sealed_limits(read_sealed_completion_judged(&opts.app_root, None, false)?)?;
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
@@ -3106,12 +3110,21 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
     read_sealed_completion_resuming(app_root, None)
 }
 
-/// [`read_sealed_completion`] for a rotation that is finishing the request
-/// `resuming`: a key root whose key that rotation retired is judged by the
-/// rotation's own entry in the log, once its grant is gone.
 fn read_sealed_completion_resuming(
     app_root: &Path,
     resuming: Option<&str>,
+) -> Result<Option<SealedCompletion>> {
+    read_sealed_completion_judged(app_root, resuming, true)
+}
+
+/// [`read_sealed_completion`] for a rotation that is finishing the request
+/// `resuming`: a key root whose key that rotation retired is judged by the
+/// rotation's own entry in the log, once its grant is gone. `logged` false
+/// waives only that the signer's grant is in the authority log.
+fn read_sealed_completion_judged(
+    app_root: &Path,
+    resuming: Option<&str>,
+    logged: bool,
 ) -> Result<Option<SealedCompletion>> {
     let path = init_completion_path(app_root);
     match fs::symlink_metadata(&path) {
@@ -3160,6 +3173,7 @@ fn read_sealed_completion_resuming(
             document.request.as_ref(),
             document.body.rotation.as_ref(),
             resuming,
+            logged,
         )?;
         let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
         crate::apply_authority::verify(
@@ -3184,6 +3198,7 @@ fn read_sealed_completion_resuming(
             &node_key,
             COMPLETION_OPERATIONS,
             resuming,
+            logged,
         )?;
     }
 
@@ -8417,7 +8432,8 @@ mod tests {
                     .document
                     .body
                     .registration_digests;
-                digests.insert("extra".to_owned(), "f".repeat(64));
+                let first = digests.keys().next().cloned().expect("a registration");
+                digests.insert(first, "f".repeat(64));
                 let successor = crate::init::reissue_completion::prepare_reissue_completion(
                     &state,
                     &node_key,

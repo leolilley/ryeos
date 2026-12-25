@@ -136,6 +136,7 @@ impl Node {
             request,
             None,
             None,
+            true,
         )
     }
 
@@ -151,6 +152,7 @@ impl Node {
             Some(request),
             Some(record),
             None,
+            true,
         )
     }
 
@@ -321,6 +323,7 @@ fn resumed(
         request,
         None,
         Some(resuming),
+        true,
     )
 }
 

@@ -824,6 +824,7 @@ pub(super) fn verify_head_chain(
     node_key: &PublicKey,
     root_operations: &[&str],
     resuming: Option<&str>,
+    logged: bool,
 ) -> Result<()> {
     let onboarding = head_path
         .parent()
@@ -838,7 +839,7 @@ pub(super) fn verify_head_chain(
          request: Option<&SignedRequest>,
          rotation: Option<&super::root_judgement::RotationRecord>| {
             super::root_judgement::root_signer(
-                app_root, node_key, authority, request, rotation, resuming,
+                app_root, node_key, authority, request, rotation, resuming, logged,
             )
         };
     let verifier = Verifier {

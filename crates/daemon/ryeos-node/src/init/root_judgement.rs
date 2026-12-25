@@ -95,15 +95,21 @@ pub(crate) fn root_signer(
     request: Option<&SignedRequest>,
     rotation: Option<&RotationRecord>,
     resuming: Option<&str>,
+    logged: bool,
 ) -> Result<Option<PublicKey>> {
     match authority {
         Authority::Node => Ok(None),
-        _ => root_signer_key(app_root, node_key, authority, request, rotation, resuming).map(Some),
+        _ => root_signer_key(
+            app_root, node_key, authority, request, rotation, resuming, logged,
+        )
+        .map(Some),
     }
 }
 
 /// The key that verifies the signature of a root completion with `authority`
-/// and `request`, after every check of the module's judgement. `resuming` is
+/// and `request`, after every check of the module's judgement. `logged` false
+/// waives only that the signer's grant is in the log, for a read whose result
+/// is carried into a completion judged afresh. `resuming` is
 /// the request of a key rotation that is finishing: a key that rotation
 /// retired and whose grant is gone is then judged by the rotation's entry.
 fn root_signer_key(
@@ -113,6 +119,7 @@ fn root_signer_key(
     request: Option<&SignedRequest>,
     rotation: Option<&RotationRecord>,
     resuming: Option<&str>,
+    logged: bool,
 ) -> Result<PublicKey> {
     let log = AuthorityLog::open_read(app_root, node_key).map_err(|error| {
         anyhow!("{GRANT_UNRECORDED}: the authority log does not read: {error:#}")
@@ -130,6 +137,7 @@ fn root_signer_key(
             key_fingerprint,
             Some(grant_digest),
             resuming,
+            logged,
         ),
         (Authority::NodeUnderRequest { request_digest, .. }, rotation) => {
             let request = request.context(
@@ -144,6 +152,7 @@ fn root_signer_key(
                     &request.body.signer_fingerprint,
                     request.body.signer_grant_digest.as_deref(),
                     resuming,
+                    logged,
                 ),
             }
         }
@@ -170,6 +179,7 @@ fn held_key(
     fingerprint: &str,
     named_grant: Option<&str>,
     resuming: Option<&str>,
+    logged: bool,
 ) -> Result<PublicKey> {
     let Some(grant) = load_grant(app_root, fingerprint)? else {
         // A key a rotation retired holds no grant any more. While that
@@ -193,7 +203,7 @@ fn held_key(
         bail!("{SIGNER_UNRECORDED}: the grant at {fingerprint} holds another key");
     }
     let digest = grant.source_file_hash.as_str();
-    if log.grant_position(digest)?.is_none() {
+    if logged && log.grant_position(digest)?.is_none() {
         bail!(
             "{GRANT_UNRECORDED}: the grant {digest} of key {fingerprint} is not in the node's \
              authority log; re-run `ryeos init` and confirm the digest it shows"
