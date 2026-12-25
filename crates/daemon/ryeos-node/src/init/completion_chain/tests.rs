@@ -1079,10 +1079,12 @@ fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fi
     );
 }
 
-// Retaken when a key-signed document began to name its authority as
-// `signed_by: key` (the old `operator` form is refused), which is a change in
-// how both documents are written; with the update fields absent they have been
-// the same since.
+// Retaken when a key-signed document began to name its authority by the key
+// that signed it. The change moved both digests: the authority is written as
+// `signed_by: key` (the old `operator` form is refused), it carries the key's
+// fingerprint and the digest of the grant that was judged for it, and a
+// key-signed root also carries the node's seal. With the update fields absent
+// the documents have been the same since.
 const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a38e7996c67e5";
 const GOLDEN_APPLY_STAGED: &str =
     "07ba765c176adae2067b6d4293e7aae0c0d3d5c519c2382339edf650c0ecf74f";
