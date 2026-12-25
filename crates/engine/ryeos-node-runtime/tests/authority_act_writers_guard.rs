@@ -50,6 +50,10 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live admission claim; moves with the claim's token admission",
     ),
     (
+        "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
+        "standalone dispatch on the stopped node's own lock writes directly; a running node's call goes through the applier",
+    ),
+    (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
         "live delegation revoke; moves with the live grant handlers",
     ),

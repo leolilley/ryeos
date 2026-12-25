@@ -727,8 +727,9 @@ pub fn gated(
         .signed_request_digest
         .clone()
         .unwrap_or_else(|| "b".repeat(64));
-    let stored = std::fs::read(state.config.authorized_keys_dir.join(format!("{key}.toml")))
-        .expect("the caller's stored grant");
+    // A caller with no stored grant reaches the applier with none, which
+    // refuses it.
+    let stored = std::fs::read(state.config.authorized_keys_dir.join(format!("{key}.toml"))).ok();
     start_authority_log(state);
     let mut context = context
         .with_caller_grant(Some(grant.clone()))
@@ -736,12 +737,13 @@ pub fn gated(
         .with_gate_proof(proof)
         .with_signed_request_digest(Some(digest))
         .with_fresh_act(true);
-    context.authenticated_grant_authority = Some(
-        ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
-            principal_grant_hash: lillux::cas::sha256_hex(&stored),
-            forwarding: None,
-        },
-    );
+    context.authenticated_grant_authority =
+        stored.map(
+            |stored| ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: lillux::cas::sha256_hex(&stored),
+                forwarding: None,
+            },
+        );
     context
 }
 
