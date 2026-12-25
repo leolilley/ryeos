@@ -2043,22 +2043,30 @@ fn run_init_under_lock_on_storage(
             let BundleSource::SourceDir(source_path) = &planned.source else {
                 bail!("init source-set plan unexpectedly included installed bundle {name}");
             };
-            if let Some(judge) = $judge {
-                match $checked.and_then(|checked| checked.get(name)) {
-                    // Judged in the first pass: the copy is of the tree that was judged.
-                    Some(digest) => {
-                        if &ryeos_app::bundle_transaction::tree_digest(source_path)? != digest {
-                            bail!(
-                                "bundle_source_changed: bundle `{name}` changed after its \
-                                 commands were judged; rerun init"
-                            );
-                        }
-                    }
-                    None => judge
-                        .judge_source(source_path)
-                        .with_context(|| format!("judge the commands of bundle `{name}`"))?,
-                }
+            // The tree a first pass judged, when one did: the copy is checked
+            // against it below, on the install's own staging tree.
+            let judged_digest = match ($judge, $checked) {
+                (Some(_), Some(checked)) => checked.get(name),
+                _ => None,
+            };
+            if let (Some(judge), None) = ($judge, judged_digest) {
+                judge
+                    .judge_source(source_path)
+                    .with_context(|| format!("judge the commands of bundle `{name}`"))?;
             }
+            let staged_is_judged = |staging: &Path| -> Result<()> {
+                match judged_digest {
+                    Some(digest)
+                        if &ryeos_app::bundle_transaction::tree_digest(staging)? != digest =>
+                    {
+                        bail!(
+                            "bundle_source_changed: bundle `{name}` changed after its commands \
+                             were judged; rerun init"
+                        )
+                    }
+                    _ => Ok(()),
+                }
+            };
             let target = opts
                 .app_root
                 .join(ryeos_engine::AI_DIR)
@@ -2102,6 +2110,7 @@ fn run_init_under_lock_on_storage(
                     &transaction,
                     registration.clone(),
                     |staging| {
+                        staged_is_judged(staging)?;
                         validate_prospective_staging(
                             &opts.app_root,
                             name,
@@ -2153,6 +2162,7 @@ fn run_init_under_lock_on_storage(
                     &transaction,
                     registration.clone(),
                     |staging| {
+                        staged_is_judged(staging)?;
                         validate_prospective_staging(
                             &opts.app_root,
                             name,

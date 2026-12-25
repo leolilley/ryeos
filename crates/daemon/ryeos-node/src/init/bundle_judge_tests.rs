@@ -199,6 +199,39 @@ fn a_source_that_brings_a_wider_role_cannot_widen_the_judgement_of_a_readable_in
         !log_text(&state).contains("installed_roles_unreadable"),
         "a readable installed role never takes the first phase"
     );
+    assert!(
+        init_completion_path(&state).exists(),
+        "a bundle refused in the first pass leaves the completion record in place"
+    );
+}
+
+#[test]
+fn a_source_that_changes_after_it_was_judged_is_refused_on_the_staging_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let source = tmp.path().join("source");
+    crate::bundle_install::replace::copy_dir_recursive(&make_opts(&state).source_dir, &source)
+        .unwrap();
+    let mut opts = make_opts(&state);
+    opts.source_dir = source.clone();
+    run_init(&opts).expect("init");
+    // The first pass has judged every bundle when the first copy is announced;
+    // a change made now is one the judgement never read.
+    let refused = run_init_with_progress(&opts, |progress| {
+        if let (InitPhase::InstallingBundles, Some(name)) = (progress.phase, &progress.detail) {
+            fs::write(
+                source.join(name).join(".ryeos/changed-after-judging.txt"),
+                "x",
+            )
+            .unwrap();
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("bundle_source_changed"),
+        "{refused:#}"
+    );
 }
 
 #[test]
