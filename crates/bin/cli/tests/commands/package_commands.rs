@@ -12,8 +12,8 @@ use lillux::crypto::Ed25519SigningKey;
 use ryeos_cli::error::CliError;
 use ryeos_cli::help_source::{HelpSource, PackageCommands, load_package_commands};
 use ryeos_cli::package_dispatch::{
-    BootstrapHandler, NodePresence, PackageReads, dispatch_before_node, node_dir, node_presence,
-    run_without_node,
+    BootstrapHandler, CommandContext, NodePresence, PackageReads, dispatch_before_node, node_dir,
+    node_presence, run_without_node,
 };
 use ryeos_cli::tty::Console;
 use ryeos_runtime::CommandDef;
@@ -46,8 +46,9 @@ fn write(path: &Path, text: &str) {
 
 fn local_handler(tokens: &str, package: bool) -> String {
     let resolve = if package { "package" } else { "node" };
+    let availability = if package { "  availability: any\n" } else { "" };
     format!(
-        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  resolve: {resolve}\n"
+        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: probe\n  resolve: {resolve}\n{availability}"
     )
 }
 
@@ -85,7 +86,12 @@ fn share() -> tempfile::TempDir {
     dir
 }
 
-fn probe(command: &CommandDef, tail: &[String], _: &Console) -> Result<Value, CliError> {
+fn probe(
+    command: &CommandDef,
+    tail: &[String],
+    _: &CommandContext<'_>,
+    _: &Console,
+) -> Result<Value, CliError> {
     Ok(json!({ "ran": command.name, "tail": tail }))
 }
 
@@ -93,13 +99,19 @@ const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
 
 /// Counted only by the fail-closed test, so tests running beside it cannot
 /// move it.
 static FAIL_CLOSED_RUNS: AtomicUsize = AtomicUsize::new(0);
 
-fn fail_closed_probe(_: &CommandDef, _: &[String], _: &Console) -> Result<Value, CliError> {
+fn fail_closed_probe(
+    _: &CommandDef,
+    _: &[String],
+    _: &CommandContext<'_>,
+    _: &Console,
+) -> Result<Value, CliError> {
     FAIL_CLOSED_RUNS.fetch_add(1, Ordering::SeqCst);
     Ok(Value::Null)
 }
@@ -108,7 +120,12 @@ const FAIL_CLOSED_HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: fail_closed_probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
+
+fn context() -> CommandContext<'static> {
+    CommandContext::new(Path::new("/nonexistent/app-root"), None)
+}
 
 fn console() -> Console {
     Console::detect(true)
@@ -139,6 +156,7 @@ fn a_signed_bootstrap_item_runs_with_no_node() {
         &args(&["demo", "boot", "x"]),
         &package,
         HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap()
@@ -151,8 +169,14 @@ fn a_tampered_item_is_refused_naming_it_not_skipped() {
     let share = share();
     let package = load_package_commands(share.path());
     assert!(package.refused.iter().any(|item| item.name == "demo-bad"));
-    let error =
-        run_without_node(&args(&["demo", "bad"]), &package, HANDLERS, &console()).unwrap_err();
+    let error = run_without_node(
+        &args(&["demo", "bad"]),
+        &package,
+        HANDLERS,
+        &context(),
+        &console(),
+    )
+    .unwrap_err();
     match &error {
         CliError::CommandItemUnverified { item, .. } => assert_eq!(item, "demo-bad"),
         other => panic!("expected CommandItemUnverified, got {other:?}"),
@@ -167,15 +191,32 @@ fn an_item_not_declaring_bootstrap_needs_a_node() {
     for (words, name) in [
         (&["demo", "later"][..], "demo-later"),
         (&["demo", "run"][..], "demo-run"),
-        (&["demo", "other"][..], "demo-other"),
     ] {
-        let error = run_without_node(&args(words), &package, HANDLERS, &console()).unwrap_err();
+        let error =
+            run_without_node(&args(words), &package, HANDLERS, &context(), &console()).unwrap_err();
         match &error {
             CliError::CommandNeedsNode { item } => assert_eq!(item, name),
             other => panic!("expected CommandNeedsNode for {name}, got {other:?}"),
         }
         assert_eq!(error.code(), "command_needs_node");
     }
+    // An item naming a handler this binary lacks is refused as not built.
+    let error = run_without_node(
+        &args(&["demo", "other"]),
+        &package,
+        HANDLERS,
+        &context(),
+        &console(),
+    )
+    .unwrap_err();
+    match &error {
+        CliError::CommandHandlerNotBuilt { item, handler } => {
+            assert_eq!(item, "demo-other");
+            assert_eq!(handler, "not_a_bootstrap_handler");
+        }
+        other => panic!("expected CommandHandlerNotBuilt for demo-other, got {other:?}"),
+    }
+    assert_eq!(error.code(), "command_handler_not_built");
 }
 
 #[test]
@@ -184,16 +225,28 @@ fn with_no_package_only_built_in_help_answers() {
     let package = load_package_commands(empty.path());
     assert_eq!(package.source, HelpSource::BuiltinOnly);
     assert!(
-        run_without_node(&args(&["demo", "boot"]), &package, HANDLERS, &console())
-            .unwrap()
-            .is_none()
+        run_without_node(
+            &args(&["demo", "boot"]),
+            &package,
+            HANDLERS,
+            &context(),
+            &console()
+        )
+        .unwrap()
+        .is_none()
     );
     let share = share();
     let package = load_package_commands(share.path());
     assert!(
-        run_without_node(&args(&["nothing", "here"]), &package, HANDLERS, &console())
-            .unwrap()
-            .is_none()
+        run_without_node(
+            &args(&["nothing", "here"]),
+            &package,
+            HANDLERS,
+            &context(),
+            &console()
+        )
+        .unwrap()
+        .is_none()
     );
 }
 
@@ -205,6 +258,7 @@ fn with_no_node_the_only_app_root_access_is_the_node_probe() {
     let recorder = Recorder::default();
     let result = dispatch_before_node(
         &app_root,
+        None,
         &args(&["demo", "boot"]),
         &|| load_package_commands(share.path()),
         &recorder,
@@ -230,6 +284,7 @@ fn a_present_node_whose_config_does_not_verify_is_refused_and_no_item_runs() {
     let recorder = Recorder::default();
     let result = dispatch_before_node(
         &app_root,
+        None,
         &args(&["demo", "boot"]),
         &|| {
             package_reads.set(package_reads.get() + 1);
@@ -273,6 +328,7 @@ fn a_probe_error_other_than_not_found_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let ran = dispatch_before_node(
         home.path(),
+        None,
         &args(&["demo", "boot"]),
         &|| PackageCommands {
             verified: Vec::new(),

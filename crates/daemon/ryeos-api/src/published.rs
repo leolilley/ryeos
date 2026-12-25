@@ -35,6 +35,7 @@ use ryeos_engine::trust::{
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
 
+mod gate;
 mod node;
 
 /// The path prefix this table owns.
@@ -65,15 +66,47 @@ pub enum PublishedRoute {
     Node,
 }
 
-/// Every route this table serves, all GET. A `{name}` segment captures.
-pub const PUBLISHED_ROUTES: &[(PublishedRoute, &str)] = &[
-    (PublishedRoute::List, "/published"),
+/// Every route this table serves, all GET, each with the capability the
+/// no-key role must hold for the shape to serve at all. A `{name}` segment
+/// captures. The shapes are mechanism; which of them serve is only what the
+/// live no-key role holds.
+pub const PUBLISHED_ROUTES: &[(PublishedRoute, &str, &str)] = &[
+    (
+        PublishedRoute::List,
+        "/published",
+        "ryeos.read.published.list",
+    ),
     // The literal route is matched before the capturing one.
-    (PublishedRoute::Index, "/published/index"),
-    (PublishedRoute::Node, "/published/node"),
-    (PublishedRoute::Describe, "/published/{id}"),
-    (PublishedRoute::Blob, "/published/{id}/blob/{hash}"),
+    (
+        PublishedRoute::Index,
+        "/published/index",
+        "ryeos.read.published.index",
+    ),
+    (
+        PublishedRoute::Node,
+        "/published/node",
+        "ryeos.read.published.node",
+    ),
+    (
+        PublishedRoute::Describe,
+        "/published/{id}",
+        "ryeos.read.published.describe",
+    ),
+    (
+        PublishedRoute::Blob,
+        "/published/{id}/blob/{hash}",
+        "ryeos.read.published.blob",
+    ),
 ];
+
+/// The capability the no-key role must hold for `route` to serve.
+pub fn route_capability(route: PublishedRoute) -> &'static str {
+    PUBLISHED_ROUTES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == route)
+        .map(|(_, _, capability)| *capability)
+        .expect("every route has a table entry")
+}
 
 /// Match `path` against the table.
 pub fn match_route(path: &str) -> Option<(PublishedRoute, BTreeMap<&'static str, String>)> {
@@ -82,7 +115,7 @@ pub fn match_route(path: &str) -> Option<(PublishedRoute, BTreeMap<&'static str,
         .filter(|p| !p.is_empty())
         .unwrap_or(path);
     let given: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    'routes: for (route, pattern) in PUBLISHED_ROUTES {
+    'routes: for (route, pattern, _) in PUBLISHED_ROUTES {
         let wanted: Vec<&'static str> = pattern.trim_start_matches('/').split('/').collect();
         if wanted.len() != given.len() {
             continue;
@@ -808,10 +841,10 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     let Some((route, captures)) = match_route(&path) else {
         return Refused::new(StatusCode::NOT_FOUND, "not_found").into_response();
     };
-    // The node descriptor route is off unless the signed `public_routes`
-    // policy names it; off, it answers exactly as a path that is not a route.
-    if route == PublishedRoute::Node && !node::enabled(&app) {
-        return Refused::new(StatusCode::NOT_FOUND, "not_found").into_response();
+    // The live no-key role decides which shapes serve, before anything is
+    // looked up.
+    if let Err(refused) = gate::require(&app, route) {
+        return refused.into_response();
     }
     let outcome = tokio::task::spawn_blocking(move || {
         let _slot = slot;

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:55Z:2fc43dc4b426c1c8c1fd0f6357a0d91ef1d16dbb6efea5e24b2acc0c6a34d3db:ed25519.DmWGtgt9fYyyQwnTeHRSdl6sRj5cKV+7Z3dGFwRcHhWLPrdPMX8KNlzTvprKB/lXr2+5A8JWhYIgq2bez0J3Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T22:33:14Z:5ed627ce4349b085a1037fc6b880a3e34ac6eb5065ad61441cdfe96b0bc43cf9:ed25519.23B2kPv1tYZ+N2FAAhdhWVRhxal2QKNM+n9lEbjHZukGxN07MnMbCWW2E7fbFDbReWKcXtN0dV+zqzsVCnHrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.self-enrol-renew
 owner:
@@ -9,10 +9,12 @@ record_thread: false
 required_caps: []
 schema:
   public_key: string
-description: "Renew a self-enrolled grant: the same eligibility is judged again, and the grant is re-dated, only within the policy's renew_before_secs of its end. Reached only through the self-certified route, never by grant scope."
+description: "Renew a self-enrolled grant of the listed role: the same eligibility is judged again, and the grant is re-dated, only within the policy's renew_before_secs of its end. An open-path grant never renews. Reached only through the self-certified route, never by grant scope."
 disclosure:
   principal:
     - "/fingerprint"
+    - "/path"
+    - "/role"
     - "/scopes"
     - "/expires_at"
     - "/owner"

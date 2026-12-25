@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:562ff33948c3ad7a997afc4e58377e85fd4ee7c9ce17cd2ff0b590ca6fbeface:ed25519.pLA794hVa6ZU4EIusMjNZDDu+Zn3p8o3tG9n6O+h1mD5NuyAKqJGgHAGFKvC8LTMD1chcpHc6y4BT+kUqOkcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T12:34:45Z:755dd2a82ddc7b0e2aed79c031a33d31b219d5e8f34b207550d30fc45d1adb90:ed25519.tmCaqgXB+iXF9GwbmcpTWcyE9nNWS56V2hjcztSqlJP9c5scxxozCCPd5abcHTvGH3jEgB+YTZOzNuJfJFRDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -60,7 +60,7 @@ body = (
     "model:\n  tier: general\n---\nSay done.\n"
 )
 digest = hashlib.sha256(body.encode()).hexdigest()
-signature = base64.b64encode(bytes([0xA7]) * 64).decode()
+signature = "ed25519." + base64.b64encode(bytes([0xA7]) * 64).decode()
 fingerprint = "ab" * 32
 header = f"<!-- ryeos:signed:2026-12-05T00:00:00Z:{digest}:{signature}:{fingerprint} -->\n"
 open(sys.argv[1], "w").write(header + body)

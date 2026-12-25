@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-22T09:45:17Z:1aabeee476f90f16db3816d100db2c0b1f725439139054ccba08c0dfb43719f8:ed25519.bsqPJSn7dIrgsl9Ds/ZthF5UR0cxsDhbaQm4opjxYu6ljV9OjMghDZQzYO4OuD4w+/9ERYqApjWTLTlUGIlHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T15:48:36Z:e3ca267a2d215307cd63700bfceb9996fb3cc985897db99bbeb487ffafad9beb:ed25519.EQQwwaY3oW4gYb0sQEEX6NcXWcSxFDbAkwqPH2v3Nf+n+x2QucPqIGBme8rN9zhmdn3ZJyBQFy72lt8WdztDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -256,10 +256,10 @@ publication`) and the time it was issued, signs it with the node key it
 holds, and returns it: the signed document is the `yaml` field of the reply,
 and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The descriptor's `vault_fingerprint` is written tagged (`sha256:<hex>`), and the live `/public-key` answer writes the same tagged form: there is one form on the wire, and a peer that answers a bare fingerprint does not match a pin.
 With `--issue` the daemon also keeps the document as the one `GET
-/published/node` serves to anyone without a key. The route is off unless the
-node's signed `public_routes` policy names `published/node` (off, it answers as
-a path that is not a route), and answers `node_descriptor_not_issued` until a
-descriptor is issued. That route only reads the stored document; it never
+/published/node` serves to anyone without a key. The route serves only where
+the node's no-key role holds `ryeos.read.published.node` (the shipped no-key
+role does not; without it the route answers `missing_required_capability`, naming it),
+and answers `node_descriptor_not_issued` until a descriptor is issued. That route only reads the stored document; it never
 signs. A descriptor grants nothing: a reader still verifies every signature
 itself, and `serves` and `protocol_versions` are advice.
 

@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T00:50:32Z:12e433c9e9e4ad5b2cdc12ee2bebcb3a5d3c74e8ca1934ecbff577aa2aa288b7:ed25519.BjhLcqCbum61QSCRAaQFuz3IlvTCtgrwLEMjCTvaS3feRRe7KgMATveREJzfqsLf/yjPTYu7ZycK3hE24pO4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, execution-history-scratch]
+description: "Clear execution-history reset scratch the next reset cannot settle"
+help:
+  usage: "ryeos node reset execution-history-scratch [--dry-run | --confirm] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset execution-history-scratch"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --confirm
+      summary: "Required acknowledgement that the reset scratch is removed"
+    - flag: --dry-run
+      summary: "Report what would be removed without removing anything"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_execution_history_scratch
+  resolve: package
+  availability: any

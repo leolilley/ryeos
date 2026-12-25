@@ -72,6 +72,7 @@ pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
+pub mod reissue_completion;
 mod rollback;
 pub mod update_completion;
 pub mod update_proof;
@@ -79,8 +80,7 @@ pub mod update_proof;
 pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
 pub use completion_chain::{
-    write_test_fixture_aged_out_receipts, write_test_fixture_apply_receipt,
-    write_test_fixture_successor, write_test_fixture_update_successor,
+    write_test_fixture_aged_out_receipts, write_test_fixture_update_successor,
 };
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
@@ -2418,7 +2418,7 @@ fn invalidate_init_completion(app_root: &Path) -> Result<()> {
     })
 }
 
-fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
+pub(crate) fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
     let directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let paths = lillux::collect_regular_files_no_follow(&directory, false)?
         .ok_or_else(|| anyhow!("bundle registration directory is absent"))?;
@@ -9314,6 +9314,9 @@ typo_field: oops
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
+#[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
