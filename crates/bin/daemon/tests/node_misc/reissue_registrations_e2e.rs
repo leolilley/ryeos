@@ -2,7 +2,7 @@
 //! directory was then renamed from `.ai` to `.ryeos` by hand, keeps its key
 //! and boots again: the first holder tops up the grant, the stopped-node
 //! command re-issues each registration at the new root signed by the node's
-//! own key, and the node's doctor passes.
+//! own key, and the node's doctor passes and its daemon starts.
 
 use ryeosd::test_support as common;
 
@@ -195,8 +195,10 @@ fn fingerprint_of_key(app_root: &Path) -> String {
 
 /// What a person does on a node set up before the operation existed: the
 /// control directory is renamed by hand, `ryeos init` tops up the first
-/// holder's grant (and is shown not to touch the registrations), the command
-/// re-points them, and the node starts, reads running and stops.
+/// holder's grant (and re-points the registrations, as it reinstalls the
+/// bundles), the command then has nothing left to move, and doctor passes.
+/// The node's start is shown by the next test: a CLI-set-up node on a runner
+/// has no delegated cgroup subtree to start in.
 #[test]
 fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     let dir = tempfile::tempdir().unwrap();
@@ -307,30 +309,71 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     );
     assert!(doctor.status.success(), "{}", printed(&doctor));
 
-    // The node starts, reads running, and stops.
-    let start = ryeos(&app_root, &home, &["start", "--app-root", text(&app_root)]);
-    assert!(start.status.success(), "{}", printed(&start));
-    let mut running = false;
-    for _ in 0..60 {
-        let status = ryeos(
-            &app_root,
-            &home,
-            &["node", "status", "--json", "--app-root", text(&app_root)],
-        );
-        if let Ok(value) = serde_json::from_slice::<Value>(&status.stdout)
-            && value.get("Running").is_some()
-        {
-            running = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    }
-    let stopped = ryeos(&app_root, &home, &["stop", "--app-root", text(&app_root)]);
-    assert!(running, "the node never read running");
-    assert!(stopped.status.success(), "{}", printed(&stopped));
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
     notes.push(format!("after the re-issue: {moved:?}"));
     println!("{}", notes.join("\n"));
+}
+
+/// The node's start after the re-issue: a node whose registrations name the
+/// old directory does not boot; after the command it does, reads running and
+/// stops. Run with the test daemon (a runner has no delegated cgroup subtree
+/// for a CLI-started node).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
+    let (mut b, fixture) = common::DaemonHarness::start_fast_core_only_with(|_, _, _| Ok(()))
+        .await
+        .expect("start the node");
+    b.stop_gracefully().await.expect("stop to plant");
+    let app_root = b.state_path.clone();
+    let key = b.user_key.clone().expect("operator key");
+    common::fast_fixture::write_authorized_key_with_scopes(
+        &app_root,
+        &key,
+        &fixture.node,
+        &["*", SCOPE],
+    )
+    .expect("the first holder holds the re-issue capability");
+    let node_fingerprint = fingerprint_of_key(&app_root);
+    plant_old_registrations(&app_root);
+    let planted = registration_paths(&app_root);
+    assert!(
+        planted.iter().all(|path| path.contains("/.ai/")),
+        "{planted:?}"
+    );
+
+    // The node does not boot on registrations that name the old directory.
+    b.respawn_with(|_| {})
+        .await
+        .expect_err("the node booted on registrations naming the old directory");
+
+    // The command, run with the node stopped, moves them; the node boots.
+    let done = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "node",
+            "reissue-registrations",
+            "--app-root",
+            text(&app_root),
+            "--confirm",
+            "--json",
+        ])
+        .env("RYEOS_APP_ROOT", &app_root)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", b.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
+    assert!(done.status.success(), "{}", printed(&done));
+    let moved = registration_paths(&app_root);
+    assert!(
+        moved.iter().all(|path| path.contains("/.ryeos/")),
+        "{moved:?}"
+    );
+    b.respawn_with(|_| {})
+        .await
+        .expect("the node boots after the re-issue");
+    assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+    b.stop_gracefully().await.expect("stop");
 }
 
 fn registration_bytes(app_root: &Path) -> Vec<(String, Vec<u8>)> {
