@@ -1380,12 +1380,11 @@ pub(crate) fn current_attester_grant(
     lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
         anyhow::anyhow!("remote qualification attester is not canonical: {error}")
     })?;
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+    let grant = crate::operator_authority::current_grant(
+        state,
         fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?
-    .context("remote qualification attester grant was revoked")?;
+        "remote qualification attester",
+    )?;
     ensure!(
         grant.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal,
         "remote qualification attester must hold a remote_principal grant"
@@ -1407,12 +1406,11 @@ fn require_current_origin_node_grant(
     origin_node_key: &lillux::crypto::PublicKey,
     origin_site_id: &str,
 ) -> anyhow::Result<()> {
-    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+    let grant = crate::operator_authority::current_grant(
+        state,
         &lillux::crypto::fingerprint(origin_node_key),
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?
-    .context("remote qualification origin node grant was revoked")?;
+        "remote qualification origin node",
+    )?;
     ensure!(
         grant.principal_class == AuthorizedKeyPrincipalClass::RemoteNode
             && grant.public_key == *origin_node_key
@@ -1968,7 +1966,11 @@ mod tests {
             "2026-10-22T00:00:00Z",
         )
         .unwrap_err();
-        assert!(error.to_string().contains("grant was revoked"));
+        assert!(
+            error
+                .to_string()
+                .contains("no grant file for the remote qualification attester key")
+        );
         // A testimony whose owner was edited after signing names an owner
         // whose key did not sign it: it is refused and nothing is written.
         let mut forged = f.testimony;
@@ -2019,7 +2021,11 @@ mod tests {
             &"4".repeat(64),
         )
         .unwrap_err();
-        assert!(error.to_string().contains("grant was revoked"));
+        assert!(
+            error
+                .to_string()
+                .contains("no grant file for the remote qualification attester key")
+        );
     }
 
     #[test]
@@ -2060,7 +2066,11 @@ mod tests {
         );
         let error =
             verify_current_remote_runtime_testimony(&state, &binding, &"4".repeat(64)).unwrap_err();
-        assert!(error.to_string().contains("grant was revoked"));
+        assert!(
+            error
+                .to_string()
+                .contains("no grant file for the remote qualification attester key")
+        );
     }
     fn selection_fixture_product(owner: &str) -> VerifiedProductWitness {
         use ryeos_state::external_content::products::*;
@@ -2211,7 +2221,9 @@ mod tests {
         assert!(check(&selector, &unqualified).contains("requires a signed qualification policy"));
         // Without a current node-signed grant for the selecting operator,
         // nothing about the testimony is consulted.
-        assert!(check(&selector, &relationship).contains("grant was revoked"));
+        assert!(
+            check(&selector, &relationship).contains("no grant file for the product owner key")
+        );
     }
 
     #[test]

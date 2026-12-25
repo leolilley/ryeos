@@ -648,7 +648,7 @@ mod tests {
         ensure!(
             refusal
                 .to_string()
-                .contains("remote qualification attester grant was revoked"),
+                .contains("no grant file for the remote qualification attester key"),
             "unexpected refusal: {refusal}"
         );
         Ok(())

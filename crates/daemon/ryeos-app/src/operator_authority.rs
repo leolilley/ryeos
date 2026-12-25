@@ -405,7 +405,7 @@ pub fn admitted_binding_owner_authority_for_principal(
 /// the grants directory is absent, or it holds no file for this key. A grant
 /// that was revoked is a typed error from the load itself. The path stays in
 /// the daemon's own log; the caller's text carries no path.
-fn current_grant(
+pub(crate) fn current_grant(
     state: &AppState,
     fingerprint: &str,
     subject: &str,
@@ -430,7 +430,7 @@ fn current_grant(
     if directory_present {
         bail!("no grant file for the {subject} key")
     }
-    bail!("the grants directory is absent, so the {subject} key has no grant")
+    bail!("no grant file for the {subject} key (the grants directory is absent)")
 }
 
 fn admitted_operator_authority_for_named_role(

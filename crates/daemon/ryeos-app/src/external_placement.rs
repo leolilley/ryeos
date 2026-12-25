@@ -13067,7 +13067,8 @@ mod tests {
         let error =
             admit_current_runtime_qualification(&state, &contract, binding.digest()).unwrap_err();
         assert!(
-            format!("{error:#}").contains("grant was revoked"),
+            format!("{error:#}")
+                .contains("no grant file for the remote qualification attester key"),
             "{error:#}"
         );
     }
