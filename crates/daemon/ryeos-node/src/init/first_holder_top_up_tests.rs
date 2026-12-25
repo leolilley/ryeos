@@ -505,3 +505,112 @@ fn a_node_with_no_log_and_no_loadable_policy_is_refused_with_the_cause_and_nothi
     );
     assert_eq!(node.file_digest(&node.holder), file);
 }
+
+/// A node set up before the authority log: its log is gone, so the grant its
+/// completion names is in no log.
+fn without_log(node: &SetUp) {
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+}
+
+fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
+    super::super::run_init_with_operator_ceremony(
+        &set_up_options(&node.root),
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: confirm.map(str::to_owned),
+        },
+        |_| Ok(()),
+    )
+    .expect("init over the set-up node")
+}
+
+fn boot_refusal(node: &SetUp) -> String {
+    format!(
+        "{:#}",
+        super::super::verify_init_completion(&node.root).unwrap_err()
+    )
+}
+
+#[test]
+fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_boots_after_it() {
+    let node = set_up();
+    without_log(&node);
+    let refused = boot_refusal(&node);
+    assert!(
+        refused.contains("completion_root_grant_unrecorded"),
+        "{refused}"
+    );
+    // The grant lacks nothing, and the log does not hold it: the list is empty.
+    let shown = rerun(&node, None)
+        .first_holder_scope_additions
+        .expect("the recording is offered");
+    assert!(!shown.applied);
+    assert!(shown.additions.is_empty());
+    // The root this run wrote names a grant still in no log.
+    assert!(boot_refusal(&node).contains("completion_root_grant_unrecorded"));
+    let applied = rerun(&node, Some(&shown.confirmation))
+        .first_holder_scope_additions
+        .expect("the recording is applied");
+    assert!(applied.applied && applied.additions.is_empty());
+    let log = AuthorityLog::open_read(&node.root, &node.node_key.public_key()).unwrap();
+    assert_eq!(log.entries().len(), 1);
+    assert_eq!(
+        log.entries()[0].envelope.kind,
+        ryeos_node_runtime::act_applier::TOP_UP_KIND
+    );
+    super::super::verify_init_completion(&node.root)
+        .expect("the node boots")
+        .expect("a completion");
+    // Once recorded, nothing more is offered.
+    assert!(rerun(&node, None).first_holder_scope_additions.is_none());
+}
+
+#[test]
+fn a_node_before_the_log_whose_grant_lacks_a_capability_boots_after_the_confirmed_init() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    without_log(&node);
+    let shown = rerun(&node, None)
+        .first_holder_scope_additions
+        .expect("the list is offered");
+    assert_eq!(shown.additions.len(), 1);
+    assert!(boot_refusal(&node).contains("completion_root_grant_unrecorded"));
+    rerun(&node, Some(&shown.confirmation));
+    let log = AuthorityLog::open_read(&node.root, &node.node_key.public_key()).unwrap();
+    assert_eq!(log.entries().len(), 1);
+    super::super::verify_init_completion(&node.root)
+        .expect("the node boots")
+        .expect("a completion");
+}
+
+#[test]
+fn a_recording_of_a_grant_is_one_entry_that_changes_no_capability() {
+    let node = set_up();
+    without_log(&node);
+    let before = node.grant(&node.holder).content.capabilities.clone();
+    let plan = node.plan().expect("the recording is offered");
+    assert!(plan.additions.is_empty());
+    assert_eq!(
+        plan.confirmation,
+        ryeos_node_runtime::act_applier::confirmation_digest(&plan.replaces, &[]).unwrap()
+    );
+    let lock = node.lock();
+    apply(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.node,
+        &node.holder_key,
+        &plan,
+        &plan.confirmation,
+    )
+    .unwrap();
+    assert_eq!(node.grant(&node.holder).content.capabilities, before);
+    assert_ne!(node.file_digest(&node.holder), plan.replaces);
+}

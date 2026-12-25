@@ -74,6 +74,7 @@ mod policy_profile_identity;
 mod profile_defaults;
 pub mod reissue_completion;
 mod rollback;
+pub(crate) mod root_judgement;
 pub mod update_completion;
 pub mod update_proof;
 
@@ -1813,6 +1814,25 @@ fn run_init_under_lock_on_storage(
     // order while dependency generations are activated in plan order.
     let bundle_registry_lock =
         ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(&opts.app_root)?;
+    // A holder's grant is topped up, or recorded in the authority log, before
+    // anything else changes: the completion this run seals is judged against
+    // the grant as it then stands, and names a grant the log holds.
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
@@ -2283,22 +2303,6 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
-    let first_holder_scope_additions = match (
-        start,
-        authority,
-        top_up_signer.as_ref().or(user_key.as_ref()),
-    ) {
-        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
-            first_holder_top_up::run(
-                &opts.app_root,
-                state_lock,
-                &node_key,
-                key,
-                confirm_scope_additions.as_deref(),
-            )?
-        }
-        _ => None,
-    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -3028,10 +3032,8 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
     let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
         .context("load the pinned node key for init-completion verification")?;
     // The signer was judged when the completion was made. Here only which
-    // key signed it is asked, through every key the registry records, so a
-    // key retired or revoked since still verifies what it signed.
-    let registry = crate::apply_authority::RegistryKeys::load(app_root)?;
-    let lineage_lookup = |fingerprint: &str| registry.resolve(fingerprint);
+    // key signed it is asked, from the signer's grant and the authority log,
+    // so a key retired since still verifies what it signed.
     if document.body.previous_completion_digest.is_none() {
         // A root a key signed is trusted only with the node's seal: the node
         // writes it when it installs the completion.
@@ -3045,6 +3047,13 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             document.update_proof.is_none(),
             "a root completion cannot carry an update proof"
         );
+        let signer = root_judgement::root_signer(
+            app_root,
+            &node_key,
+            &document.body.authority,
+            document.request.as_ref(),
+        )?;
+        let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,
@@ -3052,7 +3061,7 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             document.request.as_ref(),
             &crate::apply_authority::Acceptance {
                 node_key: &node_key,
-                operator_key: &lineage_lookup,
+                operator_key: &signer_lookup,
                 operations: COMPLETION_OPERATIONS,
                 allow_node_alone: true,
                 claimed_operator: &document.body.operator_fingerprint,
@@ -3065,7 +3074,6 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             &path,
             &bytes,
             &node_key,
-            &lineage_lookup,
             COMPLETION_OPERATIONS,
         )?;
     }

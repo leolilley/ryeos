@@ -73,8 +73,21 @@ pub fn missing_capabilities(grant: &VerifiedAuthorizedKeyGrant) -> Vec<Addition>
         .collect()
 }
 
+/// Whether the node's authority log holds a position for the grant file with
+/// `digest`.
+fn grant_is_logged(app_root: &Path, node: &NodeIdentity, digest: &str) -> bool {
+    ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+        app_root,
+        &node.signing_key().public_key(),
+    )
+    .ok()
+    .and_then(|log| log.grant_position(digest).ok().flatten())
+    .is_some()
+}
+
 /// The top-up of the grant held by the key `holder` (bare hex), or none when
-/// the grant lacks nothing. Refused, typed, when the key holds no first
+/// the grant lacks nothing and the log holds it. A grant the log does not hold
+/// gets an empty top-up that records it. Refused, typed, when the key holds no first
 /// holder's grant or that grant is ended, revoked or expired: a top-up never
 /// brings one back.
 pub fn plan(
@@ -108,7 +121,11 @@ pub fn plan(
         );
     }
     let additions = missing_capabilities(&grant);
-    if additions.is_empty() {
+    // A grant that lacks nothing is still offered once when the authority log
+    // does not hold it: the same list, empty, records it as the holder's own
+    // confirmed act, and the completion this init writes then names a grant
+    // the log holds.
+    if additions.is_empty() && grant_is_logged(app_root, node, &grant.source_file_hash) {
         return Ok(None);
     }
     let capabilities: Vec<GrantCapability> = additions

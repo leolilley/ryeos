@@ -599,7 +599,7 @@ fn require_active_or_succeeded(
 /// Issue the new operator's grant, held by the same identity and issued as
 /// the old key's grant was (`authorized_by` naming the request that asked for
 /// the rotation), and remove the old key's.
-fn reissue_operator_grant(
+pub(crate) fn reissue_operator_grant(
     app_root: &Path,
     held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
     node_key: &Ed25519SigningKey,

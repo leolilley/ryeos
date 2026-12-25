@@ -468,6 +468,17 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         format!("sha256:{}", lillux::sha256_hex(&root_completion))
     );
     assert_eq!(chain_links(&app_root).len(), 2);
+    // The command again, signed afresh, has nothing left to move and writes
+    // no second link; the head is the same bytes.
+    let head_bytes = completion_bytes(&app_root);
+    let again = stopped_node_command(
+        &b,
+        &second_key,
+        &["node", "reissue-registrations", "--confirm"],
+    );
+    assert!(again.status.success(), "{}", printed(&again));
+    assert_eq!(completion_bytes(&app_root), head_bytes);
+    assert_eq!(chain_links(&app_root).len(), 2);
     b.respawn_with(|_| {})
         .await
         .expect("the node boots after the re-issue");

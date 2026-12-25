@@ -32,6 +32,28 @@ fn keys() -> Keys {
 }
 
 impl Keys {
+    /// Who stands behind a root: the one operator, for a key-signed root or a
+    /// request signed by that key.
+    fn root_signer(
+        &self,
+    ) -> impl Fn(&Authority, Option<&SignedRequest>) -> Result<Option<PublicKey>> + '_ {
+        move |authority, request| {
+            let signer = match (authority, request) {
+                (
+                    Authority::Key {
+                        key_fingerprint, ..
+                    },
+                    _,
+                ) => key_fingerprint.clone(),
+                (Authority::NodeUnderRequest { .. }, Some(request)) => {
+                    request.body.signer_fingerprint.clone()
+                }
+                _ => return Ok(None),
+            };
+            self.operator_key()(&signer).map(Some)
+        }
+    }
+
     fn operator_key(&self) -> impl Fn(&str) -> Result<PublicKey> + '_ {
         move |wanted: &str| {
             if wanted == fingerprint(&self.operator) {
@@ -198,12 +220,12 @@ fn successor(k: &Keys, pred: &Link, regs: &BTreeMap<String, String>, shape: Shap
 fn verifier<'a>(
     k: &'a Keys,
     node: &'a PublicKey,
-    operator: &'a dyn Fn(&str) -> Result<PublicKey>,
+    operator: &'a dyn Fn(&Authority, Option<&SignedRequest>) -> Result<Option<PublicKey>>,
 ) -> Verifier<'a> {
     let _ = k;
     Verifier {
         node_key: node,
-        operator_key: operator,
+        root_signer: operator,
         root_operations: &["node.policy-apply"],
         position: &position_holds,
     }
@@ -310,7 +332,7 @@ fn a_written_chain_reads_back_from_its_root_to_its_head() {
     assert_eq!(disk.head_bytes(), next.bytes);
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -348,7 +370,7 @@ fn a_chain_whose_key_signed_root_carries_no_node_seal_is_refused() {
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let refused = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -373,7 +395,7 @@ fn boot_refuses_a_broken_chain_and_names_why() {
     let next = successor(&k, &pred, &after, Shape::good());
     write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let verifier = verifier(&k, &node, &operator);
     let read = || {
         read_chain(disk.onboarding(), &disk.head_bytes(), &verifier)
@@ -430,7 +452,7 @@ fn a_chain_that_does_not_begin_at_a_root_is_refused() {
     }
     std::fs::write(disk.head(), &tip.bytes).unwrap();
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let error = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -468,7 +490,7 @@ fn a_link_written_after_the_head_is_an_unpublished_tail() {
     .unwrap();
 
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -543,7 +565,7 @@ fn a_new_root_ends_the_chain_and_a_leftover_chain_never_stands_for_it() {
     let fresh = root(&k, &registrations(&[("core", 'a'), ("docs", 'c')]));
     disk.publish_root(&fresh);
     let node = k.node.public_key();
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let chain = read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
@@ -682,14 +704,14 @@ fn judged_with(
     link: &Link,
     position: &dyn Fn(&GrantPosition, &str) -> std::result::Result<(), PositionRefusal>,
 ) -> std::result::Result<(), ChainRefusal> {
-    let operator = k.operator_key();
+    let operator = k.root_signer();
     let node = k.node.public_key();
     judge_link(
         pred,
         link,
         &Verifier {
             node_key: &node,
-            operator_key: &operator,
+            root_signer: &operator,
             root_operations: &["node.policy-apply"],
             position,
         },
