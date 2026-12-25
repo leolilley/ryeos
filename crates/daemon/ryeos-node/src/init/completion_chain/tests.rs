@@ -1083,7 +1083,9 @@ fn golden_bytes_of_a_root_and_an_apply_staged_link_are_unchanged_with_the_new_fi
 // that signed it. The change moved both digests: the authority is written as
 // `signed_by: key` (the old `operator` form is refused), it carries the key's
 // fingerprint and the digest of the grant that was judged for it, and a
-// key-signed root also carries the node's seal. With the update fields absent
+// key-signed root also carries the node's seal. The apply-staged link carries
+// none of these: the node signs it, it is not `signed_by: key`, and its digest
+// moved only through the root's digest it names. With the update fields absent
 // the documents have been the same since.
 const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a38e7996c67e5";
 const GOLDEN_APPLY_STAGED: &str =
