@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T07:18:29Z:f447ec63eab8aa0982af1d068e3584887c7eb1133a74f7c65e8cf5fc77372b85:ed25519.ide7TysQsqMQVan2OljduLx6AxpPOkJHMsRdy7lUNgAUaRL1N3jU22Q/osEDX245a2jECXJ0nd919NTTcHBhCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T08:46:47Z:3c30fd1b1e80b7917008cc5ea7c8ac4d6ad5fb0a2a4be18563ec0e4d52ac4296:ed25519.XSrlXZASeK7z59sty7a5wDx4IfHIUhiFRuH9vnHf3eC5Y06JilBJsWfiH/4rvzR96Ecq/NET8n+LuMXTNLhCCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -63,14 +63,15 @@ if not signature_line.startswith("# ryeos:signed:"):
     sys.exit("the grant file is signed by no one")
 # The grant already carries the conditions its custody gave it; the local
 # socket fact is added to that list.
-lines = body.split("\n")
-found = [i for i, line in enumerate(lines) if line.startswith("conditions = [") and line.endswith("]")]
+import re
+found = list(re.finditer(r"\nconditions = \[(.*?)\]\n", body, re.S))
 if len(found) != 1:
-    sys.exit("the grant does not state its conditions on one line")
-inner = lines[found[0]][len("conditions = ["):-1].strip()
+    sys.exit("the grant does not state one conditions list: " + repr(body[:600]))
+inner = found[0].group(1).strip().rstrip(",").strip()
 fact = '{ fact = "local_socket" }'
-lines[found[0]] = "conditions = [" + (inner + ", " if inner else "") + fact + "]"
-open(out, "w").write("\n".join(lines))
+joined = "conditions = [" + (inner + ", " if inner else "") + fact + "]"
+body = body[:found[0].start() + 1] + joined + "\n" + body[found[0].end():]
+open(out, "w").write(body)
 PY
 }
 
