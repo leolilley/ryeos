@@ -67,6 +67,7 @@ fn a_third_node_is_refused_a_placement_root_it_is_not_named_on() {
         .state_store
         .with_state_db(|db| {
             db.create_sync_job(&ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: format!("worker-handoff-source:{placement}"),
                 operation_type: OPERATION_TYPE.to_owned(),
                 operation: serde_json::json!({"operation_type": OPERATION_TYPE}),

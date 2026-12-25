@@ -8,10 +8,25 @@ fn name(value: &str) -> ProjectName {
     ProjectName::new(value).expect("project name")
 }
 
+/// The identity of `project` owned by the principal made of `owner`'s digit.
+fn identity(owner: char, project: &str) -> ProjectIdentity {
+    ProjectIdentity::new(
+        format!("pid:v1:{}", owner.to_string().repeat(64))
+            .parse()
+            .expect("owner"),
+        name(project),
+    )
+}
+
+/// The identity a project of this name has in these tests: owned by `a`.
+fn alpha(project: &str) -> ProjectIdentity {
+    identity('a', project)
+}
+
 fn filter(peer: &str, project: &str) -> MoveFilter {
     MoveFilter {
         peer: Some(peer.to_owned()),
-        project: Some(name(project)),
+        project: Some(alpha(project)),
         state: None,
     }
 }
@@ -35,6 +50,7 @@ fn reconcile(state: &Arc<AppState>, intent: &str, remote: &str, project: &str) -
                         "project_name": project,
                         "started_at_ms": now_ms(),
                     }),
+                    project_identity: Some(alpha(project).to_string()),
                     peer: Some(remote.to_owned()),
                     roots: Vec::new(),
                     heads: Vec::new(),
@@ -69,7 +85,7 @@ fn record(
     project: &str,
     outcome: Result<Value>,
 ) -> String {
-    let job = begin(state, kind, remote, &name(project)).expect("begin");
+    let job = begin(state, kind, remote, &name(project), Some(&alpha(project))).expect("begin");
     finish(state, &job, &outcome);
     job.job_id
 }
@@ -157,15 +173,15 @@ fn a_state_filter_and_a_project_alone_narrow_the_moves() {
     );
     record(&state, MoveKind::Push, "origin", "beta", Ok(json!({})));
 
-    let alpha = MoveFilter {
+    let of_alpha = MoveFilter {
         peer: None,
-        project: Some(name("alpha")),
+        project: Some(alpha("alpha")),
         state: None,
     };
-    assert_eq!(recent_moves(&state, &alpha, 10).unwrap().len(), 2);
+    assert_eq!(recent_moves(&state, &of_alpha, 10).unwrap().len(), 2);
     let failed = MoveFilter {
         peer: None,
-        project: Some(name("alpha")),
+        project: Some(alpha("alpha")),
         state: Some(SyncJobState::Failed),
     };
     let failed = recent_moves(&state, &failed, 10).unwrap();
@@ -220,4 +236,74 @@ fn a_repeated_identical_reconcile_is_the_old_job_and_is_not_newest_again() {
     let all = recent_moves(&state, &filter("origin", "alpha"), 10).unwrap();
     assert_eq!(all.len(), 3);
     assert_eq!(all[1].job_id, first);
+}
+
+#[test]
+fn a_project_is_matched_by_its_whole_identity_and_never_by_name() {
+    let (_dir, _store, state) = build_test_state();
+    let state = Arc::new(state);
+    // Two identities with one project name, and a move recorded with no
+    // identity at all.
+    let own = begin(
+        &state,
+        MoveKind::Push,
+        "origin",
+        &name("alpha"),
+        Some(&identity('a', "alpha")),
+    )
+    .unwrap();
+    finish(&state, &own, &Ok(json!({})));
+    let other = begin(
+        &state,
+        MoveKind::Push,
+        "origin",
+        &name("alpha"),
+        Some(&identity('b', "alpha")),
+    )
+    .unwrap();
+    finish(&state, &other, &Ok(json!({})));
+    let unowned = begin(&state, MoveKind::Push, "origin", &name("alpha"), None).unwrap();
+    finish(&state, &unowned, &Ok(json!({})));
+
+    let ids = |owner: char| -> Vec<String> {
+        let filter = MoveFilter {
+            peer: None,
+            project: Some(identity(owner, "alpha")),
+            state: None,
+        };
+        recent_moves(&state, &filter, 10)
+            .unwrap()
+            .into_iter()
+            .map(|job| job.job_id)
+            .collect()
+    };
+    assert_eq!(ids('a'), std::slice::from_ref(&own.job_id));
+    assert_eq!(ids('b'), std::slice::from_ref(&other.job_id));
+    assert!(ids('c').is_empty());
+    // With no project filter every move is listed, the unowned one too.
+    let all = recent_moves(
+        &state,
+        &MoveFilter {
+            peer: None,
+            project: None,
+            state: None,
+        },
+        10,
+    )
+    .unwrap();
+    assert_eq!(all.len(), 3);
+}
+
+#[test]
+fn a_project_read_pages_past_a_second_full_of_other_moves_of_the_project() {
+    let (_dir, _store, state) = build_test_state();
+    let state = Arc::new(state);
+    for peer in ["one", "two"] {
+        for _ in 0..3 {
+            record(&state, MoveKind::Push, peer, "alpha", Ok(json!({})));
+        }
+    }
+    let wanted = recent_moves(&state, &filter("one", "alpha"), 2).unwrap();
+    assert_eq!(wanted.len(), 2);
+    assert!(wanted.iter().all(|job| job.peer.as_deref() == Some("one")));
 }

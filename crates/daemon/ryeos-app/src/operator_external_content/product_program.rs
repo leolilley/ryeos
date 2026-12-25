@@ -108,7 +108,9 @@ where
         + Send
         + 'static,
 {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || {
         let selections = select(&state, &context, &request)?;

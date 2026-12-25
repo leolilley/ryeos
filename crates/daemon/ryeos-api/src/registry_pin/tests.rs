@@ -457,3 +457,37 @@ fn an_uppercase_node_fingerprint_is_refused_with_the_lowercased_fix() {
     }
     assert!(check_fingerprint(&upper, None).is_err());
 }
+
+#[test]
+fn checking_an_index_judges_as_admitting_does_and_writes_nothing() {
+    let root = app_root();
+    let app = root.path();
+    let path = high_water_path(app, "r").unwrap();
+
+    // No high-water yet: a first index would advance it, and no file appears.
+    assert_eq!(
+        check_index(app, "r", 5, &digest(1)).unwrap(),
+        Admission::Advanced
+    );
+    assert!(!path.exists());
+
+    admit_index(app, "r", 5, &digest(1)).unwrap();
+    let stored = std::fs::read(&path).unwrap();
+    assert_eq!(
+        check_index(app, "r", 5, &digest(1)).unwrap(),
+        Admission::Unchanged
+    );
+    assert_eq!(
+        check_index(app, "r", 6, &digest(2)).unwrap(),
+        Admission::Advanced
+    );
+    assert_eq!(
+        check_index(app, "r", 4, &digest(2)).unwrap_err().code(),
+        "index_rollback_refused"
+    );
+    assert_eq!(
+        check_index(app, "r", 5, &digest(2)).unwrap_err().code(),
+        "index_equivocation_refused"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+}

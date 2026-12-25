@@ -156,7 +156,7 @@ fn a_pending_journal_a_changed_selection_or_a_new_transaction_entry_refuses_the_
     // A selection written by the failed start.
     let dir = tempfile::tempdir().unwrap();
     let before = BundleState::of(root(&dir));
-    let selection = set::active_selection_path(root(&dir));
+    let selection = BundleState::selection_path(root(&dir));
     std::fs::create_dir_all(selection.parent().unwrap()).unwrap();
     std::fs::write(&selection, b"{}").unwrap();
     assert!(!BundleState::allows_retry(

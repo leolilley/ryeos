@@ -19,6 +19,7 @@ fn judge_grant(
     let terms = GateTerms {
         required_caps: needed.to_vec(),
         exact,
+        named: Vec::new(),
         requires_fresh_act: false,
     };
     super::judge_grant(
@@ -390,6 +391,51 @@ fn a_scope_own_holder_creates_an_absent_record_and_claims_no_existing_one() {
     );
 }
 
+/// An item that names two records is judged at each: a scope own holder is
+/// admitted only when it owns both, and a scope any holder is admitted for
+/// any pair.
+#[test]
+fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
+    let (a, b) = (pid('a'), pid('b'));
+    let own = holding_own(a.clone());
+    let any = CallerGrant {
+        identity: Some(a.clone()),
+        entries: vec![GrantEntry {
+            capability: LIST.to_owned(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    let judge_pair = |grant: &CallerGrant, project: &PrincipalId, stage: &PrincipalId| {
+        [project, stage].into_iter().try_for_each(|owner| {
+            judge_grant(
+                &Authorizer::new(),
+                Some(grant),
+                &grant.unnarrowed_names(),
+                SERVICE,
+                &[LIST.to_owned()],
+                false,
+                &owned_by(owner.clone()),
+                Some(NonOwnerRefusal::NotFound),
+            )
+            .map(|_| ())
+        })
+    };
+    assert!(judge_pair(&own, &a, &a).is_ok());
+    assert!(matches!(
+        judge_pair(&own, &a, &b),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(matches!(
+        judge_pair(&own, &b, &a),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(judge_pair(&any, &a, &b).is_ok());
+    assert!(judge_pair(&any, &b, &b).is_ok());
+}
+
 /// A service whose item declares an exact grant is met only by an entry that
 /// names its capability; `*` never covers it.
 #[test]
@@ -426,6 +472,34 @@ fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
     judge(&held(LIST), true).expect("the exact entry meets it");
 }
 
+/// A request path with a `*` segment names the field of every list element,
+/// so a call naming several records is judged at each; an element that lacks
+/// the field refuses the whole path rather than being skipped.
+#[test]
+fn a_star_segment_names_the_field_of_each_list_element() {
+    let params = serde_json::json!({
+        "selections": [{"witness_hash": "a"}, {"witness_hash": "b"}],
+        "consumer_ref": "x",
+    });
+    assert_eq!(
+        fields_at(&params, "selections.*.witness_hash"),
+        Some(vec![&serde_json::json!("a"), &serde_json::json!("b")])
+    );
+    assert_eq!(
+        fields_at(&params, "consumer_ref"),
+        Some(vec![&serde_json::json!("x")])
+    );
+    assert_eq!(fields_at(&params, "consumer_ref.*.witness_hash"), None);
+    assert_eq!(fields_at(&params, "missing.*.field"), None);
+    for broken in [
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"other": "c"}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"witness_hash": null}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, "text"]}),
+    ] {
+        assert_eq!(fields_at(&broken, "selections.*.witness_hash"), None);
+    }
+}
+
 /// A service that must be the person's own act is refused a call that is not
 /// one before its capabilities are looked at, and met by one that is.
 #[test]
@@ -433,6 +507,7 @@ fn a_fresh_act_service_refuses_a_call_that_is_not_the_persons_own() {
     let terms = GateTerms {
         required_caps: vec![LIST.to_owned()],
         exact: false,
+        named: Vec::new(),
         requires_fresh_act: true,
     };
     let scopes = vec![LIST.to_owned()];
@@ -578,4 +653,125 @@ fn every_shipped_fresh_act_service_is_refused_without_the_fact_and_admitted_with
         assert_eq!(refused.code(), FRESH_REQUEST_REQUIRED, "{path}");
         judge(true).unwrap_or_else(|error| panic!("{path}: the person's own call: {error}"));
     }
+}
+
+#[test]
+fn a_capability_an_item_declares_must_be_named_is_refused_a_wildcard_with_the_items_code() {
+    use ryeos_app::service_capability_clause::Added;
+    const STOP: &str = "ryeos.execute.service.x/stop";
+    let entry = |capability: &str| GrantEntry {
+        capability: capability.to_owned(),
+        scope: Scope::Any,
+        resources: None,
+        conditions: Judged::Met,
+        source: EntrySource::Direct,
+    };
+    let held = |capabilities: &[&str]| CallerGrant {
+        identity: Some(pid('a')),
+        entries: capabilities.iter().map(|name| entry(name)).collect(),
+    };
+    let terms = GateTerms {
+        required_caps: vec![LIST.to_owned(), STOP.to_owned()],
+        exact: false,
+        named: vec![Added {
+            capability: STOP.to_owned(),
+            must_be_named: true,
+            refusal_code: Some("x_stop_required".to_owned()),
+        }],
+        requires_fresh_act: false,
+    };
+    let judge = |grant: &CallerGrant| {
+        super::judge_grant(
+            &Authorizer::new(),
+            Some(grant),
+            &grant.unnarrowed_names(),
+            SERVICE,
+            &terms,
+            true,
+            &Target::undeclared(),
+            None,
+        )
+    };
+    judge(&held(&[LIST, STOP])).expect("naming both meets the item");
+    for grant in [
+        held(&["*"]),
+        held(&[LIST, "ryeos.execute.service.x/*"]),
+        held(&[LIST]),
+    ] {
+        let refused = judge(&grant).unwrap_err();
+        assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(refused.code(), "x_stop_required", "{refused}");
+        match refused {
+            DispatchError::StructuredService { body, status, .. } => {
+                let declared = terms.named[0].refusal();
+                assert_eq!((status, body), (declared.status, declared.body));
+            }
+            other => panic!("expected the declared refusal, got {other:?}"),
+        }
+    }
+}
+
+/// The shipped submit item's fields, with its `capability_by_value` clause
+/// removed when `declared` is false: a planted copy that lacks the declaration.
+fn submit_item_fields(declared: bool) -> std::collections::HashMap<String, serde_json::Value> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut fields: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+    if !declared {
+        fields.remove("capability_by_value");
+    }
+    fields
+}
+
+#[test]
+fn a_planted_submit_item_without_the_stop_declaration_admits_a_queue_only_grant_that_asks_to_stop()
+{
+    const SUBMIT: &str = "ryeos.execute.service.offline-operations/submit";
+    const STOP: &str = "ryeos.execute.service.offline-operations/stop";
+    let wildcard_with_queue = CallerGrant {
+        identity: Some(pid('a')),
+        entries: [SUBMIT, "ryeos.execute.service.*"]
+            .iter()
+            .map(|capability| GrantEntry {
+                capability: (*capability).to_owned(),
+                scope: Scope::Any,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            })
+            .collect(),
+    };
+    let judged = |declared: bool| {
+        let fields = submit_item_fields(declared);
+        let clause =
+            ryeos_app::service_capability_clause::extract_capability_by_value(&fields).unwrap();
+        let needed = super::needed_under(
+            clause.as_ref(),
+            &serde_json::json!({"stop": "now"}),
+            false,
+            &[SUBMIT.to_owned()],
+        )
+        .unwrap();
+        let terms = GateTerms::from_item(needed.clone(), &fields).unwrap();
+        let result = super::judge_grant(
+            &Authorizer::new(),
+            Some(&wildcard_with_queue),
+            &wildcard_with_queue.unnarrowed_names(),
+            SERVICE,
+            &terms,
+            true,
+            &Target::undeclared(),
+            None,
+        );
+        (needed, result)
+    };
+    let (needed, result) = judged(true);
+    assert!(needed.contains(&STOP.to_owned()), "{needed:?}");
+    assert_eq!(result.unwrap_err().code(), "offline_stop_scope_required");
+    let (needed, result) = judged(false);
+    assert!(!needed.contains(&STOP.to_owned()), "{needed:?}");
+    result.expect("with no declaration the stop is not judged by the item");
 }

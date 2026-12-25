@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use ryeos_app::state::AppState;
-use ryeos_state::project_identity::ProjectName;
+use ryeos_state::project_identity::{ProjectIdentity, ProjectName};
 use ryeos_state::{
     FinishSyncJobAttempt, NewSyncJob, NewSyncJobAttempt, SyncJobAttemptState, SyncJobRecord,
     SyncJobState, SyncJobUpdate,
@@ -79,19 +79,38 @@ const PAGE_ROWS: usize = 500;
 /// The code a failed move records when its error is not a typed refusal.
 const UNTYPED_ERROR_CODE: &str = "internal";
 
+/// The identity of the project checked out at `path`, as the node's own
+/// registry resolves it: the one registration that lists it. A checkout that
+/// is not registered, or not a canonical path, has none, so its moves are
+/// reachable only by a caller at scope any. Never read from the request.
+pub(crate) fn checkout_identity(
+    state: &Arc<AppState>,
+    path: &std::path::Path,
+) -> Result<Option<ProjectIdentity>> {
+    use ryeos_app::live_project_path::{NamedCheckout, read_named_checkout};
+    Ok(match read_named_checkout(state, path)? {
+        NamedCheckout::Registered { identity, .. } => Some(identity),
+        NamedCheckout::Unresolved | NamedCheckout::NotCanonical | NamedCheckout::Unregistered => {
+            None
+        }
+    })
+}
+
 pub(crate) struct MoveJob {
     job_id: String,
     attempt_id: String,
 }
 
 /// Record that a move of `project` between this node and the remote named
-/// `remote` has started. Refuses the move when the job cannot be written, so a
+/// `remote` has started, filed under `identity` when the node knows whose
+/// project it is. Refuses the move when the job cannot be written, so a
 /// move never runs without leaving its record.
 pub(crate) fn begin(
     state: &Arc<AppState>,
     kind: MoveKind,
     remote: &str,
     project: &ProjectName,
+    identity: Option<&ProjectIdentity>,
 ) -> Result<MoveJob> {
     let operation_type = kind.operation_type();
     // The store stamps whole seconds and breaks a tie by job id, so the id
@@ -112,6 +131,7 @@ pub(crate) fn begin(
                 "started_at_ms": made_at,
             }),
             peer: Some(remote.to_owned()),
+            project_identity: identity.map(ToString::to_string),
             roots: Vec::new(),
             heads: Vec::new(),
             max_attempts: 1,
@@ -222,29 +242,89 @@ pub(crate) fn finish(state: &Arc<AppState>, job: &MoveJob, outcome: &Result<Valu
 }
 
 /// Which moves a read wants: those with this peer, of this project, in this
-/// state; a field left out admits every job.
+/// state; a field left out admits every job. A project is matched by the
+/// identity the node recorded when the move began, exactly: a job recorded
+/// with none is never one project's.
 pub(crate) struct MoveFilter {
     pub(crate) peer: Option<String>,
-    pub(crate) project: Option<ProjectName>,
+    pub(crate) project: Option<ProjectIdentity>,
     pub(crate) state: Option<SyncJobState>,
 }
 
 impl MoveFilter {
     fn admits(&self, job: &SyncJobRecord) -> bool {
-        self.peer
-            .as_deref()
-            .is_none_or(|peer| job.peer.as_deref() == Some(peer))
+        MoveKind::ALL
+            .iter()
+            .any(|kind| kind.operation_type() == job.operation_type)
+            && self
+                .peer
+                .as_deref()
+                .is_none_or(|peer| job.peer.as_deref() == Some(peer))
             && self.state.is_none_or(|wanted| job.state == wanted)
-            && self.project.as_ref().is_none_or(|project| {
-                job.operation.get("project_name").and_then(Value::as_str) == Some(project.as_str())
-            })
     }
 }
 
-/// The newest `limit` moves of a project between this node and its peers that
-/// pass `filter`, newest first. Every kind of move is read through its
-/// operation type's index and the four are merged by when each began.
+/// The newest `limit` moves that pass `filter`, newest first. With a project
+/// they are read through the project index and nothing else is scanned;
+/// without one each kind of move is read through its operation type's index.
+/// Either way the kinds are merged by when each began.
 pub(crate) fn recent_moves(
+    state: &Arc<AppState>,
+    filter: &MoveFilter,
+    limit: usize,
+) -> Result<Vec<SyncJobRecord>> {
+    let mut found = match &filter.project {
+        Some(project) => project_moves(state, project, filter, limit)?,
+        None => typed_moves(state, filter, limit)?,
+    };
+    found.sort_by(|a, b| {
+        (started_at_ms(b), b.job_id.as_str()).cmp(&(started_at_ms(a), a.job_id.as_str()))
+    });
+    found.truncate(limit);
+    Ok(found)
+}
+
+/// The moves of one project, paged newest first by the store's stamp. Paging
+/// goes on until the page's last second is older than the `limit`th match's:
+/// within a second the begin stamp, not the store's order, decides.
+fn project_moves(
+    state: &Arc<AppState>,
+    project: &ProjectIdentity,
+    filter: &MoveFilter,
+    limit: usize,
+) -> Result<Vec<SyncJobRecord>> {
+    let project = project.to_string();
+    let mut found: Vec<SyncJobRecord> = Vec::new();
+    let mut before: Option<(String, String)> = None;
+    loop {
+        let page = state.state_store.with_state_db(|db| {
+            db.list_sync_jobs_by_project_before(
+                &project,
+                before
+                    .as_ref()
+                    .map(|(created_at, job_id)| (created_at.as_str(), job_id.as_str())),
+                PAGE_ROWS,
+            )
+        })?;
+        let exhausted = page.len() < PAGE_ROWS;
+        let last_second = page.last().map(|job| job.created_at.clone());
+        if let Some(last) = page.last() {
+            before = Some((last.created_at.clone(), last.job_id.clone()));
+        }
+        found.extend(page.into_iter().filter(|job| filter.admits(job)));
+        let settled = found
+            .get(limit.saturating_sub(1))
+            .zip(last_second.as_ref())
+            .is_some_and(|(kept, last)| *last < kept.created_at);
+        if exhausted || settled {
+            return Ok(found);
+        }
+    }
+}
+
+/// The moves with no project named: each kind read through its operation
+/// type's index.
+fn typed_moves(
     state: &Arc<AppState>,
     filter: &MoveFilter,
     limit: usize,
@@ -279,10 +359,6 @@ pub(crate) fn recent_moves(
             }
         }
     }
-    found.sort_by(|a, b| {
-        (started_at_ms(b), b.job_id.as_str()).cmp(&(started_at_ms(a), a.job_id.as_str()))
-    });
-    found.truncate(limit);
     Ok(found)
 }
 

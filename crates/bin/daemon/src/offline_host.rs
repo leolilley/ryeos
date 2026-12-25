@@ -81,6 +81,13 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         pin_remote(request)
     }
 
+    fn prepare_bundle_set_update(
+        &self,
+        request: ryeos_node::offline_operation::host::BundleSetUpdatePrepare<'_>,
+    ) -> Result<ryeos_app::bundle_set_transaction::StoppedBundleSetApplyRequest> {
+        ryeos_api::remote::bundle_set_update_start::prepare_bundle_set_update(request)
+    }
+
     fn pin_registry(
         &self,
         request: ryeos_node::offline_operation::RegistryPinWrite<'_>,

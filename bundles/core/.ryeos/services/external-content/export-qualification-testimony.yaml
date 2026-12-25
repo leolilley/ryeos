@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-23T08:05:53Z:5046aa4761b006fb709544d7cfcdc790c0a0e8d4de7b2d1a26bacb5e7ffe673b:ed25519.2xIljHU4CoZYYnkAk1tItAeBH0g08SSJ9AGdSmQ6cg3frl/TWOSrCCIEMmqQrjS9+DRxjTSzFQynMfDvGJVjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:38:27Z:8e8cb46a2b047766edcf05b011a0cb97d5799d3e1595b8beb900b5affb295d25:ed25519.gcvKQKmuVcFcxKRwEKlqBEVDV2DsyAv45xSRl2UYyzw5+MvwaiHhn2Ybe+lHFI2eRDg0+x/ZJf/ma51s6EykBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.export-qualification-testimony
 owner:
-  none: true
+  records:
+    - record_kind: qualification
+      request_field: qualification_hash
+non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/export-qualification-testimony"]
@@ -12,6 +15,6 @@ schema:
   acceptance_policy_ref: string
   content: object?
   signed_testimony: object?
-description: "Origin-side export of one exact local qualification (product lane, or content lane when `content` names the activation_ref, coordinate_id and manifest_hash of the activated content). The node holds no operator key, so this is two steps: without `signed_testimony` it returns {remote, qualification_hash, acceptance_policy_ref, coordinate_id, unsigned_testimony}, the exact statement the operator signs; with `signed_testimony` (that statement plus the operator's signature, made by `ryeos external-content export-qualification-testimony`) it verifies the signature against the operator identity the node pins, submits the testimony to the pinned node remote under the named acceptance policy, and returns {remote, qualification_hash, acceptance_policy_ref, testimony_hash, acceptance_hash, coordinate_id, reused_existing, testimony}"
+description: "Origin-side export of one exact local qualification, judged at the identity that owns it (product lane, or content lane when `content` names the activation_ref, coordinate_id and manifest_hash of the activated content). The node holds no operator key, so this is two steps: without `signed_testimony` it returns {remote, qualification_hash, acceptance_policy_ref, coordinate_id, unsigned_testimony}, the exact statement the qualification's owner signs; with `signed_testimony` (that statement plus the operator's signature, made by `ryeos external-content export-qualification-testimony`) it verifies the signature against the key that owns the qualification, submits the testimony to the pinned node remote under the named acceptance policy, and returns {remote, qualification_hash, acceptance_policy_ref, testimony_hash, acceptance_hash, coordinate_id, reused_existing, testimony}"
 # Local configured operator only (the handler refuses any other caller); the answer carries the unsigned statement and pinned remote names.
 disclosure: {}

@@ -1,8 +1,8 @@
-//! Doctor row `public_routes`: the public-page routes the running node left
-//! out at its start.
+//! Doctor row `public_routes`: the keyless routes the running node left out
+//! at its start.
 //!
-//! A route signed `public: true` is served only when the node's
-//! `public_routes` policy names its id. One it does not name is left out of
+//! A keyless route (`auth: none`) is served only when the node's
+//! `public_routes` policy names its id with its limits. One it does not name is left out of
 //! the route table at start, its path answered as any unknown path is, and the
 //! rest of the node starts. The daemon decides this when it builds the table
 //! and reports it through `service:system/routes`; this row asks it, with a
@@ -89,9 +89,9 @@ fn from_answer(answer: &Value) -> CheckResult {
     row(
         WARN,
         json!({
-            "code": "public_route_not_named",
+            "code": "public_route_limits_missing",
             "skipped": skipped,
-            "note": "these routes are signed public, but the node's public_routes policy does not name them, so the node does not serve them",
+            "note": "these routes are keyless, but the node's public_routes policy does not name them with their limits, so the node does not serve them",
             "fix": "name each route id in the public_routes policy section with its limits, then restart; or remove the bundle that carries them",
         }),
     )
@@ -111,12 +111,12 @@ mod tests {
     fn a_skipped_public_route_warns_and_names_it() {
         let answer = json!({
             "skipped_public_routes": [
-                { "id": "public/front", "path": "/", "code": "public_route_not_named" }
+                { "id": "public/front", "path": "/", "code": "public_route_limits_missing" }
             ]
         });
         let check = from_answer(&answer);
         assert_eq!(check.status, WARN);
-        assert_eq!(check.detail["code"], "public_route_not_named");
+        assert_eq!(check.detail["code"], "public_route_limits_missing");
         assert_eq!(check.detail["skipped"][0]["id"], "public/front");
     }
 
