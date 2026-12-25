@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-24T22:46:26Z:68f368aa564ad5175d751359c5a380cd14d6612a22239cd1b99deff6c239e328:ed25519.XPHQHWor5BAvhmlvRMxnjr5sLsbq+VHbEDJrdlveifzpaORdFkLsvMO/bNynU8mdtrTVdr7D1+JvFGrEqSqNAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T07:55:27Z:155b8d8cc15ed9b4d2367423fe08eca288a7a219f2ca5b0169b27b6bb7d48d41:ed25519.BA9Vm44pX16Fk5KHYv+Dl0rEnzvf7BSl9CBp+Zg3CdxKMiWF3SUklAmRGc+JRdng/LevWG+BMDG0NGDX/dBrDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1145,7 +1145,12 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
         if path.startswith("vendor/") or path.endswith(DOC_SUFFIXES):
             continue
         owner = owning_package(top, path)
-        if owner is None or owner[2] is not None:
+        if owner is None:
+            # Outside every package (a `#[path]` module of a daemon test, say): only a
+            # `paths` glob of the map can say which binaries it feeds.
+            selected |= {name for name, entry in patterns.items() if any(p.match(path) for p in entry)}
+            continue
+        if owner[2] is not None:
             continue  # not a root-workspace package: no daemon binary links it
         package, package_dir, _ = owner
         rel = path[len(package_dir) + 1 :] if package_dir != "." else path
