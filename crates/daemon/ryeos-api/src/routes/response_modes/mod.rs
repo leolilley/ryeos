@@ -1,5 +1,6 @@
 pub mod browser_launch_mode;
 pub mod channel_stream_mode;
+pub mod cors_policy;
 pub mod event_stream_mode;
 pub mod execute_mode;
 pub mod frame_policy;

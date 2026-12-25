@@ -2425,25 +2425,12 @@ impl StandaloneHarness {
     /// is started once as a daemon and stopped in order before any
     /// `run_service()` call.
     pub async fn new_initialized() -> anyhow::Result<Self> {
-        Self::new_initialized_authorizing(&[]).await
-    }
-
-    /// Like [`Self::new_initialized`], but the sealed node policy also grants
-    /// explicit command-registration authority to each named bundle. A bundle
-    /// installed later by `bundle/install` must already hold that authority:
-    /// installation refuses a prospective bundle set the node policy does not
-    /// cover, and the policy generation cannot change after initialization.
-    pub async fn new_initialized_authorizing(bundle_names: &[&str]) -> anyhow::Result<Self> {
         let (mut node, fixture) = DaemonHarness::start_fast_with_optional_identities(
             None,
             None,
             FastBundleSelection::Standard,
             |state_path, _user_space, fixture| {
-                fast_fixture::register_standard_composition(state_path, fixture)?;
-                for bundle_name in bundle_names {
-                    fast_fixture::authorize_fixture_bundle(state_path, bundle_name, &fixture.node)?;
-                }
-                Ok(())
+                fast_fixture::register_standard_composition(state_path, fixture)
             },
             |_| {},
         )

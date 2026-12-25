@@ -75,14 +75,48 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         None => (false, String::new(), Vec::new()),
     };
 
+    let public_route_concurrency = public_route_concurrency(&state);
+
     Ok(serde_json::json!({
         "routes_available": routes_available,
         "route_fingerprint": fingerprint,
         "route_count": routes.len(),
         "routes": routes,
         "skipped_public_routes": skipped_public_routes,
+        "public_route_concurrency": public_route_concurrency,
         "bundles": bundles,
     }))
+}
+
+/// Each served keyless route whose own `limits.concurrent_max` and the
+/// node's `public_routes.concurrent_max` differ, with the one that applies:
+/// both are enforced, so the lower wins, and raising the policy's above the
+/// route's own changes nothing.
+fn public_route_concurrency(state: &AppState) -> Vec<Value> {
+    let Ok(policy) = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>(
+    ) else {
+        return Vec::new();
+    };
+    let Some(diags) = state.extensions.get::<RouteDiagnostics>() else {
+        return Vec::new();
+    };
+    diags
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            let limits = policy.limits_for(&entry.id)?;
+            (limits.concurrent_max != entry.concurrent_max).then(|| {
+                serde_json::json!({
+                    "id": entry.id,
+                    "route_concurrent_max": entry.concurrent_max,
+                    "policy_concurrent_max": limits.concurrent_max,
+                    "effective_concurrent_max": limits.concurrent_max.min(entry.concurrent_max),
+                })
+            })
+        })
+        .collect()
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

@@ -21,8 +21,7 @@ use std::process::Output;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_workflow_bundles,
-    set_fixture_bundle_modes,
+    FAST_FIXTURE_TIME, FastFixture, register_workflow_bundles, set_fixture_bundle_modes,
 };
 use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
@@ -483,7 +482,7 @@ fn plant_bundle(
             FAST_FIXTURE_TIME,
         ),
     )?;
-    authorize_fixture_bundle(state_path, name, &fixture.node)
+    Ok(())
 }
 
 /// The pulling node has core and knowledge only. A bundle that uses the

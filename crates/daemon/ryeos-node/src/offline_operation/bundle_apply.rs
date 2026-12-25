@@ -462,6 +462,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
             StageReplace::No
         },
     })?;
+    super::bundle_admission::admit_installed(ctx, &arguments.name)?;
 
     // The stage has been applied; failing to remove it is reported, never a
     // failure of the apply.
@@ -766,6 +767,7 @@ fn apply_plan(
                 return partially_applied(ctx, arguments, index, stopped_by);
             }
         };
+        super::bundle_admission::admit_installed(ctx, &stage.name)?;
         // The stage has been applied; failing to remove it is reported, never
         // a failure of the apply.
         let stage_removed = match area.as_ref().map(|area| area.remove(&stage.staged_digest)) {

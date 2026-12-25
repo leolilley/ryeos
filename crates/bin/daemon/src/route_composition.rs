@@ -34,7 +34,8 @@ pub fn service_descriptors() -> &'static [ServiceDescriptor] {
 pub struct SkippedRoute {
     pub id: String,
     pub path: String,
-    /// Stable code: `public_route_limits_missing`.
+    /// Stable code: `public_route_limits_missing`,
+    /// `public_route_byte_limit_on_stream` or `route_lends_beyond_no_key_role`.
     pub reason: &'static str,
 }
 
@@ -102,9 +103,44 @@ pub fn compose_route_table_from(
         }
         served.push(raw.clone());
     }
-    let table = build_table(&served, ui, kinds)?;
+    let mut table = build_table(&served, ui.clone(), kinds)?;
+    // A byte limit is charged on a body's exact length before it is sent, so
+    // a keyless route whose answer streams cannot carry one: it would answer
+    // every request 500. Such a route is left out, naming the field.
+    let unsized_limited: Vec<String> = table
+        .all
+        .iter()
+        .filter(|route| {
+            route.raw_response.auth == "none"
+                && route.response_mode.is_streaming()
+                && public_routes
+                    .limits_for(&route.id)
+                    .is_some_and(|limits| limits.daily_bytes.is_some())
+        })
+        .map(|route| route.id.clone())
+        .collect();
+    if !unsized_limited.is_empty() {
+        served.retain(|raw| {
+            if unsized_limited.contains(&raw.id) {
+                skipped.push(SkippedRoute {
+                    id: raw.id.clone(),
+                    path: raw.path.clone(),
+                    reason: PUBLIC_ROUTE_BYTE_LIMIT_ON_STREAM,
+                });
+                false
+            } else {
+                true
+            }
+        });
+        table = build_table(&served, ui, kinds)?;
+    }
     Ok(ComposedRoutes { table, skipped })
 }
+
+/// Stable code for a keyless route whose answer streams, left out because
+/// the node's `public_routes` policy gives it a `daily_bytes` limit: a
+/// streamed body has no exact length to charge before it is sent.
+pub const PUBLIC_ROUTE_BYTE_LIMIT_ON_STREAM: &str = "public_route_byte_limit_on_stream";
 
 /// Stable code for a keyless route set aside because it lends a capability
 /// the node's no-key role does not hold.
@@ -248,7 +284,7 @@ mod tests {
             policy.routes.insert(
                 (*id).to_owned(),
                 PublicRouteLimits {
-                    daily_bytes: Some(1 << 20),
+                    daily_bytes: None,
                     concurrent_max: 4,
                 },
             );
@@ -325,6 +361,53 @@ mod tests {
         assert!(keyless > 0, "the shipped bundles have keyless routes");
         assert_eq!(bare.skipped.len(), keyless);
         assert_eq!(bare.table.all.len(), shipped - keyless);
+    }
+
+    /// A byte limit on a keyless route whose answer streams is refused when
+    /// the table is composed, naming the route; the same route with no byte
+    /// limit is served, and a byte limit on a sized route is kept.
+    #[test]
+    fn a_byte_limit_on_a_streaming_keyless_route_leaves_it_out() {
+        use ryeos_node_runtime::node_policy::sections::public_routes::PublicRouteLimits;
+        let mut routes = shipped_routes();
+        routes.push(public_route("public/front", "/"));
+        let stream = "external-execution/channel-stream";
+        assert!(
+            routes
+                .iter()
+                .any(|raw| raw.id == stream && raw.auth == "none"),
+            "the shipped channel stream is keyless"
+        );
+        let mut policy = naming_keyless(&routes, &[]);
+        for id in [stream, "public/front"] {
+            policy.routes.insert(
+                id.to_owned(),
+                PublicRouteLimits {
+                    daily_bytes: Some(1 << 20),
+                    concurrent_max: 4,
+                },
+            );
+        }
+        let composed = compose(&routes, &policy);
+        assert_eq!(composed.skipped.len(), 1, "{:?}", composed.skipped);
+        assert_eq!(composed.skipped[0].id, stream);
+        assert_eq!(
+            composed.skipped[0].reason,
+            PUBLIC_ROUTE_BYTE_LIMIT_ON_STREAM
+        );
+        assert!(!composed.table.all.iter().any(|route| route.id == stream));
+        assert!(
+            composed
+                .table
+                .all
+                .iter()
+                .any(|route| route.id == "public/front")
+        );
+        assert_eq!(composed.table.all.len(), routes.len() - 1);
+
+        let unlimited = compose(&routes, &naming_keyless(&routes, &[]));
+        assert!(unlimited.skipped.is_empty(), "{:?}", unlimited.skipped);
+        assert!(unlimited.table.all.iter().any(|route| route.id == stream));
     }
 
     fn keyless_lending_route(capability: &str) -> RawRouteSpec {

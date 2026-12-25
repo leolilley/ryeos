@@ -26,6 +26,21 @@ pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
     Ok(identity.fingerprint().to_string())
 }
 
+/// The node's fingerprint and public key, from its single canonical key owner.
+pub fn node_identity_key(app_root: &Path) -> Result<(String, PublicKey)> {
+    let key_path = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
+    let identity = NodeIdentity::load(&key_path)
+        .with_context(|| format!("load node identity from {}", key_path.display()))?;
+    Ok((
+        identity.fingerprint().to_string(),
+        identity.verifying_key().clone(),
+    ))
+}
+
 #[derive(Clone)]
 pub struct NodeIdentity {
     // Immutable identity handles share the original secret allocation.

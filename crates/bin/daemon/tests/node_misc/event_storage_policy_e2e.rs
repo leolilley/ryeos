@@ -163,3 +163,117 @@ async fn a_node_without_event_storage_refuses_to_start_until_the_policy_reset() 
     h.respawn_with(|_| {}).await?;
     Ok(())
 }
+
+/// The command a stale-schema refusal prints: the text between the backticks
+/// that starts `ryeos node reset policy-generation`, split as a shell would
+/// for these plain arguments, with the placeholders the node could not fill
+/// replaced.
+fn printed_cure(refusal: &str, profile: &str, host_class: &str) -> Result<Vec<String>> {
+    let start = refusal
+        .find("`ryeos node reset policy-generation")
+        .context("the refusal prints no reset command")?
+        + 1;
+    let end = refusal[start..]
+        .find('`')
+        .context("the printed command is not closed")?;
+    Ok(refusal[start..start + end]
+        .split_whitespace()
+        .skip(1)
+        .map(|token| match token {
+            "<profile>" => profile.to_owned(),
+            "<host-class>" => host_class.to_owned(),
+            other => other.to_owned(),
+        })
+        .collect())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_command_registration_is_at_the_old_schema_is_cured_by_the_command_it_prints()
+-> Result<()> {
+    common::require_bundles_prepared(&["core"])?;
+    let (mut h, fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    h.stop_gracefully().await?;
+    give_the_signer_registry_its_event_chain(
+        &h.state_path,
+        &common::fast_fixture::node_signing_key(),
+        &fixture.user_fp(),
+    )?;
+
+    // The member as a node initialized before the schema move holds it: the
+    // old schema number and the per-bundle capability list, node-signed.
+    let section = h
+        .state_path
+        .join(".ryeos/node/policies/command_registration.yaml");
+    let raw = std::fs::read_to_string(&section).context("read command_registration")?;
+    let mut body: serde_json::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))?;
+    body["schema"] = serde_json::json!(1);
+    body["bundle_source_caps"] = serde_json::json!({"core": []});
+    std::fs::write(
+        &section,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&body)?,
+            &common::fast_fixture::node_signing_key(),
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+
+    let refusal = format!(
+        "{:#}",
+        h.respawn_with(|_| {})
+            .await
+            .expect_err("a schema-1 command_registration must not start")
+    );
+    anyhow::ensure!(
+        refusal.contains("`command_registration` section at schema 1")
+            && refusal.contains("requires schema 2")
+            && refusal.contains("then run `ryeos init`"),
+        "the refusal must name the stale section, both schemas and the init that follows:\n{refusal}"
+    );
+
+    // The cure exactly as printed, with only what the fixture's node must
+    // name added: the profile source, the image digest and the app root.
+    let substrate: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        h.state_path.join(".ryeos/node/substrate-identity.json"),
+    )?)?;
+    let host_class = substrate["host_class"]
+        .as_str()
+        .context("the node's substrate identity records no host class")?
+        .to_owned();
+    let image_digest = substrate["image_digest"]
+        .as_str()
+        .context("the node's substrate identity records no image digest")?
+        .to_owned();
+    let authored = tempfile::tempdir().context("create the profile source root")?;
+    common::fast_fixture::author_direct_host_profile_source(
+        &common::workspace_root().join("bundles"),
+        "core",
+        authored.path(),
+    )?;
+    let mut command: Vec<std::ffi::OsString> = printed_cure(&refusal, "core", &host_class)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    command.extend([
+        "--substrate-image-digest".into(),
+        image_digest.into(),
+        "--source".into(),
+        authored.path().into(),
+        "--app-root".into(),
+        h.state_path.clone().into(),
+    ]);
+    let args: Vec<&OsStr> = command.iter().map(|arg| arg.as_os_str()).collect();
+    ryeos_offline(&h, &args).await?;
+
+    let raw = std::fs::read_to_string(&section)?;
+    let stored: serde_json::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))?;
+    anyhow::ensure!(
+        stored["schema"] == 2 && stored.get("bundle_source_caps").is_none(),
+        "the replacement must publish the current command_registration: {stored}"
+    );
+    h.respawn_with(|_| {}).await?;
+    Ok(())
+}
