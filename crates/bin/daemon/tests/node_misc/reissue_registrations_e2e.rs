@@ -42,7 +42,14 @@ fn text(path: &Path) -> &str {
 fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
-    let digest = format!("sha256:{}", "a".repeat(64));
+    // The node is started below, so it records the digest of the binaries
+    // that start it, as the node's own start computes it.
+    let digest = ryeos_node::native_substrate::native_substrate_image_digest(
+        common::ryeosd_binary()
+            .parent()
+            .expect("ryeosd binary has a parent dir"),
+    )
+    .expect("the native substrate digest");
     let mut args = vec![
         "init",
         "--app-root",
