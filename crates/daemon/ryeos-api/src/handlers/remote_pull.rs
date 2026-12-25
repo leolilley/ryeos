@@ -74,6 +74,14 @@ pub async fn handle(
             crate::remote::move_job::MoveKind::Pull,
             &req.remote,
             name,
+            // The head is read in the namespace of the principal the node
+            // says the caller speaks for, so that is the project's owner.
+            ryeos_app::project_owner::owner_principal(&state, &ctx.fingerprint)
+                .ok()
+                .map(|owner| {
+                    ryeos_state::project_identity::ProjectIdentity::new(owner, name.clone())
+                })
+                .as_ref(),
         )?),
         _ => None,
     };

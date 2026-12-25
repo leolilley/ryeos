@@ -250,11 +250,13 @@ pub async fn handle(
     let project_name = config::push_project_name(binding.as_ref(), &abs_project_path)?;
     let remote_owner = binding.as_ref().map(|binding| binding.remote_owner.clone());
 
+    let identity = crate::remote::move_job::checkout_identity(&state, &abs_project_path)?;
     let job = crate::remote::move_job::begin(
         &state,
         crate::remote::move_job::MoveKind::Push,
         &req.remote,
         &project_name,
+        identity.as_ref(),
     )?;
     let outcome: Result<Value> = async {
     match scope {
