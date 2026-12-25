@@ -57,6 +57,11 @@ fn set_up() -> SetUp {
     set_up_naming(Vec::new())
 }
 
+/// A node set up with its first holder alone, for a test that rotates its key.
+pub(super) fn set_up_named_for_rotation() -> SetUp {
+    set_up()
+}
+
 /// A node set up with the extra first holders named at genesis.
 pub(super) fn set_up_naming(holders: Vec<super::super::genesis::GenesisHolderKey>) -> SetUp {
     let dir = tempfile::tempdir().unwrap();
@@ -101,7 +106,7 @@ pub(super) fn set_up_naming(holders: Vec<super::super::genesis::GenesisHolderKey
 }
 
 impl SetUp {
-    fn keys(&self) -> std::path::PathBuf {
+    pub(super) fn keys(&self) -> std::path::PathBuf {
         crate::offline_operation::authorized_keys_dir(&self.root)
     }
 
@@ -149,7 +154,7 @@ impl SetUp {
         .unwrap();
     }
 
-    fn lock(&self) -> StateLock {
+    pub(super) fn lock(&self) -> StateLock {
         StateLock::acquire(&default_lock_path(&self.root)).unwrap()
     }
 
