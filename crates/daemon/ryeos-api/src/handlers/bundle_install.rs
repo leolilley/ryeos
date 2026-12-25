@@ -26,6 +26,14 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // The install admits the bundle's commands under the node's authority-act
+    // lock, which blocks, so the whole install runs on a blocking thread.
+    tokio::task::spawn_blocking(move || install_blocking(req, ctx, &state))
+        .await
+        .context("the bundle install task panicked")?
+}
+
+fn install_blocking(req: Request, ctx: HandlerContext, state: &Arc<AppState>) -> Result<Value> {
     let prospective_validator = state
         .extensions
         .get::<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator>()
