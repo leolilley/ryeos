@@ -84,7 +84,7 @@ fn only_the_cli_loads_the_operator_signing_key() {
         ("crates/bin/cli/src/lifecycle_commands/host_setup.rs", 287),
         // `ryeos node sign-edit`: the operator signs a node-space edit with
         // the key it selects, in its own CLI process.
-        ("crates/bin/cli/src/node_sign_edit.rs", 43),
+        ("crates/bin/cli/src/node_sign_edit.rs", 44),
     ]
     .iter()
     .map(|(path, line)| ((*path).to_owned(), *line))
