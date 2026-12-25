@@ -44,6 +44,10 @@ pub enum RoleSourceRefusal {
     },
     #[error("role `{name}` could not be read: {reason}")]
     Unreadable { name: String, reason: String },
+    /// The role's file could not be read for a reason that is not about the
+    /// file: an I/O error that a retry may clear.
+    #[error("role `{name}` is unavailable: {reason}")]
+    Unavailable { name: String, reason: String },
 }
 
 impl RoleSourceRefusal {
@@ -53,6 +57,7 @@ impl RoleSourceRefusal {
             Self::Ambiguous { .. } => "role_ambiguous",
             Self::Untrusted { .. } => "role_untrusted",
             Self::Unreadable { .. } => "role_unreadable",
+            Self::Unavailable { .. } => "role_unavailable",
         }
     }
 
@@ -61,7 +66,8 @@ impl RoleSourceRefusal {
             Self::Unknown { name }
             | Self::Ambiguous { name, .. }
             | Self::Untrusted { name, .. }
-            | Self::Unreadable { name, .. } => name,
+            | Self::Unreadable { name, .. }
+            | Self::Unavailable { name, .. } => name,
         }
     }
 }
@@ -99,6 +105,15 @@ impl Engine {
 /// The one role reader: `name` resolved through `roots` (the node-config
 /// root and the installed bundles, no project), its signer judged against
 /// `trust_store`. The live engine and a stopped node both read through it.
+/// Whether `error` is an I/O failure other than the file's absence: a
+/// condition of the machine at that moment, not of the file.
+fn is_io_failure(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|io| io.kind() != std::io::ErrorKind::NotFound)
+}
+
 pub fn read_role_in(
     kinds: &crate::kind_registry::KindRegistry,
     roots: &crate::item_resolution::ResolutionRoots,
@@ -139,8 +154,20 @@ pub fn read_role_in(
         file: file.clone(),
         reason,
     };
-    let content = crate::item_resolution::read_item_source_no_follow(&resolved.winner_path)
-        .map_err(|error| unreadable(error.to_string()))?;
+    let content = match lillux::read_regular_file_bounded_no_follow(
+        &resolved.winner_path,
+        crate::item_resolution::MAX_ITEM_SOURCE_BYTES,
+    ) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|error| unreadable(format!("the item is not UTF-8: {error}")))?,
+        Err(error) if is_io_failure(&error) => {
+            return Err(RoleSourceRefusal::Unavailable {
+                name: name.to_owned(),
+                reason: format!("{error:#}"),
+            });
+        }
+        Err(error) => return Err(unreadable(format!("{error:#}"))),
+    };
     let envelope = schema
         .spec_for(&resolved.matched_ext)
         .map(|spec| spec.signature.clone())
@@ -178,3 +205,16 @@ pub fn read_role_in(
 #[cfg(test)]
 #[path = "role_source_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod io_failure_tests {
+    use super::is_io_failure;
+
+    #[test]
+    fn an_io_error_other_than_absence_is_a_failure_of_the_machine_not_of_the_file() {
+        let io = |code| anyhow::Error::from(std::io::Error::from_raw_os_error(code));
+        assert!(is_io_failure(&io(5).context("securely read the role")));
+        assert!(!is_io_failure(&io(2).context("securely read the role")));
+        assert!(!is_io_failure(&anyhow::anyhow!("not a regular file")));
+    }
+}

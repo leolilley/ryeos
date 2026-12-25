@@ -378,17 +378,21 @@ pub fn unreadable_grant_roles(
         OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
     })?;
     let roles = OfflineRoles::load(app_root, node.fingerprint(), trust);
-    Ok(grant
-        .content
-        .roles
-        .iter()
-        .filter_map(|name| {
-            roles
-                .try_read(name)
-                .err()
-                .map(|(code, cause)| (name.clone(), format!("{code}: {cause}")))
-        })
-        .collect())
+    let mut unreadable = Vec::new();
+    for name in &grant.content.roles {
+        match roles.try_read(name) {
+            Ok(_) => {}
+            // A failure of the machine at this moment says nothing about the
+            // role: the caller retries and does not repair.
+            Err((code, cause)) if code == "role_unavailable" => {
+                return Err(OfflineRefusal::Unavailable(format!(
+                    "installed_roles_unavailable: role `{name}`: {cause}; run the command again"
+                )));
+            }
+            Err((code, cause)) => unreadable.push((name.clone(), format!("{code}: {cause}"))),
+        }
+    }
+    Ok(unreadable)
 }
 
 /// The conditions a grant passing each of `names` on at scope any through

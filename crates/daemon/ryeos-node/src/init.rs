@@ -1886,7 +1886,13 @@ fn run_init_under_lock_on_storage(
                             .join("; ")
                     );
                 }
-                bundle_judge::require_same_publisher(&opts.app_root, &plan, &first)?;
+                for bundle in bundle_judge::require_same_publisher(&opts.app_root, &plan, &first)? {
+                    tracing::warn!(
+                        bundle = %bundle,
+                        "the installed manifest names no signer, so the repair source's publisher \
+                         is checked against the trust store alone"
+                    );
+                }
             }
             first
         }

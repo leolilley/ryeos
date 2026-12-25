@@ -219,12 +219,18 @@ fn manifest_signer(bundle_root: &Path) -> Option<String> {
 }
 
 /// A repair takes its roles from a source signed by the publisher the
-/// installed bundle names, where the installed manifest can still be read.
+/// installed bundle names. The name is read from the installed manifest's
+/// signature line without verifying it, because the damaged manifest cannot
+/// verify: the line only narrows the check, since anyone who can edit a file
+/// can edit it, and the trust-store check every source passes is what stays.
+/// Returns the bundles whose installed manifest names no signer, for which the
+/// check was skipped, so the caller can say so.
 pub(super) fn require_same_publisher(
     app_root: &Path,
     plan: &ryeos_bundle::plan::BundlePlan,
     names: &BTreeSet<String>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
+    let mut skipped = Vec::new();
     for name in names {
         let Some(ryeos_bundle::plan::BundleSource::SourceDir(source)) = plan
             .bundles
@@ -238,6 +244,7 @@ pub(super) fn require_same_publisher(
             .join("bundles")
             .join(name);
         let Some(was) = manifest_signer(&installed) else {
+            skipped.push(name.clone());
             continue;
         };
         let brings = manifest_signer(source);
@@ -249,5 +256,25 @@ pub(super) fn require_same_publisher(
             );
         }
     }
-    Ok(())
+    Ok(skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_that_names_no_signer_is_reported_as_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest_dir = root.path().join(ryeos_engine::AI_DIR);
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("manifest.yaml"), "name: core\n").unwrap();
+        assert_eq!(manifest_signer(root.path()), None);
+        std::fs::write(
+            manifest_dir.join("manifest.yaml"),
+            "# ryeos:signed:2026-12-18T16:24:32Z:aa:ed25519.bb:74abcd\nname: core\n",
+        )
+        .unwrap();
+        assert_eq!(manifest_signer(root.path()).as_deref(), Some("74abcd"));
+    }
 }

@@ -480,8 +480,14 @@ pub fn unreadable_installer_roles(
     else {
         return Ok(Vec::new());
     };
-    crate::offline_admission::unreadable_grant_roles(app_root, node, &grant)
-        .map_err(|refusal| anyhow::anyhow!("read the grant's roles: {refusal:?}"))
+    crate::offline_admission::unreadable_grant_roles(app_root, node, &grant).map_err(|refusal| {
+        match refusal {
+            crate::offline_admission::OfflineRefusal::Unavailable(cause) => {
+                anyhow::anyhow!(cause)
+            }
+            other => anyhow::anyhow!("read the grant's roles: {other:?}"),
+        }
+    })
 }
 
 #[cfg(test)]

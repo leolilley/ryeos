@@ -154,3 +154,49 @@ fn a_repair_from_another_publishers_source_is_refused_naming_the_mismatch() {
     let refused = format!("{:#}", run_init(&opts).unwrap_err());
     assert!(refused.contains("repair_publisher_mismatch"), "{refused}");
 }
+
+#[test]
+fn a_source_that_brings_a_wider_role_cannot_widen_the_judgement_of_a_readable_installed_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let opts = make_opts(&state);
+    let report = run_init(&opts).expect("init");
+    // Narrow the installed `full` role to a list that holds no command
+    // registration, signed by the publisher so it still reads. The source
+    // tree still carries the wildcard role.
+    let role = state.join(".ryeos/bundles/core/.ryeos/node/roles/full.yaml");
+    let body = ryeos_node_runtime::node_config_source::strip_signature(
+        &fs::read_to_string(&role).unwrap(),
+    );
+    let narrowed = body.replacen(
+        "- name: \"*\"",
+        "- name: ryeos.execute.service.bundle/list",
+        1,
+    );
+    assert_ne!(narrowed, body, "the fixture must narrow the wildcard");
+    let publisher = lillux::crypto::load_signing_key(
+        &make_opts(&state).trust_files[0]
+            .parent()
+            .unwrap()
+            .join("PUBLISHER_DEV.pem"),
+    )
+    .expect("the development publisher key");
+    fs::write(
+        &role,
+        lillux::signature::sign_content(&narrowed, &publisher, "#", None),
+    )
+    .unwrap();
+    assert!(
+        unreadable_now(&state, &report.user_key_fingerprint).is_empty(),
+        "the narrowed role is signed, so it reads"
+    );
+    let refused = format!("{:#}", run_init(&opts).unwrap_err());
+    assert!(
+        refused.contains("bundle_command_capability_missing"),
+        "the installed role judges, not the source's wildcard: {refused}"
+    );
+    assert!(
+        !log_text(&state).contains("installed_roles_unreadable"),
+        "a readable installed role never takes the first phase"
+    );
+}
