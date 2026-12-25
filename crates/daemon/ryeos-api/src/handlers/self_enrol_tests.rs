@@ -76,7 +76,7 @@ pub(crate) fn effective_names(
 pub(crate) struct Node {
     pub(crate) state: Arc<AppState>,
     pub(crate) operator: ryeos_node_runtime::identity::NodeIdentity,
-    owner: String,
+    pub(crate) owner: String,
     /// Keys added to the operator's pinned principal record, in order.
     added: Vec<lillux::crypto::Ed25519SigningKey>,
     /// Keys the record then retired, in order.
@@ -86,7 +86,9 @@ pub(crate) struct Node {
 }
 
 fn node_with(scopes: &[&str]) -> Node {
-    let (tmp, store, mut state) = crate::test_support::build_test_state();
+    // The live bundles, so a role the enrolled grant names is read the way a
+    // request reads it.
+    let (tmp, store, mut state) = crate::test_support::build_test_state_with_bundles();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -177,6 +179,14 @@ fn add_to_record(node: &mut Node, added: &lillux::crypto::Ed25519SigningKey) {
     pin_record(node);
 }
 
+/// [`add_to_record`] for the tests of the enrolled grant's bound.
+pub(crate) fn add_to_record_for_bound_tests(
+    node: &mut Node,
+    added: &lillux::crypto::Ed25519SigningKey,
+) {
+    add_to_record(node, added);
+}
+
 /// Pin the operator's record holding every added key.
 fn pin_record(node: &mut Node) {
     use ryeos_engine::trust::PrincipalEventKind;
@@ -208,6 +218,7 @@ fn pin_record(node: &mut Node) {
 pub(crate) fn caller(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
         .with_signed_request_digest(Some("b".repeat(64)))
+        .with_fresh_act(true)
 }
 
 pub(crate) fn request(key: &lillux::crypto::Ed25519SigningKey) -> Request {

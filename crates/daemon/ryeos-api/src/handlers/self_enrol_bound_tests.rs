@@ -1,0 +1,153 @@
+//! An enrolled key holds only what its owner holds now: the role it names,
+//! cut to the owner's holdings at every request, and the enrolment itself
+//! judged by the same check.
+
+use super::tests::{
+    Node, SCOPE, add_to_record_for_bound_tests, caller, fingerprint, grant_of, key, node,
+    plant_role, request,
+};
+use super::*;
+use ryeos_app::launch_authority::{
+    LaunchInputs, enrolment_bound_by, grant_live_holdings, judge_launch,
+};
+use ryeos_runtime::grant_check::Owner;
+
+const LISTED_ROLE: &str = "enrolled";
+const WIDER: &str = "ryeos.execute.service.vault/get";
+const OTHER: &str = "ryeos.execute.service.trust/list";
+
+/// The owner's grant rewritten to hold exactly `capabilities`.
+fn owner_holds(node: &Node, capabilities: &[&str]) {
+    let state = &node.state;
+    let fingerprint = node.operator.fingerprint().to_owned();
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"));
+    std::fs::remove_file(&path).unwrap();
+    let owner: ryeos_node_runtime::grant_body::PrincipalId = node.owner.parse().unwrap();
+    let capabilities: Vec<String> = capabilities.iter().map(|name| (*name).to_owned()).collect();
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD
+            .encode(node.operator.verifying_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(owner, "operator", &capabilities),
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            expires_at: GrantExpiry::None,
+            authorized_by: AuthorizedBy::principal_request(&fingerprint, None),
+            issued: ryeos_node_runtime::identity::Issuance::genesis(
+                ryeos_node_runtime::grant_body::test_identity(),
+            ),
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .unwrap();
+}
+
+/// Whether a request by the enrolled key for `capability` is admitted now.
+fn admitted(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey, capability: &str) -> bool {
+    let owner: ryeos_node_runtime::grant_body::PrincipalId = node.owner.parse().unwrap();
+    judge_launch(
+        &ryeos_app::launch_authority::GrantReader::from_state(&node.state),
+        &LaunchInputs {
+            acting_principal: fingerprint(laptop),
+            capabilities: vec![capability.to_owned()],
+            owner: Ok(Owner::Known(owner)),
+            request_facts: None,
+        },
+    )
+    .is_ok()
+}
+
+async fn enrolled(node: &mut Node, laptop: &lillux::crypto::Ed25519SigningKey) {
+    add_to_record_for_bound_tests(node, laptop);
+    handle(request(laptop), caller(laptop), node.state.clone())
+        .await
+        .expect("a key joined to the owner's record enrols");
+}
+
+#[tokio::test]
+async fn an_enrolled_grant_is_bounded_by_the_grant_that_held_the_role_when_it_was_written() {
+    let mut node = node();
+    let laptop = key(81);
+    enrolled(&mut node, &laptop).await;
+    let grant = grant_of(&node, &laptop).expect("the grant was written");
+    assert_eq!(
+        grant.issued.kind,
+        ryeos_node_runtime::grant_body::IssueKind::Enrolled
+    );
+    assert!(grant.issued.was_enrolled_under(node.operator.fingerprint()));
+    assert!(admitted(&node, &laptop, SCOPE));
+}
+
+#[tokio::test]
+async fn a_role_widened_beyond_what_the_owner_holds_gives_the_device_only_what_both_hold() {
+    let mut node = node();
+    let laptop = key(82);
+    enrolled(&mut node, &laptop).await;
+    owner_holds(&node, &[SCOPE, OTHER]);
+    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER, WIDER], "");
+
+    let grant = grant_of(&node, &laptop).unwrap();
+    let held: Vec<String> = grant_live_holdings(&node.state, &grant)
+        .unwrap()
+        .into_iter()
+        .map(|holding| holding.capability)
+        .collect();
+    // (ii) a capability the owner holds is served; (i) one it lacks is not.
+    assert!(held.contains(&OTHER.to_owned()), "{held:?}");
+    assert!(held.contains(&SCOPE.to_owned()), "{held:?}");
+    assert!(!held.contains(&WIDER.to_owned()), "{held:?}");
+    assert!(admitted(&node, &laptop, OTHER));
+    assert!(!admitted(&node, &laptop, WIDER));
+}
+
+#[tokio::test]
+async fn a_capability_the_owner_loses_stops_at_the_next_request_and_returns_with_it() {
+    let mut node = node();
+    let laptop = key(83);
+    plant_role(&node.state, LISTED_ROLE, &[SCOPE, OTHER], "");
+    enrolled(&mut node, &laptop).await;
+    owner_holds(&node, &[SCOPE, OTHER]);
+    assert!(admitted(&node, &laptop, OTHER));
+
+    // (iii) the owner's grant loses OTHER.
+    owner_holds(&node, &[SCOPE]);
+    assert!(admitted(&node, &laptop, SCOPE));
+    assert!(!admitted(&node, &laptop, OTHER));
+
+    owner_holds(&node, &[SCOPE, OTHER]);
+    assert!(admitted(&node, &laptop, OTHER));
+}
+
+#[tokio::test]
+async fn an_owner_whose_only_covering_grant_is_enrolled_enrols_no_one_and_bounds_nothing() {
+    let mut node = node();
+    let laptop = key(84);
+    enrolled(&mut node, &laptop).await;
+    // The operator's own grant no longer covers the role; only the enrolled
+    // grant (held by the same identity) does.
+    owner_holds(&node, &[OTHER]);
+    let owner: ryeos_node_runtime::grant_body::PrincipalId = node.owner.parse().unwrap();
+    assert_eq!(
+        enrolment_bound_by(&node.state, &owner, &[SCOPE.to_owned()], None).unwrap(),
+        None,
+        "(iv) an enrolled grant bounds no enrolment"
+    );
+    assert!(!admitted(&node, &laptop, SCOPE));
+
+    let second = key(85);
+    add_to_record_for_bound_tests(&mut node, &second);
+    let refused = handle(request(&second), caller(&second), node.state.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(refused), NOT_ELIGIBLE);
+    assert!(grant_of(&node, &second).is_none());
+}
+
+fn code_of(error: HandlerError) -> String {
+    super::tests::code_of(error)
+}

@@ -797,3 +797,7 @@ fn admit_policy(
 #[cfg(test)]
 #[path = "self_enrol_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "self_enrol_bound_tests.rs"]
+mod bound_tests;
