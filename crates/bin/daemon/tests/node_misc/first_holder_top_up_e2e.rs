@@ -189,3 +189,51 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
         "{again}"
     );
 }
+
+#[test]
+fn a_node_set_up_before_the_authority_log_is_topped_up_and_the_log_starts_with_that_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_root = dir.path().join("node");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let first = report(&init(&app_root, &home, None));
+    let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
+    drop_scope(&app_root, &holder);
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &app_root,
+    ))
+    .expect("the log a node set up before it never had");
+
+    let shown = report(&init(&app_root, &home, None));
+    let digest = shown["first_holder_scope_additions"]["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let added = report(&init(&app_root, &home, Some(&digest)));
+    assert_eq!(
+        added["first_holder_scope_additions"]["applied"], true,
+        "{added}"
+    );
+
+    let node_key =
+        lillux::crypto::load_signing_key(&app_root.join(".ryeos/node/identity/private_key.pem"))
+            .unwrap();
+    let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+        &app_root,
+        &node_key.public_key(),
+    )
+    .expect("the log the top-up started");
+    assert_eq!(log.entries().len(), 1, "the top-up's entry starts the log");
+    assert_eq!(
+        log.entries()[0].envelope.kind,
+        ryeos_node_runtime::act_applier::TOP_UP_KIND
+    );
+    assert!(
+        log.head().expect("a head").body.envelope_window_secs > 0,
+        "the head carries the policy's window"
+    );
+    // The start's own check of the completion against what is on disk.
+    ryeos_node::init::verify_init_completion(&app_root)
+        .expect("the node's completion still stands after the top-up");
+}

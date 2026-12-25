@@ -157,11 +157,20 @@ pub fn apply(
         .map(|addition| addition.capability.clone())
         .collect();
     let signed = TopUpStatement::new(&holder, &plan.replaces, capabilities)?.sign(holder_key)?;
+    // An act carries the window the log's head states, so only a node whose
+    // log does not exist yet needs the policy's: the top-up's entry then
+    // starts it. A policy that does not load leaves the log as it is.
+    let retention =
+        ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy::load_offline(
+            app_root, node,
+        )
+        .ok()
+        .map(|policy| policy.retention());
     Applier {
         app_root,
         held,
         node_key,
-        retention: None,
+        retention: retention.as_ref(),
         now: lillux::time::unix_secs_now(),
     }
     .extend_first_holder_grant(

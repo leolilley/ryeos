@@ -425,3 +425,38 @@ fn an_init_over_a_running_node_is_refused_and_adds_nothing() {
     drop(running);
     assert_eq!(node.file_digest(&node.holder), file);
 }
+
+#[test]
+fn a_node_with_no_authority_log_is_topped_up_and_the_log_starts_with_that_entry() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+    let plan = node.plan().expect("the grant lacks one");
+    let lock = node.lock();
+    apply(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.node,
+        &node.holder_key,
+        &plan,
+        &plan.confirmation,
+    )
+    .expect("the top-up starts the log");
+    let log = AuthorityLog::open(
+        &node.root,
+        &lock,
+        &node.node_key,
+        ryeos_node_runtime::authority_log::FirstWindow(None),
+        lillux::time::unix_secs_now(),
+    )
+    .unwrap();
+    assert_eq!(log.entries().len(), 1);
+    assert_eq!(
+        log.entries()[0].envelope.kind,
+        ryeos_node_runtime::act_applier::TOP_UP_KIND
+    );
+}
