@@ -383,16 +383,30 @@ fn edited_files(app_root: &Path, logged: &BTreeMap<String, String>) -> Result<Ve
     for name in &names {
         let relative = Path::new(NODE_ROLES_DIR).join(name);
         let file = relative.display().to_string();
-        let bytes = lillux::read_regular_file_bounded_no_follow(
-            &app_root.join(&relative),
-            ROLE_FILE_MAX_BYTES,
-        )
-        .map_err(|error| {
-            refused(EditRefusal::Invalid {
-                file: file.clone(),
-                reason: format!("it cannot be read as a regular file: {error:#}"),
-            })
-        })?;
+        let path = app_root.join(&relative);
+        // What the file is (a link, not a regular file, too large) is a fact
+        // about the file and refuses the start. Failing to look at it or to
+        // read it is not: the same file may read fine the next time, so that
+        // error stays plain and the supervisor retries it.
+        let metadata = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("inspect {}", path.display()))?;
+        let unfit = if metadata.file_type().is_symlink() {
+            Some("it is a symbolic link".to_owned())
+        } else if !metadata.is_file() {
+            Some("it is not a regular file".to_owned())
+        } else if metadata.len() > ROLE_FILE_MAX_BYTES {
+            Some(format!("it is larger than {ROLE_FILE_MAX_BYTES} bytes"))
+        } else {
+            None
+        };
+        if let Some(reason) = unfit {
+            return Err(refused(EditRefusal::Invalid {
+                file,
+                reason: format!("it cannot be read as a regular role file: {reason}"),
+            }));
+        }
+        let bytes = lillux::read_regular_file_bounded_no_follow(&path, ROLE_FILE_MAX_BYTES)
+            .with_context(|| format!("read {}", path.display()))?;
         let digest = lillux::cas::sha256_hex(&bytes);
         if logged.get(name) == Some(&digest) {
             continue;
