@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T07:48:45Z:80e239e22ef78b96c97445b4e0b03f9e865a18df08604ba85842b38520c526a4:ed25519.Nk5OhTzQlzVnx2PM51HjLCO566fwG/7lFVv0SJwsJUcuq8JWC8ZtzV6dnZdxk5NaDgbAOS1N0913KymgMN2ZDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T08:46:19Z:81e007dff27db6d4945a7589d285f27a5a4ed0382e8f6a455ced82a163ab9508:ed25519.yd63aggWRUsvU6Y/i8Jkv4ul6tBz5C/7jfB+ZO2bndZvV/JJ1ioeqcak/uo3pjkFRdkRkvz1+f2QcHlCDEBdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -89,7 +89,7 @@ fi
 # 3. endorse: the operator endorses a kind of item in a project.
 project="$work/project"
 mkdir -p "$project/.ryeos"
-printf 'name: ar49-cli-acts-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
+printf 'name: ar49-cli-acts-proof\n' >"$project/.ryeos/manifest.yaml"
 rc=0
 (cd "$project" && RYEOS_APP_ROOT="$root1" timeout 300 "$ryeos" --project "$project" endorse --standing --kind knowledge --lifetime-secs 3600 \
     >"$work/out" 2>"$work/err" </dev/null) || rc=$?
