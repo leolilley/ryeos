@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::{PublishedRoute, Refused, route_capability};
 use crate::routes::invokers::none_invocation::no_key_grant_now;
+use crate::routes::response_modes::execute_mode::MISSING_REQUIRED_CAPABILITY;
 
 /// Admit `route` when the no-key role holds its capability.
 pub(super) fn require(app: &AppState, route: PublishedRoute) -> Result<(), Refused> {
@@ -24,10 +25,11 @@ pub(super) fn require(app: &AppState, route: PublishedRoute) -> Result<(), Refus
         &Target::undeclared(),
     ) {
         Ok(_) => Ok(()),
-        Err(Refusal::Grant(refusal)) => {
-            Err(Refused::new(StatusCode::FORBIDDEN, "capability_missing")
-                .with(json!({ "required": refusal.required })))
-        }
+        Err(Refusal::Grant(refusal)) => Err(Refused::new(
+            StatusCode::FORBIDDEN,
+            MISSING_REQUIRED_CAPABILITY,
+        )
+        .with(json!({ "required": refusal.required }))),
         Err(other) => Err(Refused::unavailable(other)),
     }
 }

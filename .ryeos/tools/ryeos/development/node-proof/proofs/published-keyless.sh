@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T15:26:36Z:f8f62e7e8a1d3699eb5dbe7789e3dcbeb4bcd5e576b76d8d5ca7aa1dc8dc6055:ed25519.d/A3Q0keIvQI1yG9xD1V5Dlw4qdW/NbL23pIcz2EywvlerCqa4QsyLrvoLxID4tdR3g7JhAUb1EzjQ3pMavQAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T15:48:36Z:630120d1a4968896c01557493da018b1fa60ddc23ccc8ba7e1d4004fa3a5c673:ed25519.+RmxHzhEoK0Tv/L66+6s5E/F1GOr0iTPy7G1EPNR5AN1QsI9JHnTofyQZIMzsmRTAxFdA0969FPFXZr79lrBBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -9,7 +9,7 @@
 #
 #   1. Before any publication a keyless `GET /published` answers 200 with an
 #      empty list, and a keyless `GET /published/node` is refused 403
-#      `capability_missing` naming `ryeos.read.published.node` (the shipped
+#      `missing_required_capability` naming `ryeos.read.published.node` (the shipped
 #      no-key role does not hold that shape).
 #   2. The owner publishes the installed `core` bundle with `ryeos publish`
 #      (signing with the operator's key). A keyless read of the list names the
@@ -59,8 +59,8 @@ else
     fail_check "1. a keyless list answered $status: $(head -c 300 "$work/body")"
 fi
 status="$(get /published/node)"
-if [[ "$status" == 403 ]] && grep -q 'capability_missing' "$work/body" && grep -q 'ryeos.read.published.node' "$work/body"; then
-    pass "1. a keyless node-descriptor read is refused capability_missing naming ryeos.read.published.node"
+if [[ "$status" == 403 ]] && grep -q 'missing_required_capability' "$work/body" && grep -q 'ryeos.read.published.node' "$work/body"; then
+    pass "1. a keyless node-descriptor read is refused missing_required_capability naming ryeos.read.published.node"
 else
     fail_check "1. a keyless node-descriptor read answered $status: $(head -c 300 "$work/body")"
 fi

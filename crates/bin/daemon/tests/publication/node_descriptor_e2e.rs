@@ -303,7 +303,7 @@ async fn the_route_serves_only_where_the_no_key_role_holds_the_node_shape() {
     let (none_status, _) = get(&h, "/published/node/extra").await;
     assert_eq!(off_status, 403);
     let refusal: Value = serde_json::from_slice(&off_body).expect("a JSON refusal");
-    assert_eq!(refusal["code"], "capability_missing", "{refusal}");
+    assert_eq!(refusal["code"], "missing_required_capability", "{refusal}");
     assert_eq!(
         refusal["required"],
         json!(["ryeos.read.published.node"]),

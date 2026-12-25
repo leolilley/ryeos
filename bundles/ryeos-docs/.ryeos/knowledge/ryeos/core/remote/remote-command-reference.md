@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-25T15:06:44Z:1fb0ff40b999641b38bcbb5785d0433bb485e2304c56aceaff47cb3ff6a7fb24:ed25519.xo9YV3woTIEliXgNHEvZbto5MZ0Gpg4x7bRwzNgqGq3UY4pWuTw8vMlVftAtIRDPqAOyIFl8EkpK2CDRCs0oDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T15:48:36Z:e3ca267a2d215307cd63700bfceb9996fb3cc985897db99bbeb487ffafad9beb:ed25519.EQQwwaY3oW4gYb0sQEEX6NcXWcSxFDbAkwqPH2v3Nf+n+x2QucPqIGBme8rN9zhmdn3ZJyBQFy72lt8WdztDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -258,7 +258,7 @@ and `descriptor_id` is its content hash (`sha256:<hex>` of the signed text). The
 With `--issue` the daemon also keeps the document as the one `GET
 /published/node` serves to anyone without a key. The route serves only where
 the node's no-key role holds `ryeos.read.published.node` (the shipped no-key
-role does not; without it the route answers `capability_missing`, naming it),
+role does not; without it the route answers `missing_required_capability`, naming it),
 and answers `node_descriptor_not_issued` until a descriptor is issued. That route only reads the stored document; it never
 signs. A descriptor grants nothing: a reader still verifies every signature
 itself, and `serves` and `protocol_versions` are advice.
