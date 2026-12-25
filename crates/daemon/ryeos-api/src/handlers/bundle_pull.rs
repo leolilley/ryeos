@@ -42,6 +42,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+pub(crate) use ryeos_bundle::signer_standing::{
+    StandingRefusal, check_publisher_pinned, check_signer_standing, publisher_admitted,
+    publisher_fingerprint,
+};
 use ryeos_bundle::update::{
     LaneCoordinate, UpdateVerdict, judge_update, refuse_stranding_dependents,
 };
@@ -141,34 +145,11 @@ pub enum PullRefusal {
     },
     #[error("publication_blob_mismatch: {0}")]
     BlobMismatch(String),
-    #[error(
-        "publication_publisher_unpinned: the bundle is signed by publisher fp:{fingerprint}, \
-         which this node does not trust. The pull never adds trust. Obtain the publisher's \
-         PUBLISHER_TRUST.toml from a source you trust, check it names fp:{fingerprint}, stop the \
-         node and run `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher`, then pull \
-         again"
-    )]
-    PublisherUnpinned { fingerprint: String },
-    #[error(
-        "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
-         node has retired. A retired signer still verifies what this node already holds but \
-         admits nothing new. Ask the publisher for a publication signed by its active key, or \
-         pin that key with `ryeos trust pin --role publisher`"
-    )]
-    PublisherRetired { fingerprint: String },
-    #[error(
-        "publication_publisher_revoked: the bundle is signed by publisher fp:{fingerprint}, \
-         which this node revoked. A revoked key verifies nothing, so nothing it signed is \
-         pulled. Nothing was staged"
-    )]
-    PublisherRevoked { fingerprint: String },
-    /// A signer in the publication has no standing for what it signed. The
-    /// code is the standing refusal's own; `what` names the signed statement.
-    #[error("{refusal} (signed {what}). Nothing was staged")]
-    SignerStanding {
-        refusal: ryeos_engine::trust::SignerStandingRefusal,
-        what: String,
-    },
+    /// A signer has no standing now. The code is the shared
+    /// `publisher_standing_refused`; the failed check's own code is in the
+    /// text.
+    #[error("{0}. Nothing was staged")]
+    Standing(StandingRefusal),
 }
 
 impl PullRefusal {
@@ -189,10 +170,7 @@ impl PullRefusal {
             Self::ManifestMismatch(_) => "publication_manifest_mismatch",
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
-            Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
-            Self::PublisherRetired { .. } => "trust_signer_retired",
-            Self::PublisherRevoked { .. } => "publication_publisher_revoked",
-            Self::SignerStanding { refusal, .. } => refusal.code(),
+            Self::Standing(refusal) => refusal.code(),
         }
     }
 
@@ -573,17 +551,6 @@ pub(crate) fn verify_publication_at(
     Ok(VerifiedPublication { served, manifest })
 }
 
-/// Step 4: the manifest's publisher is a signer this node already trusts and
-/// has not retired. Scope and the rest of admission are left to the install's
-/// own preflight.
-/// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
-pub(crate) fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
-    manifest
-        .publisher_fingerprint
-        .strip_prefix("fp:")
-        .unwrap_or(&manifest.publisher_fingerprint)
-}
-
 /// What this node's `publication_lane` policy admits for `bundle_name`.
 fn lane_grants_for(
     bundle_name: &str,
@@ -779,13 +746,7 @@ fn refuse_unadmitted_manifest_signer(
         .ok_or_else(|| {
             PullRefusal::Malformed("the bundle manifest has no signature header".into())
         })?;
-    if publisher_admitted(trust, &header.signer_fingerprint) {
-        Ok(())
-    } else {
-        Err(PullRefusal::PublisherUnpinned {
-            fingerprint: header.signer_fingerprint,
-        })
-    }
+    check_publisher_pinned(trust, &header.signer_fingerprint).map_err(PullRefusal::Standing)
 }
 
 /// What this node's kind registry has for `kind`: unknown, or known with the
@@ -1074,84 +1035,6 @@ fn precheck_pull_name(
         ));
     }
     Ok(())
-}
-
-/// Whether this node would admit a bundle manifest `fingerprint` signed as a
-/// new registration: a signer the node trusts for bundle manifests, and not a
-/// retired one, whose key verifies only what the node already held. The plan,
-/// the pull and an update's apply all ask this, so none of them picks a
-/// bundle that a new registration then refuses.
-pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
-    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
-}
-
-/// The publisher's key is one this node pins and has not revoked. A key the
-/// registry revoked is refused first, as revoked: its record is kept but it
-/// is no longer a signer, so the unpinned refusal (which names a pin command)
-/// would send the operator the wrong way.
-pub(crate) fn check_publisher_pinned(
-    trust: &TrustStore,
-    manifest: &PublicationManifest,
-) -> Result<(), PullRefusal> {
-    let fingerprint = publisher_fingerprint(manifest);
-    if trust
-        .signer(fingerprint)
-        .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
-    {
-        return Err(PullRefusal::PublisherRevoked {
-            fingerprint: fingerprint.to_owned(),
-        });
-    }
-    // A pull is a new registration: a retired publisher verifies what the
-    // node already holds, but nothing it signs is admitted afresh.
-    if trust.is_retired(fingerprint) {
-        return Err(PullRefusal::PublisherRetired {
-            fingerprint: fingerprint.to_owned(),
-        });
-    }
-    if publisher_admitted(trust, fingerprint) {
-        Ok(())
-    } else {
-        Err(PullRefusal::PublisherUnpinned {
-            fingerprint: fingerprint.to_owned(),
-        })
-    }
-}
-
-/// The publisher may stand behind the bundle manifest's exact content: not
-/// revoked, and not revoked in a pinned principal record without a vouch for
-/// this digest.
-pub(crate) fn check_manifest_standing(
-    trust: &TrustStore,
-    manifest: &PublicationManifest,
-) -> Result<(), PullRefusal> {
-    trust
-        .signer_standing(
-            publisher_fingerprint(manifest),
-            &manifest.bundle_manifest_digest,
-        )
-        .map_err(|refusal| PullRefusal::SignerStanding {
-            refusal,
-            what: "the bundle manifest".to_owned(),
-        })
-}
-
-/// Every signer in a verified tree may stand behind what it signed: the
-/// bundle manifest and each item are judged by their own content hash, so a
-/// vouch for one covers no other.
-pub(crate) fn check_tree_standing(
-    tree: &std::path::Path,
-    trust: &TrustStore,
-) -> Result<(), PullRefusal> {
-    ryeos_bundle::signer_standing::audit_tree_signers(tree, trust).map_err(|refusal| {
-        PullRefusal::SignerStanding {
-            what: format!(
-                "{} with content hash {}",
-                refusal.path, refusal.content_hash
-            ),
-            refusal: refusal.refusal,
-        }
-    })
 }
 
 /// The manifest as the export shape the shared limits and materialisation
@@ -2062,8 +1945,12 @@ async fn pull_publication(
         .map_err(|error| refuse(PullRefusal::Malformed(format!("{error:#}"))))?;
 
     // 4. Trust is the node's own: refuse before any blob moves.
-    check_publisher_pinned(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
-    check_manifest_standing(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
+    check_signer_standing(
+        &state.engine.node_trust_store,
+        Some(&verified.manifest),
+        None,
+    )
+    .map_err(|refusal| refuse(PullRefusal::Standing(refusal)))?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;

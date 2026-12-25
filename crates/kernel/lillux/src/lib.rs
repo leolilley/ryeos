@@ -94,8 +94,9 @@ pub use exec::{
     validate_subprocess_limits,
 };
 pub use exec::{
-    ForkSensitiveDescriptorLeaseRefused, current_thread_retains_fork_sensitive_descriptors,
-    fork_exclusions_held_until_exit, in_forked_child, retain_fork_sensitive_descriptors_until,
+    ForkSensitiveDescriptorLeaseRefused, current_thread_descriptor_lease_sites,
+    current_thread_retains_fork_sensitive_descriptors, fork_exclusions_held_until_exit,
+    in_forked_child, retain_fork_sensitive_descriptors_until,
     try_retain_fork_sensitive_descriptors,
 };
 pub use exec::{

@@ -1933,7 +1933,27 @@ pub struct CasMutationGuard {
     _file: Rc<lillux::locks::ForkClosedLockFile>,
     exclusive: bool,
     depth: GuardDepth,
+    site: &'static std::panic::Location<'static>,
     _not_send: std::marker::PhantomData<Rc<()>>,
+}
+
+thread_local! {
+    /// Where each guard this thread holds was asked for, so a refusal to start
+    /// a process under a guard can say where the guard was taken.
+    static CAS_GUARD_SITES: RefCell<Vec<&'static std::panic::Location<'static>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// The `file:line:column` where each CAS mutation guard the calling thread
+/// holds was acquired, oldest first; empty when it holds none.
+pub fn cas_mutation_guard_sites_on_current_thread() -> Vec<String> {
+    CAS_GUARD_SITES.with(|sites| {
+        sites
+            .borrow()
+            .iter()
+            .map(|site| format!("{}:{}:{}", site.file(), site.line(), site.column()))
+            .collect()
+    })
 }
 
 /// True while the calling thread holds any CAS mutation guard. Phases that
@@ -1944,6 +1964,23 @@ pub fn cas_mutation_guard_held_on_current_thread() -> bool {
 }
 
 impl CasMutationGuard {
+    #[track_caller]
+    fn held(
+        file: Rc<lillux::locks::ForkClosedLockFile>,
+        exclusive: bool,
+        depth: GuardDepth,
+    ) -> Self {
+        let site = std::panic::Location::caller();
+        CAS_GUARD_SITES.with(|sites| sites.borrow_mut().push(site));
+        Self {
+            _file: file,
+            exclusive,
+            depth,
+            site,
+            _not_send: std::marker::PhantomData,
+        }
+    }
+
     /// Initialize the minimum recovery generation in a fresh, unpublished
     /// private runtime without acquiring process-local guard authority. This
     /// includes both the mutation-lock anchor and the descriptor-pinned
@@ -1992,23 +2029,13 @@ impl CasMutationGuard {
         if exclusive_depth != 0 {
             let file = current_guard_file_for_pinned_runtime(runtime)?;
             EXCLUSIVE_CAS_GUARD_DEPTH.with(|depth| depth.set(exclusive_depth + 1));
-            return Ok(Self {
-                _file: file,
-                exclusive: false,
-                depth: GuardDepth::Exclusive,
-                _not_send: std::marker::PhantomData,
-            });
+            return Ok(Self::held(file, false, GuardDepth::Exclusive));
         }
         let shared_depth = SHARED_CAS_GUARD_DEPTH.with(Cell::get);
         if shared_depth != 0 {
             let file = current_guard_file_for_pinned_runtime(runtime)?;
             SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(shared_depth + 1));
-            return Ok(Self {
-                _file: file,
-                exclusive: false,
-                depth: GuardDepth::Shared,
-                _not_send: std::marker::PhantomData,
-            });
+            return Ok(Self::held(file, false, GuardDepth::Shared));
         }
 
         let fork_sensitive_descriptors = lillux::try_retain_fork_sensitive_descriptors()?;
@@ -2028,12 +2055,7 @@ impl CasMutationGuard {
             debug_assert!(previous.is_none());
         });
         SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(1));
-        Ok(Self {
-            _file: file,
-            exclusive: false,
-            depth: GuardDepth::Shared,
-            _not_send: std::marker::PhantomData,
-        })
+        Ok(Self::held(file, false, GuardDepth::Shared))
     }
 
     /// The existing pinned shared authority, bounded by one original caller
@@ -2059,12 +2081,7 @@ impl CasMutationGuard {
             let file = current_guard_file_for_pinned_runtime(runtime)?;
             check_deadline()?;
             EXCLUSIVE_CAS_GUARD_DEPTH.with(|depth| depth.set(exclusive_depth + 1));
-            let guard = Self {
-                _file: file,
-                exclusive: false,
-                depth: GuardDepth::Exclusive,
-                _not_send: std::marker::PhantomData,
-            };
+            let guard = Self::held(file, false, GuardDepth::Exclusive);
             check_deadline()?;
             return Ok(guard);
         }
@@ -2073,12 +2090,7 @@ impl CasMutationGuard {
             let file = current_guard_file_for_pinned_runtime(runtime)?;
             check_deadline()?;
             SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(shared_depth + 1));
-            let guard = Self {
-                _file: file,
-                exclusive: false,
-                depth: GuardDepth::Shared,
-                _not_send: std::marker::PhantomData,
-            };
+            let guard = Self::held(file, false, GuardDepth::Shared);
             check_deadline()?;
             return Ok(guard);
         }
@@ -2104,12 +2116,7 @@ impl CasMutationGuard {
             debug_assert!(previous.is_none());
         });
         SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(1));
-        let guard = Self {
-            _file: file,
-            exclusive: false,
-            depth: GuardDepth::Shared,
-            _not_send: std::marker::PhantomData,
-        };
+        let guard = Self::held(file, false, GuardDepth::Shared);
         check_deadline()?;
         Ok(guard)
     }
@@ -2167,12 +2174,7 @@ impl CasMutationGuard {
             debug_assert!(previous.is_none());
         });
         EXCLUSIVE_CAS_GUARD_DEPTH.with(|depth| depth.set(1));
-        Ok(Self {
-            _file: file,
-            exclusive: true,
-            depth: GuardDepth::Exclusive,
-            _not_send: std::marker::PhantomData,
-        })
+        Ok(Self::held(file, true, GuardDepth::Exclusive))
     }
 
     /// Establish the immutable-CAS/head mutation lock during ordinary mutable
@@ -2301,12 +2303,7 @@ impl CasMutationGuard {
             if exclusive_depth != 0 {
                 let file = current_guard_file_for(runtime_state_dir)?;
                 EXCLUSIVE_CAS_GUARD_DEPTH.with(|depth| depth.set(exclusive_depth + 1));
-                return Ok(Self {
-                    _file: file,
-                    exclusive: true,
-                    depth: GuardDepth::Exclusive,
-                    _not_send: std::marker::PhantomData,
-                });
+                return Ok(Self::held(file, true, GuardDepth::Exclusive));
             }
             let shared_held = SHARED_CAS_GUARD_DEPTH.with(|depth| depth.get() != 0);
             if shared_held {
@@ -2319,23 +2316,13 @@ impl CasMutationGuard {
             if exclusive_depth != 0 {
                 let file = current_guard_file_for(runtime_state_dir)?;
                 EXCLUSIVE_CAS_GUARD_DEPTH.with(|depth| depth.set(exclusive_depth + 1));
-                return Ok(Self {
-                    _file: file,
-                    exclusive: false,
-                    depth: GuardDepth::Exclusive,
-                    _not_send: std::marker::PhantomData,
-                });
+                return Ok(Self::held(file, false, GuardDepth::Exclusive));
             }
             let shared_depth = SHARED_CAS_GUARD_DEPTH.with(Cell::get);
             if shared_depth != 0 {
                 let file = current_guard_file_for(runtime_state_dir)?;
                 SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(shared_depth + 1));
-                return Ok(Self {
-                    _file: file,
-                    exclusive: false,
-                    depth: GuardDepth::Shared,
-                    _not_send: std::marker::PhantomData,
-                });
+                return Ok(Self::held(file, false, GuardDepth::Shared));
             }
         }
 
@@ -2384,17 +2371,21 @@ impl CasMutationGuard {
             SHARED_CAS_GUARD_DEPTH.with(|depth| depth.set(1));
             GuardDepth::Shared
         };
-        Ok(Self {
-            _file: file,
-            exclusive,
-            depth,
-            _not_send: std::marker::PhantomData,
-        })
+        Ok(Self::held(file, exclusive, depth))
     }
 }
 
 impl Drop for CasMutationGuard {
     fn drop(&mut self) {
+        CAS_GUARD_SITES.with(|sites| {
+            let mut sites = sites.borrow_mut();
+            if let Some(at) = sites
+                .iter()
+                .rposition(|site| std::ptr::eq(*site, self.site))
+            {
+                sites.remove(at);
+            }
+        });
         let counter = match self.depth {
             GuardDepth::Shared => &SHARED_CAS_GUARD_DEPTH,
             GuardDepth::Exclusive => &EXCLUSIVE_CAS_GUARD_DEPTH,
@@ -5813,6 +5804,29 @@ mod tests {
         drop(nested);
         assert_eq!(EXCLUSIVE_CAS_GUARD_DEPTH.with(Cell::get), 0);
         assert!(CAS_GUARD_FILE.with(|file| file.borrow().is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_held_guard_names_where_it_was_taken_until_it_drops() {
+        let temp = tempfile::tempdir().unwrap();
+        CasMutationGuard::ensure_anchor(temp.path()).unwrap();
+        let runtime = lillux::PinnedDirectory::open(temp.path()).unwrap().unwrap();
+        assert!(cas_mutation_guard_sites_on_current_thread().is_empty());
+        let outer =
+            CasMutationGuard::acquire_existing_exclusive_in_pinned_runtime(&runtime).unwrap();
+        let nested = CasMutationGuard::acquire_existing_shared_in_pinned_runtime(&runtime).unwrap();
+        let sites = cas_mutation_guard_sites_on_current_thread();
+        assert_eq!(sites.len(), 2, "{sites:?}");
+        assert!(
+            sites.iter().all(|site| site.contains("recovery.rs:")),
+            "{sites:?}"
+        );
+        assert_ne!(sites[0], sites[1]);
+        drop(outer);
+        assert_eq!(cas_mutation_guard_sites_on_current_thread().len(), 1);
+        drop(nested);
+        assert!(cas_mutation_guard_sites_on_current_thread().is_empty());
     }
 
     #[cfg(unix)]
