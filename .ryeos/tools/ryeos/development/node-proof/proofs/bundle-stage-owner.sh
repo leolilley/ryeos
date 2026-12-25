@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T10:49:59Z:a2f2882826996a474c5539cb9a66f1bac47afa1bed62c6dac92a919de8b2e8e6:ed25519.HqImg0yQ4yWb8+B2Un8z7El+E/Coz3iV0AXWVTy+Qv9tkAPXStlVDWnNirgeVRvjI79JHsHmMIJBdFKAOb14CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T11:47:51Z:21501dffb47fa5de1dcee1a8aafe0b804814f109ee6e674e65f18f0be48b9706:ed25519.Dhtf3IGwlJQit+OmhTVscwhWKETgwmgPZoNcjEYI/7AIZIRpUjCpd5wyKVGAF2kMmQ14Gl3t3gX3PGPZZg3DBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -103,7 +103,7 @@ body_field() { # NAME LINE: a field of the JSON body of an as_key line, or empty
 import json, sys
 status, _, body = sys.argv[2].partition(" ")
 try:
-    doc = json.loads(body)
+    doc, _ = json.JSONDecoder().raw_decode(body.lstrip())
 except Exception:
     print("")
     sys.exit(0)
