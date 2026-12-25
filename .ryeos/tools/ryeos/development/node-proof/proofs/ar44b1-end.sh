@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T03:16:14Z:98a023c1bee8c65803dc284c241299607e448704b3e158f95935801e09ae7f85:ed25519.GNUZJWfEWqbzyylqNWkXC/SZoi2WkMOoXqD/t1wRLsARCoafTbtiiPURzjV5u7T0LYjqMEWuOK9EMz9bRvL3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T04:16:28Z:b698ea9ffe7225f7048bab58c5e996aad403e7d49215a2465bd72b1172ff9c88:ed25519.Epb9u0JjPWKo47CPkIC0PKsJhjq/1OGiEOrdvmsTpWUm7OM+5PhBnycw2DUx1jdoFWrOAH04kKmCerL+iHV+Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -117,13 +117,17 @@ if mode == "grant":
 else:
     body = open(sys.argv[6]).read()
 digest = hashlib.sha256(body.encode()).hexdigest()
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# The signature covers the digest of the line's payload for the item domain
+# (lillux `signature::envelope`): domain, time, content hash, key and tag.
+payload = f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n"
+message_text = hashlib.sha256(payload.encode()).hexdigest()
 with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
+    message.write(message_text.encode())
     message.flush()
     signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
                                capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
+line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
 with open(path, "w") as out:
     out.write(line + "\n" + body)
 PY
