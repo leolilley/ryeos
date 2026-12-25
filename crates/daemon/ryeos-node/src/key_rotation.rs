@@ -28,7 +28,7 @@ use anyhow::{Context, Result};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRecord, SignerRole, SignerStatus, SuccessionStatement};
-use ryeos_node_runtime::identity::{AuthorizedBy, GrantTerms, WildcardPolicy};
+use ryeos_node_runtime::identity::{AuthorizedBy, GrantTerms};
 use ryeos_node_runtime::state_lock::StateLock;
 use serde_json::{Value, json};
 
@@ -473,6 +473,7 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
     if let Some(operator_genesis) = operator_genesis {
         let grants = reissue_operator_grant(
             app_root,
+            state_lock,
             node_key,
             &new_public,
             &named.old_fingerprint,
@@ -587,13 +588,13 @@ fn require_active_or_succeeded(
 /// the rotation), and remove the old key's.
 fn reissue_operator_grant(
     app_root: &Path,
+    held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
     node_key: &Ed25519SigningKey,
     new_operator: &lillux::crypto::PublicKey,
     old_fingerprint: &str,
     request_digest: &str,
     stated_custody: Option<ryeos_engine::trust::KeyCustody>,
 ) -> Result<Value> {
-    use base64::Engine as _;
     let directory = crate::offline_operation::authorized_keys_dir(app_root);
     let new_fingerprint = ryeos_engine::trust::compute_fingerprint(new_operator);
     let grant_path = directory.join(format!("{new_fingerprint}.toml"));
@@ -609,7 +610,6 @@ fn reissue_operator_grant(
         .ok_or_else(|| {
             anyhow::anyhow!("the retiring operator key {old_fingerprint} holds no grant")
         })?;
-        let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.raw_bytes());
         let issuance = rotated_issuance(
             app_root,
             node_key,
@@ -617,26 +617,56 @@ fn reissue_operator_grant(
             &new_fingerprint,
             stated_custody,
         )?;
-        ryeos_node_runtime::identity::write_authorized_key_toml(
-            &directory,
-            &new_fingerprint,
-            &public_key,
-            &old.content,
-            &lillux::time::iso8601_now(),
-            &GrantTerms {
-                expires_at: old.expires_at,
-                authorized_by: AuthorizedBy::principal_request(
-                    old_fingerprint,
-                    Some(request_digest.to_owned()),
-                ),
-                issued: issuance,
-            },
+        let terms = GrantTerms {
+            expires_at: old.expires_at,
+            authorized_by: AuthorizedBy::principal_request(
+                old_fingerprint,
+                Some(request_digest.to_owned()),
+            ),
+            issued: issuance,
+        };
+        // The grant moves to the new key as one logged act, so the log holds
+        // the new grant's digest and a signed request can name its position.
+        // An act carries the window the log's head states; a node whose log
+        // has no head yet takes the policy's, and refuses typed without it.
+        let retention = ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy::load_offline(
+            app_root, &node,
+        )
+        .map(|policy| policy.retention());
+        let (retention, policy_error) = match retention {
+            Ok(retention) => (Some(retention), None),
+            Err(error) => (None, Some(error)),
+        };
+        ryeos_node_runtime::act_applier::Applier {
+            app_root,
+            held,
             node_key,
-            WildcardPolicy::AllowBootstrap,
-        )?;
+            retention: retention.as_ref(),
+            now: lillux::time::unix_secs_now(),
+        }
+        .rotate_grant(
+            &directory,
+            &ryeos_node_runtime::act_applier::GrantRotation {
+                old: &old,
+                new_public_key: new_operator,
+                new_fingerprint: &new_fingerprint,
+                content: &old.content,
+                terms: &terms,
+                request_digest,
+            },
+        )
+        .map_err(|refusal| match policy_error {
+            Some(cause) => anyhow::anyhow!(
+                "{refusal}; the node's authority log policy did not load: {cause:#}"
+            ),
+            None => anyhow::anyhow!("{refusal}"),
+        })?;
+    } else {
+        // The new grant is already in place (a rotation an earlier build
+        // began): finish by retiring the old one.
+        lillux::remove_file_durable(&directory.join(format!("{old_fingerprint}.toml")))
+            .map_err(|error| anyhow::anyhow!("remove the retired operator's grant: {error}"))?;
     }
-    lillux::remove_file_durable(&directory.join(format!("{old_fingerprint}.toml")))
-        .map_err(|error| anyhow::anyhow!("remove the retired operator's grant: {error}"))?;
     Ok(json!({
         "issued": new_fingerprint,
         "removed": old_fingerprint,
@@ -839,6 +869,33 @@ mod tests {
             Self { root, key }
         }
 
+        /// Start the node's authority log, so an act on it has a head to take
+        /// its window from, as a node set up by `ryeos init` has.
+        fn start_log(&self) {
+            let lock = StateLock::acquire(&default_lock_path(self.path())).unwrap();
+            let retention = ryeos_node_runtime::authority_log::trim::Retention {
+                body_retention_secs: 1_000,
+                envelope_retention_secs: 1_000,
+                max_bytes: 1 << 30,
+            };
+            let genesis = ryeos_node_runtime::authority_log::Body {
+                actor: ryeos_node_runtime::grant_body::test_identity(),
+                subject: None,
+                act: json!({"issue": "genesis"}),
+                before: None,
+                after: Some("0".repeat(64)),
+            };
+            ryeos_node_runtime::act_applier::Applier {
+                app_root: self.path(),
+                held: &lock,
+                node_key: &self.key,
+                retention: Some(&retention),
+                now: 10,
+            }
+            .genesis(vec![genesis])
+            .unwrap();
+        }
+
         fn path(&self) -> &Path {
             self.root.path()
         }
@@ -885,6 +942,7 @@ mod tests {
             statement: &str,
             genesis: Option<&[u8]>,
         ) -> Result<Value> {
+            self.start_log();
             let lock = StateLock::acquire(&default_lock_path(self.path())).unwrap();
             rotate(
                 key,
@@ -1189,13 +1247,16 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &first_grant,
             &node.key,
-            WildcardPolicy::AllowBootstrap,
+            ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
         )
         .unwrap();
 
         let request = "f".repeat(64);
+        node.start_log();
+        let lock = StateLock::acquire(&default_lock_path(node.path())).unwrap();
         let report = reissue_operator_grant(
             node.path(),
+            &lock,
             &node.key,
             &new.public_key(),
             &old_fp,
@@ -1227,6 +1288,7 @@ mod tests {
         // Issuing again keeps the grant.
         reissue_operator_grant(
             node.path(),
+            &lock,
             &node.key,
             &new.public_key(),
             &old_fp,
@@ -1234,6 +1296,18 @@ mod tests {
             None,
         )
         .unwrap();
+        let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+            node.path(),
+            &node.key.public_key(),
+        )
+        .unwrap();
+        let digest = lillux::cas::sha256_hex(
+            &std::fs::read(directory.join(format!("{new_fp}.toml"))).unwrap(),
+        );
+        assert!(
+            log.grant_position(&digest).unwrap().is_some(),
+            "the log holds the new grant's digest"
+        );
     }
 
     #[test]

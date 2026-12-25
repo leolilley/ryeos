@@ -35,9 +35,11 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod recover;
+mod rotate;
 mod top_up;
 
 pub use recover::RecoverReport;
+pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
 /// The kind of a node's genesis grant entry.
