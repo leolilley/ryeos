@@ -392,9 +392,15 @@ pub(super) async fn run_init_command_planned(
 /// would add, and the flag that confirms exactly that list.
 fn scope_additions_text(additions: &ryeos_node::ScopeAdditions) -> String {
     let mut lines = vec![if additions.applied {
-        "Added to the first holder's grant:".to_owned()
+        format!(
+            "Added to the grant of the first holder {}:",
+            additions.holder
+        )
     } else {
-        "The first holder's grant lacks these capabilities of the operation table:".to_owned()
+        format!(
+            "The grant of the first holder {} lacks these capabilities of the operation table:",
+            additions.holder
+        )
     }];
     for addition in &additions.additions {
         lines.push(format!(

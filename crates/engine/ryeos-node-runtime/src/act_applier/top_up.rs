@@ -6,8 +6,8 @@
 //! extended is the one that lacks it. The statement names the grant it
 //! replaces by digest, the capabilities added and the digest of the exact list
 //! shown for confirmation, and is signed by the holder's key. The applier
-//! verifies the signature against the key the signer registry holds as that
-//! holder's current one, and writes the extended grant and its log entry as
+//! verifies the signature against the key in the holder's own node-signed
+//! genesis grant, and writes the extended grant and its log entry as
 //! one act whose `authorized_by` is the statement's digest.
 
 use anyhow::{Context as _, Result, anyhow};
@@ -110,9 +110,8 @@ fn refused(code: &'static str, detail: impl Into<String>) -> ActRefusal {
 impl Applier<'_> {
     /// Extend the first holder's grant by `signed.statement.added`.
     ///
-    /// Refused, and nothing written, unless: the signer registry holds the
-    /// holder's key as an active operator signer and its signature over the
-    /// statement holds; the grant is one the node issued at genesis, has not
+    /// Refused, and nothing written, unless: the signature over the statement
+    /// verifies against the key in the holder's own grant; the grant is one the node issued at genesis, has not
     /// lapsed, ended or been revoked, and is the file the statement names;
     /// `confirmation` is the digest of the list; and every capability added is
     /// new to the grant. Nothing already in the grant changes.
@@ -178,29 +177,6 @@ impl Applier<'_> {
         signed: &SignedTopUp,
     ) -> Result<VerifiedAuthorizedKeyGrant, ActRefusal> {
         let statement = &signed.statement;
-        let unavailable = || {
-            refused(
-                "first_holder_key_unavailable",
-                format!(
-                    "the key {} is not an active first holder's key of this node",
-                    statement.holder
-                ),
-            )
-        };
-        let trust = ryeos_engine::trust::TrustStore::load_node_registry(self.app_root)
-            .map_err(|error| anyhow!("load the node signer registry: {error}"))?;
-        let record = trust
-            .signer(&statement.holder)
-            .filter(|_| ryeos_engine::trust::is_active_operator(&statement.holder, &trust))
-            .ok_or_else(unavailable)?;
-        let key = record.verifying_key().map_err(|error| anyhow!("{error}"))?;
-        let text = statement.signing_text()?;
-        if !lillux::signature::verify_signature(&text, &signed.signature, &key) {
-            return Err(refused(
-                "top_up_signature_invalid",
-                "the signature does not verify",
-            ));
-        }
         let grant = crate::identity::load_verified_authorized_key_unjudged(
             &statement.holder,
             authorized_keys_dir,
@@ -211,6 +187,17 @@ impl Applier<'_> {
         grant
             .ensure_unexpired(self.now)
             .map_err(|error| refused("top_up_grant_not_live", error.to_string()))?;
+        // The statement is the holder's own: it verifies against the key the
+        // node's own signed grant holds, with no registry or role lookup.
+        let text = statement.signing_text()?;
+        if !lillux::signature::verify_signature(&text, &signed.signature, &grant.public_key) {
+            return Err(refused(
+                "top_up_signature_invalid",
+                "the signature does not verify against the key in the holder's grant",
+            ));
+        }
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(self.app_root)
+            .map_err(|error| anyhow!("load the node signer registry: {error}"))?;
         let node_principal = crate::identity::identity_of_key(
             &trust,
             &lillux::crypto::fingerprint(&node.signing_key().public_key()),

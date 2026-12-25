@@ -17,7 +17,7 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-fn set_up_options(root: &std::path::Path) -> super::super::InitOptions {
+pub(super) fn set_up_options(root: &std::path::Path) -> super::super::InitOptions {
     super::super::InitOptions {
         app_root: root.to_path_buf(),
         bind: None,
@@ -44,20 +44,45 @@ fn set_up_options(root: &std::path::Path) -> super::super::InitOptions {
     }
 }
 
-struct SetUp {
-    _dir: tempfile::TempDir,
-    root: std::path::PathBuf,
-    node_key: Ed25519SigningKey,
-    node: NodeIdentity,
-    holder_key: Ed25519SigningKey,
-    holder: String,
+pub(super) struct SetUp {
+    pub(super) _dir: tempfile::TempDir,
+    pub(super) root: std::path::PathBuf,
+    pub(super) node_key: Ed25519SigningKey,
+    pub(super) node: NodeIdentity,
+    pub(super) holder_key: Ed25519SigningKey,
+    pub(super) holder: String,
 }
 
 fn set_up() -> SetUp {
+    set_up_naming(Vec::new())
+}
+
+/// A node set up with its first holder alone, for a test that rotates its key.
+pub(super) fn set_up_named_for_rotation() -> SetUp {
+    set_up()
+}
+
+/// A node set up with the extra first holders named at genesis.
+pub(super) fn set_up_naming(holders: Vec<super::super::genesis::GenesisHolderKey>) -> SetUp {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("state");
     let opts = set_up_options(&root);
-    let report = super::super::run_init(&opts).expect("init");
+    let report = if holders.is_empty() {
+        super::super::run_init(&opts)
+    } else {
+        super::super::run_init_with_operator_ceremony(
+            &opts,
+            super::super::InitOperatorCeremony {
+                profile: Default::default(),
+                entropy_contribution: None,
+                supplied_key: None,
+                holders,
+                confirm_first_holder_scope_additions: None,
+            },
+            |_| Ok(()),
+        )
+    }
+    .expect("init");
     let node_key =
         lillux::crypto::load_signing_key(&root.join(".ryeos/node/identity/private_key.pem"))
             .expect("node key");
@@ -81,17 +106,17 @@ fn set_up() -> SetUp {
 }
 
 impl SetUp {
-    fn keys(&self) -> std::path::PathBuf {
+    pub(super) fn keys(&self) -> std::path::PathBuf {
         crate::offline_operation::authorized_keys_dir(&self.root)
     }
 
-    fn grant(&self, fingerprint: &str) -> VerifiedAuthorizedKeyGrant {
+    pub(super) fn grant(&self, fingerprint: &str) -> VerifiedAuthorizedKeyGrant {
         load_verified_authorized_key_unjudged(fingerprint, &self.keys(), &self.node)
             .unwrap()
             .expect("a grant")
     }
 
-    fn file_digest(&self, fingerprint: &str) -> String {
+    pub(super) fn file_digest(&self, fingerprint: &str) -> String {
         lillux::cas::sha256_hex(
             &std::fs::read(self.keys().join(format!("{fingerprint}.toml"))).unwrap(),
         )
@@ -100,7 +125,12 @@ impl SetUp {
     /// The holder's grant as a node set up before `scope` existed wrote it:
     /// every capability but that one.
     fn without(&self, scope: &str) {
-        let grant = self.grant(&self.holder);
+        self.without_for(&self.holder, scope);
+    }
+
+    /// The same, for the grant of the key `fingerprint`.
+    pub(super) fn without_for(&self, fingerprint: &str, scope: &str) {
+        let grant = self.grant(fingerprint);
         let mut content = grant.content.clone();
         content.capabilities.retain(|entry| entry.name != scope);
         let public_key = base64::Engine::encode(
@@ -109,13 +139,13 @@ impl SetUp {
         );
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &self.keys(),
-            &self.holder,
+            fingerprint,
             &public_key,
             &content,
             &grant.created_at,
             &GrantTerms {
                 expires_at: grant.expires_at,
-                authorized_by: AuthorizedBy::principal_request(&self.holder, None),
+                authorized_by: AuthorizedBy::principal_request(fingerprint, None),
                 issued: grant.issued.clone(),
             },
             &self.node_key,
@@ -124,7 +154,7 @@ impl SetUp {
         .unwrap();
     }
 
-    fn lock(&self) -> StateLock {
+    pub(super) fn lock(&self) -> StateLock {
         StateLock::acquire(&default_lock_path(&self.root)).unwrap()
     }
 
@@ -139,7 +169,7 @@ impl SetUp {
     }
 }
 
-fn a_table_scope(local_only: bool) -> String {
+pub(super) fn a_table_scope(local_only: bool) -> String {
     table::operations()
         .iter()
         .find(|spec| spec.local_socket_only == local_only)
@@ -271,7 +301,7 @@ fn a_digest_of_another_list_or_another_key_adds_nothing() {
 }
 
 #[test]
-fn a_statement_signed_by_a_key_the_registry_does_not_hold_is_refused() {
+fn a_statement_signed_by_a_key_other_than_the_grants_is_refused() {
     let node = set_up();
     node.without(&a_table_scope(false));
     let plan = node.plan().unwrap();

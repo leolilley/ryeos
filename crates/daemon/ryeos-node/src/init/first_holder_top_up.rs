@@ -178,6 +178,8 @@ pub fn apply(
 /// confirms it, and whether it was applied by this run.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ScopeAdditions {
+    /// The first holder's key (bare hex) whose grant the list is for.
+    pub holder: String,
     pub confirmation: String,
     pub applied: bool,
     pub additions: Vec<ShownAddition>,
@@ -222,6 +224,7 @@ pub fn run(
         Err(error) => return Err(error),
     };
     let shown = |applied| ScopeAdditions {
+        holder: plan.holder.clone(),
         confirmation: plan.confirmation.clone(),
         applied,
         additions: plan
@@ -245,3 +248,11 @@ pub fn run(
 #[cfg(test)]
 #[path = "first_holder_top_up_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "first_holder_top_up_rotation_tests.rs"]
+mod rotation_tests;
+
+#[cfg(test)]
+#[path = "first_holder_top_up_second_tests.rs"]
+mod second_tests;
