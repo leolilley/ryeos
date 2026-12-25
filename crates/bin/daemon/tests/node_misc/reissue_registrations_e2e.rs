@@ -507,6 +507,11 @@ async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
     // selects a copy held outside it.
     let operator_key = _keys.path().join("operator-copy.pem");
     std::fs::copy(operator_key_path(&b), &operator_key).expect("copy the operator key");
+    std::fs::set_permissions(
+        &operator_key,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .expect("the copy is owner-only");
     let rotated = stopped_node_command(&b, &operator_key, &["node", "operator", "rotate"]);
     assert!(rotated.status.success(), "{}", printed(&rotated));
     let after: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
