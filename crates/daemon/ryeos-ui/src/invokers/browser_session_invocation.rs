@@ -57,6 +57,14 @@ impl CompiledRouteInvocation for CompiledBrowserSessionVerifier {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        // A request that names another site's origin never rides the cookie:
+        // for it the cookie is as good as absent.
+        if !ryeos_api::routes::response_modes::cors_policy::session_cookie_admitted(
+            &ctx.state,
+            &ctx.headers,
+        ) {
+            return Err(RouteDispatchError::Unauthorized);
+        }
         let session_id =
             extract_session_cookie(&ctx.headers).ok_or(RouteDispatchError::Unauthorized)?;
 

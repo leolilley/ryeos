@@ -1060,6 +1060,7 @@ pub(super) fn build_test_state() -> (
     ));
     let node_config = ryeos_app::node_config::NodeConfigSnapshot {
         stale_bindings: Vec::new(),
+        unadmitted_commands: Vec::new(),
         external_execution: Vec::new(),
         runtime_snapshot_production: Vec::new(),
         runtime_snapshot_qualification: Vec::new(),

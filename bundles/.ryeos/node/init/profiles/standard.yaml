@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T21:13:07Z:f6b631aba30f62ab93e485c8e18a7f418499a0ed9ad1edb1e32d6dc841012f61:ed25519.94pc/aiKrR2wOSMW2OYOYFRCHsfoZTfD9Rn97GwnEW7dgn7iH4y3X/JhqzWKCq8FF5keqpWxmf58pVStP5zeAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:15Z:b2cfedca1596feb16d4defdc7cfc8c858749f3d9b8177a628a1f7c7afc6c4787:ed25519.58kpMdO1eZcsrD68mQwL2GmYzSJVkJBMpsHvbtHuLe+R4lTqJ5OReRjdp4bJ9KnsoymCy4xfJlkRH0vOIliiDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -100,7 +100,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -168,31 +168,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      browser: []
-      codex:
-        - ryeos.register.command.root.codex
-      opencode: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      ryeos-ui: []
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
-      web: []
   execution:
     schema: 4
     max_live_fanout: 8
@@ -719,7 +694,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -770,6 +745,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

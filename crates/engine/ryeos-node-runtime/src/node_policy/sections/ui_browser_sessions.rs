@@ -34,7 +34,11 @@ pub const SESSION_TTL_SECS_CEILING: u64 = 24 * 60 * 60;
 pub const LAUNCH_TOKEN_TTL_SECS_CEILING: u64 = 300;
 
 /// The only schema this section accepts.
-pub const CURRENT_SCHEMA: u32 = 7;
+pub const CURRENT_SCHEMA: u32 = 8;
+
+/// Longest time a browser may keep the answer to a pre-request: the most any
+/// browser honours (Chromium caps it at two hours).
+pub const PREFLIGHT_MAX_AGE_SECS_CEILING: u64 = 7200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,6 +76,15 @@ pub struct UiBrowserSessionPolicy {
     /// is the statement that no site may frame them. There is no daemon
     /// default.
     pub frame_ancestors: Vec<String>,
+    /// The other sites' page origins (`scheme://host[:port]`, no path, no
+    /// wildcard, no `null`) whose pages a browser may let read this node's
+    /// answers and send its signed requests. Required: an empty list is the
+    /// statement that no other site's page may. A courtesy to browsers, not a
+    /// boundary: it grants no one authority. There is no daemon default.
+    pub page_origins: Vec<String>,
+    /// Seconds a browser may keep the answer to a pre-request. Required; no
+    /// daemon default.
+    pub preflight_max_age_secs: u64,
 }
 
 /// The seat thread kind a browser session binds, and the bounds of one
@@ -217,6 +230,18 @@ impl UiBrowserSessionPolicy {
                 bail!("UI browser-session frame_ancestors lists `{origin}` twice");
             }
         }
+        let mut seen_pages = std::collections::BTreeSet::new();
+        for origin in &self.page_origins {
+            super::ui_page_origin::validate_page_origin(origin)?;
+            if !seen_pages.insert(origin.as_str()) {
+                bail!("UI browser-session page_origins lists `{origin}` twice");
+            }
+        }
+        if self.preflight_max_age_secs > PREFLIGHT_MAX_AGE_SECS_CEILING {
+            bail!(
+                "UI browser-session preflight_max_age_secs exceeds the ceiling of {PREFLIGHT_MAX_AGE_SECS_CEILING} seconds"
+            );
+        }
         if self.shared_presentation.max_initial_surfaces
             > self.max_surface_instances_per_presentation
         {
@@ -245,10 +270,7 @@ impl UiBrowserSessionPolicy {
     /// The absolute URL of a node-relative launch path: on the configured
     /// public origin when there is one, else on the daemon's bind address.
     pub fn launch_url(&self, bind: impl std::fmt::Display, launch_path: &str) -> String {
-        match &self.public_origin {
-            Some(origin) => format!("{origin}{launch_path}"),
-            None => format!("http://{bind}{launch_path}"),
-        }
+        format!("{}{launch_path}", self.own_origin(bind))
     }
 
     /// Whether the session cookie carries `Secure`: exactly when the
@@ -411,7 +433,9 @@ pub fn grants_nothing() -> Value {
             "max_replay_frame_events": 0,
             "max_replay_frame_bytes": 0
         },
-        "frame_ancestors": []
+        "frame_ancestors": [],
+        "page_origins": [],
+        "preflight_max_age_secs": 0
     })
 }
 
@@ -448,6 +472,11 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         // Every origin listed may put the UI in a frame and draw over it, so
         // an origin `base` lacks is wider; dropping one narrows.
         frame_ancestors: base_frame_ancestors,
+        // Every origin listed lets that site's page read this node's answers
+        // to signed requests, so an origin `base` lacks is wider.
+        page_origins: base_page_origins,
+        // How long a browser keeps a pre-request answer; grants nothing.
+        preflight_max_age_secs: _,
     } = &base;
     let UiBrowserSessionPolicy {
         schema: _,
@@ -464,6 +493,8 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         seat,
         public_origin,
         frame_ancestors,
+        page_origins,
+        preflight_max_age_secs: _,
     } = &candidate;
     let SharedPresentationPolicyLimits {
         max_declaration_bytes: base_declaration_bytes,
@@ -535,6 +566,9 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         || frame_ancestors
             .iter()
             .any(|origin| !base_frame_ancestors.contains(origin))
+        || page_origins
+            .iter()
+            .any(|origin| !base_page_origins.contains(origin))
 }
 
 #[cfg(test)]
@@ -709,7 +743,7 @@ mod tests {
 
     fn current_body() -> Value {
         serde_json::json!({
-            "schema": 7,
+            "schema": 8,
             "session_ttl_secs": 28800,
             "session_idle_secs": 3600,
             "launch_token_ttl_secs": 60,
@@ -731,7 +765,9 @@ mod tests {
                 "max_replay_frame_events": 64,
                 "max_replay_frame_bytes": 4194304
             },
-            "frame_ancestors": []
+            "frame_ancestors": [],
+            "page_origins": [],
+            "preflight_max_age_secs": 600
         })
     }
 
@@ -753,6 +789,8 @@ mod tests {
             "shared_presentation",
             "seat",
             "frame_ancestors",
+            "page_origins",
+            "preflight_max_age_secs",
         ] {
             let mut missing = original.clone();
             missing.as_object_mut().unwrap().remove(name);
@@ -923,13 +961,35 @@ mod tests {
             .parse(&context(), &body)
             .err()
             .unwrap();
-        assert!(format!("{error:#}").contains("schema 7"), "{error:#}");
+        assert!(format!("{error:#}").contains("schema 8"), "{error:#}");
         let stale = error
             .downcast_ref::<crate::node_policy::generation::SectionSchemaStale>()
             .expect("the refusal is typed");
         assert_eq!(
             (stale.section.as_str(), stale.stored, stale.required),
-            (SECTION_NAME, 5, 7)
+            (SECTION_NAME, 5, 8)
+        );
+    }
+
+    #[test]
+    fn schema_seven_is_refused_naming_schema_eight() {
+        // A real schema-7 body has neither of the two fields this schema adds.
+        let mut body = current_body();
+        body["schema"] = serde_json::json!(7);
+        let object = body.as_object_mut().unwrap();
+        object.remove("page_origins");
+        object.remove("preflight_max_age_secs");
+        let error = UiBrowserSessionPolicySection
+            .parse(&context(), &body)
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("schema 8"), "{error:#}");
+        let stale = error
+            .downcast_ref::<crate::node_policy::generation::SectionSchemaStale>()
+            .expect("the refusal is typed");
+        assert_eq!(
+            (stale.section.as_str(), stale.stored, stale.required),
+            (SECTION_NAME, 7, 8)
         );
     }
 

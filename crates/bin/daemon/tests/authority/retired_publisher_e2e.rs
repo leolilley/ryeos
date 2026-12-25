@@ -18,9 +18,7 @@ use std::process::Stdio;
 
 use anyhow::{Context, Result};
 use common::DaemonHarness;
-use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_standard_composition,
-};
+use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_standard_composition};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{SignerRole, SignerScope, compute_fingerprint};
 use ryeos_node::trust_registry::{Actor, Change, apply_change};
@@ -221,16 +219,10 @@ fn whole_file_digest(path: &Path) -> Result<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor() -> Result<()> {
-    // Both bundle names hold command-registration authority in the sealed
-    // node policy, so the only reason either install can be refused is the
-    // content itself.
+    // Neither bundle carries a command, so the only reason either install can
+    // be refused is the content itself.
     let (mut h, fixture) = DaemonHarness::start_fast_with(
-        |state_path, _user_space, fixture| {
-            register_standard_composition(state_path, fixture)?;
-            authorize_fixture_bundle(state_path, HELD_BUNDLE, &fixture.node)?;
-            authorize_fixture_bundle(state_path, SUCCESSOR_BUNDLE, &fixture.node)?;
-            Ok(())
-        },
+        |state_path, _user_space, fixture| register_standard_composition(state_path, fixture),
         |_| {},
     )
     .await

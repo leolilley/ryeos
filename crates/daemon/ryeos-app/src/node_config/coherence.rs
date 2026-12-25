@@ -1245,6 +1245,7 @@ mod tests {
     ) -> NodeConfigSnapshot {
         NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution,
             runtime_snapshot_production: production,
             guest_runtime_materialization: Vec::new(),

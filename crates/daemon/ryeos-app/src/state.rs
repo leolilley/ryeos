@@ -697,6 +697,7 @@ pub mod test_support {
             service_descriptors: &[],
             node_config: Arc::new(crate::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 guest_runtime_materialization: Vec::new(),

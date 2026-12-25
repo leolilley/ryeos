@@ -905,6 +905,7 @@ mod catalog_rollback_tests {
             // signed by a key, to read what the node does with it.
             "ryeos-node/src/init/completion_seal_tests.rs",
             "ryeos-node/src/init/genesis_init_tests.rs",
+            "ryeos-node/src/init/start_kind_tests.rs",
         ];
         let stray: Vec<_> = found
             .iter()
