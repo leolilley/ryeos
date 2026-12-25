@@ -556,18 +556,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
-  function: bindings
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_content_rebind.rs
-  function: rebind
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_execution_status.rs
   function: status
   term: require_local_configured_operator(
@@ -662,24 +650,6 @@ sites:
   function: require_local_configured_operator
   term: '"local_operator_required"'
   calls: 2
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: release
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: scrub
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content.rs
-  function: unregister
-  term: require_local_configured_operator(
-  calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/content_qualification.rs

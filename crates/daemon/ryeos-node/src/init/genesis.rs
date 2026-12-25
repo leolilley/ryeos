@@ -113,11 +113,16 @@ pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 /// The services whose item declares `exact_grant`: a wildcard entry never
 /// meets them, so a first holder holds each by an exact entry that counts only
 /// when the request shows the `local_socket` fact.
-pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 4] = [
+pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 9] = [
     "ryeos.execute.service.external-content/stranded",
     "ryeos.execute.service.external-content/import-filesystem",
     "ryeos.execute.service.external-content/capture-product",
     "ryeos.execute.service.bundle/verify",
+    "ryeos.execute.service.external-content/rebind",
+    "ryeos.execute.service.external-content/unregister",
+    "ryeos.execute.service.external-content/scrub",
+    "ryeos.execute.service.external-content/release",
+    "ryeos.execute.service.external-content/bindings",
 ];
 
 /// The scope that admits a node-space role edited by hand on a stopped node,
