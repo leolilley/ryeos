@@ -23,7 +23,9 @@
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use lillux::crypto::Ed25519SigningKey;
@@ -66,6 +68,28 @@ fn init_completion_path(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
         .join("config/onboarding/init-completion.json")
+}
+
+/// The one authority-act lock of `app_root` in this process. Every write of
+/// the authority log, and the judgement of the act that writes it, runs
+/// under it, so two acts never take the same log position, and an act's
+/// judgement and its write see one state of the grants: a revoke lands
+/// wholly before or wholly after. Across processes the state lock already
+/// keeps a stopped-node writer out of a running node.
+fn act_lock(app_root: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = std::fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf());
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.entry(key).or_default().clone()
+}
+
+/// Hold `lock` until the guard drops. A writer that panicked left nothing
+/// half-written the next writer cannot settle, so a poisoned lock is taken.
+fn hold(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// How an act is admitted.
@@ -227,6 +251,8 @@ impl Applier<'_> {
     /// chain, read under the held lock after settling what a crash left
     /// staged.
     pub fn head(&self) -> Result<Option<crate::authority_log::SignedHead>> {
+        let lock = act_lock(self.app_root);
+        let _held = hold(&lock);
         Ok(self.open_settled()?.head().cloned())
     }
 
@@ -249,6 +275,10 @@ impl Applier<'_> {
         admission: Admission<'_>,
         acts: Vec<Act>,
     ) -> Result<Vec<Envelope>, ActRefusal> {
+        // The act is judged and written under one lock, so what it was
+        // judged on is what holds when it is written.
+        let lock = act_lock(self.app_root);
+        let _held = hold(&lock);
         let mut acts = acts;
         self.judge(&admission, &mut acts)?;
         let mut log = self.open_settled()?;
@@ -463,6 +493,8 @@ impl Applier<'_> {
     /// these same entries that a crashed first run left; it appends what
     /// is missing.
     pub fn genesis(&self, bodies: Vec<Body>) -> Result<(), ActRefusal> {
+        let lock = act_lock(self.app_root);
+        let _held = hold(&lock);
         if init_completion_path(self.app_root).exists() {
             return Err(ActRefusal::Genesis(
                 "this node's first run has completed; genesis is written once".to_owned(),
@@ -507,12 +539,16 @@ impl Applier<'_> {
             "authority_log_retention_unknown: trimming the authority log waits for a node \
              policy generation that loads",
         )?;
+        let lock = act_lock(self.app_root);
+        let _held = hold(&lock);
         let mut log = self.open_settled()?;
         log.trim(self.held, self.node_key, node, *retention, self.now)
     }
 
     /// Finish or discard what a crash left between an act's steps.
     pub fn recover(&self) -> Result<RecoverReport> {
+        let lock = act_lock(self.app_root);
+        let _held = hold(&lock);
         let log = self.open_log()?;
         recover::recover(self.app_root, &log)
     }

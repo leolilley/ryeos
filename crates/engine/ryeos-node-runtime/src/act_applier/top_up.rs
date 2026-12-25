@@ -121,6 +121,8 @@ impl Applier<'_> {
         authorized_keys_dir: &std::path::Path,
         signed: &SignedTopUp,
     ) -> Result<Envelope, ActRefusal> {
+        let lock = super::act_lock(self.app_root);
+        let _held = super::hold(&lock);
         let statement = &signed.statement;
         let grant = self.judge_top_up(node, authorized_keys_dir, signed)?;
         let digest = signed.digest()?;
