@@ -3,7 +3,7 @@
 //! document records, and the document records the grant's digest.
 
 use super::*;
-use crate::apply_authority::{CAPABILITY_MISSING, DocumentSigner, judge_key};
+use crate::apply_authority::{CAPABILITY_MISSING, DocumentSigner, SIGNER_UNKNOWN, judge_key};
 
 /// The operations a key signs documents for in its own process.
 const KEY_SIGNED_OPERATIONS: &[&str] = &[
@@ -105,4 +105,47 @@ fn a_key_with_no_grant_on_the_node_is_refused() {
         .to_string();
     assert!(refused.starts_with(CAPABILITY_MISSING), "{refused}");
     assert!(refused.contains("holds no grant"), "{refused}");
+}
+
+#[test]
+fn a_key_with_no_signer_record_is_refused_naming_the_fix() {
+    let fx = fixture();
+    let stranger = Ed25519SigningKey::from_seed(&[0x45; 32]);
+    let refused = crate::apply_authority::require_active_signer(fx.path(), &fingerprint(&stranger))
+        .expect_err("a key the registry does not record")
+        .to_string();
+    assert!(refused.starts_with(SIGNER_UNKNOWN), "{refused}");
+    assert!(refused.contains(&fingerprint(&stranger)), "{refused}");
+    assert!(refused.contains("ryeos trust pin"), "{refused}");
+    crate::apply_authority::require_active_signer(fx.path(), &fingerprint(&fx.operator))
+        .expect("the recorded operator is a current signer");
+}
+
+#[test]
+fn a_key_the_registry_has_retired_is_refused_though_its_grant_holds() {
+    let fx = fixture();
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(fx.path()),
+    )
+    .unwrap();
+    let operator = fingerprint(&fx.operator);
+    crate::trust_registry::apply_change(
+        fx.path(),
+        &lock,
+        &crate::trust_registry::Actor {
+            node_key: fx.node.signing_key(),
+            operator: &operator,
+            request_digest: "retire-operator",
+        },
+        &crate::trust_registry::Change::Retire {
+            fingerprint: operator.clone(),
+        },
+    )
+    .expect("retire the operator's signer record");
+    let refused = judge_key(fx.path(), &fx.operator, crate::init::COMPLETION_OPERATION)
+        .err()
+        .expect("a retired signer")
+        .to_string();
+    assert!(refused.starts_with(SIGNER_UNKNOWN), "{refused}");
+    assert!(refused.contains("retired"), "{refused}");
 }

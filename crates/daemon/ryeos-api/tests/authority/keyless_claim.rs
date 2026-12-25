@@ -86,8 +86,12 @@ async fn a_keyless_claim_through_the_route_admits_a_minted_token_once_and_refuse
     let publication = composition.publication(Arc::new(state.clone())).unwrap();
     let api = ApiState {
         app: publication.app().clone(),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };

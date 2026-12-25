@@ -245,6 +245,20 @@ impl AuthorizationPolicy {
         }
     }
 
+    /// Require all caps; each in `exact` is met only by an entry that names it
+    /// exactly, the rest by the ordinary rule.
+    pub fn require_all_marking(caps: &[&str], exact: &[&str]) -> Self {
+        Self::Protected {
+            all_of: caps
+                .iter()
+                .map(|cap| CapabilityClause {
+                    any_of: vec![(*cap).to_string()],
+                    exact: exact.contains(cap),
+                })
+                .collect(),
+        }
+    }
+
     /// Require all caps, each met only by an entry that names it exactly.
     pub fn require_all_exact(caps: &[&str]) -> Self {
         Self::Protected {

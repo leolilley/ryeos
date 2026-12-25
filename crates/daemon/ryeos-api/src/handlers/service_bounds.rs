@@ -9,6 +9,16 @@ use ryeos_app::state::AppState;
 /// The most envelopes one answer carries: the signed service item's
 /// `disclosure.max_items`, the bound its result is shaped by.
 pub fn item_max_items(state: &AppState, service_ref: &str) -> anyhow::Result<usize> {
+    let verified = verified_service_item(state, service_ref)?;
+    max_items_of(verified.resolved.metadata.extra.get("disclosure"))
+}
+
+/// The signed service item `service_ref` names on this node, verified: what
+/// code that must honour a declaration an item makes reads it from.
+pub fn verified_service_item(
+    state: &AppState,
+    service_ref: &str,
+) -> anyhow::Result<ryeos_engine::contracts::VerifiedItem> {
     let plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -28,13 +38,12 @@ pub fn item_max_items(state: &AppState, service_ref: &str) -> anyhow::Result<usi
         scheduled_fire: None,
         validate_only: true,
     };
-    let verified = ryeos_executor::executor::resolve_and_verify(
+    ryeos_executor::executor::resolve_and_verify(
         &state.engine,
         &plan_ctx,
         service_ref,
         Some("service"),
-    )?;
-    max_items_of(verified.resolved.metadata.extra.get("disclosure"))
+    )
 }
 
 /// The `max_items` bound a service item's disclosure block declares (its

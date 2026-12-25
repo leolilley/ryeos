@@ -1567,7 +1567,8 @@ mod controls {
         assert_eq!(
             document.body.authority,
             Authority::NodeUnderRequest {
-                request_digest: request.digest().unwrap()
+                request_digest: request.digest().unwrap(),
+                proof_digest: None,
             }
         );
         assert_eq!(document.request.as_ref(), Some(&request));

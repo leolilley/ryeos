@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:73e41e8d83577d47dd9c13764df45122cab4b1c2fea93657516c8456cf12e362:ed25519.yBZ2+RK6sfAKHv4yi+COToVjv9K2Annc9RjjO0D7lAHP3szbiFkgLsYWmTYdQ+iYNyujDv+6++jk1wHJwNQIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T21:13:07Z:134f25150bf43b85178c465306da96c965560cc8fd26f14913dac526421fe5d8:ed25519.oWDr8gYSuOPiwnbYsciC0KFeXcPuZI0NUNJ0hm0RiNQBDEeVYC3ggTLLTv+Pg9nDwgwhTtFDjljuQb45E00QDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -249,12 +249,24 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the

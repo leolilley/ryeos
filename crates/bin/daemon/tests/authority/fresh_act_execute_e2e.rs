@@ -44,17 +44,17 @@ fn holder_key() -> Ed25519SigningKey {
 }
 
 /// A key the holder's own request revokes.
-fn revoked_by_request() -> Ed25519SigningKey {
+pub(super) fn revoked_by_request() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x52_u8; 32])
 }
 
 /// A key that a graph's step tries to revoke.
-fn revoked_by_graph() -> Ed25519SigningKey {
+pub(super) fn revoked_by_graph() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x53_u8; 32])
 }
 
 /// A key that the alias item tries to revoke.
-fn revoked_by_alias() -> Ed25519SigningKey {
+pub(super) fn revoked_by_alias() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x54_u8; 32])
 }
 
@@ -63,7 +63,7 @@ fn alias_bundle_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x55_u8; 32])
 }
 
-fn fingerprint(key: &Ed25519SigningKey) -> String {
+pub(super) fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.public_key())
 }
 
@@ -159,7 +159,7 @@ metadata:
 
 /// A node with the workflow bundles, the alias bundle, the holder key and
 /// the three keys the tests revoke.
-async fn start_node() -> (DaemonHarness, FastFixture) {
+pub(super) async fn start_node() -> (DaemonHarness, FastFixture) {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         register_workflow_bundles(state_path, fixture)?;
         plant_alias_bundle(state_path, fixture)?;
@@ -180,7 +180,7 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
 }
 
 /// A signed POST of `body` to `/execute` as `key`.
-async fn execute_as(
+pub(super) async fn execute_as(
     h: &DaemonHarness,
     key: &Ed25519SigningKey,
     body: Value,
@@ -206,7 +206,7 @@ async fn execute_as(
 }
 
 /// `item_ref` with `parameters`, outside any project.
-fn projectless(item_ref: &str, parameters: Value) -> Value {
+pub(super) fn projectless(item_ref: &str, parameters: Value) -> Value {
     json!({
         "item_ref": item_ref,
         "ref_bindings": {},
@@ -218,7 +218,7 @@ fn projectless(item_ref: &str, parameters: Value) -> Value {
 /// Everything a run says about its failure: the whole answer and the
 /// thread it names, with that thread's node receipts and child threads,
 /// read as the operator.
-async fn run_text(h: &DaemonHarness, body: &Value) -> String {
+pub(super) async fn run_text(h: &DaemonHarness, body: &Value) -> String {
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let mut text = body.to_string();
     let Some(thread_id) = body.pointer("/thread/thread_id").and_then(Value::as_str) else {
@@ -257,7 +257,7 @@ async fn run_text(h: &DaemonHarness, body: &Value) -> String {
 }
 
 /// Whether `key`'s grant still stands, asked as the key itself.
-async fn still_authorized(h: &DaemonHarness, key: &Ed25519SigningKey) -> bool {
+pub(super) async fn still_authorized(h: &DaemonHarness, key: &Ed25519SigningKey) -> bool {
     let (status, _) = execute_as(
         h,
         key,

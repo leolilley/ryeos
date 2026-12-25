@@ -315,7 +315,6 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
             required_caps: if mode == "static" {
                 vec![format!("ryeos.serve.route.{id}")]
             } else {

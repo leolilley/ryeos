@@ -4466,6 +4466,7 @@ async fn run(
             &registry_lock,
             &ryeos_app::bundle_set_transaction::BootstrapBundleSetRecoveryExecutor::new(
                 &config.app_root,
+                &ryeos_node::init::ChainCompletionPublisher,
             ),
         )?
     };
