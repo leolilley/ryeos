@@ -22,16 +22,20 @@ use stub_rig::{
 const SCRIPT: &str = "steps:\n  - text: \"child ran\"\n";
 
 /// A parent graph whose one action node calls `item_id` (following it when
-/// `follow` is set). It declares only a capability to run itself, so it holds
-/// no execute capability for the item it calls.
-fn graph(item_id: &str, follow: bool) -> String {
+/// `follow` is set). It declares a capability to run itself and, when
+/// `also_declares` names one, that capability too; with none it holds no
+/// execute capability for the item it calls.
+fn graph(item_id: &str, follow: bool, also_declares: Option<&str>) -> String {
+    let extra = also_declares
+        .map(|cap| format!("\n      - {cap}"))
+        .unwrap_or_default();
     format!(
         r#"category: test
 version: "1.0.0"
 requires:
   capabilities:
     declared:
-      - ryeos.execute.graph.parent_exec
+      - ryeos.execute.graph.parent_exec{extra}
 config:
   start: call
   nodes:
@@ -58,7 +62,11 @@ config:
 
 /// Run the parent graph and return what it left: every event of the chain,
 /// and the records of the thread that took the `recover` branch.
-async fn run(item_id: &str, follow: bool) -> (Rig, Vec<(String, String, Value)>, String) {
+async fn run(
+    item_id: &str,
+    follow: bool,
+    also_declares: Option<&str>,
+) -> (Rig, Vec<(String, String, Value)>, String) {
     let rig = start_rig(
         SCRIPT,
         RigOptions {
@@ -76,7 +84,7 @@ async fn run(item_id: &str, follow: bool) -> (Rig, Vec<(String, String, Value)>,
         &rig.publisher,
     )
     .expect("plant reader");
-    plant_graph(&rig, "parent_exec", &graph(item_id, follow)).expect("plant graph");
+    plant_graph(&rig, "parent_exec", &graph(item_id, follow, also_declares)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:parent_exec", json!({}))
         .await
         .expect("launch graph");
@@ -106,7 +114,7 @@ fn nodes_started(events: &[(String, String, Value)]) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_followed_child_the_parent_cannot_execute_is_refused_with_missing_cap() {
-    let (rig, events, text) = run("directive:probe/run", true).await;
+    let (rig, events, text) = run("directive:probe/run", true, None).await;
     // A refused follow ends the parent's own thread, failed with the code, and
     // its `on_error` branch does not run. This pins today's behaviour, until a
     // refused follow resumes its parent with the typed failure.
@@ -118,8 +126,23 @@ async fn a_followed_child_the_parent_cannot_execute_is_refused_with_missing_cap(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_inline_tool_the_parent_cannot_execute_is_refused_with_missing_cap() {
-    let (_rig, events, text) = run("tool:reader/reader", false).await;
+    let (_rig, events, text) = run("tool:reader/reader", false, None).await;
     assert_eq!(nodes_started(&events), ["call", "recover"], "{events:#?}");
     assert!(text.contains("missing_cap"), "{text}");
     assert!(text.contains("ryeos.execute.tool.reader/reader"), "{text}");
+}
+
+/// The same inline call, with the parent holding the execute capability for
+/// the tool: the call is admitted, the tool runs, and the graph reaches its
+/// `done` node instead of `recover`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_inline_tool_the_parent_can_execute_runs() {
+    let (_rig, events, text) = run(
+        "tool:reader/reader",
+        false,
+        Some("ryeos.execute.tool.reader/reader"),
+    )
+    .await;
+    assert_eq!(nodes_started(&events), ["call", "done"], "{events:#?}");
+    assert!(!text.contains("missing_cap"), "{text}");
 }
