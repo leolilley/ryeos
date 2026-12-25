@@ -63,6 +63,10 @@ struct Pin {
 /// Removes the Codex words from the CLI.
 const CODEX_SIGN_IN_MOVES_TO_BUNDLE: &str =
     "the Codex login composite moves out of the CLI into the codex bundle's signed sign-in graph";
+/// The binary names each package-only verb so it can refuse one when no
+/// package is installed. The list stays after the Codex login moves into the
+/// codex bundle, and no planned change removes it.
+const PACKAGE_ONLY_VERBS_STAY: &str = "nothing planned: the package-only verb list stays, so the binary can refuse a codex verb when no package is installed";
 const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
@@ -102,7 +106,7 @@ const PINS: &[Pin] = &[
         word: "codex",
         // The codex verb is refused without an installed package.
         count: 1,
-        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
+        removed_when: PACKAGE_ONLY_VERBS_STAY,
     },
 ];
 
