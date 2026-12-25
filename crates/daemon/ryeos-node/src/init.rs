@@ -409,6 +409,12 @@ struct InitCompletionBody {
     /// checks without reading any log body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rotation: Option<root_judgement::RotationRecord>,
+    /// Set when the node's authority log held an entry as this completion was
+    /// sealed. Absent on a node's completion from before its log began, which
+    /// is the one form an early read may judge without finding the signer's
+    /// grant in the log: a node that has lost its log folder cannot clear it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    log_started: bool,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
     /// `null` on a root completion. Present on the wire either way: the
     /// signature covers it, so a document that omits it does not verify.
@@ -1843,7 +1849,7 @@ fn run_init_under_lock_on_storage(
     // over a node from before the log has not recorded it yet, and what is
     // read is carried into a completion that is judged afresh.
     let previous_offline_limits =
-        sealed_limits(read_sealed_completion_judged(&opts.app_root, None, false)?)?;
+        sealed_limits(read_sealed_completion_judged(&opts.app_root, None, true)?)?;
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
@@ -2576,6 +2582,7 @@ fn write_init_completion(
         },
         authority: signer.authority()?,
         rotation: rotation.map(|seal| seal.record),
+        log_started: log_holds_an_entry(app_root, &node_key_for_log(app_root)?),
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2651,6 +2658,9 @@ pub fn prepare_prospective_init_completion(
         },
         active_selection_digest: input.active_selection_digest,
         rotation: None,
+        // Built only over a node whose completion verified, so its log holds
+        // the signer's grant.
+        log_started: true,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2859,6 +2869,18 @@ impl RotationSeal {
             active_selection: carried.1,
         }
     }
+}
+
+/// Whether the node's authority log holds any entry. A log that does not
+/// read counts as holding one, so nothing is waived over it.
+fn log_holds_an_entry(app_root: &Path, node_key: &lillux::crypto::PublicKey) -> bool {
+    ryeos_node_runtime::authority_log::AuthorityLog::open_read(app_root, node_key)
+        .map_or(true, |log| !log.entries().is_empty())
+}
+
+fn node_key_for_log(app_root: &Path) -> Result<lillux::crypto::PublicKey> {
+    ryeos_engine::trust::load_node_verifying_key(app_root)
+        .context("load the pinned node key to look at the authority log")
 }
 
 fn seal_completion(
@@ -3114,17 +3136,19 @@ fn read_sealed_completion_resuming(
     app_root: &Path,
     resuming: Option<&str>,
 ) -> Result<Option<SealedCompletion>> {
-    read_sealed_completion_judged(app_root, resuming, true)
+    read_sealed_completion_judged(app_root, resuming, false)
 }
 
 /// [`read_sealed_completion`] for a rotation that is finishing the request
 /// `resuming`: a key root whose key that rotation retired is judged by the
-/// rotation's own entry in the log, once its grant is gone. `logged` false
-/// waives only that the signer's grant is in the authority log.
+/// rotation's own entry in the log, once its grant is gone. `before_log`
+/// waives that the signer's grant is in the authority log, and only for a
+/// completion from before the node's log began, over a log that holds no
+/// entry.
 fn read_sealed_completion_judged(
     app_root: &Path,
     resuming: Option<&str>,
-    logged: bool,
+    before_log: bool,
 ) -> Result<Option<SealedCompletion>> {
     let path = init_completion_path(app_root);
     match fs::symlink_metadata(&path) {
@@ -3150,6 +3174,8 @@ fn read_sealed_completion_judged(
     let canonical = lillux::canonical_json(&serde_json::to_value(&document.body)?)?;
     let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
         .context("load the pinned node key for init-completion verification")?;
+    let logged =
+        !(before_log && !document.body.log_started && !log_holds_an_entry(app_root, &node_key));
     // The signer was judged when the completion was made. Here only which
     // key signed it is asked, from the signer's grant and the authority log,
     // so a key retired since still verifies what it signed.

@@ -515,7 +515,32 @@ fn without_log(node: &SetUp) {
     .unwrap();
 }
 
+/// A node as it stood before its authority log began: the log is gone and the
+/// holder-signed completion on disk is the one such a node wrote, with no mark
+/// that a log held an entry, signed again by the holder and sealed by the node.
+fn before_the_log(node: &SetUp) {
+    without_log(node);
+    let path = super::super::init_completion_path(&node.root);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("log_started");
+    let canonical = lillux::canonical_json(&document["body"]).unwrap();
+    let sign = |key: &Ed25519SigningKey| {
+        crate::offline_operation::contract::encode_signature(&key.sign(canonical.as_bytes()))
+    };
+    document["signature"] = serde_json::json!(sign(&node.holder_key));
+    document["node_seal"] = serde_json::json!(sign(&node.node_key));
+    std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+}
+
 fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
+    try_rerun(node, confirm).expect("init over the set-up node")
+}
+
+fn try_rerun(node: &SetUp, confirm: Option<&str>) -> anyhow::Result<super::super::InitReport> {
     super::super::run_init_with_operator_ceremony(
         &set_up_options(&node.root),
         super::super::InitOperatorCeremony {
@@ -527,7 +552,6 @@ fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
         },
         |_| Ok(()),
     )
-    .expect("init over the set-up node")
 }
 
 /// The offline limits the completion on disk records, read without judging
@@ -548,7 +572,7 @@ fn boot_refusal(node: &SetUp) -> String {
 #[test]
 fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_boots_after_it() {
     let node = set_up();
-    without_log(&node);
+    before_the_log(&node);
     let limits_before = recorded_limits(&node);
     assert!(limits_before.is_object(), "the set-up node records limits");
     let refused = boot_refusal(&node);
@@ -588,7 +612,7 @@ fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_bo
 fn a_node_before_the_log_whose_grant_lacks_a_capability_boots_after_the_confirmed_init() {
     let node = set_up();
     node.without(&a_table_scope(false));
-    without_log(&node);
+    before_the_log(&node);
     let shown = rerun(&node, None)
         .first_holder_scope_additions
         .expect("the list is offered");
@@ -605,7 +629,7 @@ fn a_node_before_the_log_whose_grant_lacks_a_capability_boots_after_the_confirme
 #[test]
 fn a_recording_of_a_grant_is_one_entry_that_changes_no_capability() {
     let node = set_up();
-    without_log(&node);
+    before_the_log(&node);
     let before = node.grant(&node.holder).content.capabilities.clone();
     let plan = node.plan().expect("the recording is offered");
     assert!(plan.additions.is_empty());
@@ -672,4 +696,46 @@ fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
         .expect("the topped-up grant is found through the checkpoint");
     log.position_holds(seq, &hash, &new).unwrap();
     assert_eq!(log.grant_position(&old).unwrap(), None);
+}
+
+/// What a bare run must leave exactly as it found it when it refuses at its
+/// first read.
+fn files_of(node: &SetUp) -> Vec<Vec<u8>> {
+    vec![
+        std::fs::read(super::super::init_completion_path(&node.root)).unwrap(),
+        std::fs::read(
+            node.keys()
+                .join(format!("{}.toml", node.holder)),
+        )
+        .unwrap(),
+    ]
+}
+
+#[test]
+fn a_node_with_a_log_refuses_a_grant_the_log_does_not_hold_at_its_first_read() {
+    let node = set_up();
+    // The grant file is put back as an older one while the log holds an entry:
+    // no waiver applies, whatever the completion says.
+    node.without(&a_table_scope(false));
+    let before = files_of(&node);
+    let refused = try_rerun(&node, None).expect_err("a bare init over it is refused");
+    assert!(
+        format!("{refused:#}").contains("completion_root_grant_unrecorded"),
+        "{refused:#}"
+    );
+    assert_eq!(files_of(&node), before, "nothing changed");
+}
+
+#[test]
+fn a_node_born_with_a_log_that_lost_its_log_is_refused_at_its_first_read() {
+    let node = set_up();
+    // The completion records that a log held an entry; the folder is gone.
+    without_log(&node);
+    let before = files_of(&node);
+    let refused = try_rerun(&node, None).expect_err("a bare init over it is refused");
+    assert!(
+        format!("{refused:#}").contains("completion_root_grant_unrecorded"),
+        "{refused:#}"
+    );
+    assert_eq!(files_of(&node), before, "nothing changed");
 }
