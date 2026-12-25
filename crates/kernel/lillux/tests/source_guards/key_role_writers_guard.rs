@@ -106,7 +106,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/daemon/ryeos-node/src/init.rs",
         "run_init_under_lock_on_storage",
-        "write_public_identity",
+        "write_public_identity_keeping_name",
     ),
     (
         "crates/daemon/ryeos-node/src/init/genesis.rs",
@@ -245,6 +245,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
         "write_public_identity",
+        "write_public_identity_at",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity_at",
         "write_public_identity_at",
     ),
     (
