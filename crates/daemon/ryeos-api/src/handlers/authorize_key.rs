@@ -428,6 +428,49 @@ mod tests {
         )
     }
 
+    fn issues(state: &AppState) -> usize {
+        crate::test_support::authority_log_kinds(state)
+            .iter()
+            .filter(|kind| *kind == ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND)
+            .count()
+    }
+
+    /// The first call's answer is lost after its act ran; the caller signs
+    /// a fresh request for the same grant. The grant is issued once: the
+    /// retry is refused, and the log holds one issue.
+    #[tokio::test]
+    async fn a_retry_after_a_lost_answer_is_refused_and_the_grant_is_issued_once() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let scope = "ryeos.execute.service.vault/list";
+        let first = caller(&state, scope);
+        let retry = first
+            .clone()
+            .with_signed_request_digest(Some("c".repeat(64)));
+        let state = Arc::new(state);
+        let (request, fingerprint) = grant_request(scope, None);
+        // The answer is dropped, as on a cut connection.
+        let again = Request {
+            public_key: request.public_key.clone(),
+            label: request.label.clone(),
+            scopes: request.scopes.clone(),
+            lifetime_secs: request.lifetime_secs,
+            custody: None,
+        };
+        drop(handle(request, first, state.clone()).await);
+        let refused = handle(again, retry, state.clone()).await.unwrap_err();
+        assert!(matches!(refused, HandlerError::Conflict(_)), "{refused:?}");
+        assert_eq!(issues(&state), 1);
+        assert!(
+            ryeos_node_runtime::identity::load_verified_authorized_key(
+                &fingerprint,
+                &state.config.authorized_keys_dir,
+                &state.identity,
+            )
+            .unwrap()
+            .is_some()
+        );
+    }
+
     #[tokio::test]
     async fn authorize_key_writes_policy_default_expiry_and_records_who_asked() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
