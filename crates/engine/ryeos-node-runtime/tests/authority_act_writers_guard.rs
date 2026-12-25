@@ -58,10 +58,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live delegation revoke; moves with the live grant handlers",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
-        "live self-enrolment; moves with the live grant handlers",
-    ),
-    (
         "crates/daemon/ryeos-node/src/init.rs",
         "first run and the policy reset; first run is genesis, the reset moves with the policy acts",
     ),
@@ -371,7 +367,10 @@ fn only_the_handler_context_makes_a_live_admission() {
     rust_files(&root.join("crates"), &mut files);
     let mut found: Vec<String> = files
         .iter()
-        .filter(|path| calls(&product_text(path), "LiveAct::from_gate("))
+        .filter(|path| {
+            let text = product_text(path);
+            calls(&text, "LiveAct::from_gate(") || calls(&text, "EnrolmentAct::from_gate(")
+        })
         .map(|path| {
             path.strip_prefix(&root)
                 .unwrap()

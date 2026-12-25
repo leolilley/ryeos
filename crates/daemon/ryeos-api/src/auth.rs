@@ -894,7 +894,6 @@ fn judge_issuer_chain(
     grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
     mut caller_grant: ryeos_runtime::grant_check::CallerGrant,
 ) -> Result<ryeos_runtime::grant_check::CallerGrant, RequestAuthError> {
-    use ryeos_node_runtime::grant_body::IssueKind;
     use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
     use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
     if !grant.issued.kind.stands_on_issuer() {

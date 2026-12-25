@@ -172,7 +172,8 @@ pub async fn handle(
             .into_iter()
             .filter_map(|entry| match entry.state {
                 GrantFileState::Current(grant)
-                    if grant.was_granted_by(&fingerprint) && grant.fingerprint != fingerprint =>
+                    if (grant.was_granted_by(&fingerprint) || grant.was_enrolled_under(&fingerprint))
+                        && grant.fingerprint != fingerprint =>
                 {
                     Some(grant.fingerprint)
                 }

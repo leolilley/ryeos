@@ -18,7 +18,6 @@ use ryeos_runtime::grant_check::{CallerGrant, Target};
 use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::{ConditionUnmet, RequestFacts, judge_all, key_custody, names_custody};
-use crate::grant_body::IssueKind;
 use crate::identity::{
     AuthorizedKeyError, NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
 };

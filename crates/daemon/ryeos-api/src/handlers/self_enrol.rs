@@ -47,9 +47,7 @@ use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
-use ryeos_node_runtime::identity::{
-    AuthorizedBy, AuthorizedKeyCreateError, GrantExpiry, GrantTerms, WildcardPolicy,
-};
+use ryeos_node_runtime::identity::{AuthorizedBy, GrantExpiry, GrantTerms, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::self_enrolment::{
     AdmissionFacts, AdmittedRole, AdmittedSelfEnrolment, EnrolmentEvidence, PathRole, ScopeSubject,
     SelfEnrolmentRecord,
@@ -190,6 +188,10 @@ struct Eligible {
     public_key_b64: String,
     admitted: Arc<AdmittedSelfEnrolment>,
     evidence: EnrolmentEvidence,
+    owner: ryeos_node_runtime::grant_body::PrincipalId,
+    /// When the grant of the owner's key that bounds the enrolment stops
+    /// authenticating; none: it does not.
+    owner_expires: Option<u64>,
 }
 
 fn via_text(via: &ryeos_engine::trust::OwnerVia) -> String {
@@ -327,25 +329,39 @@ fn listed_eligibility(state: &AppState, presented: Presented) -> Result<Eligible
     }
     let now = lillux::time::unix_secs_now();
     recheck_role(state, admitted.role(), now)?;
-    // Never grant what the owner's own grants do not hold.
-    let held = ryeos_app::launch_authority::identity_holds(
+    // Never grant what the owner's own grants do not hold, with leave to pass
+    // it on: the check a request by the enrolled key is judged by, so the
+    // grant given now is one the chain still finds held.
+    let bound_by = ryeos_app::launch_authority::enrolment_bound_by(
         state,
         &owner.principal,
         admitted.role().capabilities(),
         Some(&fingerprint),
     )
-    .map_err(|_| refuse("the owner's grants cannot be read"))?;
-    if !held {
-        return Err(refuse("a role capability is beyond the owner's own grants"));
-    }
+    .map_err(|_| refuse("the owner's grants cannot be read"))?
+    .ok_or_else(|| refuse("a role capability is beyond the owner's own grants"))?;
+    let owner_expires = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &bound_by,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .ok()
+    .flatten()
+    .and_then(|grant| match grant.expires_at {
+        GrantExpiry::At(at) => Some(at),
+        GrantExpiry::None => None,
+    });
 
     Ok(Eligible {
+        owner_expires,
+        owner: owner.principal.clone(),
         fingerprint,
         public_key_b64,
         evidence: EnrolmentEvidence {
             owner: principal,
             policy_generation: state.node_policy.generation_digest().to_owned(),
             via: via_text(&owner.via),
+            bound_by,
         },
         admitted,
     })
@@ -353,20 +369,23 @@ fn listed_eligibility(state: &AppState, presented: Presented) -> Result<Eligible
 
 /// The node admits an enrolled key under its own identity, recording the
 /// enrolment evidence.
-fn terms(
-    state: &AppState,
-    eligible: &Eligible,
-    ctx: &HandlerContext,
-    now: u64,
-) -> Result<GrantTerms, HandlerError> {
+fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> Result<GrantTerms, HandlerError> {
     Ok(GrantTerms {
-        expires_at: GrantExpiry::At(now + eligible.admitted.policy().grant_lifetime_secs),
+        // Never later than the owner's own grant, which bounds it.
+        expires_at: GrantExpiry::At({
+            let lifetime = now + eligible.admitted.policy().grant_lifetime_secs;
+            eligible
+                .owner_expires
+                .map_or(lifetime, |bound| lifetime.min(bound))
+        }),
         authorized_by: AuthorizedBy::principal_request(
             &ctx.fingerprint,
             ctx.signed_request_digest.clone(),
         ),
-        issued: ryeos_node_runtime::identity::Issuance::admission(
-            super::grant_terms::node_identity(state)?,
+        // Bounded by the owner's holdings now, at every request.
+        issued: ryeos_node_runtime::identity::Issuance::enrolled(
+            eligible.owner.clone(),
+            &eligible.evidence.bound_by,
             eligible.evidence.to_granted_by(),
         ),
     })
@@ -414,6 +433,45 @@ fn response(eligible: Eligible, terms: &GrantTerms) -> Result<Value, HandlerErro
     .map_err(|error| HandlerError::Internal(error.to_string()))
 }
 
+/// Write the enrolled grant with its authority log entry, admitted as the
+/// key's own signed request.
+#[allow(clippy::too_many_arguments)]
+async fn apply_enrolment(
+    state: &Arc<AppState>,
+    ctx: &HandlerContext,
+    eligible: &Eligible,
+    terms: &GrantTerms,
+    kind: &'static str,
+    service: &'static str,
+    bytes: Vec<u8>,
+    replaces: Option<String>,
+) -> Result<(), HandlerError> {
+    let GrantExpiry::At(expires_at) = terms.expires_at else {
+        return Err(HandlerError::Internal(
+            "an enrolled grant always expires".to_owned(),
+        ));
+    };
+    super::self_enrol_act::apply(
+        state,
+        ctx,
+        super::self_enrol_act::Enrolled {
+            kind,
+            owner: eligible.owner.clone(),
+            scopes: eligible.admitted.role().capabilities().to_vec(),
+            expires_at,
+            bound_by: eligible.evidence.bound_by.clone(),
+            fingerprint: eligible.fingerprint.clone(),
+            service,
+        },
+        super::grant_acts::GrantWrite {
+            fingerprint: eligible.fingerprint.clone(),
+            bytes,
+            replaces,
+        },
+    )
+    .await
+}
+
 // ── identity/self-enrol ─────────────────────────────────────────────────
 
 pub async fn handle(
@@ -439,30 +497,38 @@ pub async fn handle(
     }
     let eligible = listed_eligibility(&state, presented)?;
     let now = lillux::time::unix_secs_now();
-    let terms = terms(&state, &eligible, &ctx, now)?;
-    let created = ryeos_node_runtime::identity::create_authorized_key_toml(
-        &state.config.authorized_keys_dir,
+    let terms = terms(&eligible, &ctx, now)?;
+    // A key that already holds a grant renews; saying so would tell a
+    // caller which keys hold one.
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", eligible.fingerprint))
+        .exists()
+    {
+        return Err(not_eligible());
+    }
+    let signed = ryeos_node_runtime::identity::render_new_authorized_key_toml(
         &eligible.fingerprint,
         &eligible.public_key_b64,
         &enrolled_content(&eligible)?,
         &lillux::time::iso8601_from_unix_secs(now),
         &terms,
         state.identity.signing_key(),
-    );
-    match created {
-        Ok(_) => {}
-        // A key that already holds a grant renews; saying so would tell a
-        // caller which keys hold one.
-        Err(error)
-            if matches!(
-                error.downcast_ref::<AuthorizedKeyCreateError>(),
-                Some(AuthorizedKeyCreateError::AlreadyExists)
-            ) =>
-        {
-            return Err(not_eligible());
-        }
-        Err(error) => return Err(HandlerError::Internal(format!("{error:#}"))),
-    }
+        ryeos_node_runtime::identity::AuthorizedKeySubject::LocalClient,
+    )
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    apply_enrolment(
+        &state,
+        &ctx,
+        &eligible,
+        &terms,
+        ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND,
+        "identity/self-enrol",
+        signed.into_bytes(),
+        None,
+    )
+    .await?;
     response(eligible, &terms)
 }
 
@@ -499,8 +565,8 @@ pub async fn handle_renew(
         return Err(not_eligible());
     }
 
-    let terms = terms(&state, &eligible, &ctx, now)?;
-    ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+    let terms = terms(&eligible, &ctx, now)?;
+    let plan = ryeos_node_runtime::identity::plan_authorized_key_reconcile_for_subject(
         &state.config.authorized_keys_dir,
         &eligible.fingerprint,
         &eligible.public_key_b64,
@@ -510,10 +576,21 @@ pub async fn handle_renew(
         &state.identity,
         WildcardPolicy::Reject,
         false,
-        None,
+        ryeos_node_runtime::identity::AuthorizedKeySubject::LocalClient,
         false,
     )
     .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    apply_enrolment(
+        &state,
+        &ctx,
+        &eligible,
+        &terms,
+        ryeos_node_runtime::act_applier::GRANT_RENEW_KIND,
+        "identity/self-enrol-renew",
+        plan.signed,
+        plan.expected_hash,
+    )
+    .await?;
     response(eligible, &terms)
 }
 

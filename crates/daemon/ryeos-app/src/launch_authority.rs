@@ -288,6 +288,101 @@ pub fn identity_holds(
     Ok(false)
 }
 
+/// The holdings the grant `grant` gives now, a grant that stands on its
+/// issuer judged live through the chain: what a request under it is judged
+/// by, as data.
+pub fn grant_live_holdings(
+    state: &AppState,
+    grant: &VerifiedAuthorizedKeyGrant,
+) -> Result<Vec<ryeos_node_runtime::issuer_chain::Holding>, String> {
+    use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant};
+    use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
+    let reader = GrantReader::from_state(state);
+    let node_fingerprint = reader.node.fingerprint().to_owned();
+    let read_role = |name: &str| {
+        Role::read_live(reader.engine, name, &node_fingerprint)
+            .map_err(|refusal| refusal.to_string())
+    };
+    let presented = held_grant(grant, read_role)?;
+    let mut source = DirectoryIssuerGrants::new(
+        reader.authorized_keys_dir,
+        reader.node,
+        lillux::time::unix_secs_now(),
+        |key| issuer_key_identity(reader.engine.trust_store.owner_for(key)),
+        read_role,
+    )?;
+    match judge_grant(&presented, &mut source) {
+        Ok((live, _)) => Ok(live),
+        Err(refusal @ IssuerRefusal::Store(_)) => Err(format!("{}: {refusal:?}", refusal.code())),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// The live grant of the key `key` (bare fingerprint) when it bounds an
+/// enrolment for `identity`: current, unexpired, held by a key that acts for
+/// `identity`, and not itself enrolled (an enrolled grant bounds nothing).
+pub fn enrolment_bounding_grant(
+    state: &AppState,
+    identity: &PrincipalId,
+    key: &str,
+) -> anyhow::Result<Option<VerifiedAuthorizedKeyGrant>> {
+    let key = key.strip_prefix("fp:").unwrap_or(key);
+    if !state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .is_ok_and(|owner| &owner.principal == identity)
+    {
+        return Ok(None);
+    }
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        key,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )?;
+    Ok(grant.filter(|grant| {
+        grant.issued.kind != IssueKind::Enrolled
+            && grant
+                .ensure_unexpired(lillux::time::unix_secs_now())
+                .is_ok()
+    }))
+}
+
+/// The key (bare fingerprint) of the first grant of `identity` that bounds
+/// an enrolment of `capabilities`: one whose live holdings hold each with
+/// leave to pass it on, by [`pass_on_bound`](ryeos_node_runtime::issuer_chain::pass_on_bound),
+/// the check a request by the enrolled key is judged by. None when no single
+/// grant does.
+pub fn enrolment_bound_by(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
+    for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )? {
+        let key = inspection.name.as_str();
+        if Some(key) == except {
+            continue;
+        }
+        let Some(grant) = enrolment_bounding_grant(state, identity, key)? else {
+            continue;
+        };
+        let Ok(holdings) = grant_live_holdings(state, &grant) else {
+            continue;
+        };
+        if ryeos_node_runtime::issuer_chain::pass_on_bound(identity, &holdings, capabilities)
+            .is_ok()
+        {
+            return Ok(Some(key.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// [`admit_launch`] over a [`GrantReader`].
 pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(), LaunchRefusal> {
     let principal = inputs.acting_principal.as_str();

@@ -174,6 +174,7 @@ pub mod scheduler_resume;
 pub mod scheduler_show_fires;
 pub mod self_enrol;
 mod self_enrol_open;
+mod self_enrol_act;
 pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;

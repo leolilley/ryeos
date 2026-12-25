@@ -220,7 +220,10 @@ impl Issuance {
         Self {
             kind: IssueKind::Enrolled,
             issuer: owner,
-            key: Some(format!("fp:{}", bound_by.strip_prefix("fp:").unwrap_or(bound_by))),
+            key: Some(format!(
+                "fp:{}",
+                bound_by.strip_prefix("fp:").unwrap_or(bound_by)
+            )),
             evidence: Some(evidence.into()),
             custody: None,
         }
