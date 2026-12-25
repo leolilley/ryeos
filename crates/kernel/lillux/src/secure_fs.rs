@@ -9450,6 +9450,24 @@ pub fn regular_file_is_owner_only(path: &Path) -> Result<bool> {
     }
 }
 
+/// Whether a failed no-follow read says the path is not a regular file: a
+/// link, a directory, a non-directory prefix, or a file the open refuses as
+/// invalid. Any other operating-system error is a fault of the read itself.
+pub fn is_not_a_regular_file_error(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        matches!(
+            error.raw_os_error(),
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EISDIR | libc::EINVAL)
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 /// Open and read an existing regular file without following any path
 /// component. Missing files are errors.
 pub fn read_regular_file_no_follow(path: &Path) -> Result<Vec<u8>> {

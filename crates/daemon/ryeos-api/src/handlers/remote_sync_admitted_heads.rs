@@ -276,6 +276,7 @@ fn create_batch_job(state: &Arc<AppState>, peer: &str, policy: &str) -> Result<S
     let attempt_id = format!("remote-sync-admissions-attempt:{}", uuid::Uuid::new_v4());
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: "remote_sync_admitted_heads".to_string(),
             operation: serde_json::json!({

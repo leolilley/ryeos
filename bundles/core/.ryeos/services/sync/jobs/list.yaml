@@ -1,8 +1,11 @@
-# ryeos:signed:2026-12-24T09:48:04Z:d2c1eeab2652280de0f598d3556f0114aca4e4659457afbe97dfbb4e80f1ed99:ed25519.Y+7Z+aSAnjAPAxEW6mGxRr3fmEJU01JFAR2JYS7u2GC66p0EXtIqVUsHEKU2u/DoaK0FmKAcisTYhoKPifDICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T09:53:05Z:5ca101e850f39430d9a95971e7cad38f6707aca51aa45d9b588a784102f0a578:ed25519.aldxc0y5Knv16E8KOmc4vIulxLy4yoxABYFxo0MpAVtx+8Z4deZhAUprbwc9ePea0jE4kxsRoYf44Sb1w9OaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.list
 owner:
-  none: true
+  record_kind: sync_project
+  request_field: [project]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.sync/jobs/list"]
@@ -11,6 +14,22 @@ schema:
   limit: number?
   peer: string?
   project: string?
-description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer"
-# Sync jobs are node-global with no owner: the handler admits only the node operator, and nothing a peer node calls reads them.
-disclosure: {}
+description: "List durable distributed sync jobs, newest first, with optional state, peer and project filtering; a peer or a project lists the moves of a project between this node and a peer, and a project is named by its whole identity (pid:v1:<owner>/<name>)"
+# A call naming a project is judged at that project's owner; a call naming none is node-wide, so only a caller at scope any lists jobs, and a job recorded with no project is reachable only that way.
+disclosure:
+  principal:
+    - "/jobs/*/job_id"
+    - "/jobs/*/operation_type"
+    - "/jobs/*/peer"
+    - "/jobs/*/project"
+    - "/jobs/*/state"
+    - "/jobs/*/phase"
+    - "/jobs/*/attempt_count"
+    - "/jobs/*/max_attempts"
+    - "/jobs/*/error_code"
+    - "/jobs/*/created_at"
+    - "/jobs/*/updated_at"
+    - "/jobs/*/finished_at"
+  # The failure's own text can carry a path or a peer's answer.
+  free_text:
+    - "/jobs/*/last_error"

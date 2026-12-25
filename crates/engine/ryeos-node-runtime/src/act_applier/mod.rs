@@ -43,6 +43,12 @@ pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 /// The kind of a node's genesis grant entry.
 pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
 
+/// The kind of a log entry that issues a grant.
+pub const GRANT_ISSUE_KIND: &str = "grant_issue";
+
+/// The kind of a log entry that ends a grant.
+pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
 fn init_completion_path(app_root: &Path) -> PathBuf {

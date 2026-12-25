@@ -283,6 +283,13 @@ pub struct ReceiptBody {
     /// Digest of every grant an authorization reset discarded, recorded
     /// before the grants were replaced. Empty for every other operation.
     pub discarded_grant_digests: Vec<String>,
+    /// The signer's public key as the grant held it when the request was
+    /// applied, tagged `<algorithm>:<base64>`. Set by operations whose
+    /// applied effect later stands for the signer's consent, so a reader can
+    /// verify the request itself without the signer's grant. Absent on every
+    /// other receipt, which keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_public_key: Option<String>,
     pub recorded_at: String,
 }
 
@@ -406,6 +413,9 @@ pub enum RefusalReason {
     InputOversized,
     ExpectedResultMismatch,
     HandlerFailed,
+    /// A receipt-first handler refused the request before any receipt was
+    /// written, with a typed code of its own in the detail.
+    HandlerRefused,
     /// The handler failed, or the node died inside it, three startups running.
     Stuck,
     /// The inbox of a running node holds as many requests as it may.
@@ -443,6 +453,7 @@ impl RefusalReason {
             Self::InputOversized => "input_oversized",
             Self::ExpectedResultMismatch => "expected_result_mismatch",
             Self::HandlerFailed => "handler_failed",
+            Self::HandlerRefused => "handler_refused",
             Self::Stuck => "stuck",
             Self::InboxFull => "inbox_full",
             Self::OfflineLimitsUnconfigured => "offline_limits_unconfigured",

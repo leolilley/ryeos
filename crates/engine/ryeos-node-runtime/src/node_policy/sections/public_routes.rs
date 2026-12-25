@@ -1,12 +1,17 @@
-//! The keyless routes of the public page this node serves, by route id.
+//! The keyless routes this node serves, by route id, with their limits.
 //!
-//! A node serves a keyless route of the public page only when this signed
-//! section names the route's id, with the limits the route is held to: the
-//! bytes it may send over a rolling 24 hours and the requests it may work on
-//! at once. The limits are the node's, keyed by route id, never reset while
-//! the node runs, and never defaulted: a route the section does not name is
-//! not served. Every shipped profile names none; only the public node's
-//! profile names the public page's routes.
+//! A node serves a keyless route (`auth: none`) only when this signed section
+//! names the route's id, with the limits the route is held to: the bytes it
+//! may send over a rolling 24 hours (`null` for no limit, `0` for none) and
+//! the requests it may work on at once. The limits are the node's, keyed by
+//! route id, never reset while the node runs, and never defaulted: both
+//! fields are required, and a keyless route the section does not name is
+//! set aside at route load. Each shipped profile names the keyless routes of
+//! the bundles it installs.
+//!
+//! Schema 1 (which named only routes signed `public: true`, with a required
+//! byte limit) is no longer read: a stored schema 1 section is refused by its
+//! number, as every section stored at an older schema is.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +23,8 @@ use serde_json::Value;
 use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection, TypedNodePolicy};
 
 pub const SECTION_NAME: &str = "public_routes";
-pub const CURRENT_SCHEMA: u32 = 1;
+pub const CURRENT_SCHEMA: u32 = 2;
+
 /// Most requests one public route may work on at once.
 pub const MAX_CONCURRENT_CEILING: u32 = 1024;
 /// Longest route id the section accepts.
@@ -37,10 +43,20 @@ pub struct PublicRoutesPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicRouteLimits {
-    /// Bytes the route may send over a rolling 24 hours.
-    pub daily_bytes: u64,
+    /// Bytes the route may send over a rolling 24 hours, or `None` (stated as
+    /// `null`) for no limit. The field is required either way.
+    #[serde(deserialize_with = "required_nullable")]
+    pub daily_bytes: Option<u64>,
     /// Requests the route may work on at once.
     pub concurrent_max: u32,
+}
+
+/// A field that must be present and may be `null`.
+fn required_nullable<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<u64>::deserialize(deserializer)
 }
 
 fn route_id_ok(id: &str) -> bool {
@@ -66,9 +82,6 @@ impl PublicRoutesPolicy {
             if !route_id_ok(id) {
                 bail!("node public_routes policy names an invalid route id {id:?}");
             }
-            if limits.daily_bytes == 0 {
-                bail!("node public_routes policy: route {id} daily_bytes must be positive");
-            }
             if limits.concurrent_max == 0 || limits.concurrent_max > MAX_CONCURRENT_CEILING {
                 bail!(
                     "node public_routes policy: route {id} concurrent_max must be 1 to {MAX_CONCURRENT_CEILING}"
@@ -83,7 +96,7 @@ impl PublicRoutesPolicy {
         self.routes.get(route_id).copied()
     }
 
-    /// The section every shipped profile carries: no public route.
+    /// A section that serves no keyless route.
     pub fn as_shipped() -> Self {
         Self {
             schema: CURRENT_SCHEMA,
@@ -138,7 +151,7 @@ pub fn grants_nothing() -> Value {
 
 /// Whether `candidate` serves more than `base`: a route `base` does not name
 /// (which turns on keyless access to it), or a route whose daily byte limit or
-/// concurrent request limit is raised. A body that does not read as the
+/// concurrent request limit is raised (no byte limit is above every limit). A body that does not read as the
 /// current schema of this section is judged wider; [`parses`] tells that case
 /// apart.
 pub fn widens(base: &Value, candidate: &Value) -> bool {
@@ -163,7 +176,12 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
                 daily_bytes,
                 concurrent_max,
             } = limits;
-            daily_bytes > base_daily_bytes || concurrent_max > base_concurrent_max
+            let raised = match (base_daily_bytes, daily_bytes) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(base), Some(candidate)) => candidate > base,
+            };
+            raised || concurrent_max > base_concurrent_max
         })
     })
 }
@@ -172,7 +190,7 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
 mod tests {
     use super::*;
 
-    fn one(id: &str, daily_bytes: u64, concurrent_max: u32) -> PublicRoutesPolicy {
+    fn one(id: &str, daily_bytes: Option<u64>, concurrent_max: u32) -> PublicRoutesPolicy {
         PublicRoutesPolicy {
             schema: CURRENT_SCHEMA,
             routes: [(
@@ -197,12 +215,12 @@ mod tests {
 
     #[test]
     fn a_named_route_has_its_limits_and_nothing_else_is_served() {
-        let policy = one("public/front", 1 << 20, 8);
+        let policy = one("public/front", Some(1 << 20), 8);
         policy.validate().unwrap();
         assert_eq!(
             policy.limits_for("public/front"),
             Some(PublicRouteLimits {
-                daily_bytes: 1 << 20,
+                daily_bytes: Some(1 << 20),
                 concurrent_max: 8
             })
         );
@@ -212,12 +230,11 @@ mod tests {
     #[test]
     fn bad_policies_are_refused() {
         let mut wrong_schema = PublicRoutesPolicy::as_shipped();
-        wrong_schema.schema = 2;
+        wrong_schema.schema = 1;
         assert!(wrong_schema.validate().is_err());
-        assert!(one("public/front", 0, 8).validate().is_err());
-        assert!(one("public/front", 1, 0).validate().is_err());
+        assert!(one("public/front", Some(1), 0).validate().is_err());
         assert!(
-            one("public/front", 1, MAX_CONCURRENT_CEILING + 1)
+            one("public/front", Some(1), MAX_CONCURRENT_CEILING + 1)
                 .validate()
                 .is_err()
         );
@@ -231,12 +248,12 @@ mod tests {
             "public:front",
         ] {
             assert!(
-                one(id, 1, 1).validate().is_err(),
+                one(id, Some(1), 1).validate().is_err(),
                 "route id {id:?} accepted"
             );
         }
         assert!(
-            one(&"a".repeat(MAX_ROUTE_ID_BYTES + 1), 1, 1)
+            one(&"a".repeat(MAX_ROUTE_ID_BYTES + 1), Some(1), 1)
                 .validate()
                 .is_err()
         );
@@ -247,7 +264,7 @@ mod tests {
                     (
                         format!("public/r{n}"),
                         PublicRouteLimits {
-                            daily_bytes: 1,
+                            daily_bytes: Some(1),
                             concurrent_max: 1,
                         },
                     )
@@ -259,18 +276,18 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_refused() {
-        let body = serde_json::json!({ "schema": 1, "routes": {}, "default": {} });
+        let body = serde_json::json!({ "schema": 2, "routes": {}, "default": {} });
         assert!(serde_json::from_value::<PublicRoutesPolicy>(body).is_err());
         let body = serde_json::json!({
-            "schema": 1,
+            "schema": 2,
             "routes": { "public/front": { "daily_bytes": 1, "concurrent_max": 1, "extra": 1 } }
         });
         assert!(serde_json::from_value::<PublicRoutesPolicy>(body).is_err());
     }
 
-    fn body_of(routes: &[(&str, u64, u32)]) -> Value {
+    fn body_of(routes: &[(&str, Option<u64>, u32)]) -> Value {
         serde_json::json!({
-            "schema": 1,
+            "schema": 2,
             "routes": routes
                 .iter()
                 .map(|(id, bytes, max)| (
@@ -283,14 +300,17 @@ mod tests {
 
     #[test]
     fn an_added_route_or_a_raised_limit_is_wider() {
-        let base = body_of(&[("public/front", 100, 4)]);
+        let base = body_of(&[("public/front", Some(100), 4)]);
         for (what, candidate) in [
             (
                 "route added",
-                body_of(&[("public/front", 100, 4), ("public/more", 1, 1)]),
+                body_of(&[("public/front", Some(100), 4), ("public/more", Some(1), 1)]),
             ),
-            ("bytes raised", body_of(&[("public/front", 101, 4)])),
-            ("concurrency raised", body_of(&[("public/front", 100, 5)])),
+            ("bytes raised", body_of(&[("public/front", Some(101), 4)])),
+            (
+                "concurrency raised",
+                body_of(&[("public/front", Some(100), 5)]),
+            ),
         ] {
             assert!(super::widens(&base, &candidate), "{what}");
         }
@@ -298,16 +318,16 @@ mod tests {
 
     #[test]
     fn a_lowered_or_removed_route_is_not_wider() {
-        let base = body_of(&[("public/front", 100, 4), ("public/more", 10, 2)]);
+        let base = body_of(&[("public/front", Some(100), 4), ("public/more", Some(10), 2)]);
         for (what, candidate) in [
-            ("route removed", body_of(&[("public/front", 100, 4)])),
+            ("route removed", body_of(&[("public/front", Some(100), 4)])),
             (
                 "bytes lowered",
-                body_of(&[("public/front", 50, 4), ("public/more", 10, 2)]),
+                body_of(&[("public/front", Some(50), 4), ("public/more", Some(10), 2)]),
             ),
             (
                 "concurrency lowered",
-                body_of(&[("public/front", 100, 1), ("public/more", 10, 2)]),
+                body_of(&[("public/front", Some(100), 1), ("public/more", Some(10), 2)]),
             ),
             ("all removed", body_of(&[])),
         ] {
@@ -317,7 +337,7 @@ mod tests {
 
     #[test]
     fn a_same_public_routes_body_is_not_wider() {
-        let same = body_of(&[("public/front", 100, 4)]);
+        let same = body_of(&[("public/front", Some(100), 4)]);
         assert!(!super::widens(&same, &same));
         assert!(!super::widens(
             &super::grants_nothing(),
@@ -328,9 +348,10 @@ mod tests {
     #[test]
     fn an_unparsable_public_routes_body_is_not_judged() {
         for unparsable in [
-            serde_json::json!({"schema": 1}),
-            serde_json::json!({"schema": 2, "routes": {}}),
-            serde_json::json!({"schema": 1, "routes": {"public/front": {"daily_bytes": 1}}}),
+            serde_json::json!({"schema": 2}),
+            serde_json::json!({"schema": 1, "routes": {}}),
+            serde_json::json!({"schema": 2, "routes": {"public/front": {"daily_bytes": 1}}}),
+            serde_json::json!({"schema": 2, "routes": {"public/front": {"concurrent_max": 1}}}),
         ] {
             assert!(!super::parses(&unparsable));
             assert!(super::widens(&super::grants_nothing(), &unparsable));
@@ -342,8 +363,49 @@ mod tests {
     fn a_new_public_routes_section_is_judged_against_an_empty_base() {
         assert!(super::widens(
             &super::grants_nothing(),
-            &body_of(&[("public/front", 1, 1)])
+            &body_of(&[("public/front", Some(1), 1)])
         ));
         assert!(!super::widens(&super::grants_nothing(), &body_of(&[])));
+    }
+
+    #[test]
+    fn no_byte_limit_and_a_zero_limit_are_both_stated() {
+        let unlimited: PublicRoutesPolicy = serde_json::from_value(serde_json::json!({
+            "schema": 2,
+            "routes": {"health/status": {"daily_bytes": null, "concurrent_max": 256}}
+        }))
+        .unwrap();
+        unlimited.validate().unwrap();
+        assert_eq!(
+            unlimited.limits_for("health/status").unwrap().daily_bytes,
+            None
+        );
+        one("public/front", Some(0), 1).validate().unwrap();
+    }
+
+    #[test]
+    fn removing_the_byte_limit_is_wider_and_setting_one_is_not() {
+        let limited = body_of(&[("public/front", Some(100), 4)]);
+        let unlimited = body_of(&[("public/front", None, 4)]);
+        assert!(super::widens(&limited, &unlimited));
+        assert!(!super::widens(&unlimited, &limited));
+        assert!(!super::widens(&unlimited, &unlimited));
+    }
+
+    #[test]
+    fn a_schema_1_section_is_refused_by_its_number() {
+        let refused = crate::node_policy::generation::check_section_schema(
+            SECTION_NAME,
+            PublicRoutesPolicySection.accepted_schemas(),
+            &serde_json::json!({"schema": 1, "routes": {}}),
+        )
+        .expect_err("schema 1 is refused");
+        let stale = refused
+            .downcast_ref::<crate::node_policy::generation::SectionSchemaStale>()
+            .expect("refused by its number");
+        assert_eq!(
+            (stale.section.as_str(), stale.stored, stale.required),
+            (SECTION_NAME, 1, 2)
+        );
     }
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T00:01:55Z:fdc8e95c8261fb2ddd652b80eaffb9e40d36facb932b44da00c8354490abad46:ed25519.yWFkoYaar9e1uH2ozlxFgBrPTKGF0e0lN7ejFG0DS4wqtp/4lL5oH0FiP2TJcc8MQ+TaxCks08x/l+/gljSVCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T10:27:52Z:7f599f9718edbfdd7f681fe393485d66c05d8837c871d1cd6dce2a43a59dac35:ed25519.J0TA5i5fFlIYfZM9OzD2kzvP1wCy0EpTM3pO3DturNhlP5hAyR/4271qI7KDlxMCPAebOFKrT314qNxo2xClAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service
@@ -17,7 +17,7 @@ capability_by_value:
   request_field: accept
   applies: always
   cases:
-    - {value: false, adds: ryeos.act.thread.decline}
+    - {value: false, adds: ryeos.act.thread.decline, must_be_named: false}
     - {value: true, adds: nothing}
   other_value: refused
   absent: refused

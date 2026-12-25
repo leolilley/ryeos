@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:53129f47500c0843400c66f267dbfc2f3be1c190e885c84f53e9e999fdde25be:ed25519.58nYob9EjRaU8PT8JZBGwN09yiPcbq8CKTlzd915YCtyKBwsb4fLQEwmqYbNc4wgm6Ksni5B169y2CAhS8ouBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T18:41:19Z:5bb00a19a404699e30c4e0d0dd27ad6a5d5290547f25bec5d601c61c05107cdd:ed25519.xINNazBpKfzGIxLrIAIRqsGPchXMzIEXRKeEVvkx1+mUfcUvSKlm9O3UBWfuz8DBPFhaiV78841Ba2CEg2zYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
 owner:
@@ -13,7 +13,7 @@ capability_by_value:
   request_field: allow_internal
   applies: always
   cases:
-    - {value: true, adds: ryeos.execute.service.bundle/pull.internal}
+    - {value: true, adds: ryeos.execute.service.bundle/pull.internal, must_be_named: false}
     - {value: false, adds: nothing}
   other_value: refused
   absent: nothing
