@@ -7,7 +7,7 @@
 //! process scopes skips the case, or fails it when
 //! `RYEOS_TEST_REQUIRE_PROCESS_SCOPES` is set.
 
-use super::cli::{StopOnDrop, is_ready, ryeos, wait_ready};
+use super::supervision_cli::{StopOnDrop, is_ready, ryeos, wait_ready};
 use ryeosd::test_support as common;
 
 use std::collections::{BTreeMap, HashMap};
