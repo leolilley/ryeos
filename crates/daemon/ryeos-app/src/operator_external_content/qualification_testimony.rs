@@ -2219,10 +2219,11 @@ mod tests {
         );
         let unqualified = selection_fixture_relationship(None);
         assert!(check(&selector, &unqualified).contains("requires a signed qualification policy"));
-        // Without a current node-signed grant for the selecting operator,
+        // Without a current node-signed grant for the testimony's attester,
         // nothing about the testimony is consulted.
         assert!(
-            check(&selector, &relationship).contains("no grant file for the product owner key")
+            check(&selector, &relationship)
+                .contains("no grant file for the remote qualification attester key")
         );
     }
 
