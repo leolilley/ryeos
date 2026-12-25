@@ -3,8 +3,6 @@
 //! service gate judged. The applier judges the call again before anything
 //! is written, so a refusal there leaves the file and the log as they were.
 
-use std::path::PathBuf;
-
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::act_applier::{
@@ -123,11 +121,7 @@ pub(crate) fn apply(
             actor,
             subject,
             act,
-            writes: vec![FileWrite::put(
-                PathBuf::from(target),
-                write.bytes,
-                write.replaces,
-            )],
+            writes: vec![FileWrite::put(target, write.bytes, write.replaces)],
         },
     )
     .map_err(refusal)

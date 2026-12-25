@@ -58,14 +58,30 @@ fn grant_under(state: &AppState, role: &str) {
     .unwrap();
 }
 
+/// The key that ends grants: a key of the operator's record holding the
+/// capability.
+fn caller_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[93; 32])
+}
+
+/// Give the caller its grant, as the node would have issued it.
+fn admit_caller(state: &mut AppState) {
+    test_state::add_key_to_operator_record(state, &caller_key());
+    test_state::grant_key(state, &caller_key(), &[END_CAP]);
+}
+
 /// The person's own signed request: ending a grant is refused to any other
 /// call.
-fn caller() -> HandlerContext {
-    test_state::signed_request_context(
-        format!("fp:{}", "7".repeat(64)),
-        vec![END_CAP.to_owned()],
-        AuthorizedKeyPrincipalClass::LocalClient,
-        b"end-grant request",
+fn caller(state: &AppState) -> HandlerContext {
+    test_state::gated(
+        state,
+        test_state::signed_request_context(
+            format!("fp:{}", bare(&caller_key())),
+            vec![END_CAP.to_owned()],
+            AuthorizedKeyPrincipalClass::LocalClient,
+            b"end-grant request",
+        ),
+        END_CAP,
     )
 }
 
@@ -73,7 +89,7 @@ async fn end(state: &Arc<AppState>, ends_at: &str) -> anyhow::Result<Value> {
     test_state::call_endpoint(
         "identity.end-grant",
         json!({"fingerprint": bare(&holder()), "ends_at": ends_at}),
-        caller(),
+        caller(state),
         state.clone(),
     )
     .await
@@ -93,7 +109,8 @@ fn in_days(days: u64) -> String {
 #[tokio::test]
 async fn an_end_with_less_notice_than_the_role_requires_is_refused_and_writes_nothing() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_bundles();
+    admit_caller(&mut state);
     plant_role(&state, "strict", 14, false);
     grant_under(&state, "strict");
     let state = Arc::new(state);
@@ -120,7 +137,8 @@ async fn an_end_with_less_notice_than_the_role_requires_is_refused_and_writes_no
 #[tokio::test]
 async fn the_same_end_is_admitted_under_a_role_that_allows_short_notice() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_bundles();
+    admit_caller(&mut state);
     plant_role(&state, "lenient", 14, true);
     grant_under(&state, "lenient");
     let state = Arc::new(state);
@@ -132,7 +150,8 @@ async fn the_same_end_is_admitted_under_a_role_that_allows_short_notice() {
 #[tokio::test]
 async fn moving_an_end_later_or_withdrawing_it_is_not_refused_for_notice() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_bundles();
+    admit_caller(&mut state);
     plant_role(&state, "strict", 14, false);
     grant_under(&state, "strict");
     let state = Arc::new(state);
@@ -149,7 +168,8 @@ async fn moving_an_end_later_or_withdrawing_it_is_not_refused_for_notice() {
 #[tokio::test]
 async fn a_caller_without_the_capability_is_refused_and_a_malformed_end_is_a_bad_request() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let (_tmp, _owner, mut state) = test_state::build_test_state_with_bundles();
+    admit_caller(&mut state);
     plant_role(&state, "strict", 0, false);
     grant_under(&state, "strict");
     let state = Arc::new(state);

@@ -57,8 +57,29 @@ pub async fn handle(
         issued,
     )
     .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
-    // The grant is worked out here and written with its authority log entry
-    // as the caller's act. A semantic conversion needs the stopped node.
+    // Standalone dispatch owns the stopped node's lock: borrow that authority,
+    // not a boolean mode flag or a second flock acquisition. It writes the
+    // grant itself, as a stopped-node act.
+    if let Some(stopped_node) = state
+        .extensions
+        .get::<ryeos_node_runtime::state_lock::StateLock>()
+    {
+        return tokio::task::spawn_blocking(move || {
+            let result = ryeos_core_tools::actions::authorize::run_authorize_client_with_authority(
+                params,
+                &terms,
+                &state.identity,
+                &state.config.authorized_keys_dir,
+                Some(stopped_node.as_ref()),
+            )?;
+            serde_json::to_value(result).map_err(Into::into)
+        })
+        .await
+        .context("grant reconciliation worker stopped")?;
+    }
+    // On a running node the grant is worked out here and written with its
+    // authority log entry as the caller's act. A semantic conversion needs
+    // the stopped node.
     let scopes = params.scopes.clone();
     let planned = ryeos_core_tools::actions::authorize::plan_authorize_client(
         params,
