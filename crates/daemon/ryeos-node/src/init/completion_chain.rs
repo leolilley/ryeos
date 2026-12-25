@@ -185,11 +185,17 @@ impl Link {
     }
 }
 
-/// What the verifier holds: the node's key, the operator keys it knows, and
-/// the grant positions its log still holds.
+/// What the verifier holds: the node's key, the judgement of who signed a
+/// root, and the grant positions its log still holds.
 pub(super) struct Verifier<'a> {
     pub(super) node_key: &'a PublicKey,
-    pub(super) operator_key: &'a dyn Fn(&str) -> Result<PublicKey>,
+    /// The key that stands behind a root's signature, judged from the
+    /// signer's grant and the log; none for a root the node signed alone.
+    pub(super) root_signer: &'a dyn Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>,
     /// The operations whose request may authorize a root completion: the
     /// chain's root is judged exactly as a completion with no chain is.
     pub(super) root_operations: &'a [&'a str],
@@ -634,6 +640,22 @@ pub(super) fn read_chain(
         .get("operator_fingerprint")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let rotation: Option<super::root_judgement::RotationRecord> = root
+        .fixed
+        .get("rotation")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|error| {
+            ChainRefusal::new(
+                "completion_chain_broken",
+                format!("the root's rotation record does not read: {error}"),
+            )
+        })?;
+    let signer = (verifier.root_signer)(&root.authority, root.request.as_ref(), rotation.as_ref())
+        .map_err(|error| {
+            ChainRefusal::new("completion_chain_broken", format!("the root: {error:#}"))
+        })?;
+    let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
     apply_authority::verify(
         &root.canonical,
         &root.signature,
@@ -641,7 +663,7 @@ pub(super) fn read_chain(
         root.request.as_ref(),
         &Acceptance {
             node_key: verifier.node_key,
-            operator_key: verifier.operator_key,
+            operator_key: &signer_lookup,
             operations: verifier.root_operations,
             allow_node_alone: true,
             claimed_operator: claimed,
@@ -792,7 +814,7 @@ fn write_link_file(directory: &Path, sequence: u64, link: &Link) -> Result<()> {
 }
 
 /// Verify a head record that names a predecessor: the whole chain behind it,
-/// from the root, against the node's key and the operator keys it knows. Unpublished links beyond the head are set aside. The head's other
+/// from the root, against the node's key and the log's grants. Unpublished links beyond the head are set aside. The head's other
 /// facts (registrations, policy, identity) are checked by the caller as for
 /// any completion.
 pub(super) fn verify_head_chain(
@@ -800,7 +822,6 @@ pub(super) fn verify_head_chain(
     head_path: &Path,
     head_bytes: &[u8],
     node_key: &PublicKey,
-    operator_key: &dyn Fn(&str) -> Result<PublicKey>,
     root_operations: &[&str],
 ) -> Result<()> {
     let onboarding = head_path
@@ -811,9 +832,15 @@ pub(super) fn verify_head_chain(
             .map_err(|_| PositionRefusal::NotCovered)?;
         log.position_holds(at.seq, &at.envelope_hash, grant)
     };
+    let root_signer =
+        |authority: &Authority,
+         request: Option<&SignedRequest>,
+         rotation: Option<&super::root_judgement::RotationRecord>| {
+            super::root_judgement::root_signer(app_root, node_key, authority, request, rotation)
+        };
     let verifier = Verifier {
         node_key,
-        operator_key,
+        root_signer: &root_signer,
         root_operations,
         position: &position,
     };

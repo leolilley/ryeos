@@ -84,6 +84,8 @@ impl Applier<'_> {
             subject: Some(actor),
             act: json!({
                 "retired": format!("fp:{}", rotation.old.fingerprint),
+                "retired_public_key": rotation.old.public_key.to_tagged_string(),
+                "retired_grant_digest": rotation.old.source_file_hash,
                 "issued": format!("fp:{}", rotation.new_fingerprint),
                 "authorized_by": rotation.request_digest,
             }),

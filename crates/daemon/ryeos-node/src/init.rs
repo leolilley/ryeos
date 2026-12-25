@@ -74,6 +74,7 @@ mod policy_profile_identity;
 mod profile_defaults;
 pub mod reissue_completion;
 mod rollback;
+pub(crate) mod root_judgement;
 pub mod update_completion;
 pub mod update_proof;
 
@@ -403,6 +404,11 @@ struct InitCompletionBody {
     active_selection_digest: Option<String>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// Set only on the root a key rotation reseals: the retired key and the
+    /// position of the rotation's entry in the authority log, which boot
+    /// checks without reading any log body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rotation: Option<root_judgement::RotationRecord>,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
     /// `null` on a root completion. Present on the wire either way: the
     /// signature covers it, so a document that omits it does not verify.
@@ -1813,6 +1819,25 @@ fn run_init_under_lock_on_storage(
     // order while dependency generations are activated in plan order.
     let bundle_registry_lock =
         ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(&opts.app_root)?;
+    // A holder's grant is topped up, or recorded in the authority log, before
+    // anything else changes: the completion this run seals is judged against
+    // the grant as it then stands, and names a grant the log holds.
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
@@ -2246,6 +2271,7 @@ fn run_init_under_lock_on_storage(
         prospective_policy.generation_digest(),
         capacity_issuance.binding(),
         init_limits,
+        None,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
     // The first run is complete, so the log no longer resumes genesis: the
@@ -2283,22 +2309,6 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
-    let first_holder_scope_additions = match (
-        start,
-        authority,
-        top_up_signer.as_ref().or(user_key.as_ref()),
-    ) {
-        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
-            first_holder_top_up::run(
-                &opts.app_root,
-                state_lock,
-                &node_key,
-                key,
-                confirm_scope_additions.as_deref(),
-            )?
-        }
-        _ => None,
-    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -2521,6 +2531,7 @@ fn write_init_completion(
     policy_generation_digest: &str,
     expected_capacity_account: &crate::native_capacity::NativeCapacityAccountBinding,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    rotation: Option<RotationSeal>,
 ) -> Result<()> {
     if let Some(limits) = &offline_limits {
         limits.validate()?;
@@ -2553,8 +2564,12 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         offline_limits,
-        active_selection_digest: carried_active_selection_digest(app_root)?,
+        active_selection_digest: match &rotation {
+            Some(seal) => seal.active_selection.clone(),
+            None => carried_active_selection_digest(app_root)?,
+        },
         authority: signer.authority()?,
+        rotation: rotation.map(|seal| seal.record),
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2629,6 +2644,7 @@ pub fn prepare_prospective_init_completion(
             grant_digest: input.grant_digest,
         },
         active_selection_digest: input.active_selection_digest,
+        rotation: None,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2766,6 +2782,87 @@ pub(crate) fn seal_current_init_completion_with_limits(
     operator: Option<&str>,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
+    seal_completion(
+        app_root,
+        expected_policy_generation_digest,
+        signer,
+        operator,
+        offline_limits,
+        None,
+    )
+}
+
+/// The completion a key rotation reseals, naming the new operator and
+/// recording the rotation's position in the authority log.
+pub(crate) fn seal_rotation_completion(
+    app_root: &Path,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    new_operator: &str,
+    rotation: RotationSeal,
+) -> Result<()> {
+    let limits = rotation.limits;
+    seal_completion(
+        app_root,
+        None,
+        signer,
+        Some(new_operator),
+        limits,
+        Some(rotation),
+    )
+}
+
+/// What a rotation's reseal records beside the new operator: where the log
+/// holds the rotation, and what the completion in force carried. The
+/// completion in force is read before the rotation moves the grant that signed
+/// it, since a read verifies the signer's grant.
+pub(crate) struct RotationSeal {
+    record: root_judgement::RotationRecord,
+    limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    active_selection: Option<String>,
+}
+
+impl RotationSeal {
+    /// The facts the completion in force carries.
+    pub(crate) fn carried(
+        app_root: &Path,
+        request_digest: &str,
+    ) -> Result<(
+        Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+        Option<String>,
+    )> {
+        Ok((
+            sealed_limits(read_sealed_completion_resuming(
+                app_root,
+                Some(request_digest),
+            )?)?,
+            read_sealed_completion_resuming(app_root, Some(request_digest))?
+                .and_then(|sealed| sealed.document.body.active_selection_digest),
+        ))
+    }
+
+    pub(crate) fn new(
+        carried: (
+            Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+            Option<String>,
+        ),
+        record: root_judgement::RotationRecord,
+    ) -> Self {
+        Self {
+            record,
+            limits: carried.0,
+            active_selection: carried.1,
+        }
+    }
+}
+
+fn seal_completion(
+    app_root: &Path,
+    expected_policy_generation_digest: Option<&str>,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    operator: Option<&str>,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    rotation: Option<RotationSeal>,
+) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
         (None, crate::apply_authority::DocumentSigner::Key(judged)) => {
@@ -2818,6 +2915,7 @@ pub(crate) fn seal_current_init_completion_with_limits(
         generation.digest(),
         &capacity_account,
         offline_limits,
+        rotation,
     )
 }
 
@@ -3003,6 +3101,16 @@ struct SealedCompletion {
 }
 
 fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
+    read_sealed_completion_resuming(app_root, None)
+}
+
+/// [`read_sealed_completion`] for a rotation that is finishing the request
+/// `resuming`: a key root whose key that rotation retired is judged by the
+/// rotation's own entry in the log, once its grant is gone.
+fn read_sealed_completion_resuming(
+    app_root: &Path,
+    resuming: Option<&str>,
+) -> Result<Option<SealedCompletion>> {
     let path = init_completion_path(app_root);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -3028,10 +3136,8 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
     let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
         .context("load the pinned node key for init-completion verification")?;
     // The signer was judged when the completion was made. Here only which
-    // key signed it is asked, through every key the registry records, so a
-    // key retired or revoked since still verifies what it signed.
-    let registry = crate::apply_authority::RegistryKeys::load(app_root)?;
-    let lineage_lookup = |fingerprint: &str| registry.resolve(fingerprint);
+    // key signed it is asked, from the signer's grant and the authority log,
+    // so a key retired since still verifies what it signed.
     if document.body.previous_completion_digest.is_none() {
         // A root a key signed is trusted only with the node's seal: the node
         // writes it when it installs the completion.
@@ -3045,6 +3151,33 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             document.update_proof.is_none(),
             "a root completion cannot carry an update proof"
         );
+        let signer = match root_judgement::root_signer(
+            app_root,
+            &node_key,
+            &document.body.authority,
+            document.request.as_ref(),
+            document.body.rotation.as_ref(),
+        ) {
+            Ok(signer) => signer,
+            Err(refusal) => match (&document.body.authority, resuming) {
+                (
+                    crate::apply_authority::Authority::Key {
+                        key_fingerprint,
+                        grant_digest,
+                    },
+                    Some(request_digest),
+                ) => Some(root_judgement::retired_by_rotation(
+                    app_root,
+                    &node_key,
+                    key_fingerprint,
+                    grant_digest,
+                    request_digest,
+                )
+                .map_err(|resumed| resumed.context(format!("{refusal:#}")))?),
+                _ => return Err(refusal),
+            },
+        };
+        let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,
@@ -3052,7 +3185,7 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             document.request.as_ref(),
             &crate::apply_authority::Acceptance {
                 node_key: &node_key,
-                operator_key: &lineage_lookup,
+                operator_key: &signer_lookup,
                 operations: COMPLETION_OPERATIONS,
                 allow_node_alone: true,
                 claimed_operator: &document.body.operator_fingerprint,
@@ -3065,7 +3198,6 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             &path,
             &bytes,
             &node_key,
-            &lineage_lookup,
             COMPLETION_OPERATIONS,
         )?;
     }
@@ -3105,7 +3237,13 @@ fn chosen_offline_limits(
 pub fn sealed_offline_limits(
     app_root: &Path,
 ) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
-    let Some(sealed) = read_sealed_completion(app_root)? else {
+    sealed_limits(read_sealed_completion(app_root)?)
+}
+
+fn sealed_limits(
+    sealed: Option<SealedCompletion>,
+) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
+    let Some(sealed) = sealed else {
         return Ok(None);
     };
     if let Some(limits) = &sealed.document.body.offline_limits {
@@ -8213,6 +8351,71 @@ mod tests {
             ),
             "a request signed by the new operator is judged by the recorded limits"
         );
+    }
+
+    /// The rotation died after the old grant moved and before the reseal: the
+    /// old completion's key has no grant now. A rerun judges it by this
+    /// request's own rotation entry, finishes, and the node verifies.
+    #[test]
+    fn an_operator_rotation_killed_after_the_grant_moved_is_finished_by_a_rerun() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let prepared = crate::key_rotation::prepare_rotation_stating(
+            &state,
+            crate::key_rotation::RotatedKey::Operator,
+            Some(ryeos_engine::trust::KeyCustody::File),
+        )
+        .unwrap();
+        let request_digest = "2".repeat(64);
+        let new_operator = lillux::crypto::load_signing_key(
+            &crate::key_rotation::RotatedKey::Operator
+                .staged_dir(&ryeos_engine::roots::RuntimeRoot::new(state.clone()))
+                .join("next")
+                .join("private_key.pem"),
+        )
+        .unwrap();
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        // The run reaches the grant move and stops there.
+        crate::key_rotation::reissue_operator_grant(
+            &state,
+            &lock,
+            &node_key,
+            &new_operator.public_key(),
+            &prepared.old_fingerprint,
+            &request_digest,
+            Some(ryeos_engine::trust::KeyCustody::File),
+        )
+        .unwrap();
+        let before_rerun = RotationSeal::carried(&state, &"3".repeat(64))
+            .expect_err("a request that logged no rotation finds no signer for the old root");
+        assert!(
+            format!("{before_rerun:#}").contains("completion_root_signer_unrecorded"),
+            "{before_rerun:#}"
+        );
+        crate::key_rotation::rotate(
+            crate::key_rotation::RotatedKey::Operator,
+            crate::key_rotation::RotationRequest {
+                app_root: &state,
+                state_lock: &lock,
+                node_key: &node_key,
+                request_digest: &request_digest,
+                signer_fingerprint: &prepared.old_fingerprint,
+                signer: crate::apply_authority::DocumentSigner::Node(&node_key),
+                statement: std::str::from_utf8(&prepared.statement).unwrap(),
+                genesis: prepared.genesis.as_deref(),
+            },
+        )
+        .expect("the rerun finishes the rotation");
+        drop(lock);
+        verify_init_completion(&state)
+            .expect("the node verifies its completion")
+            .expect("a completion");
     }
 
     #[test]

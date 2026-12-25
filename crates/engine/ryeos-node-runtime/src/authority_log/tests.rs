@@ -811,3 +811,47 @@ fn the_grants_directory_is_the_one_the_layout_builds_relative_to_an_app_root() {
     assert_eq!(root.join(&relative), built);
     assert!(relative.is_relative());
 }
+
+#[test]
+fn a_rotation_ends_the_retired_grant_and_keeps_the_new_one_findable() {
+    let node = node();
+    let mut log = node.open(10);
+    append(
+        &node,
+        &mut log,
+        10,
+        "genesis_grant",
+        grant_act("fp:old", 2, Some(1)),
+    );
+    let directory = super::grant_keep::grants_dir();
+    let file = |name: &str, change: &str, before: Option<u64>, after: Option<u64>| {
+        serde_json::json!({
+            "file": directory.join(format!("{name}.toml")),
+            "change": change,
+            "before": before.map(digest),
+            "after": after.map(digest),
+        })
+    };
+    // A rotation removes the old key's grant file and puts the new key's.
+    append(
+        &node,
+        &mut log,
+        20,
+        crate::act_applier::ROTATE_KIND,
+        Body {
+            actor: identity(1),
+            subject: Some(identity(2)),
+            act: serde_json::json!({
+                "retired": "fp:old",
+                "issued": "fp:new",
+                "files": [file("old", "remove", Some(1), None), file("new", "put", None, Some(2))],
+            }),
+            before: None,
+            after: Some(digest(2)),
+        },
+    );
+    append(&node, &mut log, 6_000, "policy_change", act(1, None, 91));
+    trim_at(&node, &mut log, 100, 1_000, 7_000);
+    assert_eq!(found(&log, 1), None);
+    assert!(found(&log, 2).is_some());
+}
