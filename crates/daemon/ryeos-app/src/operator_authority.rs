@@ -422,6 +422,7 @@ fn current_grant(
     tracing::warn!(
         subject,
         fingerprint,
+        file = %format!("{fingerprint}.toml"),
         directory = %directory.display(),
         directory_present,
         "no current grant for the key"
