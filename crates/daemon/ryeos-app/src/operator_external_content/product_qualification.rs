@@ -455,6 +455,9 @@ pub async fn prove_with_project_context_resolver(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationEvidence> {
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || prove_blocking(state, context, request, resolver))
         .await
@@ -478,6 +481,9 @@ pub async fn qualify_with_project_context_resolver(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationResponse> {
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || qualify_blocking(state, context, request, resolver))
         .await

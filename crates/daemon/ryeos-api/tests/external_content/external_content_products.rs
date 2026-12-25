@@ -644,9 +644,10 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
     malformed.authenticated_origin_site_id = Some(REMOTE_ORIGIN.to_owned());
     malformed.fingerprint = "fp:not-a-hash".to_owned();
     for context in [foreign, remote, unverified, remote_node, malformed] {
-        let foreign_key = context.fingerprint == format!("fp:{}", "f".repeat(64));
-        if foreign_key {
-            let qualification = external_content_products::qualify(
+        if context.verified && context.fingerprint == fixture.context.fingerprint {
+            continue;
+        }
+        let qualification = external_content_products::qualify(
             ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
                 witness_hash: fixture.witness_hash.clone(),
                 witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
@@ -657,14 +658,15 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
             context.clone(),
             Arc::clone(&fixture.state),
         ).await.unwrap_err();
-            // The gate judges the capability; what the service itself still
-            // refuses is a witness the context's key does not own.
-            let qualification_error = format!("{qualification:#}");
-            assert!(
-                qualification_error.contains("not owned by the key it was loaded for"),
-                "{qualification_error}"
-            );
-        }
+        // The gate judges the capability; what the service itself still
+        // refuses is a context that is not verified and a witness the
+        // context's key does not own.
+        let qualification_error = format!("{qualification:#}");
+        assert!(
+            qualification_error.contains("verified")
+                || qualification_error.contains("not owned by the key it was loaded for"),
+            "{qualification_error}"
+        );
         // Compose and import no longer ask who the caller is: the service
         // gate judges the capability at the witness's owner. A call whose
         // context is not verified is still refused by the handler itself.
