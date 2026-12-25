@@ -503,7 +503,10 @@ async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
     );
     assert!(done.status.success(), "{}", printed(&done));
     let before: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
-    let operator_key = operator_key_path(&b);
+    // The client refuses a key inside the node's own state, so the operator
+    // selects a copy held outside it.
+    let operator_key = _keys.path().join("operator-copy.pem");
+    std::fs::copy(operator_key_path(&b), &operator_key).expect("copy the operator key");
     let rotated = stopped_node_command(&b, &operator_key, &["node", "operator", "rotate"]);
     assert!(rotated.status.success(), "{}", printed(&rotated));
     let after: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
