@@ -214,6 +214,9 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
         "{planted:?}"
     );
     let planted_bytes = registration_bytes(&app_root);
+    // What each step did to the registrations, reported at the end whether or
+    // not it was as expected, so one run shows the whole order.
+    let mut notes = vec![format!("planted: {planted:?}")];
 
     // Without the top-up the command is refused, with the typed code and the
     // missing scope.
@@ -234,22 +237,53 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     let shown = report(&init(&app_root, &home, None));
     let list = &shown["first_holder_scope_additions"];
     assert_eq!(list["applied"], false, "{shown}");
-    assert_eq!(registration_bytes(&app_root), planted_bytes, "a bare init");
+    notes.push(format!(
+        "after a bare init: {:?}; bytes {}",
+        registration_paths(&app_root),
+        if registration_bytes(&app_root) == planted_bytes {
+            "unchanged"
+        } else {
+            "CHANGED"
+        }
+    ));
     let digest = list["confirmation"].as_str().unwrap().to_owned();
     let added = report(&init(&app_root, &home, Some(&digest)));
     assert_eq!(
         added["first_holder_scope_additions"]["applied"], true,
         "{added}"
     );
-    assert_eq!(
-        registration_bytes(&app_root),
-        planted_bytes,
-        "the confirmed init"
-    );
+    notes.push(format!(
+        "after the confirmed init: {:?}; bytes {}",
+        registration_paths(&app_root),
+        if registration_bytes(&app_root) == planted_bytes {
+            "unchanged"
+        } else {
+            "CHANGED"
+        }
+    ));
+    // An init with a source reinstalls each bundle and republishes its
+    // registration, so on a renamed node it points them at the new root; the
+    // re-issue then has nothing left to move.
+    let init_repointed = registration_paths(&app_root)
+        .iter()
+        .all(|path| path.contains("/.ryeos/"));
 
     // The command now runs with the node's own key and moves each path.
     let done = reissue(&app_root, &home);
     assert!(done.status.success(), "{}", printed(&done));
+    let reissued: Value = serde_json::from_slice(&done.stdout)
+        .unwrap_or_else(|error| panic!("re-issue printed no JSON ({error}): {}", printed(&done)));
+    notes.push(format!("the re-issue reported: {reissued}"));
+    assert!(
+        init_repointed,
+        "init left registrations under the old directory:\n{}",
+        notes.join("\n")
+    );
+    assert!(
+        reissued["reissued"].as_array().unwrap().is_empty(),
+        "the re-issue moved registrations init had already moved:\n{}",
+        notes.join("\n")
+    );
     let moved = registration_paths(&app_root);
     assert_eq!(moved.len(), planted.len());
     assert!(
@@ -288,6 +322,8 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     assert!(running, "the node never read running");
     assert!(stopped.status.success(), "{}", printed(&stopped));
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+    notes.push(format!("after the re-issue: {moved:?}"));
+    println!("{}", notes.join("\n"));
 }
 
 fn registration_bytes(app_root: &Path) -> Vec<(String, Vec<u8>)> {
