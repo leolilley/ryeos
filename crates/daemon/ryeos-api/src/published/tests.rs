@@ -226,6 +226,9 @@ fn the_gate_reads_the_no_key_role_again_for_every_request() {
     };
 
     write(&[]);
+    if let Err(error) = crate::routes::invokers::none_invocation::no_key_grant_now(&state) {
+        panic!("the planted no-key role is unreadable: {error:?}");
+    }
     assert!(gate::require(&state, PublishedRoute::List).is_ok());
     assert!(gate::require(&state, PublishedRoute::Index).is_ok());
 
