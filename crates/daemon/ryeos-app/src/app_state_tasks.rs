@@ -254,6 +254,32 @@ impl AppStateTasks {
             .collect()
     }
 
+    /// The live tasks' labels grouped with a count each, in first-seen order,
+    /// at most `max_groups` groups and then "and N more": a bounded line for a
+    /// record a person reads (`runtime.get_thread x3, runtime.mark_running`).
+    pub fn live_label_summary(&self, max_groups: usize) -> String {
+        let mut groups: Vec<(String, usize)> = Vec::new();
+        for label in self.live_labels() {
+            match groups.iter_mut().find(|(seen, _)| *seen == label) {
+                Some((_, count)) => *count += 1,
+                None => groups.push((label, 1)),
+            }
+        }
+        let hidden = groups.len().saturating_sub(max_groups);
+        let mut parts: Vec<String> = groups
+            .into_iter()
+            .take(max_groups)
+            .map(|(label, count)| match count {
+                1 => label,
+                count => format!("{label} x{count}"),
+            })
+            .collect();
+        if hidden > 0 {
+            parts.push(format!("and {hidden} more"));
+        }
+        parts.join(", ")
+    }
+
     pub fn live(&self) -> usize {
         self.inner
             .counts
@@ -342,6 +368,29 @@ mod tests {
         release.send(()).expect("task is waiting");
         handle.await.expect("task finished");
         assert!(owners.live_labels().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_live_summary_groups_counts_and_caps() {
+        let owners = AppStateTasks::default();
+        let (release, _) = tokio::sync::broadcast::channel::<()>(1);
+        let mut handles = Vec::new();
+        for label in ["a", "b", "a", "c", "a", "d"] {
+            let mut gate = release.subscribe();
+            handles.push(
+                owners
+                    .spawn_labelled(label, async move {
+                        let _ = gate.recv().await;
+                    })
+                    .expect("open tracker admits"),
+            );
+        }
+        assert_eq!(owners.live_label_summary(8), "a x3, b, c, d");
+        assert_eq!(owners.live_label_summary(2), "a x3, b, and 2 more");
+        drop(release);
+        for handle in handles {
+            handle.await.expect("task finished");
+        }
     }
 
     #[cfg(feature = "crash-qualification-test-support")]

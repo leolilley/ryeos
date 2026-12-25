@@ -272,6 +272,12 @@ impl NativeFinalizerAttempts {
     }
 }
 
+/// How many groups of late tasks the custody record names before "and N more".
+/// A starting value drafted from the few tasks seen live at a shutdown join
+/// (one in every observed refusal); it bounds the record, it is not a tuning
+/// knob.
+const LATE_TASK_GROUPS_NAMED: usize = 8;
+
 /// Secret-free snapshot of which composition owners remain when bounded
 /// finalization cannot continue. This contains custody-presence facts only;
 /// it deliberately excludes paths, identifiers, errors, credentials and data.
@@ -492,8 +498,9 @@ struct DaemonSelectedComposition {
     services_drained: bool,
     native_closed_store: Option<state_store::ClosedLiveStateStore>,
     native_outside_store: Option<state_store::LiveStateStoreOutsideCustody>,
-    /// Labels of the tracked tasks still live when the shutdown join ended.
-    late_state_tasks: Vec<String>,
+    /// The tracked tasks still live when the shutdown join ended, grouped and
+    /// counted, as the custody record states them.
+    late_state_tasks: Option<String>,
     native_prepared_registry:
         Option<lillux_sqlite::original_physical_custody::OriginalPhysicalRegistry>,
     native_store_close_failure: Option<state_store::LiveStateStoreCloseFailure>,
@@ -586,7 +593,7 @@ impl DaemonSelectedComposition {
             services_drained: false,
             native_closed_store: None,
             native_outside_store: None,
-            late_state_tasks: Vec::new(),
+            late_state_tasks: None,
             native_prepared_registry: None,
             native_store_close_failure: None,
             native_reservation_close_failure: None,
@@ -2775,14 +2782,7 @@ impl DaemonSelectedComposition {
         } else {
             String::new()
         };
-        let late = if self.late_state_tasks.is_empty() {
-            None
-        } else {
-            Some(format!(
-                "state tasks still live at the shutdown join: {}",
-                self.late_state_tasks.join(", ")
-            ))
-        };
+        let late = self.late_tasks_note();
         let detail = format!("{custody}; {killed}{holders}");
         let detail = match &late {
             Some(late) => format!("{detail}; {late}"),
@@ -2810,6 +2810,13 @@ impl DaemonSelectedComposition {
     /// action. Best-effort: the exit proceeds either way and each outcome is
     /// logged. Unresolved custody can also end a graceful stop; its operator
     /// already set the service down, so this repeats that state.
+    /// What the custody record says held the shutdown join, if anything did.
+    fn late_tasks_note(&self) -> Option<String> {
+        self.late_state_tasks
+            .as_ref()
+            .map(|tasks| format!("state tasks still live at the shutdown join: {tasks}"))
+    }
+
     fn inhibit_supervised_restart(&mut self, reason: &str) {
         self.inhibit_supervised_restart_with_detail(reason, None);
     }
@@ -6298,7 +6305,12 @@ async fn run(
                 ))
                 .await;
             if state_tasks_left != 0 {
-                composition.late_state_tasks = startup.uds_state().state_tasks().live_labels();
+                composition.late_state_tasks = Some(
+                    startup
+                        .uds_state()
+                        .state_tasks()
+                        .live_label_summary(LATE_TASK_GROUPS_NAMED),
+                );
                 tracing::error!(
                     state_tasks_left,
                     late_state_tasks = ?composition.late_state_tasks,
@@ -10313,7 +10325,7 @@ mod selected_composition_tests {
                 services_drained: false,
                 native_closed_store: None,
                 native_outside_store: None,
-                late_state_tasks: Vec::new(),
+                late_state_tasks: None,
                 native_prepared_registry: None,
                 native_store_close_failure: None,
                 native_reservation_close_failure: None,
@@ -10435,6 +10447,33 @@ mod selected_composition_tests {
                 .unwrap_or_default()
                 .contains("requires accounting: fixture"),
             "{inhibition:?}"
+        );
+    }
+
+    #[test]
+    fn the_custody_record_names_the_tasks_that_held_the_shutdown_join() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let state_dir = composition
+            .lifecycle_exit
+            .as_ref()
+            .unwrap()
+            .state_dir
+            .clone();
+        assert!(composition.late_tasks_note().is_none());
+        composition.late_state_tasks =
+            Some("runtime.spawn_follow_child x2, uds:unrouted".to_owned());
+        let note = composition.late_tasks_note();
+        composition
+            .inhibit_supervised_restart_with_detail("native_custody_unresolved", note.as_deref());
+        let record = lifecycle_marker::read_restart_inhibition(&state_dir)
+            .unwrap()
+            .expect("the inhibition is recorded");
+        assert_eq!(record.reason, "native_custody_unresolved");
+        let detail = record.detail.expect("the record carries its detail");
+        assert!(
+            detail.contains("runtime.spawn_follow_child x2, uds:unrouted"),
+            "{detail}"
         );
     }
 

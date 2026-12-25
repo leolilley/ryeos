@@ -81,7 +81,7 @@ pub(super) async fn handle_connection(
         // shutdown joins before it closes the scheduler database and the live
         // Store: a detached owner would otherwise keep a clone of both alive.
         let request_owner = state.state_tasks().spawn_labelled(
-            request.method.clone(),
+            super::owner_label::request_owner_label(&request.method),
             tracing::Instrument::instrument(
                 async move {
                     let _frame_permit = frame_permit;
