@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:cca77c2268806ba4bc3110667011ea7ff7d29d584afaa6ac0028d070a6259212:ed25519.2kwZY9nw+E/qQHiKzPDCurrXPKvn3RdxrX25R6WY3nrf5rbXfQNLzkIeTM1/ak46DQlN+jdKndK92Ld9c3+QCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:b6ed5470038e3ab10402f02bf55290c1bd72bdbe1652c5f6f3288de6aa09e301:ed25519.zsXJPVYiHBAc8wSO/5EzPIOitj5dKSU4YdADUZcnRxYwr7vVb64eW4MN9gq8bavUBnbBJocqui07mHQa8nPiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -94,7 +94,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -157,68 +157,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      bundle-release:
-        - ryeos.execute.config.bundle-release/execution-environment-products
-        - ryeos.execute.config.bundle-release/execution-tool-products
-        - ryeos.execute.config.bundle-release/native-qualification
-        - ryeos.execute.config.bundle-release/portable-qualification
-        - ryeos.execute.config.release-execution/core-seed-build-products
-        - ryeos.execute.config.release-execution/core-seed-capture-products
-        - ryeos.execute.config.release-execution/native-build-products
-        - ryeos.execute.config.release-execution/portable-build-products
-        - ryeos.execute.config.release-execution/portable-signed-capture-products
-        - ryeos.execute.config.release-execution/signed-capture-products
-        - ryeos.execute.config.release-execution/substrate-build-products
-        - ryeos.execute.service.bundle-release/authority-calibrate
-        - ryeos.execute.service.bundle-release/authority-measure
-        - ryeos.execute.service.bundle-release/bootstrap
-        - ryeos.execute.service.bundle-release/catalog-remote-publish
-        - ryeos.execute.service.bundle-release/catalog-request-publication
-        - ryeos.execute.service.bundle-release/core-seed-build
-        - ryeos.execute.service.bundle-release/core-seed-capture
-        - ryeos.execute.service.bundle-release/core-seed-inspect
-        - ryeos.execute.service.bundle-release/core-seed-qualify
-        - ryeos.execute.service.bundle-release/generation-build
-        - ryeos.execute.service.bundle-release/generation-capture
-        - ryeos.execute.service.bundle-release/generation-finalize
-        - ryeos.execute.service.bundle-release/generation-qualify
-        - ryeos.execute.service.bundle-release/genesis-set-compose
-        - ryeos.execute.service.bundle-release/input-inspect
-        - ryeos.execute.service.bundle-release/request-authorization
-        - ryeos.execute.service.bundle-release/request-tree-signing
-        - ryeos.execute.service.bundle-release/set-compose
-        - ryeos.execute.service.bundle-release/status
-        - ryeos.execute.service.bundle-release/submit
-        - ryeos.execute.service.bundle-release/substrate-build
-        - ryeos.execute.service.bundle-release/substrate-qualify
-        - ryeos.execute.service.bundle-release/substrate-release-authorization
-        - ryeos.execute.service.bundle-release/substrate-release-finalize
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/native-build
-        - ryeos.execute.tool.ryeos/bundle-release/native-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-build
-        - ryeos.execute.tool.ryeos/bundle-release/portable-qualify
-        - ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/signed-capture
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-build
-        - ryeos.execute.tool.ryeos/bundle-release/substrate-qualify
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      environment-qualification: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
   execution:
     schema: 4
     max_live_fanout: 8
@@ -305,12 +243,24 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -674,7 +624,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -725,6 +675,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

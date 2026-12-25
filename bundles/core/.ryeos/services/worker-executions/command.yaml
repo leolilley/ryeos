@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T00:01:55Z:4138aeddf2974d1ba6f1f4d688194ddb99137189cd8ccdfc26df5a6e509017ca:ed25519.IBIO9cYtYsaGLwL5GUhWNvg0NkB5lG1kTKJsgj60DTwf5f76gt0es9zWq6nLMzoJZJR+qkmaHIgLyuy8iJAgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T10:27:52Z:b80416e538d4f215ea923e716f7e4e52cfc557f4ed296e44b2fd465b579c63cb:ed25519.M4x8PEeqx0stYCbDx8+fwHp+PSGHGa7kH5SXlEXipUIbVxfmBnbvTgU6DZ47sUW+FptR61Wv3ag7hZOemlFLBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
 owner:
@@ -17,8 +17,8 @@ capability_by_value:
   declared_by: {resolver: session_route, record_field: chain_root_id}
   applies: always
   cases:
-    - {value: interrupt, adds: ryeos.act.thread.interrupt}
-    - {value: followup, adds: ryeos.act.thread.followup}
+    - {value: interrupt, adds: ryeos.act.thread.interrupt, must_be_named: false}
+    - {value: followup, adds: ryeos.act.thread.followup, must_be_named: false}
     - {value: none, adds: nothing}
   other_value: refused
   absent: refused

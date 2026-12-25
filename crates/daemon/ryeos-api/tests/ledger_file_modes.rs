@@ -31,7 +31,7 @@ fn journals_are_owner_only_under_a_permissive_umask() {
     policy.routes.insert(
         "public/front".into(),
         ryeos_node_runtime::node_policy::sections::public_routes::PublicRouteLimits {
-            daily_bytes: 1_000_000,
+            daily_bytes: Some(1_000_000),
             concurrent_max: 1,
         },
     );

@@ -15,8 +15,8 @@ use ryeosd::test_support as common;
 
 use common::DaemonHarness;
 use common::fast_fixture::{
-    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_config_fixture_bundle,
-    register_workflow_bundles, set_fixture_bundle_modes,
+    FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+    set_fixture_bundle_modes,
 };
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
@@ -825,7 +825,7 @@ fn plant_bundle(
             FAST_FIXTURE_TIME,
         ),
     )?;
-    authorize_fixture_bundle(state_path, name, &fixture.node)
+    Ok(())
 }
 
 async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {

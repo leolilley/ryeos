@@ -648,6 +648,24 @@ pub fn print_command_help(
     Ok(())
 }
 
+/// Help for a command the node set aside because no admission record lists
+/// it: what it is, which bundle it belongs to, and the repair.
+fn set_aside_command_help(
+    command_tokens: &[String],
+    snapshot: &NodeConfigSnapshot,
+) -> Option<crate::tty::Document> {
+    let command =
+        ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, command_tokens)?;
+    let mut document =
+        crate::tty::Document::titled(format!("ryeos {} is set aside", command.tokens.join(" ")));
+    let mut why = crate::tty::Section::named("not admitted");
+    why.rows
+        .push(crate::tty::Row::text(command.set_aside_text()));
+    document.sections.push(why);
+    document.hints.push(crate::tty::Hint::new(command.fix()));
+    Some(document)
+}
+
 pub(crate) fn build_command_help(
     command_tokens: &[String],
     help: &crate::help_source::HelpCommands,
@@ -696,13 +714,17 @@ pub(crate) fn build_command_help(
     }
     if let Some(node) = node
         && let Ok(snapshot) = crate::node_descriptors::load_verified_snapshot(node.app_root)
-        && let Some(document) = build_installed_command_help(
+    {
+        if let Some(document) = build_installed_command_help(
             command_tokens,
             &snapshot.commands,
             Some((node, &snapshot)),
-        )
-    {
-        return document;
+        ) {
+            return document;
+        }
+        if let Some(document) = set_aside_command_help(command_tokens, &snapshot) {
+            return document;
+        }
     }
     if let Some(document) = build_installed_command_help(command_tokens, &help.commands, None) {
         return document;
@@ -1309,10 +1331,80 @@ mod tests {
     use ryeos_app::node_config::NodeConfigSnapshot;
     use std::path::PathBuf;
 
+    fn snapshot_with_a_set_aside_command() -> NodeConfigSnapshot {
+        NodeConfigSnapshot {
+            stale_bindings: Vec::new(),
+            unadmitted_commands: vec![ryeos_app::node_config::UnadmittedCommand {
+                bundle: "core".into(),
+                item: "status".into(),
+                tokens: vec!["status".into()],
+                required_caps: vec!["ryeos.register.command.status".into()],
+                file: "status.yaml".into(),
+                digest: "d".into(),
+            }],
+            external_execution: Vec::new(),
+            runtime_snapshot_production: Vec::new(),
+            guest_runtime_materialization: Vec::new(),
+            runtime_snapshot_qualification: Vec::new(),
+            bundles: Vec::new(),
+            routes: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
+    // A node started before `ryeos init` has admitted nothing: help and
+    // dispatch say the command is set aside, which bundle's item it is and
+    // what repairs it, rather than that no such command exists. No admit
+    // step runs here.
+    #[test]
+    fn help_names_a_set_aside_command_its_bundle_and_the_repair() {
+        let snapshot = snapshot_with_a_set_aside_command();
+        let document = set_aside_command_help(&["status".to_owned()], &snapshot)
+            .expect("the set-aside command has help");
+        let shown = format!("{document:?}");
+        assert!(
+            shown.contains("is set aside")
+                && shown.contains("bundle `core`")
+                && shown.contains("bundle_command_not_admitted")
+                && shown.contains("ryeos init")
+                && shown.contains("ryeos bundle install")
+                && shown.contains("ryeos doctor"),
+            "{shown}"
+        );
+        assert!(set_aside_command_help(&["other".to_owned()], &snapshot).is_none());
+    }
+
+    #[test]
+    fn the_longest_set_aside_command_the_user_typed_is_the_one_named() {
+        let mut snapshot = snapshot_with_a_set_aside_command();
+        let mut deeper = snapshot.unadmitted_commands[0].clone();
+        deeper.item = "thread-list".into();
+        deeper.tokens = vec!["thread".into(), "list".into()];
+        let mut shallow = deeper.clone();
+        shallow.item = "thread".into();
+        shallow.tokens = vec!["thread".into()];
+        snapshot.unadmitted_commands = vec![shallow, deeper];
+        let typed = ["thread".to_owned(), "list".to_owned()];
+        let named =
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, &typed)
+                .expect("one is named");
+        assert_eq!(named.item, "thread-list");
+        let help = set_aside_command_help(&typed, &snapshot).expect("help names it");
+        assert!(format!("{help:?}").contains("thread list"), "{help:?}");
+        let only = ["thread".to_owned()];
+        assert_eq!(
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, &only)
+                .unwrap()
+                .item,
+            "thread"
+        );
+    }
+
     #[test]
     fn installed_help_reads_command_and_effective_item_metadata() {
         let snapshot = NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),

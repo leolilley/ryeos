@@ -342,6 +342,15 @@ pub(super) async fn run_init_command_planned(
             crate::tty::Row::key_value("vault", report.vault_pubkey_fingerprint),
             crate::tty::Row::key_value("bundles", report.bundles_installed.join(", ")),
         ];
+        for left in &report.bundles_not_admitted {
+            status.rows.push(crate::tty::Row::key_value(
+                "commands not admitted",
+                format!(
+                    "{}: {} ({}); {}",
+                    left.bundle, left.code, left.reason, left.repair
+                ),
+            ));
+        }
         if let Some(replacement) = &report.substrate_image_replacement {
             status.rows.push(crate::tty::Row::key_value(
                 "substrate image",

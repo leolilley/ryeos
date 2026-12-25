@@ -305,9 +305,9 @@ fn add_required(
     use ryeos_app::service_capability_clause::Requires;
     match clause.requires(value) {
         Requires::Nothing => {}
-        Requires::Capability(capability) => {
-            if !needed.contains(capability) {
-                needed.push(capability.clone());
+        Requires::Capability(added) => {
+            if !needed.contains(&added.capability) {
+                needed.push(added.capability.clone());
             }
         }
         Requires::Refused => {
@@ -490,6 +490,25 @@ fn judge_grant(
                     && matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
             {
                 DispatchError::NotFound
+            }
+            // A capability the item declares must be named, with a refusal
+            // code of its own, is answered with that code.
+            Refusal::Grant(ref grant)
+                if terms.named.iter().any(|added| {
+                    added.refusal_code.is_some() && grant.required == [added.capability.clone()]
+                }) =>
+            {
+                let named = terms
+                    .named
+                    .iter()
+                    .find(|added| grant.required == [added.capability.clone()])
+                    .expect("matched above")
+                    .refusal();
+                DispatchError::StructuredService {
+                    code: named.code,
+                    status: named.status,
+                    body: named.body,
+                }
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),

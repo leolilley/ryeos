@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:1d462c5ef2e665ad3bb813b5c3bcda4611fa3e58c407976a7e7c7ece671531c5:ed25519.53isPcJdc0hd/goegBhY4CQAopvVSlq+3lGYpWWTySG+/LvtM3W0LOPYKoYLkqbE8k1FGymzO/u7MFGiCNEBAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:15Z:b2cfedca1596feb16d4defdc7cfc8c858749f3d9b8177a628a1f7c7afc6c4787:ed25519.58kpMdO1eZcsrD68mQwL2GmYzSJVkJBMpsHvbtHuLe+R4lTqJ5OReRjdp4bJ9KnsoymCy4xfJlkRH0vOIliiDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -100,7 +100,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -168,31 +168,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      browser: []
-      codex:
-        - ryeos.register.command.root.codex
-      opencode: []
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      ryeos-ui: []
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      directive: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
-      ryeos-docs: []
-      web: []
   execution:
     schema: 4
     max_live_fanout: 8
@@ -267,12 +242,33 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/assets:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/index:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/launch:
+        daily_bytes: null
+        concurrent_max: 64
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -698,7 +694,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -749,6 +745,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500
