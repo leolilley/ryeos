@@ -174,6 +174,68 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_node_backup_recovery_key_create" => {
             crate::lifecycle_credential_backup::RecoveryKeyArgs::command()
         }
+        "lifecycle_node_reset_execution_history" => {
+            crate::lifecycle_commands::ExecutionHistoryResetArgs::command()
+        }
+        "lifecycle_node_reset_execution_history_scratch" => {
+            crate::lifecycle_commands::ExecutionHistoryScratchArgs::command()
+        }
+        "lifecycle_node_reset_authorization" => {
+            crate::lifecycle_commands::NodeAuthResetArgs::command()
+        }
+        "lifecycle_node_authorization_revoke" => {
+            crate::lifecycle_commands::NodeAuthRevokeArgs::command()
+        }
+        "lifecycle_node_authorization_export_revocations" => {
+            crate::lifecycle_credential_backup::ExportArgs::command()
+        }
+        "lifecycle_node_reset_accounting_ledger" => {
+            crate::lifecycle_commands::NodeAccountingLedgerResetArgs::command()
+        }
+        "lifecycle_node_reset_replay_indexes" => {
+            crate::lifecycle_commands::NodeReplayResetArgs::command()
+        }
+        "lifecycle_node_reset_external_content_bindings" => {
+            crate::lifecycle_commands::NodeExternalContentResetArgs::command()
+        }
+        "lifecycle_node_reset_bundle_events" => {
+            crate::lifecycle_commands::NodeBundleEventResetArgs::command()
+        }
+        "lifecycle_node_large_objects_purge_quarantine" => {
+            crate::lifecycle_commands::NodeLargeObjectQuarantinePurgeArgs::command()
+        }
+        "lifecycle_node_reset_policy_generation" => {
+            crate::lifecycle_commands::NodePolicyGenerationResetArgs::command()
+        }
+        "lifecycle_node_capacity_reissue" => {
+            crate::lifecycle_commands::NodeCapacityReissueArgs::command()
+        }
+        "lifecycle_node_capacity_repair_account" => {
+            crate::lifecycle_commands::NodeCapacityRepairAccountArgs::command()
+        }
+        "lifecycle_node_capacity_reanchor" => {
+            crate::lifecycle_commands::NodeCapacityReanchorArgs::command()
+        }
+        "lifecycle_node_offline_operation_facts" => {
+            crate::lifecycle_commands::NodeOfflineFactsArgs::command()
+        }
+        "lifecycle_node_offline_operation_sign" => {
+            crate::lifecycle_offline_operation::SignArgs::command()
+        }
+        "lifecycle_node_offline_operation_submit" => {
+            crate::lifecycle_offline_operation::SubmitArgs::command()
+        }
+        "lifecycle_node_offline_operation_list" => {
+            crate::lifecycle_offline_operation::ListArgs::command()
+        }
+        "lifecycle_node_allow_restart" => {
+            crate::lifecycle_commands::NodeAllowRestartArgs::command()
+        }
+        "lifecycle_node_substrate_digest" => {
+            crate::lifecycle_commands::NodeSubstrateDigestArgs::command()
+        }
+        "lifecycle_node_authority_log_check" => crate::authority_log_check::Args::command(),
+        "lifecycle_node_sign_edit" => crate::node_sign_edit::Args::command(),
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }

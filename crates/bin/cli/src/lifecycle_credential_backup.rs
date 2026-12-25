@@ -78,9 +78,10 @@ pub(crate) struct VerifyArgs {
     name = "ryeos node authorization export-revocations",
     about = "Write a signed export of every revocation the node holds",
     long_about = "Writes a node-signed export of the signer registry and its event chain, every grant tombstone, delegation revocation and principal unpin tombstone. It reads only finished files and runs on a live node. A restore applies it before any grant, so a grant revoked after a backup was taken stays revoked.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExportArgs {
+pub(crate) struct ExportArgs {
     #[arg(long)]
     out: PathBuf,
     #[arg(long)]

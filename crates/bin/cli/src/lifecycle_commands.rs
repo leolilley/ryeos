@@ -71,6 +71,7 @@ mod first_run_plan;
 mod host_setup;
 mod host_setup_derive;
 mod init;
+mod maintenance_items;
 mod node_items;
 mod package_items;
 mod start;
@@ -113,63 +114,8 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
-        tokens: &["node", "authority-log", "check"],
-        summary: "Check the node's authority log against this client's pinned head, and pin the new head",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "sign-edit"],
-        summary: "Sign a node-space role file edited by hand on a stopped node, so the node takes it at its next start",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "offline-operation", "facts"],
-        summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "offline-operation", "sign"],
-        summary: "Sign an offline-operation request against a node's facts, without the node",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "offline-operation", "submit"],
-        summary: "Send a signed offline-operation request to a running node's route, or through this node to a remote with --remote; --stop makes the node apply it at once",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "offline-operation", "list"],
-        summary: "Show what a node has queued, applied and refused as offline operations",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "allow-restart"],
-        summary: "Clear a node's restart inhibition after resolving why it stopped itself",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
         tokens: &["node", "upgrade"],
         summary: "Plan the upgrade of an existing node to newly installed binaries and bundles: read-only detectors, the ordered commands, and a plan digest",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "substrate-digest"],
-        summary: "Print the identity digest (sha256:<hex>) of the native ryeosd and ryeos binaries in a directory; touches no node",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "capacity", "reissue"],
-        summary: "Open the next native-capacity epoch on a stopped node, under the operator key",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "capacity", "repair-account"],
-        summary: "Re-derive a stopped node's torn native-capacity account from its sound redo anchor, under the operator key",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "capacity", "reanchor"],
-        summary: "Anchor a stopped node's native-capacity account at the filesystem its data moved to, under the operator key",
         category: "lifecycle",
     },
     LocalCommandDescriptor {
@@ -216,63 +162,8 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
-        tokens: &["node", "reset", "execution-history"],
-        summary: "Retire the local execution-history epoch",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "execution-history-scratch"],
-        summary: "Clear execution-history reset scratch the next reset cannot settle",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "authorization"],
-        summary: "Discard grants and recreate the local operator authorization",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "authorization", "revoke"],
-        summary: "Revoke an authorized-key grant on a stopped node, leaving a tombstone",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "authorization", "export-revocations"],
-        summary: "Write a node-signed export of every revocation the node holds; runs on a live node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "accounting-ledger"],
-        summary: "Remove an older-format accounting ledger and its anchor under a signed record",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "replay-indexes"],
-        summary: "Discard predecessor graph/provider replay indexes",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
         tokens: &["node", "reissue-registrations"],
         summary: "Re-point bundle registrations at the .ryeos control directory",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "external-content-bindings"],
-        summary: "Discard predecessor external-content bindings",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "bundle-events"],
-        summary: "Retire bundle-event chains written before they were keyed by owner",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "large-objects", "purge-quarantine"],
-        summary: "Discard the damaged large objects scrub quarantined",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "reset", "policy-generation"],
-        summary: "Replace an obsolete node-policy generation",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -464,65 +355,10 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("authority-log")) if argv.get(2).map(String::as_str) == Some("check") => {
-            crate::authority_log_check::run(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("sign-edit")) => {
-            crate::node_sign_edit::run(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
-            run_node_offline_operation_facts_command(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("sign") => {
-            crate::lifecycle_offline_operation::run_sign(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("offline-operation"))
-            if argv.get(2).map(String::as_str) == Some("submit") =>
-        {
-            crate::lifecycle_offline_operation::run_submit(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("list") => {
-            crate::lifecycle_offline_operation::run_list(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("allow-restart")) => {
-            run_node_allow_restart_command(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
         ("node", Some("upgrade")) => {
             crate::node_upgrade::run_node_upgrade_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("substrate-digest")) => {
-            run_node_substrate_digest_command(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("capacity")) if argv.get(2).map(String::as_str) == Some("reissue") => {
-            run_node_capacity_reissue_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("capacity")) if argv.get(2).map(String::as_str) == Some("repair-account") => {
-            run_node_capacity_repair_account_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("capacity")) if argv.get(2).map(String::as_str) == Some("reanchor") => {
-            run_node_capacity_reanchor_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("external-execution"))
@@ -583,56 +419,9 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("execution-history") => {
-            run_execution_history_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset"))
-            if argv.get(2).map(String::as_str) == Some("execution-history-scratch") =>
-        {
-            run_execution_history_scratch_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("authorization") => {
-            run_node_auth_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("authorization")) if argv.get(2).map(String::as_str) == Some("revoke") => {
-            run_node_auth_revoke_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("accounting-ledger") => {
-            run_node_accounting_ledger_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("replay-indexes") => {
-            run_node_replay_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset"))
-            if argv.get(2).map(String::as_str) == Some("external-content-bindings") =>
-        {
-            run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
         ("node", Some("reissue-registrations")) => {
             crate::reissue_registrations_command::run(&argv[2..], console)
                 .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("bundle-events") => {
-            run_node_bundle_event_reset_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("large-objects"))
-            if argv.get(2).map(String::as_str) == Some("purge-quarantine") =>
-        {
-            run_node_large_object_quarantine_purge_command(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("reset")) if argv.get(2).map(String::as_str) == Some("policy-generation") => {
-            run_node_policy_generation_reset_command(&argv[3..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("bundle-state"))
@@ -695,13 +484,6 @@ pub async fn try_dispatch(
         }
         ("project", Some(verb @ ("register" | "unregister" | "move"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("authorization"))
-            if argv.get(2).map(String::as_str) == Some("export-revocations") =>
-        {
-            crate::lifecycle_credential_backup::run_export_revocations(&argv[3..], console)
-                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
@@ -817,9 +599,10 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
     name = "ryeos node reset policy-generation",
     about = "Replace an obsolete node-policy generation from the image seed",
     long_about = "Explicitly replace one complete stopped-node policy generation that the current registry can no longer decode. The image seed (--source) is measured, and the publisher-signed init profile inside it selects the prospective exact bundle inventory; bundle installation and policy publication occur in the same locked init transaction, under a signed offline-operation request that pins the seed's digest. Node identity, credentials, execution history, project heads, and other state are preserved.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodePolicyGenerationResetArgs {
+pub(crate) struct NodePolicyGenerationResetArgs {
     /// Image seed root containing the bundles and `.ryeos/node/init/profiles/`.
     /// It is measured; the request pins its digest. Defaults to the bundle
     /// tree beside the running binary (`<prefix>/share/ryeos`).
@@ -1231,9 +1014,10 @@ fn run_node_policy_accept_shipped(
     name = "ryeos node reset accounting-ledger",
     about = "Remove an accounting ledger of an older format, with its financial anchor",
     long_about = "The one cure for an accounting ledger whose stored format is older than this build. The daemon must be stopped. The ledger (accounting.sqlite3 with its WAL and shm files), its accounting.initialized marker and its financial anchor are removed together, in one step; the credential binding key is kept. The old ledger is not read, so its unsettled reservations and spend are lost: copy the file first if you want to keep it. A ledger at this build's version or a newer one is refused. Before anything is removed, a record signed under your operator key is appended to accounting.resets in runtime state; if that write fails nothing is removed.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeAccountingLedgerResetArgs {
+pub(crate) struct NodeAccountingLedgerResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1319,9 +1103,10 @@ fn run_node_accounting_ledger_reset_command(
     name = "ryeos node reset replay-indexes",
     about = "Activate the current replay-index contract",
     long_about = "Perform the explicit clean-cut replay-index activation. The daemon must be stopped. A stale epoch retires every replay-index row, including provider-call rows, so provider-call idempotence keys are discarded: an interrupted provider call is not recognized as already made. Run it only with no execution in flight; otherwise use the execution-history reset. Current indexes are unchanged. Credentials, thread history, CAS content, sync state, admission attestations, and accounting state are preserved.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeReplayResetArgs {
+pub(crate) struct NodeReplayResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1401,9 +1186,10 @@ fn replay_reset_summary(report: ryeos_state::operational::ReplayIndexResetReport
     name = "ryeos node reset external-content-bindings",
     about = "Discard predecessor external-content bindings",
     long_about = "Perform the explicit clean-cut external-content manifest activation. The daemon must be stopped. Every predecessor external-content binding head is retired; CAS objects remain reclaimable and all required content must be imported and rebound under the current schema.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeExternalContentResetArgs {
+pub(crate) struct NodeExternalContentResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1490,9 +1276,10 @@ fn run_node_external_content_reset_command(
     name = "ryeos node reset bundle-events",
     about = "Retire bundle-event chains written before they were keyed by owner",
     long_about = "Retire every bundle-event chain and idempotency head that has no owner in its name. After the upgrade that keyed bundle events by the identity that ran them, no caller can read the older ones; they stay on disk and keep what they hold alive until this is run. The daemon must be stopped. Heads keyed by owner are untouched, and the next garbage collection frees the objects only the retired heads reached. --dry-run only counts.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeBundleEventResetArgs {
+pub(crate) struct NodeBundleEventResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1584,9 +1371,10 @@ fn run_node_bundle_event_reset_command(
     name = "ryeos node large-objects purge-quarantine",
     about = "Discard the damaged large objects scrub quarantined",
     long_about = "Remove every large object, and its sidecar, that `external-content scrub` moved into quarantine because its bytes no longer matched their hash, and every quarantine marker of an object held in place by reference. A marker holds no bytes and moves nothing: the file in its import root is never touched. The daemon must be stopped. Quarantined copies are kept as evidence and count against the large-object budget until this is run; nothing else removes them. Served objects, bindings and staging are untouched. --dry-run only counts.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeLargeObjectQuarantinePurgeArgs {
+pub(crate) struct NodeLargeObjectQuarantinePurgeArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1672,9 +1460,10 @@ fn run_node_large_object_quarantine_purge_command(
     name = "ryeos node reset authorization",
     about = "Discard every authorized-key grant and recreate only the local operator grant",
     long_about = "Perform the explicit no-backcompat authorized-key cutover. The daemon must be stopped. Every local-client, remote-node, and remote-principal grant is discarded atomically; only the configured local operator key is re-authorized. Remote nodes and forwarded operators must be authorized again.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeAuthResetArgs {
+pub(crate) struct NodeAuthResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1736,9 +1525,10 @@ fn run_node_auth_reset_command(argv: &[String], console: &crate::tty::Console) -
     name = "ryeos node authorization revoke",
     about = "Revoke an authorized-key grant on a stopped node, leaving a node-signed tombstone",
     long_about = "Revoke one authorized-key grant while the daemon is stopped, for example after a key compromise found while the node is down. The grant digest gets a node-signed tombstone before the grant file is removed, so a restored copy stays refused; a new grant for the same key is allowed. Grants the revoked key granted are revoked too unless --keep-delegates is given. Rerunning converges; an unknown fingerprint is refused. This is the only way to revoke the configured operator's own grant. Live threads and schedules are handled by the running node: use `ryeos revoke-key` for those.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeAuthRevokeArgs {
+pub(crate) struct NodeAuthRevokeArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1815,9 +1605,10 @@ fn run_node_auth_revoke_command(argv: &[String], console: &crate::tty::Console) 
     name = "ryeos node reset execution-history-scratch",
     about = "Clear execution-history reset scratch the next reset cannot settle",
     long_about = "Remove every offline execution-history reset record, inspection copy, reset temporary and inert staged operation file, and a thread-history discard marker of a retired schema. The daemon must be stopped. An ordinary `ryeos node reset execution-history` settles an interrupted attempt by itself; use this when it refuses and names this command. The staged operation of an operation State still marks active is kept, so the next reset resumes it. Names outside the reset's own grammar in its directories, and entries not of the kind their name declares, are left in place and reported; a reset still refuses while they remain, so remove them by hand. --dry-run only inspects.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExecutionHistoryScratchArgs {
+pub(crate) struct ExecutionHistoryScratchArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -1947,9 +1738,10 @@ fn run_execution_history_scratch_command(
     name = "ryeos node reset execution-history",
     about = "Retire the local execution-history epoch while the daemon is stopped",
     long_about = "Retire every authoritative thread-chain head, clear execution recovery rows/files and scheduler fire history, activate stale replay indexes, and publish an empty current thread projection. Replay activation of a stale epoch retires every replay row, including provider-call rows. This is an offline schema/authority reset, not storage garbage collection. Principal and deployed project HEADs are preserved unless --include-project-heads is selected. Node identity, trust, config, installed bundles, vault data, signed schedule definitions, operational sync/admission state, and independently retained logs/caches are preserved. Restart the daemon and run ordinary `ryeos maintenance gc` later to reclaim newly unreachable CAS storage.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExecutionHistoryResetArgs {
+pub(crate) struct ExecutionHistoryResetArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -2446,9 +2238,10 @@ fn status_failure(status: &LifecycleStatus) -> Option<(&'static str, &'static st
     name = "ryeos node offline-operation facts",
     about = "Print the node facts a signed offline-operation request is signed against",
     long_about = "Read-only. Prints every precondition fact of the node and the ledger head, and the operations this build can apply with the facts each pins. Works with the daemon stopped, so an operator can sign a request for a node that cannot start. The daemon prints the same facts in its log on every start. With --remote <name> it prints a remote's facts instead, read through this operator's running node under the delegation stored for that remote; `--json` then writes the document `sign --facts` reads.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeOfflineFactsArgs {
+pub(crate) struct NodeOfflineFactsArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -2553,9 +2346,10 @@ async fn run_node_offline_operation_facts_command(
     name = "ryeos node allow-restart",
     about = "Clear the restart inhibition a node records when it stops itself to avoid a \
              restart loop. Resolve the cause first: `ryeos node doctor` shows it.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeAllowRestartArgs {
+pub(crate) struct NodeAllowRestartArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -2610,9 +2404,10 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
     about = "Print the identity digest of the native substrate installed in a directory: \
              `sha256:<hex>` over the `ryeosd` and `ryeos` binaries it holds. Pass it to \
              `ryeos init --substrate-image-digest` with `--substrate-protocol 1`. Needs no node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeSubstrateDigestArgs {
+pub(crate) struct NodeSubstrateDigestArgs {
     /// Directory holding the installed `ryeosd` and `ryeos` binaries.
     #[arg(long)]
     bin_dir: PathBuf,
@@ -2635,9 +2430,10 @@ fn run_node_substrate_digest_command(argv: &[String], console: &crate::tty::Cons
     about = "Open the next native-capacity epoch on a stopped node. The signed policy must \
              pre-authorise operator re-issuance; the operator key signs a document naming \
              the exact account state it renews. Restart inhibition is not cleared.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeCapacityReissueArgs {
+pub(crate) struct NodeCapacityReissueArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -2740,9 +2536,10 @@ fn capacity_reissue_banner(
              anchor. Refuses while a daemon holds the state lock, when the anchor is itself \
              torn, and for any account that verifies or that start repairs by itself. \
              Settles no incarnation debit and renews nothing.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeCapacityRepairAccountArgs {
+pub(crate) struct NodeCapacityRepairAccountArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -2834,9 +2631,10 @@ fn capacity_repair_banner(
              and the newly measured root and runtime identities; boot accepts the account \
              at the new place only through it. Refused while an incarnation debit is \
              outstanding.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeCapacityReanchorArgs {
+pub(crate) struct NodeCapacityReanchorArgs {
     /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,

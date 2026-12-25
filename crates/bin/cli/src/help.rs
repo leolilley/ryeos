@@ -419,32 +419,10 @@ fn build_top_level_help(
     document.sections.push(usage);
     let mut lifecycle = crate::tty::Section::named("lifecycle");
     lifecycle.rows = package_rows(help);
-    lifecycle.rows.extend([
-        crate::tty::Row::key_value(
-            "node host retire",
-            "Retire a stopped node's host service, or every orphaned one",
-        ),
-        crate::tty::Row::key_value(
-            "node reset execution-history",
-            "Retire the local execution-history epoch",
-        ),
-        crate::tty::Row::key_value(
-            "node reset authorization",
-            "Reset authorized keys for a schema cutover",
-        ),
-        crate::tty::Row::key_value(
-            "node authorization revoke",
-            "Revoke a grant on a stopped node, leaving a tombstone",
-        ),
-        crate::tty::Row::key_value(
-            "node reset policy-generation",
-            "Replace an obsolete node-policy generation",
-        ),
-        crate::tty::Row::key_value(
-            "node reset accounting-ledger",
-            "Remove an older-format accounting ledger and its anchor under a signed record",
-        ),
-    ]);
+    lifecycle.rows.extend([crate::tty::Row::key_value(
+        "node host retire",
+        "Retire a stopped node's host service, or every orphaned one",
+    )]);
     document.sections.push(lifecycle);
     if let Some(section) = refused_section(help) {
         document.sections.push(section);
@@ -1155,60 +1133,10 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "Retire a stopped node's host service, or every orphaned one",
             "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
         ),
-        "node reset execution-history" => (
-            "ryeos node reset execution-history",
-            "Retire the local execution-history epoch",
-            "ryeos node reset execution-history [--dry-run | --confirm] [--include-project-heads --confirm-project-heads] [--schema-cut-from <EPOCH> --schema-cut-to <EPOCH>] [--json] [--app-root <DIR>]",
-        ),
-        "node reset execution-history-scratch" => (
-            "ryeos node reset execution-history-scratch",
-            "Clear execution-history reset scratch the next reset cannot settle",
-            "ryeos node reset execution-history-scratch [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node reset authorization" => (
-            "ryeos node reset authorization",
-            "Retire all grants and restore only the local operator",
-            "ryeos node reset authorization --confirm [--json] [--app-root <DIR>]",
-        ),
-        "node authorization revoke" => (
-            "ryeos node authorization revoke",
-            "Revoke a grant on a stopped node, leaving a tombstone",
-            "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--json] [--app-root <DIR>]",
-        ),
-        "node reset accounting-ledger" => (
-            "ryeos node reset accounting-ledger",
-            "Remove an accounting ledger of an older format, with its financial anchor, under a signed record",
-            "ryeos node reset accounting-ledger --confirm [--json] [--app-root <DIR>]",
-        ),
-        "node reset replay-indexes" => (
-            "ryeos node reset replay-indexes",
-            "Retire predecessor replay indexes",
-            "ryeos node reset replay-indexes --confirm [--json] [--app-root <DIR>]",
-        ),
         "node reissue-registrations" => (
             "ryeos node reissue-registrations",
             "Re-point bundle registrations at the .ryeos control directory",
             "ryeos node reissue-registrations [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node reset external-content-bindings" => (
-            "ryeos node reset external-content-bindings",
-            "Retire predecessor external-content bindings",
-            "ryeos node reset external-content-bindings [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node reset bundle-events" => (
-            "ryeos node reset bundle-events",
-            "Retire bundle-event chains written before they were keyed by owner",
-            "ryeos node reset bundle-events [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node large-objects purge-quarantine" => (
-            "ryeos node large-objects purge-quarantine",
-            "Discard the damaged large objects scrub quarantined",
-            "ryeos node large-objects purge-quarantine [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node reset policy-generation" => (
-            "ryeos node reset policy-generation",
-            "Replace an obsolete node-policy generation",
-            "ryeos node reset policy-generation --node-profile <NAME> --host-class <NAME> --confirm [--source <DIR>] [--trust-file <FILE>]... [--json] [--app-root <DIR>]",
         ),
         "node host-access grant" => (
             "ryeos node host-access grant",
