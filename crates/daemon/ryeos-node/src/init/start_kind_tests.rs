@@ -156,6 +156,7 @@ fn a_supplied_key_first_run_that_failed_midway_completes_when_run_again() {
             entropy_contribution: None,
             supplied_key: Some(supplied),
             holders: Vec::new(),
+            confirm_first_holder_scope_additions: None,
         }
     };
     // The failure of a run whose journal is off, as in a run from before the
