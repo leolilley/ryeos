@@ -879,3 +879,37 @@ fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {
         .expect("a refusal about what the files say stops the supervisor");
     assert!(refused.code().starts_with("completion_"), "{error:#}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_chain_that_cannot_be_read_does_not_refuse_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let k = keys();
+    let disk = Disk::new();
+    let pred = root(&k, &registrations(&[("core", 'a')]));
+    disk.publish_root(&pred);
+    let after = registrations(&[("core", 'a'), ("docs", 'c')]);
+    let next = successor(&k, &pred, &after, Shape::good());
+    write_successor(disk.onboarding(), &disk.head(), &pred, &next).unwrap();
+    let directory = chain_directory(disk.onboarding());
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Skipped where the process reads a closed directory anyway, as root does.
+    if std::fs::read_dir(&directory).is_err() {
+        let node = k.node.public_key();
+        let operator = k.operator_key();
+        let error = verify_head_chain(
+            disk.onboarding(),
+            &disk.head(),
+            &disk.head_bytes(),
+            &node,
+            &operator,
+            &["node.policy-apply"],
+        )
+        .unwrap_err();
+        assert!(
+            ryeos_node_runtime::startup_refusal::StartupRefused::find(&error).is_none(),
+            "{error:#}"
+        );
+    }
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
