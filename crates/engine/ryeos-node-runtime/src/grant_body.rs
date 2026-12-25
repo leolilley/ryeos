@@ -163,10 +163,6 @@ pub struct Issuance {
     pub custody: Option<ryeos_engine::trust::KeyCustody>,
 }
 
-/// The refusal of a grant written as a self-enrolment before enrolled grants
-/// were bounded by their owner.
-pub const ENROLMENT_PREDATES_OWNER_BOUND: &str = "enrolment_predates_owner_bound";
-
 /// Evidence text of the grants written when a node is first set up or its
 /// authorization is reset.
 pub const GENESIS_EVIDENCE: &str = "genesis";
@@ -349,19 +345,6 @@ impl Issuance {
                 "issued.evidence",
                 "is required on an admission or an enrolled grant",
             )),
-            (IssueKind::Admission, Some(evidence))
-                if evidence
-                    .starts_with(crate::node_policy::sections::self_enrolment::EVIDENCE_PREFIX) =>
-            {
-                Err(GrantFieldError::new(
-                    "issued.evidence",
-                    format!(
-                        "{ENROLMENT_PREDATES_OWNER_BOUND}: a self-enrolled grant is the `enrolled` \
-                         kind, bounded by its owner at every request; this one was written \
-                         without that bound, so it enrols again or is revoked"
-                    ),
-                ))
-            }
             (IssueKind::PassedOn, Some(evidence))
                 if !evidence.starts_with(TOKEN_EVIDENCE_PREFIX) =>
             {

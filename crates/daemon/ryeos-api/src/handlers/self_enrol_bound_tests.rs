@@ -148,6 +148,71 @@ async fn an_owner_whose_only_covering_grant_is_enrolled_enrols_no_one_and_bounds
     assert!(grant_of(&node, &second).is_none());
 }
 
+/// The enrolled grant of `laptop` rewritten as the node wrote a
+/// self-enrolment before enrolled grants were bounded by their owner: an
+/// admission with the enrolment's evidence.
+fn make_old(node: &Node, laptop: &lillux::crypto::Ed25519SigningKey) {
+    let path = node
+        .state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", fingerprint(laptop)));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let (body, _) =
+        lillux::signature::strip_canonical_signature_with_envelope(&raw, "#", None, false).unwrap();
+    let old: String = body
+        .lines()
+        .filter(|line| !line.starts_with("key = "))
+        .map(|line| line.replace("kind = \"enrolled\"", "kind = \"admission\""))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert!(old.contains("kind = \"admission\""), "{old}");
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content(&old, node.state.identity.signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_old_self_enrolment_is_refused_at_load_and_enrolling_again_replaces_it() {
+    let mut node = node();
+    let laptop = key(86);
+    enrolled(&mut node, &laptop).await;
+    make_old(&node, &laptop);
+
+    // Refused at load with its own code: the key holds nothing.
+    let error = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &fingerprint(&laptop),
+        &node.state.config.authorized_keys_dir,
+        &node.state.identity,
+    )
+    .unwrap_err();
+    let typed = error
+        .downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyError>()
+        .expect("a typed refusal");
+    assert_eq!(typed.code(), "enrolment_predates_owner_bound");
+    assert!(!admitted(&node, &laptop, SCOPE));
+
+    // Enrolling again takes its place and writes an enrolled grant.
+    handle(request(&laptop), caller(&laptop), node.state.clone())
+        .await
+        .expect("a key whose old enrolment is refused enrols again");
+    let grant = grant_of(&node, &laptop).expect("the new grant loads");
+    assert_eq!(
+        grant.issued.kind,
+        ryeos_node_runtime::grant_body::IssueKind::Enrolled
+    );
+    assert!(admitted(&node, &laptop, SCOPE));
+
+    // Any other existing grant still refuses an enrolment with the one code.
+    let again = handle(request(&laptop), caller(&laptop), node.state.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(again), NOT_ELIGIBLE);
+}
+
 fn code_of(error: HandlerError) -> String {
     super::tests::code_of(error)
 }

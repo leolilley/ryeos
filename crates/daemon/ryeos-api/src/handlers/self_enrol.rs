@@ -499,15 +499,40 @@ pub async fn handle(
     let now = lillux::time::unix_secs_now();
     let terms = terms(&eligible, &ctx, now)?;
     // A key that already holds a grant renews; saying so would tell a
-    // caller which keys hold one.
-    if state
+    // caller which keys hold one. The one grant it replaces is an old
+    // self-enrolment the node refuses to load: it holds nothing, and the new
+    // enrolment takes its place.
+    let path = state
         .config
         .authorized_keys_dir
-        .join(format!("{}.toml", eligible.fingerprint))
-        .exists()
-    {
-        return Err(not_eligible());
-    }
+        .join(format!("{}.toml", eligible.fingerprint));
+    let replaces = if std::fs::symlink_metadata(&path).is_ok() {
+        let refused =
+            ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+                &eligible.fingerprint,
+                &state.config.authorized_keys_dir,
+                &state.identity,
+            )
+            .err()
+            .is_some_and(|error| {
+                matches!(
+                error.downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyError>(),
+                Some(
+                    ryeos_node_runtime::identity::AuthorizedKeyError::EnrolmentPredatesOwnerBound {
+                        ..
+                    }
+                )
+            )
+            });
+        if !refused {
+            return Err(not_eligible());
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|error| HandlerError::Internal(format!("read the old grant: {error}")))?;
+        Some(lillux::sha256_hex(&bytes))
+    } else {
+        None
+    };
     let signed = ryeos_node_runtime::identity::render_new_authorized_key_toml(
         &eligible.fingerprint,
         &eligible.public_key_b64,
@@ -526,7 +551,7 @@ pub async fn handle(
         ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND,
         "identity/self-enrol",
         signed.into_bytes(),
-        None,
+        replaces,
     )
     .await?;
     response(eligible, &terms)

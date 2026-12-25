@@ -253,6 +253,17 @@ pub(crate) fn load_grant_ignoring_revocation(
     };
     content.validate().map_err(field_refusal)?;
     grant.issued.validate().map_err(field_refusal)?;
+    // A self-enrolment written as an admission has no bound to its owner.
+    if grant.issued.kind == crate::grant_body::IssueKind::Admission
+        && grant.issued.evidence.as_deref().is_some_and(|evidence| {
+            evidence.starts_with(crate::node_policy::sections::self_enrolment::EVIDENCE_PREFIX)
+        })
+    {
+        return Err(AuthorizedKeyError::EnrolmentPredatesOwnerBound {
+            fingerprint: fingerprint.to_owned(),
+        }
+        .into());
+    }
     if !crate::grant_body::passes_on_no_role(&grant.issued, &content) {
         return Err(AuthorizedKeyError::RoleNotPassable {
             fingerprint: fingerprint.to_owned(),
