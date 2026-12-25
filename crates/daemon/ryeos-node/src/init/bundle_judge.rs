@@ -16,8 +16,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::act_applier::{ActRefusal, Admission, Applier};
 use ryeos_node_runtime::bundle_admission::{
-    CommandRegistrationPolicy, Installer, admit_installed_bundle, installer_for_key,
-    judge_installer, scan_installed_bundles,
+    CommandRegistrationPolicy, Installer, admit_installed_bundle_noting, installer_for_key,
+    judge_installer, scan_installed_bundles, unreadable_installer_roles,
 };
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -124,6 +124,15 @@ impl<'a> Judge<'a> {
     /// does not list them yet, as acts of the first holder's identity. A
     /// bundle the holder's grant cannot admit fails the run.
     pub(super) fn admit(&self, names: &BTreeSet<String>) -> Result<()> {
+        self.admit_noting(names, None)
+    }
+
+    /// [`Self::admit`], with the fields of `note` added to each logged act.
+    pub(super) fn admit_noting(
+        &self,
+        names: &BTreeSet<String>,
+        note: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<()> {
         let scan = scan_installed_bundles(
             self.app_root,
             &self.node,
@@ -148,17 +157,97 @@ impl<'a> Judge<'a> {
                 .join(ryeos_engine::AI_DIR)
                 .join("bundles")
                 .join(&name);
-            admit_installed_bundle(
+            admit_installed_bundle_noting(
                 &applier,
                 Admission::Gated,
                 &self.installer,
                 &self.policy,
                 &name,
                 &root,
+                note,
             )
             .map_err(refusal)
             .with_context(|| format!("admit the commands of bundle `{name}`"))?;
         }
         Ok(())
     }
+}
+
+/// The roles the grant held by `holder_key` names that the installed bundles
+/// cannot provide, each with why.
+pub(super) fn unreadable_roles(
+    app_root: &Path,
+    node: &NodeIdentity,
+    holder_key: &str,
+) -> Result<Vec<(String, String)>> {
+    unreadable_installer_roles(app_root, node, holder_key)
+}
+
+/// What the log records for a bundle admitted after a repair that took the
+/// first phase, because the grant's roles could not be read.
+pub(super) fn repair_note(
+    unreadable: &[(String, String)],
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut note = serde_json::Map::new();
+    note.insert(
+        "judged_by".to_owned(),
+        serde_json::Value::from("installed_roles_unreadable"),
+    );
+    note.insert(
+        "unreadable_roles".to_owned(),
+        serde_json::Value::from(
+            unreadable
+                .iter()
+                .map(|(role, _)| role.clone())
+                .collect::<Vec<_>>(),
+        ),
+    );
+    note
+}
+
+/// The key that signed a bundle's manifest, read from its signature line
+/// without verifying it: a damaged manifest still names who signed it.
+fn manifest_signer(bundle_root: &Path) -> Option<String> {
+    let text =
+        std::fs::read_to_string(bundle_root.join(ryeos_engine::AI_DIR).join("manifest.yaml"))
+            .ok()?;
+    let first = text.lines().next()?;
+    first
+        .strip_prefix("# ryeos:signed:")
+        .and_then(|rest| rest.rsplit(':').next())
+        .map(str::to_owned)
+}
+
+/// A repair takes its roles from a source signed by the publisher the
+/// installed bundle names, where the installed manifest can still be read.
+pub(super) fn require_same_publisher(
+    app_root: &Path,
+    plan: &ryeos_bundle::plan::BundlePlan,
+    names: &BTreeSet<String>,
+) -> Result<()> {
+    for name in names {
+        let Some(ryeos_bundle::plan::BundleSource::SourceDir(source)) = plan
+            .bundles
+            .get(name.as_str())
+            .map(|planned| &planned.source)
+        else {
+            continue;
+        };
+        let installed = app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles")
+            .join(name);
+        let Some(was) = manifest_signer(&installed) else {
+            continue;
+        };
+        let brings = manifest_signer(source);
+        if brings.as_deref() != Some(was.as_str()) {
+            bail!(
+                "repair_publisher_mismatch: bundle `{name}` was signed by {was} and the source \
+                 that would repair it is signed by {}",
+                brings.as_deref().unwrap_or("no readable key")
+            );
+        }
+    }
+    Ok(())
 }

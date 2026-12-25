@@ -1847,22 +1847,52 @@ fn run_init_under_lock_on_storage(
              entry, so no bundle can be judged; set the node up again from a fresh app root"
         );
     }
+    // On a node with a log, the first holder's installed roles judge every
+    // bundle. A role the installed bundles cannot provide holds nothing, so
+    // when any cannot be read the bundles that provide roles install first, as
+    // on a first run, from the publisher the installed bundle names; the log
+    // records that the repair took that path.
+    let unreadable_roles = if log_headed {
+        bundle_judge::unreadable_roles(
+            &opts.app_root,
+            &ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
+                .context("load the node identity to read the grant's roles")?,
+            &user_fp,
+        )?
+    } else {
+        Vec::new()
+    };
     let first_phase: BTreeSet<String> = match (
-        log_headed,
+        log_headed && unreadable_roles.is_empty(),
         selected_node_profile
             .as_ref()
             .and_then(|profile| profile.genesis_roles.as_ref().map(|roles| (profile, roles))),
     ) {
-        (false, Some((profile, roles))) if start != StartKind::Existing => {
-            bundle_judge::first_phase_bundles(
+        (true, _) => BTreeSet::new(),
+        (false, Some((profile, roles))) if start != StartKind::Existing || log_headed => {
+            let first = bundle_judge::first_phase_bundles(
                 &plan,
                 &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
-            )
+            );
+            if log_headed {
+                if first.is_empty() {
+                    bail!(
+                        "installed_roles_unreadable: the first holder's roles cannot be read \
+                         from the installed bundles ({}) and no bundle of the source provides them",
+                        unreadable_roles
+                            .iter()
+                            .map(|(role, cause)| format!("{role}: {cause}"))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    );
+                }
+                bundle_judge::require_same_publisher(&opts.app_root, &plan, &first)?;
+            }
+            first
         }
-        (false, None) if start != StartKind::Existing => bail!(
-            "profile_genesis_role_missing: a first initialization without the roles the \
-             selected node profile names for genesis cannot judge its bundles, so none is \
-             copied"
+        (false, None) if start != StartKind::Existing || log_headed => bail!(
+            "profile_genesis_role_missing: the roles the selected node profile names for \
+             genesis are needed to judge the bundles, so none is copied"
         ),
         _ => BTreeSet::new(),
     };
@@ -2276,7 +2306,10 @@ fn run_init_under_lock_on_storage(
     if !first_phase.is_empty() {
         let later = make_judge()?;
         install_bundles!(later_names, first_names.len(), Some(&later));
-        later.admit(&first_phase)?;
+        // A repair names why it took the first phase in each admission.
+        let repair =
+            (!unreadable_roles.is_empty()).then(|| bundle_judge::repair_note(&unreadable_roles));
+        later.admit_noting(&first_phase, repair.as_ref())?;
     }
     drop(bundle_registry_lock);
     // Reported in the plan's order, whichever phase installed a bundle.

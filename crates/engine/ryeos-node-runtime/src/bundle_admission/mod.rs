@@ -428,8 +428,30 @@ pub fn admit_installed_bundle(
     bundle: &str,
     bundle_root: &Path,
 ) -> Result<Envelope, ActRefusal> {
+    admit_installed_bundle_noting(
+        applier,
+        admission,
+        installer,
+        policy,
+        bundle,
+        bundle_root,
+        None,
+    )
+}
+
+/// [`admit_installed_bundle`] with `note`, an object whose fields are added
+/// to the logged act, so the log says how the bundle came to be judged.
+pub fn admit_installed_bundle_noting(
+    applier: &Applier<'_>,
+    admission: Admission<'_>,
+    installer: &Installer,
+    policy: &CommandRegistrationPolicy,
+    bundle: &str,
+    bundle_root: &Path,
+    note: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<Envelope, ActRefusal> {
     let capabilities = judge_installer(policy, installer, bundle_root)?;
-    let act = admission_act(
+    let mut act = admission_act(
         applier.app_root,
         applier.node_key,
         bundle,
@@ -437,7 +459,29 @@ pub fn admit_installed_bundle(
         installer.identity.clone(),
         &capabilities,
     )?;
+    if let (Some(note), Some(fields)) = (note, act.act.as_object_mut()) {
+        fields.extend(note.iter().map(|(key, value)| (key.clone(), value.clone())));
+    }
     applier.apply(admission, act)
+}
+
+/// The roles the grant held by `key` names that the installed bundles cannot
+/// provide now, each with why; none when the key holds no grant.
+pub fn unreadable_installer_roles(
+    app_root: &Path,
+    node: &crate::identity::NodeIdentity,
+    key: &str,
+) -> Result<Vec<(String, String)>> {
+    let keys_dir =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
+    let Some(grant) = crate::identity::load_verified_authorized_key(key, &keys_dir, node)
+        .ok()
+        .flatten()
+    else {
+        return Ok(Vec::new());
+    };
+    crate::offline_admission::unreadable_grant_roles(app_root, node, &grant)
+        .map_err(|refusal| anyhow::anyhow!("read the grant's roles: {refusal:?}"))
 }
 
 #[cfg(test)]
