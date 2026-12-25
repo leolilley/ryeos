@@ -7,7 +7,7 @@
 //! process scopes skips the case, or fails it when
 //! `RYEOS_TEST_REQUIRE_PROCESS_SCOPES` is set.
 
-use super::supervision_cli::{StopOnDrop, is_ready, ryeos, wait_ready};
+use super::supervision_cli::{StopOnDrop, is_ready, ryeos, start_recovering, wait_ready};
 use ryeosd::test_support as common;
 
 use std::collections::{BTreeMap, HashMap};
@@ -379,9 +379,7 @@ fn terminal_events(events: &[String]) -> Vec<&str> {
 /// the turn was abandoned and the run ended cancelled after the start (the
 /// node was down in between, so only the new incarnation could write it), and
 /// that no second turn was run.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented_stop_and_start()
--> Result<()> {
+pub async fn case() -> Result<()> {
     let (mut daemon, fixture) = start_node().await?;
     let project = common::process_scopes::tempdir()?;
     plant_turn_graph(
@@ -472,19 +470,7 @@ async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented
 
     let bind = daemon.bind.to_string();
     let uds = daemon.uds_path.to_string_lossy().into_owned();
-    let started = ryeos(
-        &daemon,
-        &[
-            "start",
-            "--app-root",
-            &app_root,
-            "--bind",
-            &bind,
-            "--uds-path",
-            &uds,
-        ],
-    )
-    .await?;
+    let started = start_recovering(&daemon, &app_root, &bind, &uds).await?;
     if !started.status.success() {
         let inhibited = std::fs::read_to_string(
             daemon

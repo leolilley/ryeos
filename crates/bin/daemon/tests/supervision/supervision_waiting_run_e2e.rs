@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use ryeos_runtime::CheckpointWriter;
 use serde_json::{Value, json};
 
-use super::supervision_cli::{StopOnDrop, is_ready, ryeos, wait_ready};
+use super::supervision_cli::{StopOnDrop, is_ready, ryeos, start_recovering, wait_ready};
 use ryeosd::test_support::fast_fixture::{FastFixture, register_workflow_bundles};
 use ryeosd::test_support::{DaemonHarness, build_signed_headers_for_bytes};
 
@@ -94,8 +94,7 @@ fn steps_started(events: &[(String, Value)], node: &str) -> usize {
         .count()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_waiting_run_carries_on_after_the_documented_stop_and_start() -> Result<()> {
+pub async fn case() -> Result<()> {
     let (daemon, fixture) = DaemonHarness::start_fast_with(
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state_path, fixture)?;
@@ -204,19 +203,7 @@ async fn a_waiting_run_carries_on_after_the_documented_stop_and_start() -> Resul
 
     let bind = daemon.bind.to_string();
     let uds = daemon.uds_path.to_string_lossy().into_owned();
-    let started = ryeos(
-        &daemon,
-        &[
-            "start",
-            "--app-root",
-            &app_root,
-            "--bind",
-            &bind,
-            "--uds-path",
-            &uds,
-        ],
-    )
-    .await?;
+    let started = start_recovering(&daemon, &app_root, &bind, &uds).await?;
     anyhow::ensure!(
         started.status.success(),
         "ryeos start failed: {}",

@@ -63,3 +63,54 @@ impl Drop for StopOnDrop {
             .output();
     }
 }
+
+/// Throwaway proof: `ryeos start` with the harness's endpoints. When it is
+/// refused for unresolved native custody, record the refusal, run
+/// `ryeos node allow-restart`, and start again; the caller's own asserts then
+/// show whether the run, its record and the node's state are intact.
+pub async fn start_recovering(
+    daemon: &DaemonHarness,
+    app_root: &str,
+    bind: &str,
+    uds: &str,
+) -> Result<std::process::Output> {
+    let args = [
+        "start",
+        "--app-root",
+        app_root,
+        "--bind",
+        bind,
+        "--uds-path",
+        uds,
+    ];
+    let first = ryeos(daemon, &args).await?;
+    if first.status.success() {
+        eprintln!("PROOF start accepted first time");
+        return Ok(first);
+    }
+    let said = String::from_utf8_lossy(&first.stderr).into_owned();
+    if !said.contains("native_custody_unresolved") {
+        return Ok(first);
+    }
+    eprintln!("PROOF start refused with native_custody_unresolved");
+    let allowed = ryeos(daemon, &["node", "allow-restart", "--app-root", app_root]).await?;
+    eprintln!(
+        "PROOF allow-restart exit={:?} stdout={} stderr={}",
+        allowed.status.code(),
+        String::from_utf8_lossy(&allowed.stdout),
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    let second = ryeos(daemon, &args).await?;
+    eprintln!(
+        "PROOF start after allow-restart exit={:?} stderr={}",
+        second.status.code(),
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let doctor = ryeos(daemon, &["node", "doctor", "--app-root", app_root]).await?;
+    eprintln!(
+        "PROOF node doctor after: {}{}",
+        String::from_utf8_lossy(&doctor.stdout),
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    Ok(second)
+}
