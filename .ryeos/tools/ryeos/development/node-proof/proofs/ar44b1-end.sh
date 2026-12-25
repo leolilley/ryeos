@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-24T10:28:14Z:6dab1a39a4d8e8f6bd62395cb7da6c18032cf815e35add640f4596daeff7fa46:ed25519.7fCBnU9i3MKE7V9NC9JVTiyR5ic1jql3tKaSUFGy8IN0HL9rURbe8G6G+3atYskMwiHiXv2GxwZALVuA2NLiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:16:14Z:98a023c1bee8c65803dc284c241299607e448704b3e158f95935801e09ae7f85:ed25519.GNUZJWfEWqbzyylqNWkXC/SZoi2WkMOoXqD/t1wRLsARCoafTbtiiPURzjV5u7T0LYjqMEWuOK9EMz9bRvL3Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -174,6 +174,23 @@ allow_short_notice_end: true
 leaver_role: $leaver
 "
 
+# edit_stopped_node GRANT-FILE: on the stopped node, name the role in the grant
+# and take the two role files written above as one logged act each: a role
+# file that differs from the one the node's log records and carries no holder's
+# edit line stops the start, so each is signed with `ryeos node sign-edit`
+# (once, before the first start that follows the write).
+edit_stopped_node() {
+    node_sign grant "$1" || return 1
+    local logged
+    for logged in "$leaver" "$role"; do
+        [[ -f "$work/role-logged.$logged" ]] && continue
+        op node sign-edit "$role_dir/$logged.yaml" --app-root "$app_root" --json \
+            >"$work/sign-edit.$logged.json" 2>&1 \
+            || { note "FAIL sign-edit of role $logged: $(tail -c 400 "$work/sign-edit.$logged.json")"; return 1; }
+        : >"$work/role-logged.$logged"
+    done
+}
+
 for name in ended revoked; do
     make_key "$name"
     op authorize-client --custody file --public-key "$(public_key_b64 "$name")" \
@@ -181,7 +198,7 @@ for name in ended revoked; do
         --label "ar44b1-end-$name" >"$work/$name.grant.json" 2>"$work/$name.grant.err" \
         || { note "FAIL authorizing $name: $(tail -c 400 "$work/$name.grant.err")"; exit 1; }
     [[ -f "$auth_dir/$(fingerprint_of "$name").toml" ]] || { note "FAIL no grant file for $name"; exit 1; }
-    if stopped node_sign grant "$auth_dir/$(fingerprint_of "$name").toml"; then
+    if stopped edit_stopped_node "$auth_dir/$(fingerprint_of "$name").toml"; then
         note "$name's grant names role $role (rewritten on the stopped node)"
     else
         note "FAIL naming the role in $name's grant: $(tail -c 600 "$work/sign.err")"
