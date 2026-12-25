@@ -28,7 +28,8 @@ Init judges every bundle's commands against the first holder's grant before the 
 - A run over an initialized node whose first holder's key lacks a capability a bundle's command needs is refused before anything is copied, with `bundle_command_capability_missing` naming the capability and the command item; before, init copied the bundle and reported it unadmitted.
 - `ryeos init` no longer reports `bundles_not_admitted`, on the console or in `--json`; a bundle it cannot admit fails the run.
 - A run over an initialized node whose authority log holds no entry and whose first holder's grant lacks nothing a top-up would record is refused with `authority_log_missing`; before, its bundles stayed unadmitted. A node made before the authority log is not refused: its bare `ryeos init` shows the first holder's top-up list and changes nothing, and the confirmed run starts the log (the steps are in R-59's release note).
-Detector: `bundle_command_capability_missing` or `authority_log_missing` from `ryeos init`.
+- Every bundle is judged in one pass before the node's completion record is removed, so a bundle that is refused leaves the node as it was; a tree that changes after it was judged is refused with `bundle_source_changed` when it is copied. A repair of damaged installed roles cannot take the one pass: there a later bundle that is refused leaves the first phase installed, and `ryeos init` must be run again once the grant holds what the bundle needs. A repair is logged on each bundle of its first phase, with the roles that could not be read.
+Detector: `bundle_command_capability_missing`, `bundle_source_changed` or `authority_log_missing` from `ryeos init`.
 Operator steps:
 - Run `ryeos init` with a key that holds the install capabilities the finding names; the node's first holder's key does.
 - For `authority_log_missing`, restore the node's authority log from a backup, or set the node up again from a fresh app root.
