@@ -530,6 +530,14 @@ fn rerun(node: &SetUp, confirm: Option<&str>) -> super::super::InitReport {
     .expect("init over the set-up node")
 }
 
+/// The offline limits the completion on disk records, read without judging
+/// it: a node from before the log refuses to judge its own completion.
+fn recorded_limits(node: &SetUp) -> serde_json::Value {
+    let bytes = std::fs::read(super::super::init_completion_path(&node.root)).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    document["body"]["offline_limits"].clone()
+}
+
 fn boot_refusal(node: &SetUp) -> String {
     format!(
         "{:#}",
@@ -541,6 +549,8 @@ fn boot_refusal(node: &SetUp) -> String {
 fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_boots_after_it() {
     let node = set_up();
     without_log(&node);
+    let limits_before = recorded_limits(&node);
+    assert!(limits_before.is_object(), "the set-up node records limits");
     let refused = boot_refusal(&node);
     assert!(
         refused.contains("completion_root_grant_unrecorded"),
@@ -567,6 +577,9 @@ fn a_node_before_the_log_whose_grant_lacks_nothing_is_offered_a_recording_and_bo
     super::super::verify_init_completion(&node.root)
         .expect("the node boots")
         .expect("a completion");
+    // The init over a node from before the log carried its recorded limits
+    // into the new completion: none was dropped.
+    assert_eq!(recorded_limits(&node), limits_before);
     // Once recorded, nothing more is offered.
     assert!(rerun(&node, None).first_holder_scope_additions.is_none());
 }
