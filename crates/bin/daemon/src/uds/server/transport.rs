@@ -80,7 +80,8 @@ pub(super) async fn handle_connection(
         // The owner is registered with the state-holding task tracker, which
         // shutdown joins before it closes the scheduler database and the live
         // Store: a detached owner would otherwise keep a clone of both alive.
-        let request_owner = state.state_tasks().spawn_labelled(
+        let request_id = request.request_id;
+        let request_owner = match state.state_tasks().spawn_labelled(
             request.method.clone(),
             tracing::Instrument::instrument(
                 async move {
@@ -98,7 +99,18 @@ pub(super) async fn handle_connection(
                 },
                 span,
             ),
-        )?;
+        ) {
+            Ok(owner) => owner,
+            // Shutdown closed admission after this frame was read: nothing ran,
+            // so the caller is told so and writes nothing.
+            Err(closed) => {
+                let refused = super::routing::shutting_down(request_id, &closed);
+                let encoded =
+                    rmp_serde::to_vec_named(&refused).context("failed to encode response")?;
+                write_frame(&mut stream, &encoded).await?;
+                return Ok(());
+            }
+        };
         let response = request_owner
             .await
             .context("UDS request owner task failed")?;
