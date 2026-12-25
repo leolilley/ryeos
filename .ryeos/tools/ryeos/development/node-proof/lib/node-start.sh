@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:a2aaea1287bec5bc99b7be407dc4e8196b0cda1dc65b482c7edaf03b3389c695:ed25519.yajC4hYDb30PVNePe5l9AajZ5PXBljJK+m4xE4fTR9BoMqUmPYxqLQnCdgmZhi0d/CkuMIR10lp0/oNQ6l98Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T00:17:55Z:67b1f80ad09489742af59b64181320558546ec7e981d39533fdbe169bfe620d8:ed25519.g5/4B/coCpHL7l+jBDPfsRieRYm56gw1GglyV+Hts4J6kue+GUwWVovSnvUDW27o2bhNYmfLW9WP3RiGCxaeAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -71,10 +71,23 @@ if [[ "$mode" == hosted ]]; then
     sed -i "s/^wrapper_pid=.*/wrapper_pid=$wrapper_pid/" "$work/node-up.state"
     printf 'node-start: %s enclosure wrapper pid %s in %s\n' "$name" "$wrapper_pid" "$cgroup" >&2
 else
+    # A start that applies an authority-bearing offline operation stops the
+    # node by design ("further requests wait for the next startup"). That one
+    # stop is answered with one more start; a second failure is a failure.
+    start_from="$(wc -c <"$work/start.log" 2>/dev/null || echo 0)"
     RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos_bin" start >>"$work/start.log" 2>&1 || {
-        tail -n 40 "$work/start.log" >&2 || true
-        printf 'node-start: ryeos start failed for %s\n' "$name" >&2
-        exit 1
+        if tail -c +"$((start_from + 1))" "$work/start.log" | grep -q 'further requests wait for the next startup'; then
+            printf 'node-start: %s stopped after an authority-bearing offline operation; starting it again once\n' "$name" >&2
+            RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos_bin" start >>"$work/start.log" 2>&1 || {
+                tail -n 40 "$work/start.log" >&2 || true
+                printf 'node-start: ryeos start failed again for %s\n' "$name" >&2
+                exit 1
+            }
+        else
+            tail -n 40 "$work/start.log" >&2 || true
+            printf 'node-start: ryeos start failed for %s\n' "$name" >&2
+            exit 1
+        fi
     }
 fi
 
