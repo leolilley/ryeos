@@ -114,6 +114,11 @@ pub enum IssueKind {
     /// Issued for the node under the capability to admit people; it stands on
     /// its own when its issuer changes or leaves.
     Admission,
+    /// A key enrolled itself for its owner: it holds the role's capabilities
+    /// only while its owner still holds them through a grant that is not
+    /// itself enrolled, judged at every request like a passed-on grant. The
+    /// issuer is the owner; the node did the writing.
+    Enrolled,
 }
 
 impl IssueKind {
@@ -121,7 +126,14 @@ impl IssueKind {
         match self {
             Self::PassedOn => "passed_on",
             Self::Admission => "admission",
+            Self::Enrolled => "enrolled",
         }
+    }
+
+    /// Whether a grant of this kind holds only what its issuer still holds,
+    /// so the issuer chain judges it at every request.
+    pub fn stands_on_issuer(self) -> bool {
+        matches!(self, Self::PassedOn | Self::Enrolled)
     }
 }
 
@@ -200,6 +212,32 @@ impl Issuance {
                 .is_some_and(|evidence| evidence.starts_with(TOKEN_EVIDENCE_PREFIX))
     }
 
+    /// Enrolled by a key of `owner` for itself: bounded by `owner`'s holdings
+    /// now, through the grant of its key `bound_by` (bare hex or `fp:<hex>`)
+    /// that held what the enrolment gives when it was written, under
+    /// `evidence`.
+    pub fn enrolled(owner: PrincipalId, bound_by: &str, evidence: impl Into<String>) -> Self {
+        Self {
+            kind: IssueKind::Enrolled,
+            issuer: owner,
+            key: Some(format!("fp:{}", bound_by.strip_prefix("fp:").unwrap_or(bound_by))),
+            evidence: Some(evidence.into()),
+            custody: None,
+        }
+    }
+
+    /// Whether the key `key` (bare hex or `fp:<hex>`) is the owner's key
+    /// whose grant bounded this enrolment.
+    pub fn was_enrolled_under(&self, key: &str) -> bool {
+        let bare = key.strip_prefix("fp:").unwrap_or(key);
+        self.kind == IssueKind::Enrolled
+            && self
+                .key
+                .as_deref()
+                .and_then(|own| own.strip_prefix("fp:"))
+                .is_some_and(|own| own == bare)
+    }
+
     /// Issued for the node by `issuer` under `evidence`.
     pub fn admission(issuer: PrincipalId, evidence: impl Into<String>) -> Self {
         Self {
@@ -252,10 +290,10 @@ impl Issuance {
 
     pub fn validate(&self) -> Result<(), GrantFieldError> {
         match (self.kind, &self.key) {
-            (IssueKind::PassedOn, None) => {
+            (IssueKind::PassedOn | IssueKind::Enrolled, None) => {
                 return Err(GrantFieldError::new(
                     "issued.key",
-                    "is required on a passed-on grant",
+                    "is required on a passed-on or enrolled grant",
                 ));
             }
             (IssueKind::Admission, Some(_)) => {
@@ -273,6 +311,12 @@ impl Issuance {
             _ => {}
         }
         match (self.kind, self.custody) {
+            (IssueKind::Enrolled, Some(_)) => {
+                return Err(GrantFieldError::new(
+                    "issued.custody",
+                    "is not stated on an enrolled grant",
+                ));
+            }
             (IssueKind::Admission, Some(_))
                 if self.evidence.as_deref() != Some(GENESIS_EVIDENCE)
                     && !self
@@ -294,9 +338,9 @@ impl Issuance {
             _ => {}
         }
         match (self.kind, &self.evidence) {
-            (IssueKind::Admission, None) => Err(GrantFieldError::new(
+            (IssueKind::Admission | IssueKind::Enrolled, None) => Err(GrantFieldError::new(
                 "issued.evidence",
-                "is required on an admission",
+                "is required on an admission or an enrolled grant",
             )),
             (IssueKind::PassedOn, Some(evidence))
                 if !evidence.starts_with(TOKEN_EVIDENCE_PREFIX) =>

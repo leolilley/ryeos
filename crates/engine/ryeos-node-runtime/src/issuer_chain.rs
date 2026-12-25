@@ -29,7 +29,7 @@ use ryeos_runtime::grant_check::Scope;
 use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::Condition;
-use crate::grant_body::{Issuance, IssueKind};
+use crate::grant_body::Issuance;
 
 /// One capability a grant holds, with its scope and conditions as data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,7 +277,7 @@ pub fn judge_grant(
             }
             // A grant its holder passed on to itself (one of its keys to
             // another) is judged against the holder's other grants.
-            if self.grant.issued.kind == IssueKind::PassedOn
+            if self.grant.issued.kind.stands_on_issuer()
                 && self.grant.issued.issuer == self.grant.holder
             {
                 let mut grants = self.rest.grants_of(identity)?;
@@ -326,13 +326,13 @@ fn walk(
     // is judged after the rest, against what the identity's other grants
     // hold, so it is never its own issuer.
     let (own, grants): (Vec<_>, Vec<_>) = grants.into_iter().partition(|grant| {
-        grant.issued.kind == IssueKind::PassedOn && grant.issued.issuer == *identity
+        grant.issued.kind.stands_on_issuer() && grant.issued.issuer == *identity
     });
     // The issuer's own holdings, read once per identity on this walk.
     let mut issuer_cache: Vec<(PrincipalId, Vec<Holding>, Vec<(Holding, IssuerRefusal)>)> =
         Vec::new();
     for grant in grants {
-        if grant.issued.kind != IssueKind::PassedOn {
+        if !grant.issued.kind.stands_on_issuer() {
             live.extend(grant.holdings);
             continue;
         }

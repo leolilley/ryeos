@@ -485,7 +485,7 @@ pub fn judge_issuer_chain(
 ) -> Result<CallerGrant, String> {
     use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
     use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
-    if grant.issued.kind != IssueKind::PassedOn {
+    if !grant.issued.kind.stands_on_issuer() {
         return Ok(caller_grant);
     }
     let node_fingerprint = reader.node.fingerprint().to_owned();
