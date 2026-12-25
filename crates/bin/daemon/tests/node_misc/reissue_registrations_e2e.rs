@@ -118,6 +118,40 @@ fn drop_scope(app_root: &Path, holder: &str) {
     .unwrap();
 }
 
+/// The node as it stood before its authority log began: the log is gone and
+/// the completion is the one such a node wrote, without the mark that a log
+/// held an entry, signed again by the operator key and sealed by the node.
+fn before_the_log(app_root: &Path) {
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        app_root,
+    ))
+    .expect("the node's authority log");
+    let node = ryeos_node_runtime::identity::NodeIdentity::load(
+        &app_root.join(".ryeos/node/identity/private_key.pem"),
+    )
+    .expect("the node's identity");
+    let operator = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path(),
+    )
+    .expect("the operator's key");
+    let mut document: Value = serde_json::from_slice(&completion_bytes(app_root)).unwrap();
+    document["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("log_started");
+    let canonical = lillux::canonical_json(&document["body"]).unwrap();
+    let sign = |key: &lillux::crypto::Ed25519SigningKey| {
+        ryeos_node::offline_operation::contract::encode_signature(&key.sign(canonical.as_bytes()))
+    };
+    document["signature"] = serde_json::json!(sign(&operator));
+    document["node_seal"] = serde_json::json!(sign(node.signing_key()));
+    std::fs::write(
+        app_root.join(".ryeos/config/onboarding/init-completion.json"),
+        serde_json::to_vec_pretty(&document).unwrap(),
+    )
+    .unwrap();
+}
+
 /// The registrations as a node set up before the rename wrote them: each
 /// signed by the node's key, its `path` under the old `.ai` directory.
 fn plant_old_registrations(app_root: &Path) -> Vec<String> {
@@ -213,6 +247,7 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     // the old `.ai` directory and a grant without the command's capability.
     plant_old_registrations(&app_root);
     drop_scope(&app_root, &holder);
+    before_the_log(&app_root);
     // The person renames the control directory by hand: it was `.ai`, it is
     // `.ryeos`.
     std::fs::rename(app_root.join(".ryeos"), app_root.join(".ai")).unwrap();
