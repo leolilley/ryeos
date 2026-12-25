@@ -112,6 +112,7 @@ pub async fn handle(
             replaces: plan.expected_hash,
         },
     )
+    .await
     .map_err(anyhow::Error::from)?;
     serde_json::to_value(result).map_err(Into::into)
 }

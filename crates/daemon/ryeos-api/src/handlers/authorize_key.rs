@@ -225,7 +225,8 @@ pub async fn handle(
             bytes: signed.into_bytes(),
             replaces: None,
         },
-    )?;
+    )
+    .await?;
 
     let response = Response {
         fingerprint,

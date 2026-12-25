@@ -161,7 +161,8 @@ pub async fn handle(
             bytes: planned.bytes,
             replaces: Some(planned.replaces),
         },
-    )?;
+    )
+    .await?;
 
     tracing::info!(
         caller = %ctx.fingerprint,

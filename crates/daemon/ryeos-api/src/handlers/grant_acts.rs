@@ -3,6 +3,8 @@
 //! service gate judged. The applier judges the call again before anything
 //! is written, so a refusal there leaves the file and the log as they were.
 
+use std::sync::Arc;
+
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::act_applier::{
@@ -64,7 +66,24 @@ pub(crate) fn expiry_value(expiry: GrantExpiry) -> Value {
 /// Apply the live act of `kind` by the caller of `ctx`: `act` is what it did
 /// as the entry records it, and `write` the grant file it changes. The
 /// applier adds the call's request digest and `via`.
-pub(crate) fn apply(
+pub(crate) async fn apply(
+    state: &Arc<AppState>,
+    ctx: &HandlerContext,
+    kind: &'static str,
+    subject: Option<PrincipalId>,
+    act: Value,
+    write: GrantWrite,
+) -> Result<Envelope, HandlerError> {
+    // The act takes the node's authority-act lock and syncs the log, both
+    // blocking, so it runs on a blocking thread, not an async worker.
+    let state = Arc::clone(state);
+    let ctx = ctx.clone();
+    tokio::task::spawn_blocking(move || apply_blocking(&state, &ctx, kind, subject, act, write))
+        .await
+        .map_err(|error| HandlerError::Internal(format!("the grant act task panicked: {error}")))?
+}
+
+fn apply_blocking(
     state: &AppState,
     ctx: &HandlerContext,
     kind: &str,

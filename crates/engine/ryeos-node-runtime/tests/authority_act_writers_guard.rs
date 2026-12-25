@@ -51,7 +51,7 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
-        "standalone dispatch on the stopped node's own lock writes directly; a running node's call goes through the applier",
+        "standalone dispatch on the stopped node's own lock writes directly until the offline-operation services are admitted as capabilities; a running node's call goes through the applier",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
@@ -60,10 +60,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
         "crates/daemon/ryeos-api/src/handlers/revoke_key.rs",
         "live key revoke; moves with the live grant handlers",
-    ),
-    (
-        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "a schedule's own grant; moves with the live grant handlers",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",

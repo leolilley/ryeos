@@ -148,7 +148,8 @@ pub async fn handle(
             bytes: planned.bytes,
             replaces: Some(planned.replaces),
         },
-    )?;
+    )
+    .await?;
 
     let schedules = super::grant_schedules::reseal_for_renewal(
         &state,

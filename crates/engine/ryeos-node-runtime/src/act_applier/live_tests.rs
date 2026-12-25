@@ -4,7 +4,7 @@ use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
 use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Proof, Target};
 
 use super::*;
-use crate::act_applier::{Admission, Applier, FileWrite};
+use crate::act_applier::{Admission, Applier, FileWrite, GRANT_WITHDRAW_KIND};
 use crate::authority_log::trim::Retention;
 use crate::state_lock::{StateLock, default_lock_path};
 
@@ -109,7 +109,12 @@ fn gate_proof(grant: &CallerGrant) -> Proof {
 
 /// The call as its context records it: a fresh signed request whose
 /// caller's grant file the gate read as `judged`.
-fn call<'a>(node: &Node, holds: &'a Holds, fresh_act: bool, judged: &[u8]) -> LiveAct<'a> {
+fn call<'a>(
+    node: &Node,
+    holds: &'a dyn LiveHoldings,
+    fresh_act: bool,
+    judged: &[u8],
+) -> LiveAct<'a> {
     let grant = gate_grant();
     let proof = gate_proof(&grant);
     LiveAct::from_gate(
@@ -280,4 +285,117 @@ fn a_call_the_gate_required_no_capability_of_admits_no_act() {
         .apply(Admission::Live(live), issue(&[HELD], None));
     assert_eq!(refusal_code(result), "capability_missing");
     assert_eq!(node.entries(), 0);
+}
+
+fn issue_at(target: &str) -> Act {
+    let mut act = issue(&[HELD], None);
+    act.writes = vec![FileWrite::put(
+        PathBuf::from(target),
+        b"the issued grant".to_vec(),
+        None,
+    )];
+    act
+}
+
+#[test]
+fn live_acts_at_once_take_one_log_position_each_and_the_log_verifies() {
+    let node = Node::new();
+    let holds = holds(&[HELD]);
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let node = &node;
+            let holds = &holds;
+            scope.spawn(move || {
+                node.applier()
+                    .apply(
+                        Admission::Live(call(node, holds, true, b"the caller's grant")),
+                        issue_at(&format!(".ryeos/node/auth/authorized_keys/issued-{n}.toml")),
+                    )
+                    .unwrap();
+            });
+        }
+    });
+    // The log opens again, its chain verified, with one entry per act.
+    let seqs: Vec<u64> = node
+        .applier()
+        .entries()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.envelope.seq)
+        .collect();
+    assert_eq!(seqs, (1..=8).collect::<Vec<u64>>());
+}
+
+/// What the caller holds, read while a revoke of the caller is started on
+/// another thread: the revoke must wait for the act it would race.
+struct RevokeWhileJudged<'a> {
+    start: std::sync::mpsc::Sender<()>,
+    revoked: &'a std::sync::atomic::AtomicBool,
+    raced: &'a std::sync::atomic::AtomicBool,
+}
+
+impl LiveHoldings for RevokeWhileJudged<'_> {
+    fn read(&self) -> Result<LiveHolding, String> {
+        self.start.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if self.revoked.load(std::sync::atomic::Ordering::SeqCst) {
+            self.raced.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        holds(&[HELD]).read()
+    }
+}
+
+#[test]
+fn a_revoke_started_while_an_act_is_judged_lands_after_its_write() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let node = Node::new();
+    let revoked = AtomicBool::new(false);
+    let raced = AtomicBool::new(false);
+    let (start, started) = std::sync::mpsc::channel();
+    let reader = RevokeWhileJudged {
+        start,
+        revoked: &revoked,
+        raced: &raced,
+    };
+    std::thread::scope(|scope| {
+        let node = &node;
+        let revoked = &revoked;
+        scope.spawn(move || {
+            started.recv().unwrap();
+            node.applier()
+                .apply(
+                    Admission::Gated,
+                    Act {
+                        kind: GRANT_WITHDRAW_KIND.to_owned(),
+                        actor: identity(9),
+                        subject: Some(identity(1)),
+                        act: serde_json::json!({ "revoked": "caller" }),
+                        writes: vec![FileWrite::remove(
+                            PathBuf::from(CALLER_GRANT),
+                            lillux::cas::sha256_hex(b"the caller's grant"),
+                        )],
+                    },
+                )
+                .unwrap();
+            revoked.store(true, Ordering::SeqCst);
+        });
+        node.applier()
+            .apply(
+                Admission::Live(call(node, &reader, true, b"the caller's grant")),
+                issue(&[HELD], None),
+            )
+            .unwrap();
+    });
+    assert!(
+        !raced.load(Ordering::SeqCst),
+        "the revoke ran while the act was judged"
+    );
+    let kinds: Vec<String> = node
+        .applier()
+        .entries()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.envelope.kind.clone())
+        .collect();
+    assert_eq!(kinds, [GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND]);
 }
