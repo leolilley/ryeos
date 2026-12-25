@@ -188,6 +188,40 @@ pub(super) fn a_table_scope_the_completion_does_not_need() -> String {
         .scope()
 }
 
+fn the_completion_scope() -> String {
+    table::operations()
+        .iter()
+        .find(|spec| spec.id == super::super::COMPLETION_OPERATION)
+        .expect("the completion's operation is in the table")
+        .scope()
+}
+
+#[test]
+fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after_the_confirmed_init()
+ {
+    let node = set_up();
+    node.without(&the_completion_scope());
+    let before = node.file_digest(&node.holder);
+    let shown = rerun(&node, None)
+        .first_holder_scope_additions
+        .expect("the list is offered");
+    assert!(
+        shown
+            .additions
+            .iter()
+            .any(|addition| addition.scope == the_completion_scope())
+    );
+    assert_eq!(
+        node.file_digest(&node.holder),
+        before,
+        "a bare init changes nothing"
+    );
+    rerun(&node, Some(&shown.confirmation));
+    super::super::verify_init_completion(&node.root)
+        .expect("the node boots")
+        .expect("a completion");
+}
+
 #[test]
 fn a_grant_that_holds_every_table_capability_needs_no_top_up() {
     let node = set_up();
