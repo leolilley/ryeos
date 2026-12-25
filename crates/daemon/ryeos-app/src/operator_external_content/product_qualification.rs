@@ -455,7 +455,9 @@ pub async fn prove_with_project_context_resolver(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationEvidence> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || prove_blocking(state, context, request, resolver))
         .await
@@ -479,7 +481,9 @@ pub async fn qualify_with_project_context_resolver(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || qualify_blocking(state, context, request, resolver))
         .await
@@ -492,7 +496,6 @@ fn prove_blocking(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationEvidence> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
     request.validate()?;
     let authority = state.state_store.pinned_state_authority()?;
     let limits = state
@@ -515,7 +518,6 @@ fn qualify_blocking(
     request: ProductQualificationRequest,
     resolver: Option<Arc<dyn QualificationProjectContextResolver>>,
 ) -> anyhow::Result<ProductQualificationResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
     request.validate()?;
     let authority = state.state_store.pinned_state_authority()?;
     let limits = state
