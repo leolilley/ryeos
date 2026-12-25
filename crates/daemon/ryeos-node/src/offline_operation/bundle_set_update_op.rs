@@ -247,7 +247,10 @@ pub(crate) fn signer_proof(
             SIGNER_GRANT_UNRECORDED,
             "the signer's grant digest is not in the authority log, so the completion the \
              operation writes could not name where it stood; sign the request with a key whose \
-             grant was issued by `ryeos init` or an offline grant operation, which log it",
+             grant `ryeos init` or an offline grant operation issued, or, for the first \
+             holder, add the missing capabilities first with `ryeos init \
+             --confirm-first-holder-scope-additions <digest>`, which writes the grant again \
+             and logs it",
         ));
     };
     Ok(crate::init::reissue_completion::SignerProof {
