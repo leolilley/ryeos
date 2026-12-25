@@ -312,3 +312,51 @@ async fn a_run_cannot_perform_any_fresh_act() {
         "no case issued the key"
     );
 }
+
+/// The command line's own delivery: the operator's signed request reaches the
+/// node over the operator socket, and a fresh act asked that way is the
+/// person's own request, so it is admitted and never refused for want of one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operators_own_requests_over_the_local_socket_are_admitted() {
+    let (h, _fixture) = start_node().await;
+    let target = revoked_by_request();
+    let acts = [
+        (
+            "renew-key",
+            projectless(
+                "service:identity/renew-key",
+                json!({ "fingerprint": fingerprint(&target) }),
+            ),
+            true,
+        ),
+        (
+            "endorse",
+            projectless("service:endorsements/record", json!({})),
+            true,
+        ),
+        (
+            "remote",
+            projectless(
+                "service:remote/pin",
+                json!({ "remote": "probe", "descriptor": "{}" }),
+            ),
+            false,
+        ),
+    ];
+    for (name, request, must_succeed) in acts {
+        let (status, body) = h
+            .post_json_on_operator_socket("/execute", request)
+            .await
+            .expect("the operator socket answers");
+        assert!(
+            !body.to_string().contains(REFUSAL),
+            "{name}: the operator's own request over the socket is not refused for want of one: {status} {body:#}"
+        );
+        if must_succeed {
+            assert!(
+                status.is_success(),
+                "{name}: the operator's own request over the socket is admitted: {status} {body:#}"
+            );
+        }
+    }
+}
