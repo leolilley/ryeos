@@ -34,3 +34,15 @@ fn a_qualification_that_moved_between_the_check_and_the_guard_is_refused_typed()
         "{text}"
     );
 }
+
+#[test]
+fn the_confirmation_refuses_a_thread_that_holds_no_cas_guard_and_passes_one_that_does() {
+    use super::start_confirm::require_launch_guard_held;
+    let error = require_launch_guard_held().unwrap_err();
+    assert!(format!("{error:#}").contains("holds none"), "{error:#}");
+    let temp = tempfile::tempdir().unwrap();
+    let guard = ryeos_state::CasMutationGuard::acquire_shared(temp.path()).unwrap();
+    require_launch_guard_held().unwrap();
+    drop(guard);
+    require_launch_guard_held().unwrap_err();
+}

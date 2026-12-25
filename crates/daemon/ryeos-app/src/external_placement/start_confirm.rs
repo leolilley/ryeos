@@ -31,6 +31,17 @@ impl std::fmt::Debug for PreflightedExternalEndpoint {
     }
 }
 
+/// The confirmation is the launch's inside half: it nests inside the launch's
+/// own admission guard, and refuses when this thread holds none, so a caller
+/// that never took one cannot pass for it.
+pub(crate) fn require_launch_guard_held() -> Result<()> {
+    anyhow::ensure!(
+        ryeos_state::recovery::cas_mutation_guard_held_on_current_thread(),
+        "the external direct start confirmation runs only inside the launch's admission CAS guard, and this thread holds none"
+    );
+    Ok(())
+}
+
 /// Refuse, typed as a stale qualification, when the binding the start check
 /// admitted is no longer installed, or the qualification it rested on is no
 /// longer the published, unexpired one. Starts no process.

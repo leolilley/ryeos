@@ -758,6 +758,7 @@ impl PreparedItemPlan {
                 ryeos_engine::contracts::ExecutionEndpointRequirement::External { .. },
                 Some(seen),
             ) => {
+                crate::external_placement::start_confirm::require_launch_guard_held()?;
                 let authority = state.state_store.pinned_state_authority()?;
                 let guard = authority.acquire_shared_guard()?;
                 crate::external_placement::start_confirm::confirm_preflighted_binding_unmoved(
