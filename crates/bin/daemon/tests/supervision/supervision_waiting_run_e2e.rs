@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use ryeos_runtime::CheckpointWriter;
 use serde_json::{Value, json};
 
-use super::cli::{StopOnDrop, is_ready, ryeos, wait_ready};
+use super::supervision_cli::{StopOnDrop, is_ready, ryeos, wait_ready};
 use ryeosd::test_support::fast_fixture::{FastFixture, register_workflow_bundles};
 use ryeosd::test_support::{DaemonHarness, build_signed_headers_for_bytes};
 
