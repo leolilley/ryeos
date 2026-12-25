@@ -1603,10 +1603,7 @@ mod tests {
             // the profile's unconfined class.
             let profile = profile.for_host_class("local_unconfined").unwrap();
             for (name, source_policy) in profile.policies() {
-                let mut policy = source_policy.clone();
-                if name == "command_registration" {
-                    policy["bundle_source_caps"]["test"] = serde_json::json!([]);
-                }
+                let policy = source_policy.clone();
                 self.write_signed(
                     &self
                         .system
@@ -1881,6 +1878,50 @@ else:
         "x86_64-apple-darwin"
     }
 
+    /// Write the node-signed admission record of every registered bundle, as
+    /// an install's act leaves it, so the commands each carries register.
+    fn admit_registered_bundles(app_root: &std::path::Path) {
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .expect("the fixture node identity");
+        let registrations = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
+        let Ok(read) = std::fs::read_dir(&registrations) else {
+            return;
+        };
+        for entry in read {
+            let file = entry.unwrap().path();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let Some(root) = text
+                .lines()
+                .find_map(|line| line.strip_prefix("path: "))
+                .map(PathBuf::from)
+            else {
+                continue;
+            };
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            let installer = format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap();
+            let act = ryeos_node_runtime::bundle_admission::admission_act(
+                app_root,
+                node.signing_key(),
+                &name,
+                &root,
+                installer,
+                &[],
+            )
+            .unwrap();
+            let write = &act.writes[0];
+            let target = app_root.join(&write.target);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            let ryeos_node_runtime::act_applier::Change::Put(bytes) = &write.change else {
+                panic!("a record is put");
+            };
+            std::fs::write(target, bytes).unwrap();
+        }
+    }
+
     /// Tests exercise the public entry point with the snapshot loaded
     /// the same way `dispatcher::run` does.
     fn try_offline_dispatch_for_test(
@@ -1888,6 +1929,7 @@ else:
         app_root: &std::path::Path,
         project_path: &str,
     ) -> Result<Option<OfflineDispatchOutcome>, CliError> {
+        admit_registered_bundles(app_root);
         let snapshot =
             crate::node_descriptors::load_verified_snapshot(app_root).map_err(local_err)?;
         tokio::runtime::Runtime::new()
@@ -1904,6 +1946,7 @@ else:
     fn help_shows_node_metadata_only_for_an_explicitly_selected_node() {
         ryeos_engine::skip_without_live_bundles!();
         let fixture = Fixture::new();
+        admit_registered_bundles(&fixture.system);
         let tokens = vec!["custom".to_string()];
         let help = crate::help_source::HelpCommands {
             commands: Vec::new(),
@@ -2201,17 +2244,6 @@ else:
                 .join("other-custom.yaml"),
             "tokens: [\"custom\"]\ndescription: Other offline command\ndispatch:\n  kind: execute_ref\n  execute: service:other\n",
         );
-
-        // Authorize both sources so this reaches token collision validation,
-        // rather than correctly failing the earlier source-authority gate.
-        let policy_path = fixture
-            .system
-            .join(".ryeos/node/policies/command_registration.yaml");
-        let raw = std::fs::read_to_string(&policy_path).unwrap();
-        let mut policy: Value =
-            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
-        policy["bundle_source_caps"]["second"] = serde_json::json!([]);
-        fixture.write_signed(&policy_path, &serde_yaml::to_string(&policy).unwrap());
 
         let err = try_offline_dispatch_for_test(&["custom".to_string()], &fixture.system, ".")
             .unwrap_err();

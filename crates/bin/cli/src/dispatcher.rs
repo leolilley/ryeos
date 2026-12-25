@@ -1216,6 +1216,20 @@ fn resolve_command_for_daemon(
     command_registration_policy: &ryeos_runtime::CommandRegistrationPolicy,
     default_project: Option<&Path>,
 ) -> Result<CliResolvedExecute, CliError> {
+    // A typed command the registry does not know but the node set aside is
+    // named as set aside; every other refusal (a bad argument of a registered
+    // command, a malformed registry) stays as it is.
+    if let Ok(registry) =
+        CommandRegistry::from_records(&snapshot.commands, command_registration_policy)
+        && registry.resolve(rest).is_err()
+        && let Some(command) =
+            ryeos_app::node_config::set_aside_command(&snapshot.unadmitted_commands, rest)
+    {
+        return Err(CliError::Local {
+            detail: command.set_aside_text(),
+            fix: command.fix(),
+        });
+    }
     resolve_command_for_daemon_with_commands(
         rest,
         &snapshot.commands,
@@ -2775,6 +2789,69 @@ mod tests {
         }
     }
 
+    fn snapshot_with_set_aside(
+        commands: Vec<CommandDef>,
+    ) -> ryeos_app::node_config::NodeConfigSnapshot {
+        ryeos_app::node_config::NodeConfigSnapshot {
+            stale_bindings: Vec::new(),
+            unadmitted_commands: vec![ryeos_app::node_config::UnadmittedCommand {
+                bundle: "core".into(),
+                item: "status".into(),
+                tokens: s(&["status"]),
+                required_caps: vec!["ryeos.register.command.status".into()],
+                file: "status.yaml".into(),
+                digest: "d".into(),
+            }],
+            external_execution: Vec::new(),
+            runtime_snapshot_production: Vec::new(),
+            guest_runtime_materialization: Vec::new(),
+            runtime_snapshot_qualification: Vec::new(),
+            bundles: Vec::new(),
+            routes: Vec::new(),
+            commands,
+        }
+    }
+
+    // No admit step runs: a node started before `ryeos init` has registered
+    // nothing, and the typed command is named as set aside with its repair.
+    #[test]
+    fn a_set_aside_command_is_named_where_the_registry_has_no_match() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let snapshot = snapshot_with_set_aside(Vec::new());
+        let Err(CliError::Local { detail, fix }) =
+            resolve_command_for_daemon(&s(&["status", "--json"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(
+            detail.contains("is set aside") && detail.contains("bundle `core`"),
+            "{detail}"
+        );
+        assert!(fix.contains("ryeos.register.command.status"), "{fix}");
+        let Err(CliError::Local { detail, .. }) =
+            resolve_command_for_daemon(&s(&["other"]), &snapshot, &policy, None)
+        else {
+            panic!("a local refusal");
+        };
+        assert!(!detail.contains("is set aside"), "{detail}");
+    }
+
+    // A registered command that fails on its own argument is never reported
+    // as set aside, even when a set-aside command has the same tokens.
+    #[test]
+    fn a_registered_command_with_a_bad_argument_is_not_reported_as_set_aside() {
+        let policy = ryeos_runtime::CommandRegistrationPolicy::default();
+        let mut registered = direct_execute_command();
+        registered.name = "status".into();
+        registered.tokens = s(&["status"]);
+        let snapshot = snapshot_with_set_aside(vec![registered]);
+        let error =
+            resolve_command_for_daemon(&s(&["status", "--no-such-flag"]), &snapshot, &policy, None)
+                .err()
+                .expect("a bad argument is refused");
+        assert!(!format!("{error:?}").contains("is set aside"), "{error:?}");
+    }
+
     #[test]
     fn local_artifact_handler_requires_exact_registered_core_command() {
         let root = tempfile::tempdir().unwrap();
@@ -2782,6 +2859,7 @@ mod tests {
         let expected = core.join(".ryeos/node/commands/artifact-export.yaml");
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: Vec::new(),
             runtime_snapshot_production: Vec::new(),
             guest_runtime_materialization: Vec::new(),
@@ -3037,86 +3115,13 @@ mod tests {
     }
 
     #[test]
-    fn authored_external_binding_command_uses_only_canonical_project_selection() {
+    fn authored_external_binding_commands_use_only_canonical_project_selection() {
         let tmp = tempfile::tempdir().unwrap();
-        let command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+        let selected_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ryeos/node/commands/external-content-bind.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind-selected.yaml"
         )))
         .unwrap();
-        let mut project_args = s(&[
-            "external-content",
-            "bind",
-            "stage",
-            "request",
-            "manifest",
-            "tool:fixture/build",
-            "pinned_project",
-            "snapshot",
-            "--project",
-        ]);
-        project_args.push(tmp.path().to_str().unwrap().into());
-        let resolved = resolve_command_for_daemon_with_commands(
-            &project_args,
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(resolved.item_ref, "service:external-content/bind");
-        assert_eq!(
-            resolved.parameters["project_path"],
-            tmp.path().to_str().unwrap()
-        );
-        assert_eq!(resolved.parameters["project_snapshot_hash"], "snapshot");
-        let installed = resolve_command_for_daemon_with_commands(
-            &s(&[
-                "external-content",
-                "bind",
-                "stage",
-                "request",
-                "manifest",
-                "worker:fixture/hosted",
-                "installed_bundle",
-                "--no-project",
-            ]),
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            Some(tmp.path()),
-        )
-        .unwrap();
-        assert!(installed.parameters.get("project_path").is_none());
-        assert!(installed.parameters.get("project_snapshot_hash").is_none());
-
-        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
-        let project_product = resolve_command_for_daemon_with_commands(
-            &s(&[
-                "external-content",
-                "bind",
-                "stage",
-                "request",
-                "manifest",
-                "project_product",
-                "--project-identity",
-                identity.as_str(),
-                "--no-project",
-            ]),
-            std::slice::from_ref(&command),
-            &ryeos_runtime::CommandRegistrationPolicy::default(),
-            Some(tmp.path()),
-        )
-        .unwrap();
-        assert_eq!(
-            project_product.parameters["consumer_kind"],
-            "project_product"
-        );
-        assert_eq!(
-            project_product.parameters["project_identity"],
-            identity.as_str()
-        );
-        assert!(project_product.parameters.get("consumer_ref").is_none());
-        assert!(project_product.parameters.get("project_path").is_none());
-
         let selections = serde_json::json!([{
             "declaration_id":"runtime",
             "witness_hash":"a".repeat(64),
@@ -3125,7 +3130,47 @@ mod tests {
         }]);
         let selections_arg = selections.to_string();
         let product_owner = format!("fp:{}", "b".repeat(64));
-        let selected = resolve_command_for_daemon_with_commands(
+        let mut project_args = s(&[
+            "external-content",
+            "bind-selected",
+            "stage",
+            "request",
+            "manifest",
+            "tool:fixture/build",
+            "pinned_project",
+            "snapshot",
+            "--product-selections",
+            &selections_arg,
+            "--product-owner-principal",
+            &product_owner,
+            "--project",
+        ]);
+        project_args.push(tmp.path().to_str().unwrap().into());
+        let resolved = resolve_command_for_daemon_with_commands(
+            &project_args,
+            std::slice::from_ref(&selected_command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resolved.item_ref, "service:external-content/bind-selected");
+        assert_eq!(
+            resolved.parameters["project_path"],
+            tmp.path().to_str().unwrap()
+        );
+        assert_eq!(resolved.parameters["project_snapshot_hash"], "snapshot");
+        assert_eq!(resolved.parameters["product_selections"], selections);
+        assert_eq!(
+            resolved.parameters["product_owner_principal"],
+            product_owner
+        );
+
+        let installed_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind.yaml"
+        )))
+        .unwrap();
+        let installed = resolve_command_for_daemon_with_commands(
             &s(&[
                 "external-content",
                 "bind",
@@ -3133,24 +3178,52 @@ mod tests {
                 "request",
                 "manifest",
                 "worker:fixture/hosted",
-                "installed_bundle",
-                "--product-selections",
-                &selections_arg,
-                "--product-owner-principal",
-                &product_owner,
-                "--no-project",
             ]),
-            std::slice::from_ref(&command),
+            std::slice::from_ref(&installed_command),
             &ryeos_runtime::CommandRegistrationPolicy::default(),
             Some(tmp.path()),
         )
         .unwrap();
-        assert_eq!(selected.parameters["product_selections"], selections);
         assert_eq!(
-            selected.parameters["product_owner_principal"],
-            product_owner
+            installed.item_ref,
+            "service:external-content/bind-installed"
         );
-        assert!(selected.parameters.get("project_path").is_none());
+        assert_eq!(
+            installed.parameters["consumer_ref"],
+            "worker:fixture/hosted"
+        );
+        assert!(installed.parameters.get("project_path").is_none());
+        assert!(installed.parameters.get("consumer_kind").is_none());
+
+        let identity = format!("pid:v1:{}/fixture", "c".repeat(64));
+        let project_product_command: CommandDef = serde_yaml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind-project-product.yaml"
+        )))
+        .unwrap();
+        let project_product = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "external-content",
+                "bind-project-product",
+                "stage",
+                "request",
+                "manifest",
+                identity.as_str(),
+            ]),
+            std::slice::from_ref(&project_product_command),
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            Some(tmp.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            project_product.item_ref,
+            "service:external-content/bind-project-product"
+        );
+        assert_eq!(
+            project_product.parameters["project_identity"],
+            identity.as_str()
+        );
+        assert!(project_product.parameters.get("project_path").is_none());
     }
 
     #[test]

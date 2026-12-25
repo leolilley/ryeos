@@ -21,4 +21,6 @@ mod threads_diagnostics;
 mod threads_result;
 mod trace_branch_restore_point;
 mod ui_frame_policy;
+mod ui_origin_header_guard;
+mod ui_page_origins;
 mod yaml_golden_types;

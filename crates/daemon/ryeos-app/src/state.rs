@@ -405,7 +405,12 @@ pub mod test_support {
 
     /// What a shipped service item states about its callers, read from its
     /// own signed file in the workspace's bundles by the gate's own parser.
-    fn shipped_gate_terms(service_ref: &str) -> crate::service_gate::GateTerms {
+    fn shipped_gate_terms(
+        service_ref: &str,
+    ) -> (
+        crate::service_gate::GateTerms,
+        ryeos_runtime::grant_check::Target,
+    ) {
         let relative = format!(
             ".ryeos/services/{}.yaml",
             service_ref.trim_start_matches("service:")
@@ -431,8 +436,18 @@ pub mod test_support {
         let fields: std::collections::HashMap<String, serde_json::Value> =
             serde_json::from_value(serde_json::to_value(&item).expect("item as json"))
                 .expect("the item's fields");
-        crate::service_gate::GateTerms::from_item(required_caps, &fields)
-            .unwrap_or_else(|error| panic!("{service_ref}: {error:#}"))
+        // A collection of the caller's own records is judged as the gate
+        // judges it: every owner the caller's entry reaches admits it, and
+        // the handler narrows to the admitted scope.
+        let target = match crate::service_owner::extract_service_owner(&fields) {
+            Ok(crate::service_owner::ServiceOwner::Collection { .. }) => {
+                ryeos_runtime::grant_check::Target::reachable()
+            }
+            _ => ryeos_runtime::grant_check::Target::undeclared(),
+        };
+        let terms = crate::service_gate::GateTerms::from_item(required_caps, &fields)
+            .unwrap_or_else(|error| panic!("{service_ref}: {error:#}"));
+        (terms, target)
     }
 
     /// The context a caller that carries no node key arrives with: no
@@ -468,8 +483,9 @@ pub mod test_support {
         state: std::sync::Arc<AppState>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
     {
-        let terms = shipped_gate_terms(descriptor.service_ref);
-        // The undeclared target is stricter than the gate's on purpose: the
+        let (terms, target) = shipped_gate_terms(descriptor.service_ref);
+        // An item that names a record's owner is judged at the undeclared
+        // target, which is stricter than the gate's on purpose: the
         // gate judges the target its item declares, so a grant narrowed to
         // some of a service's records may meet it there, and here only a grant
         // that holds the capability for any record does. A test that needs
@@ -479,7 +495,7 @@ pub mod test_support {
             &ctx.grant_at_gate(),
             ctx.is_fresh_act(),
             &terms,
-            &ryeos_runtime::grant_check::Target::undeclared(),
+            &target,
         ) {
             Ok(proof) => {
                 (descriptor.handler)(params, ctx.with_gate_proof(proof.clone()), proof, state)
@@ -681,6 +697,7 @@ pub mod test_support {
             service_descriptors: &[],
             node_config: Arc::new(crate::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 guest_runtime_materialization: Vec::new(),

@@ -115,7 +115,7 @@ pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 /// when the request shows the `local_socket` fact.
 pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 4] = [
     "ryeos.execute.service.external-content/stranded",
-    "ryeos.execute.service.external-content/import",
+    "ryeos.execute.service.external-content/import-filesystem",
     "ryeos.execute.service.external-content/capture-product",
     "ryeos.execute.service.bundle/verify",
 ];
@@ -514,6 +514,47 @@ pub(super) fn profile_log_retention(
         format!("node_policy_section_missing: the profile declares no `{SECTION_NAME}` section")
     })?;
     Ok(AuthorityLogPolicy::from_value(body)?.retention())
+}
+
+/// Log the grants already on disk for a fixture node, with the exact function
+/// `ryeos init` logs its genesis grants with. The fixture writes the grant
+/// files, a test calls this before the node's completion is sealed, and the
+/// log then holds one genesis entry per grant, the node's own first.
+#[cfg(feature = "test-support")]
+pub fn log_fixture_genesis(
+    app_root: &Path,
+    node_key: &Ed25519SigningKey,
+    node: (&PrincipalId, &str),
+    holder: (&PrincipalId, &str),
+    retention: &ryeos_node_runtime::authority_log::trim::Retention,
+) -> Result<()> {
+    let genesis = NodeGenesis {
+        schema: NODE_GENESIS_SCHEMA.to_owned(),
+        node: GenesisNode {
+            identity: node.0.clone(),
+            key: format!("fp:{}", node.1),
+            role: "node".to_owned(),
+        },
+        holders: vec![GenesisHolder {
+            identity: holder.0.clone(),
+            key: format!("fp:{}", holder.1),
+            role: "first-holder".to_owned(),
+            custody: KeyCustody::NodeVolumeFile,
+        }],
+    };
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(app_root),
+    )?;
+    write_genesis_log(
+        app_root,
+        &lock,
+        node_key,
+        retention,
+        &genesis,
+        &app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node/auth/authorized_keys"),
+    )
 }
 
 /// The kind of a genesis grant's log entry.

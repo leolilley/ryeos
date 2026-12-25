@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T21:13:07Z:452c510531288ca6cb2e0ad34b67c12b1af2cb0be101dcb800141cb8c5dd5cea:ed25519.6EUOafuBgwKqqUC1AChCODlsbfEkTQx2pC2zF/recZ8y7Sg+hsSeks6mPKWk3JErdxoSWtzY5gYjMEvOdzNlAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:5e5a70518a388d09be41e5dbfcacc40c6ede3b76646e6c14168cc016f2928e15:ed25519.eYvcko8WVTawsSxKf3SLUhHQZx5pbJHTjY8JMdQiPQ4llHJfesFc174Io0V7129eku3cieCemA19Pe5rDFIoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -92,7 +92,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -155,20 +155,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      scheduling:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
   execution:
     schema: 4
     max_live_fanout: 8
@@ -618,7 +604,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -669,6 +655,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

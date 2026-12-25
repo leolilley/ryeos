@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T21:13:07Z:8672c81646e39d1b028ce8bced5ff375a61e3a558551a7d88ca7b97461ff3995:ed25519.JyNA/9XR7MjrN13CFo4jPzzG7HVdRZccKPdqFWXDGTac//hruBWIN+SO/3qCRJfeu23J3Shov8LRi4vf8eSCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:41599f9e05fcebaf5181abb0338d38e0cbd02703ac15147fa6e2fd1356a59340:ed25519.IuCFdpakSITALDV1qEw6lRODgHOK2G5yj4f9e+ckucPfbqSFNGoeulr1iXKiwIJKF3EYYfmBf3Hve1KIlG5HDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -93,7 +93,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -161,24 +161,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      codex:
-        - ryeos.register.command.root.codex
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
-      render-sandbox: []
-      graph:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-      knowledge: []
   execution:
     schema: 4
     max_live_fanout: 8
@@ -705,7 +687,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -752,6 +734,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

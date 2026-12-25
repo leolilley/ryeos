@@ -51,6 +51,7 @@ fn a_node_signed_completion_carries_no_seal_and_needs_none() {
         Authority::Node,
         Authority::NodeUnderRequest {
             request_digest: "c".repeat(64),
+            proof_digest: None,
         },
     ] {
         assert_eq!(node_seal_for(&authority, &node, b"body"), None);

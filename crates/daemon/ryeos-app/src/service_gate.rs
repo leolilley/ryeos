@@ -21,6 +21,9 @@ use crate::service_registry::{extract_exact_grant, extract_requires_fresh_act};
 pub struct GateTerms {
     pub required_caps: Vec<String>,
     pub exact: bool,
+    /// The capabilities among `required_caps` the item's `capability_by_value`
+    /// clause declares must be named, each with the refusal code it states.
+    pub named: Vec<crate::service_capability_clause::Added>,
     pub requires_fresh_act: bool,
 }
 
@@ -29,9 +32,17 @@ impl GateTerms {
         required_caps: Vec<String>,
         metadata_extra: &HashMap<String, Value>,
     ) -> anyhow::Result<Self> {
+        let named = crate::service_capability_clause::extract_capability_by_value(metadata_extra)
+            .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?
+            .map(|clause| clause.named())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|added| required_caps.contains(&added.capability))
+            .collect();
         Ok(Self {
             required_caps,
             exact: extract_exact_grant(metadata_extra)?,
+            named,
             requires_fresh_act: extract_requires_fresh_act(metadata_extra)?,
         })
     }
@@ -76,10 +87,15 @@ pub fn decide(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
+    let named = terms
+        .named
+        .iter()
+        .map(|added| added.capability.as_str())
+        .collect::<Vec<_>>();
     let policy = if terms.exact {
         AuthorizationPolicy::require_all_exact(&needed)
     } else {
-        AuthorizationPolicy::require_all(&needed)
+        AuthorizationPolicy::require_all_marking(&needed, &named)
     };
     authorizer
         .check(grant, &policy, target)

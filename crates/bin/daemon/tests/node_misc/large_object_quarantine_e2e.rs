@@ -161,9 +161,9 @@ async fn service(h: &DaemonHarness, item_ref: &str, parameters: Value) -> Result
 async fn import_payload(h: &DaemonHarness) -> Result<Value> {
     let imported = service(
         h,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source": "filesystem", "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
+            "root": IMPORT_ROOT, "path": PAYLOAD_NAME,
             "shape": "file", "storage": "large_content", "maximum_bytes": MAXIMUM_BYTES,
         }),
     )
@@ -404,10 +404,10 @@ async fn scrub_quarantines_rotten_object_launch_refuses_reimport_heals_and_purge
     let project_identity = project_identity(&h, PROJECT_NAME).await?;
     let bound = service(
         &h,
-        "service:external-content/bind",
+        "service:external-content/bind-project-product",
         json!({
             "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-            "manifest_hash": manifest_hash, "consumer_kind": "project_product",
+            "manifest_hash": manifest_hash,
             "project_identity": project_identity,
         }),
     )

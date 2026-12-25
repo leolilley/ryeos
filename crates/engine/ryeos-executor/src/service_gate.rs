@@ -51,6 +51,26 @@ fn field_at<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
     (!current.is_null()).then_some(current)
 }
 
+/// Every request value at `path`, which may carry one `*` segment standing for
+/// each element of the list found there. `None` when any step is absent or
+/// null on any branch, or a `*` meets something that is not a list, so a list
+/// element that lacks the field is never skipped.
+fn fields_at<'a>(params: &'a Value, path: &str) -> Option<Vec<&'a Value>> {
+    let mut found = vec![params];
+    for segment in path.split('.') {
+        let mut next = Vec::with_capacity(found.len());
+        for value in found {
+            if segment == "*" {
+                next.extend(value.as_array()?.iter());
+            } else {
+                next.push(value.get(segment).filter(|value| !value.is_null())?);
+            }
+        }
+        found = next;
+    }
+    Some(found)
+}
+
 /// The record id a request field carries: a non-empty string or an integer.
 fn record_id(path: &str, value: &Value) -> Result<String, DispatchError> {
     match value {
@@ -109,6 +129,13 @@ pub(crate) fn target_of(
     };
     let declared = extract_service_owner(&verified.resolved.metadata.extra)
         .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    if let ServiceOwner::Records {
+        records,
+        non_owner_refusal,
+    } = &declared
+    {
+        return records_acts(records, *non_owner_refusal, params, state, service_ref);
+    }
     let (record_kind, fields, when_absent, when_record_absent, non_owner) = match declared {
         ServiceOwner::None => {
             return Ok(Acts {
@@ -126,6 +153,7 @@ pub(crate) fn target_of(
                 record_named: false,
             });
         }
+        ServiceOwner::Records { .. } => unreachable!("the records form returned above"),
         ServiceOwner::Record {
             record_kind,
             request_fields,
@@ -277,9 +305,9 @@ fn add_required(
     use ryeos_app::service_capability_clause::Requires;
     match clause.requires(value) {
         Requires::Nothing => {}
-        Requires::Capability(capability) => {
-            if !needed.contains(capability) {
-                needed.push(capability.clone());
+        Requires::Capability(added) => {
+            if !needed.contains(&added.capability) {
+                needed.push(added.capability.clone());
             }
         }
         Requires::Refused => {
@@ -348,6 +376,60 @@ pub(crate) fn declared_for(
     Ok(Some((more, resolved.at)))
 }
 
+/// The targets of an item that names several records of different kinds:
+/// each is read through its own kind's resolver and judged at its own owner,
+/// so a scope that reaches one record and not another refuses the call. A
+/// missing field, or a record that does not exist, answers as one owned by
+/// someone else would.
+fn records_acts(
+    records: &[(String, String)],
+    non_owner: NonOwnerRefusal,
+    params: &Value,
+    state: &AppState,
+    service_ref: &str,
+) -> Result<Acts, DispatchError> {
+    let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause,
+    };
+    let mut targets = Vec::with_capacity(records.len());
+    for (kind, path) in records {
+        let values = fields_at(params, path).unwrap_or_default();
+        if values.is_empty() {
+            return Err(refusal_400(
+                "request_field_missing",
+                format!("the request must name a record in `{path}`"),
+            ));
+        }
+        for value in values {
+            let id = record_id(path, value)?;
+            let resolve = state
+                .extensions
+                .get::<OwnerResolvers>()
+                .and_then(|resolvers| resolvers.get(kind))
+                .ok_or_else(|| {
+                    unavailable(format!("no owner resolver for record kind `{kind}`"))
+                })?;
+            let owner = match resolve(state, &id) {
+                Ok(record) => found_owner(record, WhenRecordAbsent::Hidden, || Owner::NoneDeclared),
+                Err(cause) => Owner::Unresolved { cause },
+            };
+            targets.push(Target {
+                owner,
+                resource: Some(id),
+            });
+        }
+    }
+    let mut targets = targets.into_iter();
+    let target = targets.next().expect("records is never empty");
+    Ok(Acts {
+        target,
+        more: targets.collect(),
+        non_owner: Some(non_owner),
+        record_named: true,
+    })
+}
+
 /// Judge the context's caller for a service whose item states `terms`.
 pub(crate) fn judge(
     authorizer: &Authorizer,
@@ -408,6 +490,25 @@ fn judge_grant(
                     && matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
             {
                 DispatchError::NotFound
+            }
+            // A capability the item declares must be named, with a refusal
+            // code of its own, is answered with that code.
+            Refusal::Grant(ref grant)
+                if terms.named.iter().any(|added| {
+                    added.refusal_code.is_some() && grant.required == [added.capability.clone()]
+                }) =>
+            {
+                let named = terms
+                    .named
+                    .iter()
+                    .find(|added| grant.required == [added.capability.clone()])
+                    .expect("matched above")
+                    .refusal();
+                DispatchError::StructuredService {
+                    code: named.code,
+                    status: named.status,
+                    body: named.body,
+                }
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),

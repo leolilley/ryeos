@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:25:13Z:34d8fc2f77177e7eef2d6c976cb22e5263957b785d4f1435482f1fc066097cae:ed25519.bPu6MiWKXEENoB9BG/93N+rxC9R5F59PYFakO9TDmgVb6KHi2F8BSnk1VvQITKgeKFZmWHxIIq4pkVJ+Vtm8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T07:47:26Z:d4bb488ee5d02608b0a8dc37c19915cef95929a14521adf8071c2f75a3965a58:ed25519.cGKp74jmBnoTSHQp/OyMmnOrY/uNvzzFy6Xpotp2FIevoA9sc2uivggyeUrC++r2sdLznB23nbagq4PWgvR1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Focused external-installer tests. No build, sudo, daemon or service mutation.
 set -euo pipefail
 
@@ -269,9 +269,9 @@ printf 'installer lifecycle preflight and shutdown refusal: passed\n'
 )
 printf 'installer supervised upgrade boundary: passed\n'
 
-# The pre-shutdown policy probe must check every selected bundle against the
-# current signed command authority. An explicit schema cut verifies the old
-# occupant without interpreting its retired bundle map.
+# The pre-shutdown policy probe compiles the current signed policy generation.
+# An explicit schema cut verifies the old occupant without interpreting its
+# retired sections.
 (
     target_dir="$test_dir/policy-release"
     state_root="$test_dir/policy-node"
@@ -284,12 +284,12 @@ printf '%s\\n' "\$@" > "$test_dir/policy-argv"
 EOF
     chmod +x "$target_dir/ryeosd"
     policy_generation_path="$state_root/.ryeos/node/policies"
-    preflight_existing_node_policy "$policy_generation_path" 0 core render-sandbox
-    [[ "$(<"$test_dir/policy-argv")" == $'init-policy-preflight\n--app-root\n'"$state_root"$'\n--active-bundle\ncore\n--active-bundle\nrender-sandbox' ]]
-    preflight_existing_node_policy "$policy_generation_path" 1 core render-sandbox
+    preflight_existing_node_policy "$policy_generation_path" 0
+    [[ "$(<"$test_dir/policy-argv")" == $'init-policy-preflight\n--app-root\n'"$state_root" ]]
+    preflight_existing_node_policy "$policy_generation_path" 1
     [[ "$(<"$test_dir/policy-argv")" == $'init-policy-preflight\n--app-root\n'"$state_root"$'\n--schema-cut' ]]
 )
-printf 'installer selected-bundle policy preflight: passed\n'
+printf 'installer policy preflight: passed\n'
 
 # --prefix installs a development node beside a real install. Layout,
 # refusals and lifecycle argv only: nothing is installed and no sudo runs.

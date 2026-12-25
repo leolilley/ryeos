@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+import yaml
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -133,7 +134,19 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         self.assertNotIn("service:bundle-catalog/stage-local", graph)
         self.assertIn("service:bundle-release/catalog-remote-publish", graph)
         self.assertNotIn("ryeos.execute.service.bundle-catalog/stage-local", profile)
-        self.assertIn("ryeos.execute.service.bundle-release/catalog-remote-publish", profile)
+        # The first holder's role covers the publish capability; narrowing the
+        # role later fails here.
+        role_name = yaml.safe_load(profile)["genesis_roles"]["first_holder"]
+        role = yaml.safe_load(
+            (ROOT / f"bundles/core/.ryeos/node/roles/{role_name}.yaml").read_text()
+        )
+        held = {
+            entry["name"] for entry in role["capabilities"] if entry.get("scope") == "any"
+        }
+        self.assertTrue(
+            "*" in held or "ryeos.execute.service.bundle-release/catalog-remote-publish" in held,
+            f"the {role_name} role does not cover the catalog publish capability",
+        )
         self.assertNotIn("ryeos.execute.service.bundle-catalog/upload", profile)
         self.assertIn("optional optimization", operations)
         self.assertIn("not used by the default release Graph", operations)

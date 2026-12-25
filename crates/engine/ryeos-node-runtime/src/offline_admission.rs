@@ -144,6 +144,72 @@ pub fn judge_offline_signer(
         })
 }
 
+/// What a stopped node holds for the signer of `grant`, by the live rule: its
+/// direct capabilities and every role it names, read as the live engine reads
+/// them, with the conditions judged against the facts the node can verify
+/// without its daemon. A role that cannot be read holds nothing. An entry whose
+/// condition is unmet stays, so the check can name the condition.
+pub fn signer_caller_grant(
+    app_root: &Path,
+    authorized_keys_dir: &Path,
+    node: &NodeIdentity,
+    now: u64,
+    grant: &VerifiedAuthorizedKeyGrant,
+    local_socket: bool,
+) -> Result<CallerGrant, OfflineRefusal> {
+    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
+        OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
+    })?;
+    let fingerprint = &grant.fingerprint;
+    let identity = trust
+        .owner_for(fingerprint)
+        .ok()
+        .map(|owner| owner.principal);
+    let facts = RequestFacts {
+        custody: names_custody_in(grant)
+            .then(|| {
+                key_custody(
+                    app_root,
+                    node.fingerprint(),
+                    &trust,
+                    fingerprint,
+                    grant.issued.custody,
+                )
+            })
+            .flatten(),
+        algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        local_socket,
+        ..RequestFacts::default()
+    };
+    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust.clone());
+    let mut caller =
+        crate::role_gate::caller_grant_from(&grant.content, identity, &facts, |name| {
+            roles.read(name).map_err(|cause| {
+                crate::role_gate::RoleRefusal::Source(
+                    ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                        name: format!("{name}: {cause}"),
+                    },
+                )
+            })
+        })
+        .map_err(|refusal| OfflineRefusal::Unavailable(refusal.to_string()))?;
+    if grant.issued.kind == IssueKind::PassedOn {
+        caller = judge_issuers(authorized_keys_dir, node, now, &trust, grant, caller)?;
+    }
+    Ok(caller)
+}
+
+/// Whether the grant's own conditions, or any entry's, name the key's custody.
+fn names_custody_in(grant: &VerifiedAuthorizedKeyGrant) -> bool {
+    names_custody(&grant.content.conditions)
+        || grant
+            .content
+            .capabilities
+            .iter()
+            .any(|capability| names_custody(&capability.conditions))
+        || !grant.content.roles.is_empty()
+}
+
 /// Mark each entry of the presented grant whose issuer no longer holds it,
 /// reading every issuer's direct capabilities only.
 fn judge_issuers(

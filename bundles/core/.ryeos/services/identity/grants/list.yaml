@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-23T08:05:55Z:cdc8a603433b8c91af9c4960f8b6ef1e1bb9fdcc14c4479374c7c77093d8b2a7:ed25519.ZC2SXsWun/Dtimlu16aBIxVvapnzj+FHORM9XD2lEl7a6G++7YMFjq+X60Ou6QUk3cYb+6z35HwTULBO7p+bAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T10:23:20Z:9d5dafa5abd15e9f55e0ee21f58594d4b70794eca065ef98cf0a98b87efe84b5:ed25519.hrk9Ky3FBE0eEwn0UlCTPcSGOsf2B8+eS+ncgZo04bhqIq29/ctHEg09iQ49tTD/vGpTtqjHN8+ev2ptKvG9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
 owner:
-  none: true
+  record_kind: producing_key
+  of: caller
 issues_authority: false
 requires_fresh_act: false
 availability: both
@@ -13,7 +14,7 @@ schema:
   limit: integer?
   cursor: string?
   if_revision: string?
-description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. Each row names the roles its grant holds."
+description: "List the node's authorized-key grants, ordered by fingerprint. A holder at scope any sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. Each row names the roles its grant holds, the notice and data period they ask for, the recorded end and the date its data is kept until. A grant whose recorded end has passed still lists as current: from its end it holds only its leaver roles, until data_kept_until."
 disclosure:
   max_result_bytes: 1048576
   principal:
@@ -24,6 +25,10 @@ disclosure:
     - "/rows/*/scopes"
     - "/rows/*/created_at"
     - "/rows/*/expires_at"
+    - "/rows/*/notice_before_end_days"
+    - "/rows/*/data_period_days"
+    - "/rows/*/ends_at"
+    - "/rows/*/data_kept_until"
     - "/rows/*/state"
     - "/schema"
     - "/as_of"

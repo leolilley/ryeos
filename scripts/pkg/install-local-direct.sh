@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-22T06:34:39Z:052a5abec9ded5678fc0049b890cbd7de79b5ae6d9de6e602c56e91d1ffdf0e0:ed25519.hujFSwb6dx7lMWCaxMnAHAnvWfQTcsk3vqWWbvUY6hO3ybnHDsp8O15m82T8ko15HQUBRYaSxfHa15Tv9UNcAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-23T20:56:06Z:f703ea7c34952e8c87a9e3ebeca71ca3b94d96d70afb04019f7808d688d8566d:ed25519.laxTdtkHclw6oMga+9FPu6V7OwCxHJoWVyWi7kTpoSj5izz1VIPFIwJzOuntwGpvNDqgBww+FC8+FbLpSHU/BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout
@@ -363,7 +363,6 @@ build_install_init_profile_args() {
 preflight_existing_node_policy() {
     local policy_generation_path="$1"
     local reset_generation="$2"
-    shift 2
     local -a command=(
         "$target_dir/ryeosd"
         init-policy-preflight
@@ -378,11 +377,6 @@ preflight_existing_node_policy() {
     }
     if [[ "$reset_generation" == "1" ]]; then
         command+=(--schema-cut)
-    else
-        local bundle_name
-        for bundle_name in "$@"; do
-            command+=(--active-bundle "$bundle_name")
-        done
     fi
     if [[ "$invoking_user" != "$(id -un)" ]]; then
         sudo -H -u "$invoking_user" "${command[@]}"
@@ -1055,7 +1049,7 @@ if [[ $run_init -eq 1 ]]; then
         "$init_host_class" || \
         die "could not resolve init-profile arguments"
     if ! preflight_existing_node_policy \
-        "$policy_generation_path" "$reset_node_policy_generation" "${bundle_names[@]}"; then
+        "$policy_generation_path" "$reset_node_policy_generation"; then
         if [[ $reset_node_policy_generation -eq 1 ]]; then
             die "existing node policy generation is not a complete signed schema-cut occupant; node lifecycle was not changed"
         fi

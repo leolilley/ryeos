@@ -304,7 +304,8 @@ const CONNECT_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_sec
 /// signed GETs). Deliberately not applied to generic `signed_post`: execution
 /// and general CAS APIs may legitimately run longer. Bounded bundle transfers
 /// use their own explicit timeout below.
-const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::from_secs(30);
+pub(crate) const CONTROL_PLANE_TIMEOUT: lillux::time::Duration =
+    lillux::time::Duration::from_secs(30);
 
 /// Total wall-clock cap for one bundle export or bounded bundle-object batch.
 ///
@@ -312,7 +313,7 @@ const CONTROL_PLANE_TIMEOUT: lillux::time::Duration = lillux::time::Duration::fr
 /// remain uncapped here. Bundle transfer calls have independently bounded
 /// payloads, so they can also carry a finite liveness bound without changing
 /// the execution API's semantics.
-const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
+pub(crate) const BUNDLE_TRANSFER_REQUEST_TIMEOUT: lillux::time::Duration =
     lillux::time::Duration::from_secs(5 * 60);
 
 /// The fingerprint of the caller a delegated outbound call acts for. Only a
@@ -1337,10 +1338,10 @@ impl RemoteClient {
                 .http
                 .post(&url)
                 .header("content-type", "application/json")
-                .header("x-ryeos-key-id", &headers.key_id)
-                .header("x-ryeos-timestamp", &headers.timestamp)
-                .header("x-ryeos-nonce", &headers.nonce)
-                .header("x-ryeos-signature", &headers.signature)
+                .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+                .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+                .header(crate::auth::NONCE_HEADER, &headers.nonce)
+                .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
                 .body(body_bytes);
             request = headers.apply_forwarding(request);
             let response = request
@@ -2106,10 +2107,10 @@ impl RemoteClient {
             .http
             .get(&url)
             .timeout(CONTROL_PLANE_TIMEOUT)
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature);
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature);
         request = headers.apply_forwarding(request);
         let resp = request
             .send()
@@ -2161,10 +2162,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let resp = request
@@ -2189,10 +2190,10 @@ impl RemoteClient {
             .http
             .post(&url)
             .header("content-type", "application/json")
-            .header("x-ryeos-key-id", &headers.key_id)
-            .header("x-ryeos-timestamp", &headers.timestamp)
-            .header("x-ryeos-nonce", &headers.nonce)
-            .header("x-ryeos-signature", &headers.signature)
+            .header(crate::auth::KEY_ID_HEADER, &headers.key_id)
+            .header(crate::auth::TIMESTAMP_HEADER, &headers.timestamp)
+            .header(crate::auth::NONCE_HEADER, &headers.nonce)
+            .header(crate::auth::SIGNATURE_HEADER, &headers.signature)
             .body(body_bytes);
         request = headers.apply_forwarding(request);
         let response = request

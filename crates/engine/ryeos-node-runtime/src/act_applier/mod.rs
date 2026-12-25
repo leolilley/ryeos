@@ -42,6 +42,12 @@ pub use recover::RecoverReport;
 /// The kind of a node's genesis grant entry.
 pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
 
+/// The kind of a log entry that issues a grant.
+pub const GRANT_ISSUE_KIND: &str = "grant_issue";
+
+/// The kind of a log entry that ends a grant.
+pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
 fn init_completion_path(app_root: &Path) -> PathBuf {
@@ -66,6 +72,10 @@ pub enum Admission<'a> {
     /// judged that role, its capabilities and its bound against the live
     /// policy and this log; nothing here has a signer to judge.
     OpenContact,
+    /// An act of an operation the one service gate already judged: the gate
+    /// admitted the caller's grant for the operation's capability before the
+    /// handler ran, so the applier judges nothing more.
+    Gated,
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -238,6 +248,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
                 node,

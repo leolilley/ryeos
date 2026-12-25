@@ -173,6 +173,7 @@ fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey) -> String {
         host: &BareHost,
         node: &fx.node,
         arrived_local: false,
+        receipt: None,
     };
     match context.operator_authorized() {
         Ok(_) => "admit".to_owned(),
@@ -251,6 +252,7 @@ fn a_granted_key_that_is_not_the_operator_is_refused_by_the_reanchor_handler_and
         host: &BareHost,
         node: &fx.node,
         arrived_local: true,
+        receipt: None,
     };
     let before = tree(fx.path());
     let error = crate::offline_operation::handlers::capacity_reanchor(&context)

@@ -122,7 +122,9 @@ pub async fn derive_any(
             derive(state, context, request).await?,
         )?),
         QualificationContextDerivation::Probe(request) => {
-            crate::operator_authority::require_admitted_operator(&state, &context)?;
+            context
+                .require_verified()
+                .map_err(|error| anyhow::anyhow!(error))?;
             request.validate()?;
             let response = tokio::task::spawn_blocking(move || derive_probe(&state, &request))
                 .await
@@ -209,7 +211,9 @@ pub async fn derive(
     context: HandlerContext,
     request: ConsumerQualificationContextRequest,
 ) -> anyhow::Result<ConsumerQualificationContextResponse> {
-    crate::operator_authority::require_admitted_operator(&state, &context)?;
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
     request.validate()?;
     tokio::task::spawn_blocking(move || derive_blocking(&state, &request))
         .await

@@ -57,6 +57,13 @@ pub trait NodePolicySection: Send + Sync {
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>>;
 
+    /// What an owner does after replacing the generation when this section
+    /// was the stale one, if the replacement alone leaves work undone. Shown
+    /// in the stale-schema refusal after the replacement command.
+    fn after_reset(&self) -> Option<&'static str> {
+        None
+    }
+
     /// The typed value a generation that carries no body for this section
     /// compiles to. `None` (the default) makes the section mandatory: a
     /// generation without it is refused. A section that returns a value here
