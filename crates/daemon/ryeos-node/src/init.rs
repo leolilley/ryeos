@@ -1906,6 +1906,7 @@ fn run_init_under_lock_on_storage(
     } else {
         Vec::new()
     };
+    eprintln!("REPAIRDEBUG log_headed={log_headed} unreadable={unreadable_roles:?}");
     let first_phase: BTreeSet<String> = match (
         log_headed && unreadable_roles.is_empty(),
         selected_node_profile
