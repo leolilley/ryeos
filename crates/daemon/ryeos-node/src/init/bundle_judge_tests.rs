@@ -127,6 +127,10 @@ fn a_damaged_installed_core_is_repaired_through_the_first_phase_and_the_log_says
         !unreadable_now(&state, &report.user_key_fingerprint).is_empty(),
         "the damaged core's roles do not read"
     );
+    // The log names the repair on the admissions the repair makes, so the
+    // core's record goes with the damage: a record that is still current
+    // leaves nothing to admit and nothing to note.
+    fs::remove_file(core_record(&state)).unwrap();
     run_init(&opts).expect("init repairs the damaged core");
     assert!(unreadable_now(&state, &report.user_key_fingerprint).is_empty());
     assert!(
