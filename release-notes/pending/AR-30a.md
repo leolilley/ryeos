@@ -11,3 +11,13 @@ Operator steps:
 - A node where an earlier `ryeos init` run without `--operator-key` made a key file on the volume that is not the one the node's operator genesis names is refused by every init with `operator_key_stray_on_volume`, naming the file and both fingerprints. Check that the file's fingerprint is not the genesis's, remove that file, then run init with the operator key.
 - A bundle whose commands the first holder's grant does not cover is not admitted by `ryeos init`: give the identity that installs it the capability named in the finding, then re-install the bundle with `ryeos bundle install` as that identity.
 - If the only identity with a grant on the node loses its grant file, no step in ryeos restores it today: `ryeos init` refuses a node whose authority log lists a grant that is no longer on disk, and the bundle's commands stay set aside. Keep a copy of the node's grant files.
+
+## `ryeos init` installs and replaces a bundle through the one install function
+
+Init no longer carries its own copy of the install steps. Four things change for init, and nothing else does:
+- A source that overlaps the bundle's target or its staging path is refused; before, init copied a tree into itself.
+- A staging path that is a symlink or not a directory is refused; before, init removed whatever stood there.
+- A staging copy that fails verification is removed at once; before, it stayed until the next run.
+- Source file modification times are not kept on the installed copy, as for every other install; nothing reads them.
+Detector: none: init's installed tree and registration are the same bytes.
+Operator steps: none.
