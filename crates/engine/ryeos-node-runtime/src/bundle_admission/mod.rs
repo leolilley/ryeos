@@ -338,15 +338,19 @@ fn required_by_items(
     Ok(needed)
 }
 
-/// Judge `installer` by the one check, at scope any, for every capability
-/// the commands of the bundle at `bundle_root` need. The first one the
-/// installer lacks is refused, naming the capability and the command item.
-/// Returns the capabilities the install was judged against.
-pub fn judge_installer(
+/// A capability a command of a bundle needs that the installer does not hold
+/// at scope any: the command item, the capability and why it is not held.
+pub struct MissingCapability {
+    pub item: String,
+    pub capability: String,
+    why: String,
+}
+
+fn first_missing_capability(
     policy: &CommandRegistrationPolicy,
     installer: &Installer,
     bundle_root: &Path,
-) -> Result<Vec<String>, ActRefusal> {
+) -> Result<(Option<MissingCapability>, Vec<String>), ActRefusal> {
     let mut judged = std::collections::BTreeSet::new();
     for (item, caps) in required_by_items(policy, bundle_root)? {
         for cap in caps {
@@ -364,19 +368,52 @@ pub fn judge_installer(
                 Err(refusal) => Some(refusal.to_string()),
             };
             if let Some(why) = why {
-                return Err(ActRefusal::Refused {
-                    code: CAPABILITY_MISSING,
-                    detail: format!(
-                        "command item `{item}` needs `{cap}` at scope any, which the installer \
-                         {} does not hold ({why})",
-                        installer.identity
-                    ),
-                });
+                return Ok((
+                    Some(MissingCapability {
+                        item,
+                        capability: cap,
+                        why,
+                    }),
+                    Vec::new(),
+                ));
             }
             judged.insert(cap);
         }
     }
-    Ok(judged.into_iter().collect())
+    Ok((None, judged.into_iter().collect()))
+}
+
+/// The capability a command of the bundle at `bundle_root` needs that the
+/// installer lacks, when one is lacking.
+pub fn missing_capability(
+    policy: &CommandRegistrationPolicy,
+    installer: &Installer,
+    bundle_root: &Path,
+) -> Result<Option<String>, ActRefusal> {
+    Ok(first_missing_capability(policy, installer, bundle_root)?
+        .0
+        .map(|missing| missing.capability))
+}
+
+/// Judge the bundle at `bundle_root` before it is installed: a command that
+/// needs a capability the installer lacks is refused, naming the capability
+/// and the command item. Returns the capabilities the install was judged
+/// against.
+pub fn judge_installer(
+    policy: &CommandRegistrationPolicy,
+    installer: &Installer,
+    bundle_root: &Path,
+) -> Result<Vec<String>, ActRefusal> {
+    match first_missing_capability(policy, installer, bundle_root)? {
+        (Some(missing), _) => Err(ActRefusal::Refused {
+            code: CAPABILITY_MISSING,
+            detail: format!(
+                "command item `{}` needs `{}` at scope any, which the installer {} does not hold ({})",
+                missing.item, missing.capability, installer.identity, missing.why
+            ),
+        }),
+        (None, judged) => Ok(judged),
+    }
 }
 
 /// The act that admits every command item `bundle_root` carries for
