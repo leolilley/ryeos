@@ -497,14 +497,17 @@ pub struct EnrolmentEvidence {
     /// How the owner resolved, as the owner graph's tagged form (it holds no
     /// `|`).
     pub via: String,
+    /// Bare fingerprint of the owner's key whose grant bounded the
+    /// enrolment: revoking that grant withdraws the enrolled one.
+    pub bound_by: String,
 }
 
 impl EnrolmentEvidence {
     /// The text a grant's `granted_by` field holds.
     pub fn to_granted_by(&self) -> String {
         format!(
-            "{EVIDENCE_PREFIX}{}|{}|{}",
-            self.owner, self.policy_generation, self.via
+            "{EVIDENCE_PREFIX}{}|{}|{}|{}",
+            self.owner, self.policy_generation, self.via, self.bound_by
         )
     }
 
@@ -512,11 +515,13 @@ impl EnrolmentEvidence {
     /// enrolled one.
     pub fn parse(granted_by: &str) -> Option<Self> {
         let rest = granted_by.strip_prefix(EVIDENCE_PREFIX)?;
-        let mut parts = rest.splitn(3, '|');
+        let mut parts = rest.splitn(4, '|');
         let owner = parts.next().filter(|owner| is_principal_id(owner))?;
         let policy_generation = parts.next().filter(|part| !part.is_empty())?;
         let via = parts.next().filter(|part| !part.is_empty())?;
+        let bound_by = parts.next().filter(|part| !part.is_empty())?;
         Some(Self {
+            bound_by: bound_by.to_owned(),
             owner: owner.to_owned(),
             policy_generation: policy_generation.to_owned(),
             via: via.to_owned(),
@@ -864,6 +869,7 @@ mod tests {
                 "{{\"kind\":\"record\",\"principal_head\":\"{}\"}}",
                 "e".repeat(16)
             ),
+            bound_by: "f".repeat(64),
         };
         assert_eq!(
             EnrolmentEvidence::parse(&evidence.to_granted_by()),

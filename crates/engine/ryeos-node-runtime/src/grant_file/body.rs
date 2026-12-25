@@ -163,6 +163,14 @@ impl VerifiedAuthorizedKeyGrant {
         self.issued.was_passed_on_by(principal)
     }
 
+    /// Whether this is a self-enrolled grant bounded by the grant of the key
+    /// `principal` (bare hex or `fp:<hex>`): revoking that grant withdraws it.
+    pub fn was_enrolled_under(&self, principal: &str) -> bool {
+        let bare = principal.strip_prefix("fp:").unwrap_or(principal);
+        crate::node_policy::sections::self_enrolment::EnrolmentEvidence::parse(self.evidence())
+            .is_some_and(|evidence| evidence.bound_by == bare)
+    }
+
     /// The capability names the service gate reads: the direct capabilities
     /// at scope any with no narrowing. A capability of another scope, a
     /// narrowed one and every capability of a named role are left out, so

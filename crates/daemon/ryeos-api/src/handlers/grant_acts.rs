@@ -140,7 +140,10 @@ pub(crate) fn apply_withdrawals(
 }
 
 /// The path a grant file is written at, relative to the app root.
-fn grant_target(state: &AppState, fingerprint: &str) -> Result<std::path::PathBuf, HandlerError> {
+pub(super) fn grant_target(
+    state: &AppState,
+    fingerprint: &str,
+) -> Result<std::path::PathBuf, HandlerError> {
     let app_root = &state.config.app_root;
     let auth_dir = &state.config.authorized_keys_dir;
     auth_dir
@@ -175,8 +178,24 @@ fn apply_acts(
     ctx: &HandlerContext,
     acts: Vec<Act>,
 ) -> Result<Vec<Envelope>, HandlerError> {
-    let app_root = &state.config.app_root;
-    let auth_dir = &state.config.authorized_keys_dir;
+    let holdings = CallerHoldings {
+        state,
+        key: &ctx.fingerprint,
+    };
+    let admission = Admission::Live(ryeos_app::live_act::live_act(
+        ctx,
+        &state.config.authorized_keys_dir,
+        &holdings,
+    ));
+    run(state, admission, acts)
+}
+
+/// Apply `acts` under `admission` with the node's own write context.
+pub(super) fn run(
+    state: &AppState,
+    admission: Admission<'_>,
+    acts: Vec<Act>,
+) -> Result<Vec<Envelope>, HandlerError> {
     // An act carries the window the log's head already states, so it needs
     // the node's retention only to start a log.
     let retention = state
@@ -184,13 +203,8 @@ fn apply_acts(
         .require::<AuthorityLogPolicy>()
         .ok()
         .map(AuthorityLogPolicy::retention);
-    let holdings = CallerHoldings {
-        state,
-        key: &ctx.fingerprint,
-    };
-    let admission = Admission::Live(ryeos_app::live_act::live_act(ctx, auth_dir, &holdings));
     Applier {
-        app_root,
+        app_root: &state.config.app_root,
         held: state.controller_lifetime.as_ref(),
         node_key: state.identity.signing_key(),
         retention: retention.as_ref(),

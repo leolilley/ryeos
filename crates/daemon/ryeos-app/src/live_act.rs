@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use ryeos_node_runtime::act_applier::{LiveAct, LiveHoldings};
+use ryeos_node_runtime::act_applier::{EnrolmentAct, EnrolmentJudge, LiveAct, LiveHoldings};
 
 use crate::handler_context::HandlerContext;
 
@@ -39,5 +39,24 @@ pub fn live_act<'a>(
         context.signed_request_digest.clone(),
         grant_file,
         holdings,
+    )
+}
+
+/// The admission of a self-enrolment by the key that signed the call of
+/// `context`; `judge` reads what the node holds about it when the applier
+/// judges the act.
+pub fn enrolment_act<'a>(
+    context: &HandlerContext,
+    judge: &'a dyn EnrolmentJudge,
+) -> EnrolmentAct<'a> {
+    EnrolmentAct::from_gate(
+        context.fresh_act,
+        context.signed_request_digest.clone(),
+        context
+            .fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&context.fingerprint)
+            .to_owned(),
+        judge,
     )
 }

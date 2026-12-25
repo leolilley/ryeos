@@ -178,7 +178,7 @@ pub fn plan_revocation_cascade(
             let GrantFileState::Current(grant) = &entry.state else {
                 continue;
             };
-            if !grant.was_granted_by(&granter)
+            if !(grant.was_granted_by(&granter) || grant.was_enrolled_under(&granter))
                 || protected.contains(&grant.fingerprint)
                 || planned
                     .iter()

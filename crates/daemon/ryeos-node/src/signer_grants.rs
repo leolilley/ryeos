@@ -312,6 +312,7 @@ mod tests {
             owner: owner.clone(),
             policy_generation: "d".repeat(64),
             via: serde_json::to_string(&resolved.via).unwrap(),
+            bound_by: "c".repeat(64),
         };
         write_grant(&rig, &enrolled, &evidence.to_granted_by());
         // A grant that is not an enrolled one is never judged by this rule.
@@ -344,6 +345,7 @@ mod tests {
             owner: format!("pid:v1:{}", "f".repeat(64)),
             policy_generation: "d".repeat(64),
             via: "solo".to_owned(),
+            bound_by: "c".repeat(64),
         };
         write_grant(&rig, &enrolled, &evidence.to_granted_by());
         // The key resolves to its own solo principal, not the recorded one.

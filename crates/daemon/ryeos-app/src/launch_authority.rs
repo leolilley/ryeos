@@ -252,6 +252,17 @@ pub fn identity_holds(
     capabilities: &[String],
     except: Option<&str>,
 ) -> anyhow::Result<bool> {
+    Ok(identity_holding_grant(state, identity, capabilities, except)?.is_some())
+}
+
+/// The key (bare fingerprint) of the first live grant that makes
+/// [`identity_holds`] true, or none when no grant of `identity` does.
+pub fn identity_holding_grant(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<Option<String>> {
     let reader = GrantReader::from_state(state);
     let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
     for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
@@ -275,17 +286,43 @@ pub fn identity_holds(
         if !acts_for {
             continue;
         }
-        let inputs = LaunchInputs {
-            acting_principal: fingerprint.to_owned(),
-            capabilities: capabilities.to_vec(),
-            owner: Ok(Owner::Known(identity.clone())),
-            request_facts: None,
-        };
-        if judge_launch(&reader, &inputs).is_ok() {
-            return Ok(true);
+        if key_admits(&reader, identity, fingerprint, capabilities) {
+            return Ok(Some(fingerprint.to_owned()));
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+/// Whether the grant of `key` (bare fingerprint) admits each of
+/// `capabilities` through the one check, as [`identity_holds`] judges it.
+pub fn key_holds(
+    state: &AppState,
+    identity: &PrincipalId,
+    key: &str,
+    capabilities: &[String],
+) -> bool {
+    let key = key.strip_prefix("fp:").unwrap_or(key);
+    state
+        .engine
+        .trust_store
+        .owner_for(key)
+        .is_ok_and(|owner| &owner.principal == identity)
+        && key_admits(&GrantReader::from_state(state), identity, key, capabilities)
+}
+
+fn key_admits(
+    reader: &GrantReader<'_>,
+    identity: &PrincipalId,
+    fingerprint: &str,
+    capabilities: &[String],
+) -> bool {
+    let inputs = LaunchInputs {
+        acting_principal: fingerprint.to_owned(),
+        capabilities: capabilities.to_vec(),
+        owner: Ok(Owner::Known(identity.clone())),
+        request_facts: None,
+    };
+    judge_launch(reader, &inputs).is_ok()
 }
 
 /// [`admit_launch`] over a [`GrantReader`].
