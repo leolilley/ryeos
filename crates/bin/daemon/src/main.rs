@@ -492,6 +492,8 @@ struct DaemonSelectedComposition {
     services_drained: bool,
     native_closed_store: Option<state_store::ClosedLiveStateStore>,
     native_outside_store: Option<state_store::LiveStateStoreOutsideCustody>,
+    /// Labels of the tracked tasks still live when the shutdown join ended.
+    late_state_tasks: Vec<String>,
     native_prepared_registry:
         Option<lillux_sqlite::original_physical_custody::OriginalPhysicalRegistry>,
     native_store_close_failure: Option<state_store::LiveStateStoreCloseFailure>,
@@ -584,6 +586,7 @@ impl DaemonSelectedComposition {
             services_drained: false,
             native_closed_store: None,
             native_outside_store: None,
+            late_state_tasks: Vec::new(),
             native_prepared_registry: None,
             native_store_close_failure: None,
             native_reservation_close_failure: None,
@@ -2772,7 +2775,19 @@ impl DaemonSelectedComposition {
         } else {
             String::new()
         };
+        let late = if self.late_state_tasks.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "state tasks still live at the shutdown join: {}",
+                self.late_state_tasks.join(", ")
+            ))
+        };
         let detail = format!("{custody}; {killed}{holders}");
+        let detail = match &late {
+            Some(late) => format!("{detail}; {late}"),
+            None => detail,
+        };
         if let Some(lifecycle) = self.lifecycle_exit.as_mut() {
             if !self.operator_target_retirement_entered && !lifecycle.recorded {
                 lifecycle.record(reason, Some(&detail));
@@ -2780,7 +2795,7 @@ impl DaemonSelectedComposition {
                 lifecycle.complete_provisional(reason, Some(&detail));
             }
         }
-        self.inhibit_supervised_restart(reason);
+        self.inhibit_supervised_restart_with_detail(reason, late.as_deref());
         std::process::exit(NATIVE_CUSTODY_HELD_EXIT.into())
     }
 
@@ -6283,9 +6298,10 @@ async fn run(
                 ))
                 .await;
             if state_tasks_left != 0 {
+                composition.late_state_tasks = startup.uds_state().state_tasks().live_labels();
                 tracing::error!(
                     state_tasks_left,
-                    live_task_sites = ?startup.uds_state().state_tasks().live_sites(),
+                    late_state_tasks = ?composition.late_state_tasks,
                     "tasks holding the application state outlived the shutdown grace"
                 );
             }
@@ -10297,6 +10313,7 @@ mod selected_composition_tests {
                 services_drained: false,
                 native_closed_store: None,
                 native_outside_store: None,
+                late_state_tasks: Vec::new(),
                 native_prepared_registry: None,
                 native_store_close_failure: None,
                 native_reservation_close_failure: None,
