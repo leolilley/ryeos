@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T04:16:28Z:b698ea9ffe7225f7048bab58c5e996aad403e7d49215a2465bd72b1172ff9c88:ed25519.Epb9u0JjPWKo47CPkIC0PKsJhjq/1OGiEOrdvmsTpWUm7OM+5PhBnycw2DUx1jdoFWrOAH04kKmCerL+iHV+Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T05:16:30Z:ca57edb60a1c87e738cb1c96d3d302fd0201710decc8c13ccd4877abcc3ea072:ed25519.Pj9B4EwAXK2smDhK0u5Z+gyM8c0tvcn9PihhS3uvcgB46gyXbRG+2vXRzDaCzQNSxr1CIQL4oKwf3MKvt7JlAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -178,36 +178,25 @@ allow_short_notice_end: true
 leaver_role: $leaver
 "
 
-# edit_stopped_node GRANT-FILE: on the stopped node, name the role in the grant
-# and take the two role files written above as one logged act each: a role
-# file that differs from the one the node's log records and carries no holder's
-# edit line stops the start, so each is signed with `ryeos node sign-edit`
-# (once, before the first start that follows the write).
-edit_stopped_node() {
-    node_sign grant "$1" || return 1
-    local logged
-    for logged in "$leaver" "$role"; do
-        [[ -f "$work/role-logged.$logged" ]] && continue
-        op node sign-edit "$role_dir/$logged.yaml" --app-root "$app_root" --json \
-            >"$work/sign-edit.$logged.json" 2>&1 \
-            || { note "FAIL sign-edit of role $logged: $(tail -c 400 "$work/sign-edit.$logged.json")"; return 1; }
-        : >"$work/role-logged.$logged"
-    done
-}
-
+# Each key is admitted by a one-time token for the role, which the key claims
+# with its own key: a grant that names a role is issued naming it, never
+# rewritten to name one afterwards (a passed-on grant names no role). The node
+# reads the roles written above at each check, so the node is not restarted.
 for name in ended revoked; do
     make_key "$name"
-    op authorize-client --custody file --public-key "$(public_key_b64 "$name")" \
+    op admission-token --class local_client --role "$role" \
         --scopes "ryeos.execute.service.$cleared,ryeos.execute.service.$kept" \
-        --label "ar44b1-end-$name" >"$work/$name.grant.json" 2>"$work/$name.grant.err" \
-        || { note "FAIL authorizing $name: $(tail -c 400 "$work/$name.grant.err")"; exit 1; }
+        --label "ar44b1-end-$name" --ttl-secs 600 \
+        >"$work/$name.token.json" 2>"$work/$name.token.err" \
+        || { note "FAIL minting the token for $name: $(tail -c 400 "$work/$name.token.err")"; exit 1; }
+    RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$name.pem" timeout 120 \
+        "$ryeos" admission claim --token-file "$work/$name.token.json" --custody file \
+        >"$work/$name.claim.json" 2>"$work/$name.claim.err" </dev/null \
+        || { note "FAIL $name claiming its token: $(tail -c 400 "$work/$name.claim.err")"; exit 1; }
     [[ -f "$auth_dir/$(fingerprint_of "$name").toml" ]] || { note "FAIL no grant file for $name"; exit 1; }
-    if stopped edit_stopped_node "$auth_dir/$(fingerprint_of "$name").toml"; then
-        note "$name's grant names role $role (rewritten on the stopped node)"
-    else
-        note "FAIL naming the role in $name's grant: $(tail -c 600 "$work/sign.err")"
-        exit 1
-    fi
+    grep -q "$role" "$auth_dir/$(fingerprint_of "$name").toml" \
+        || { note "FAIL the grant of $name names no role $role"; exit 1; }
+    note "$name admitted with role $role"
 done
 
 expect "before the end" ended "$cleared" admit
