@@ -80,22 +80,25 @@ pub(super) async fn handle_connection(
         // The owner is registered with the state-holding task tracker, which
         // shutdown joins before it closes the scheduler database and the live
         // Store: a detached owner would otherwise keep a clone of both alive.
-        let request_owner = state.state_tasks().spawn(tracing::Instrument::instrument(
-            async move {
-                let _frame_permit = frame_permit;
-                let response = super::routing::dispatch_dynamic_with_credentials(
-                    request,
-                    &request_state,
-                    peer.as_ref(),
-                    credentials,
-                    surface,
-                )
-                .await;
-                drop(_frame_permit);
-                response
-            },
-            span,
-        ))?;
+        let request_owner = state.state_tasks().spawn_labelled(
+            request.method.clone(),
+            tracing::Instrument::instrument(
+                async move {
+                    let _frame_permit = frame_permit;
+                    let response = super::routing::dispatch_dynamic_with_credentials(
+                        request,
+                        &request_state,
+                        peer.as_ref(),
+                        credentials,
+                        surface,
+                    )
+                    .await;
+                    drop(_frame_permit);
+                    response
+                },
+                span,
+            ),
+        )?;
         let response = request_owner
             .await
             .context("UDS request owner task failed")?;
