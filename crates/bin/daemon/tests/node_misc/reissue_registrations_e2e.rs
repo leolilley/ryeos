@@ -314,22 +314,17 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
     println!("{}", notes.join("\n"));
 }
 
-/// The node's start after the re-issue: a node whose registrations name the
-/// old directory does not boot; after the command it does, reads running and
-/// stops. Run with the test daemon (a runner has no delegated cgroup subtree
-/// for a CLI-started node).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
+/// A node as it stood before the rename: stopped, its registrations naming
+/// the old directory, its init completion pinning exactly those bytes (so the
+/// completion is sealed again after the plant), and its holder granted the
+/// re-issue capability.
+async fn node_before_the_rename() -> (common::DaemonHarness, Vec<u8>) {
     let (mut b, fixture) = common::DaemonHarness::start_fast_core_only_with(|_, _, _| Ok(()))
         .await
         .expect("start the node");
     b.stop_gracefully().await.expect("stop to plant");
     let app_root = b.state_path.clone();
     let key = b.user_key.clone().expect("operator key");
-    let node_fingerprint = fingerprint_of_key(&app_root);
-    // The node as it stood before the rename: its registrations name the old
-    // directory and its init completion pins exactly those bytes, so the
-    // completion is sealed again after the plant.
     plant_old_registrations(&app_root);
     common::fast_fixture::seal_initialized_state(&app_root)
         .expect("the completion pins the registrations as planted");
@@ -347,6 +342,31 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
     );
     let root_completion = completion_bytes(&app_root);
     assert!(chain_links(&app_root).is_empty(), "a root has no chain");
+    (b, root_completion)
+}
+
+fn stopped_node_command(b: &common::DaemonHarness, args: &[&str]) -> Output {
+    std::process::Command::new(common::ryeos_binary())
+        .args(args)
+        .args(["--app-root", text(&b.state_path), "--json"])
+        .env("RYEOS_APP_ROOT", &b.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", b.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos")
+}
+
+/// The node's start after the re-issue: a node whose registrations name the
+/// old directory does not boot; after the command it does, reads running and
+/// stops. Run with the test daemon (a runner has no delegated cgroup subtree
+/// for a CLI-started node).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
+    let (mut b, root_completion) = node_before_the_rename().await;
+    let app_root = b.state_path.clone();
+    let node_fingerprint = fingerprint_of_key(&app_root);
 
     // The node does not boot on registrations that name the old directory.
     b.respawn_with(|_| {})
@@ -354,22 +374,7 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .expect_err("the node booted on registrations naming the old directory");
 
     // The command, run with the node stopped, moves them; the node boots.
-    let done = std::process::Command::new(common::ryeos_binary())
-        .args([
-            "node",
-            "reissue-registrations",
-            "--app-root",
-            text(&app_root),
-            "--confirm",
-            "--json",
-        ])
-        .env("RYEOS_APP_ROOT", &app_root)
-        .env("RYEOSD_BIN", common::ryeosd_binary())
-        .env("HOME", b.user_space.path())
-        .env("NO_COLOR", "1")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .expect("run ryeos");
+    let done = stopped_node_command(&b, &["node", "reissue-registrations", "--confirm"]);
     assert!(done.status.success(), "{}", printed(&done));
     let moved = registration_paths(&app_root);
     assert!(
@@ -395,6 +400,29 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .await
         .expect("the node boots after the re-issue");
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
+    b.stop_gracefully().await.expect("stop");
+}
+
+/// The operator key rotates after the re-issue: the rotation reseals the
+/// completion naming the new operator, the retired key still verifies what it
+/// signed, and the node boots.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
+    let (mut b, _root) = node_before_the_rename().await;
+    let app_root = b.state_path.clone();
+    let done = stopped_node_command(&b, &["node", "reissue-registrations", "--confirm"]);
+    assert!(done.status.success(), "{}", printed(&done));
+    let before: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
+    let rotated = stopped_node_command(&b, &["node", "operator", "rotate"]);
+    assert!(rotated.status.success(), "{}", printed(&rotated));
+    let after: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
+    assert_ne!(
+        before["body"]["operator_fingerprint"], after["body"]["operator_fingerprint"],
+        "the rotation named the new operator"
+    );
+    b.respawn_with(|_| {})
+        .await
+        .expect("the node boots after the re-issue and the operator rotation");
     b.stop_gracefully().await.expect("stop");
 }
 
