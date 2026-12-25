@@ -8,6 +8,7 @@ mod acting_principal_e2e;
 mod controller_grant_inventory_e2e;
 mod credential_backup_cli_e2e;
 mod endorsement_e2e;
+mod fresh_act_cases_e2e;
 mod fresh_act_execute_e2e;
 mod grant_lifecycle_e2e;
 mod grants_list_e2e;

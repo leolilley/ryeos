@@ -97,6 +97,14 @@ pub enum ServiceOwner {
     },
     /// The caller's own records of a kind.
     Collection { record_kind: String },
+    /// Several records of different kinds, each named by its own required
+    /// request field. Every named record is judged against the caller; a
+    /// scope that does not reach any one of them refuses the call.
+    Records {
+        /// `(record_kind, request field)`, in declaration order.
+        records: Vec<(String, String)>,
+        non_owner_refusal: NonOwnerRefusal,
+    },
 }
 
 /// Why a service item's `owner` declaration is refused.
@@ -121,6 +129,12 @@ pub enum ServiceOwnerRefusal {
     /// required field, or has another value.
     WhenRecordAbsentNotAllowed,
     WhenRecordAbsentUnknown(String),
+    /// `records` is empty, or an entry is not exactly `{record_kind,
+    /// request_field}`.
+    RecordsInvalid(String),
+    /// `records` is declared beside another owner form or a key that only
+    /// belongs to one.
+    RecordsMixed,
 }
 
 impl ServiceOwnerRefusal {
@@ -136,6 +150,8 @@ impl ServiceOwnerRefusal {
             Self::WhenAbsentUnknown(_) => "service_when_absent_unknown",
             Self::WhenRecordAbsentNotAllowed => "service_when_record_absent_not_allowed",
             Self::WhenRecordAbsentUnknown(_) => "service_when_record_absent_unknown",
+            Self::RecordsInvalid(_) => "service_owner_records_invalid",
+            Self::RecordsMixed => "service_owner_records_mixed",
         }
     }
 }
@@ -178,6 +194,13 @@ impl std::fmt::Display for ServiceOwnerRefusal {
                 f,
                 "service field 'when_record_absent' has invalid value '{value}'; expected creates"
             ),
+            Self::RecordsInvalid(why) => {
+                write!(f, "service field 'owner.records' is invalid: {why}")
+            }
+            Self::RecordsMixed => write!(
+                f,
+                "`records` is the whole owner declaration: it takes no `record_kind`, `request_field`, `none`, `of`, `when_absent` or `when_record_absent`"
+            ),
             Self::RefusalUnknown(value) => write!(
                 f,
                 "service field 'non_owner_refusal' has invalid value '{value}'; expected not_found | forbidden"
@@ -195,6 +218,7 @@ const OWNER_KEYS: &[&str] = &[
     "when_absent",
     "when_record_absent",
     "of",
+    "records",
 ];
 
 fn text<'a>(
@@ -219,6 +243,17 @@ pub(crate) fn is_field_path(path: &str) -> bool {
             .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     })
+}
+
+/// A field path in which one segment may be `*`: the field of every element
+/// of the list found there, each element naming its own record.
+fn is_each_path(path: &str) -> bool {
+    path.split('.').filter(|segment| *segment == "*").count() <= 1
+        && path
+            .split('.')
+            .all(|segment| segment == "*" || is_field_path(segment))
+        && !path.starts_with('*')
+        && !path.ends_with('*')
 }
 
 /// The `request_field` declaration: one field name, or a non-empty list of
@@ -253,6 +288,58 @@ fn request_fields(
     }
 }
 
+/// The `records` form: a non-empty list of `{record_kind, request_field}`
+/// entries, each a required request field naming one record.
+fn records_form(
+    records: &Value,
+    refusal: Option<NonOwnerRefusal>,
+) -> Result<ServiceOwner, ServiceOwnerRefusal> {
+    let Value::Array(entries) = records else {
+        return Err(ServiceOwnerRefusal::RecordsInvalid(
+            "`records` must be a list".to_owned(),
+        ));
+    };
+    if entries.is_empty() {
+        return Err(ServiceOwnerRefusal::RecordsInvalid(
+            "`records` must name at least one record".to_owned(),
+        ));
+    }
+    let mut named: Vec<(String, String)> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Value::Object(entry) = entry else {
+            return Err(ServiceOwnerRefusal::RecordsInvalid(
+                "each entry must be `{record_kind, request_field}`".to_owned(),
+            ));
+        };
+        if entry.len() != 2 {
+            return Err(ServiceOwnerRefusal::RecordsInvalid(
+                "each entry must be exactly `{record_kind, request_field}`".to_owned(),
+            ));
+        }
+        let kind = text(entry, "record_kind")?.ok_or_else(|| {
+            ServiceOwnerRefusal::RecordsInvalid("an entry has no `record_kind`".to_owned())
+        })?;
+        let field = match entry.get("request_field") {
+            Some(Value::String(value)) if is_each_path(value) => value.clone(),
+            _ => {
+                return Err(ServiceOwnerRefusal::RecordsInvalid(
+                    "an entry's `request_field` must be one field path".to_owned(),
+                ));
+            }
+        };
+        if named.iter().any(|(_, seen)| *seen == field) {
+            return Err(ServiceOwnerRefusal::RecordsInvalid(
+                "each entry names a distinct request field".to_owned(),
+            ));
+        }
+        named.push((kind.to_owned(), field));
+    }
+    Ok(ServiceOwner::Records {
+        records: named,
+        non_owner_refusal: refusal.ok_or(ServiceOwnerRefusal::RefusalMissing)?,
+    })
+}
+
 /// The service's declared owner. An absent or malformed declaration is
 /// refused; nothing is assumed.
 pub fn extract_service_owner(
@@ -278,6 +365,12 @@ pub fn extract_service_owner(
         return Err(ServiceOwnerRefusal::Invalid(format!(
             "unknown key `{unknown}`"
         )));
+    }
+    if let Some(records) = map.get("records") {
+        if map.len() != 1 {
+            return Err(ServiceOwnerRefusal::RecordsMixed);
+        }
+        return records_form(records, refusal);
     }
     let none = match map.get("none") {
         None => false,

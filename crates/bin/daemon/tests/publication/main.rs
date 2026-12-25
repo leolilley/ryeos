@@ -14,6 +14,7 @@ mod public_route_install_e2e;
 mod publication_e2e;
 mod publication_pull_cli_e2e;
 mod publication_pull_e2e;
+mod registry_index_e2e;
 mod service_data_e2e;
 mod service_data_standalone_e2e;
 mod service_dispatch_gates;

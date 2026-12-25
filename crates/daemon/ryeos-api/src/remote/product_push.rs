@@ -154,11 +154,26 @@ pub async fn push_product(
 
     let local = {
         let state = Arc::clone(state);
-        let owner = ctx.fingerprint.clone();
         let request = request.clone();
-        tokio::task::spawn_blocking(move || gather_local_product(&state, &owner, &request))
-            .await
-            .context("product push local read task stopped")??
+        tokio::task::spawn_blocking(move || {
+            // The product is read under the key its witness names as owner;
+            // whether this caller may push it was judged at the gate against
+            // that record.
+            let owner = ryeos_app::operator_external_content::product_witness_key(
+                &state,
+                &request.witness_hash,
+            )?
+            .ok_or_else(|| {
+                ryeos_app::handler_error::typed_refusal(
+                    "product_witness_absent",
+                    404,
+                    "the witness names no published product on this node",
+                )
+            })?;
+            gather_local_product(&state, &owner, &request)
+        })
+        .await
+        .context("product push local read task stopped")??
     };
     let policy_maximum = state
         .node_policy
@@ -740,7 +755,7 @@ fn gather_local_product(
     let guard = authority.acquire_shared_guard()?;
     let cas = authority.cas_store()?;
 
-    // The witness must be this operator's current published product; the
+    // The witness must be its owner's current published product; the
     // source loader refuses an absent, foreign, or superseded witness.
     let source = load_product_source(
         state,
@@ -754,7 +769,7 @@ fn gather_local_product(
     )
     .with_context(|| {
         format!(
-            "witness {} is not this operator's current product publication",
+            "witness {} is not its owner's current product publication",
             request.witness_hash
         )
     })?;
