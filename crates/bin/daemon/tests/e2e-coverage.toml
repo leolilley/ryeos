@@ -832,7 +832,7 @@ paths = ["crates/daemon/ryeos-app/src/run_deadline.rs"]
 
 [tests.runtime_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-knowledge-runtime", "ryeos-runtime"]
-paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "tests/support/rust_source_text.rs"]
 
 [tests.scheduler_authority_e2e]
 covers = ["ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
