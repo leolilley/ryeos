@@ -1,17 +1,13 @@
-//! End-to-end: an embedding application supervises the node with the documented
-//! steps (`ryeos start`, the readiness read, `ryeos stop`, `ryeos start`): a
-//! worker run that is still in flight when the node is stopped is still there
-//! when it is started again, and carries on to its end.
+//! A worker turn open when the node is stopped is cut: under the next start the
+//! turn is abandoned and the run ends cancelled, with no turn run twice.
 //!
 //! The `claude-code` bundle's adapter runs in stub mode, as in the worker
 //! follow suite, so no model and no network are involved; the stub holds one
-//! turn open for a fixed time so the node is stopped while it runs. A host that
-//! cannot qualify process scopes skips the case, or fails it when
+//! turn open so the node is stopped while it runs. A host that cannot qualify
+//! process scopes skips the case, or fails it when
 //! `RYEOS_TEST_REQUIRE_PROCESS_SCOPES` is set.
 
-#![cfg(unix)]
-#![recursion_limit = "256"]
-
+use super::cli::{StopOnDrop, is_ready, ryeos, wait_ready};
 use ryeosd::test_support as common;
 
 use std::collections::{BTreeMap, HashMap};
@@ -355,64 +351,6 @@ async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
 /// stop; the test waits for that end.
 const HOLD_MS: u64 = 90_000;
 
-/// One `ryeos` command against the harness's node, as an application runs it.
-async fn ryeos(daemon: &DaemonHarness, args: &[&str]) -> Result<std::process::Output> {
-    let mut command = tokio::process::Command::new(common::ryeos_binary());
-    command
-        .args(args)
-        .env("RYEOS_APP_ROOT", &daemon.state_path)
-        .env("HOME", daemon.user_space.path())
-        .stdin(std::process::Stdio::null());
-    command.output().await.context("run ryeos")
-}
-
-/// The documented readiness read: `ryeos node status --json` reporting
-/// `running`. A node that is not up makes the command fail, which reads as not
-/// ready.
-async fn is_ready(daemon: &DaemonHarness) -> Result<bool> {
-    let app_root = daemon.state_path.to_string_lossy().into_owned();
-    let output = ryeos(
-        daemon,
-        &["node", "status", "--json", "--app-root", &app_root],
-    )
-    .await?;
-    Ok(output.status.success()
-        && String::from_utf8_lossy(&output.stdout)
-            .to_ascii_lowercase()
-            .contains("running"))
-}
-
-async fn wait_ready(daemon: &DaemonHarness, what: &str) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !is_ready(daemon).await? {
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "{what}: the node never reported running"
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(())
-}
-
-/// Stops a node the test started with `ryeos start` if the test ends first, so
-/// no daemon outlives it.
-struct StopOnDrop {
-    app_root: std::path::PathBuf,
-    home: std::path::PathBuf,
-}
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new(common::ryeos_binary())
-            .args(["stop", "--force", "--timeout-secs", "20", "--app-root"])
-            .arg(&self.app_root)
-            .env("RYEOS_APP_ROOT", &self.app_root)
-            .env("HOME", &self.home)
-            .stdin(std::process::Stdio::null())
-            .output();
-    }
-}
-
 /// The events of the worker thread, in chain order.
 async fn worker_events(daemon: &DaemonHarness, worker: &str) -> Vec<String> {
     daemon
@@ -432,24 +370,18 @@ fn terminal_events(events: &[String]) -> Vec<&str> {
         .collect()
 }
 
-fn contacts(events: &[String]) -> usize {
-    events
-        .iter()
-        .filter(|event| *event == "hosted_command.contacting")
-        .count()
-}
-
 /// The documented supervision steps, run as the page gives them:
 /// `ryeos node status` until it reports `running`, `ryeos stop`, then
 /// `ryeos start`. The node's first start is the fixture's (its `ryeos init`).
 ///
-/// A worker run is held open by the stub when the node is stopped. The
+/// A worker turn is held open by the stub when the node is stopped. The
 /// worker's own record shows that the run was not finished at the stop, that
-/// its end was written after the start (the node was down in between, so only
-/// the new incarnation could write it), and that it was one turn, not a second
-/// one: the worker made the same number of contacts before and after.
+/// the turn was abandoned and the run ended cancelled after the start (the
+/// node was down in between, so only the new incarnation could write it), and
+/// that no second turn was run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
+async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented_stop_and_start()
+-> Result<()> {
     let (mut daemon, fixture) = start_node().await?;
     let project = common::process_scopes::tempdir()?;
     plant_turn_graph(
@@ -517,7 +449,6 @@ async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
         terminal_events(&before).is_empty(),
         "the run must be in flight at the stop: {before:?}"
     );
-    let contacts_before = contacts(&before);
 
     let app_root = daemon.state_path.to_string_lossy().into_owned();
     let guard = StopOnDrop {
@@ -580,17 +511,23 @@ async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
     );
     assert_eq!(
         terminal_events(&after),
-        ["thread_completed"],
-        "the run ended once, completed: {after:?}"
+        ["thread_cancelled"],
+        "the cut turn ends the run once, cancelled: {after:?}"
     );
     assert!(
         after.len() > before.len(),
         "its end was written after the stop: {after:?}"
     );
+    let count = |kind: &str| after.iter().filter(|event| *event == kind).count();
     assert_eq!(
-        contacts(&after),
-        contacts_before,
-        "one turn resumed, not a second turn: {after:?}"
+        count("hosted_session.turn_started"),
+        1,
+        "no second turn: {after:?}"
+    );
+    assert_eq!(
+        count("hosted_session.turn_abandoned"),
+        1,
+        "the turn is abandoned: {after:?}"
     );
     drop(guard);
     Ok(())

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-24T22:11:05Z:822e870136cd751105ab207a25819a667aeb2ffaa8f1ae8b9196f6414f5e11d9:ed25519.DnKQvobX+HdF95mB811eN/I/w33Fv68/as3olBIXedarPJg9Wm6RMyC4ssh5IWDu8+wPtc7al5Q1TBq8y5soCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T01:51:28Z:5f40616db2fc3d6661f03f3164e5ad13ba7dc27da35ee5558be746d83b92dc1b:ed25519.DirOyigh+fbryV4Lgzp4VYTU2NMo4PQEKNyISKcJ3HwBcEMvINsT8elueaMTKKvgScMIbJiRnUmo9FMySjbSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, supervision, embedding, start, stop, status, restart, readiness]
@@ -50,17 +50,22 @@ ryeos start
 
 A planned restart is a stop and then a start, in that order. The stop is
 orderly: it closes new work, stops the listeners and lets the node settle.
-`--force` is only for a node that does not stop within the wait. A worker run
-that is held open when the node stops is not lost: the node records the run as
-still going, and under the next start the same run goes on and ends once,
-without a second turn. The application does not resubmit it.
+`--force` is only for a node that does not stop within the wait.
 
-That is not true of every run. A model call that was in flight when the node
-stopped has an outcome nobody recorded; it is retried after the start only
-when the directive, the route and the retry policy allow it, and otherwise the
-run fails with `provider_attempt_outcome_unknown`. The rule is in
-[Execution configuration](../../standard/execution-config.md); read it before
-relying on a run to survive a rollover.
+What happens to a run depends on where it is at the stop:
+
+- A run that is between steps, waiting with no worker turn open, is kept. The
+  node records it as still going, and under the next start the same run
+  resumes from the state it had: the steps that finished do not run again and
+  the run completes. The application does not resubmit it.
+- A turn in flight at the stop is cut. For a local worker the turn is
+  abandoned under the next start and the run ends cancelled; no turn is run
+  twice. The application resubmits the work if it wants it.
+- A model call in flight at the stop has an outcome nobody recorded. It is
+  retried after the start only when the directive, the route and the retry
+  policy allow it, and otherwise the run fails with
+  `provider_attempt_outcome_unknown`. The rule is in
+  [Execution configuration](../../standard/execution-config.md).
 
 A node on a native-capacity issuance stops itself when its service window
 ends (see the service window in [Lifecycle verbs](cli/lifecycle.md)); the
