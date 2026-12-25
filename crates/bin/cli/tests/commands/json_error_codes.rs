@@ -98,35 +98,6 @@ fn bundle_resign_reports_its_typed_refusal_code() {
 }
 
 #[test]
-fn node_upgrade_reports_its_typed_refusal_code() {
-    let home = home();
-    let app = home.path().join("app");
-    let source = home.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    let output = run(
-        home.path(),
-        &[
-            "node",
-            "upgrade",
-            "--source",
-            source.to_str().unwrap(),
-            "--app-root",
-            app.to_str().unwrap(),
-            "--json",
-        ],
-    );
-    let value = error_object(&output);
-    assert_eq!(value["error"]["code"], "upgrade_node_not_initialized");
-    assert!(
-        value["error"]["fix"]
-            .as_str()
-            .unwrap()
-            .contains("a new node needs `ryeos init`"),
-        "{value}"
-    );
-}
-
-#[test]
 fn a_registry_refusal_keeps_the_trust_codes_own_code() {
     let home = home();
     let output = run(home.path(), &["bundle", "list", "--json"]);

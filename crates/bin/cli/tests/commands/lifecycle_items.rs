@@ -321,3 +321,61 @@ fn node_policy_apply_reports_its_unreadable_source_code() {
         "check that the policy source names a readable file, then retry"
     );
 }
+
+#[test]
+fn node_upgrade_reports_its_typed_refusal_code() {
+    let root = tempfile::tempdir().unwrap();
+    let binary = installed_binary(
+        root.path(),
+        &[(
+            "node-upgrade.yaml",
+            item(
+                "node, upgrade",
+                "lifecycle_node_upgrade",
+                "  availability: any\n",
+            ),
+        )],
+    );
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let app = root.path().join("app");
+    let source = root.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    let output = std::process::Command::new(&binary)
+        .args([
+            "node",
+            "upgrade",
+            "--source",
+            source.to_str().unwrap(),
+            "--app-root",
+            app.to_str().unwrap(),
+            "--json",
+        ])
+        .env_clear()
+        .env("RYEOS_APP_ROOT", &app)
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", std::env::temp_dir())
+        .env("HOME", &home)
+        .env("RYEOS_TTY", "never")
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: Value = serde_json::from_str(stdout.trim_end()).unwrap_or_else(|error| {
+        panic!(
+            "{error}: {stdout}; stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert_eq!(
+        value["error"]["code"], "upgrade_node_not_initialized",
+        "{value}"
+    );
+    assert!(
+        value["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("a new node needs `ryeos init`"),
+        "{value}"
+    );
+}

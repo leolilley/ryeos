@@ -236,6 +236,51 @@ fn handler_parser(handler: &str) -> clap::Command {
         }
         "lifecycle_node_authority_log_check" => crate::authority_log_check::Args::command(),
         "lifecycle_node_sign_edit" => crate::node_sign_edit::Args::command(),
+        "lifecycle_node_bundle_state_export" => {
+            crate::lifecycle_bundle_state::ExportArgs::command()
+        }
+        "lifecycle_node_bundle_state_import" => {
+            crate::lifecycle_bundle_state::ImportArgs::command()
+        }
+        "lifecycle_node_bundle_state_remove" => {
+            crate::lifecycle_bundle_state::RemoveArgs::command()
+        }
+        "lifecycle_node_bundle_release_abandon_record" => {
+            crate::lifecycle_release_records::AbandonArgs::command()
+        }
+        "lifecycle_node_bundle_staging_apply" => {
+            crate::lifecycle_bundle_staging::ApplyArgs::command()
+        }
+        "lifecycle_node_bundle_staging_apply_plan" => {
+            crate::lifecycle_bundle_staging::ApplyPlanArgs::command()
+        }
+        "lifecycle_registry_add" => crate::lifecycle_registry::AddArgs::command(),
+        "lifecycle_registry_remove" => crate::lifecycle_registry::RemoveArgs::command(),
+        "lifecycle_trust_principal_pin" => crate::lifecycle_trust::PrincipalPinArgs::command(),
+        "lifecycle_trust_principal_unpin" => crate::lifecycle_trust::PrincipalUnpinArgs::command(),
+        "lifecycle_trust_pin" => crate::lifecycle_trust::PinArgs::command(),
+        "lifecycle_trust_scope" => crate::lifecycle_trust::ScopeArgs::command(),
+        "lifecycle_trust_retire" => crate::lifecycle_trust::RetireArgs::command(),
+        "lifecycle_trust_revoke" => crate::lifecycle_trust::RevokeArgs::command(),
+        "lifecycle_trust_succeed" => crate::lifecycle_trust::SucceedArgs::command(),
+        "lifecycle_trust_succession_statement" => {
+            crate::lifecycle_trust::SuccessionStatementArgs::command()
+        }
+        "lifecycle_project_register" => crate::lifecycle_project::RegisterArgs::command(),
+        "lifecycle_project_unregister" => crate::lifecycle_project::UnregisterArgs::command(),
+        "lifecycle_project_move" => crate::lifecycle_project::MoveArgs::command(),
+        "lifecycle_node_host_access_revoke" => {
+            crate::lifecycle_host_access::HostAccessRevokeArgs::command()
+        }
+        "lifecycle_node_host_access_list" => {
+            crate::lifecycle_host_access::HostAccessListArgs::command()
+        }
+        "lifecycle_node_bundle_set_update" => crate::bundle_set_update::Args::command(),
+        "lifecycle_node_host_retire" => crate::lifecycle_commands::NodeHostRetireArgs::command(),
+        "lifecycle_node_upgrade" => crate::node_upgrade::NodeUpgradeArgs::command(),
+        "lifecycle_node_host_access_grant" => {
+            crate::lifecycle_host_access::HostAccessGrantArgs::command()
+        }
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }

@@ -1128,30 +1128,10 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             "Configure a verified model provider and default model",
             "ryeos setup [--app-root <DIR>]",
         ),
-        "node host retire" => (
-            "ryeos node host retire",
-            "Retire a stopped node's host service, or every orphaned one",
-            "ryeos node host retire --confirm [--app-root <DIR> | --orphaned]",
-        ),
         "node reissue-registrations" => (
             "ryeos node reissue-registrations",
             "Re-point bundle registrations at the .ryeos control directory",
             "ryeos node reissue-registrations [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
-        "node host-access grant" => (
-            "ryeos node host-access grant",
-            "Grant one exact host-authority tool host-direct execution: it runs on the host with the operator's authority",
-            "ryeos node host-access grant <item_ref> --project <DIR> [--id <ID>] [--origin direct|graph_child|schedule]... [--env <NAME>]... [--containment scope_required|group_allowed] [--json] [--app-root <DIR>]",
-        ),
-        "node host-access revoke" => (
-            "ryeos node host-access revoke",
-            "Remove one host_access grant",
-            "ryeos node host-access revoke <id> [--json] [--app-root <DIR>]",
-        ),
-        "node host-access list" => (
-            "ryeos node host-access list",
-            "List host_access grants; with --project, report each as current or stale",
-            "ryeos node host-access list [--project <DIR>] [--json] [--app-root <DIR>]",
         ),
         "execute" => (
             "ryeos execute",

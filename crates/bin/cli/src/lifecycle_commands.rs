@@ -75,6 +75,7 @@ mod maintenance_items;
 mod node_items;
 mod package_items;
 mod start;
+mod state_items;
 mod stop;
 
 use host_setup::*;
@@ -111,11 +112,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["setup"],
         summary: "Configure a verified model provider and default model",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "upgrade"],
-        summary: "Plan the upgrade of an existing node to newly installed binaries and bundles: read-only detectors, the ordered commands, and a plan digest",
         category: "lifecycle",
     },
     LocalCommandDescriptor {
@@ -167,21 +163,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
-        tokens: &["node", "host-access", "grant"],
-        summary: "Grant one exact host-authority tool host-direct execution",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "host-access", "revoke"],
-        summary: "Remove one host_access grant",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "host-access", "list"],
-        summary: "List host_access grants and whether they match a project",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
         tokens: &["node", "operator", "rotate"],
         summary: "Rotate the operator key on a stopped node: the old key is retired and the new key takes over its grant",
         category: "maintenance",
@@ -189,81 +170,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "authoring", "rotate"],
         summary: "Rotate the authoring key on a stopped node: the new key keeps the old key's scope",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-state", "export"],
-        summary: "Write a node-signed archive of a bundle's state home from a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-state", "import"],
-        summary: "Install a verified bundle state archive into a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-state", "remove"],
-        summary: "Delete a bundle's state home, or one namespace, from a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-staging", "apply"],
-        summary: "Queue the signed request that activates a staged bundle at the node's next start",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-staging", "apply-plan"],
-        summary: "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["registry", "add"],
-        summary: "Queue the signed request that pins a registry at the node's next start",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["registry", "remove"],
-        summary: "Queue the signed request that unpins a registry at the node's next start",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "pin"],
-        summary: "Pin a signer key from a PUBLISHER_TRUST.toml on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "scope"],
-        summary: "Narrow or widen a pinned signer's scope on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "retire"],
-        summary: "Retire a pinned signer on a stopped node; it still verifies existing items",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "revoke"],
-        summary: "Revoke a pinned signer on a stopped node; it verifies nothing",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "succeed"],
-        summary: "Replace a pinned signer by the key a signed succession statement names",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "succession-statement"],
-        summary: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node",
-        category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "principal", "pin"],
-        summary: "Pin a principal record on a stopped node, showing its keys and the events the pin adds",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["trust", "principal", "unpin"],
-        summary: "Withdraw a principal's pinned record on a stopped node",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -275,31 +181,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         tokens: &["bundle", "seal"],
         summary: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node",
         category: "meta",
-    },
-    LocalCommandDescriptor {
-        tokens: &["project", "register"],
-        summary: "Register a live checkout under its project name on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["project", "unregister"],
-        summary: "Remove a checkout from its project registration on a stopped node",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["project", "move"],
-        summary: "Record that a registered checkout now lives at a new path on a stopped node, keeping its identity",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "bundle-set", "update"],
-        summary: "Install an exact published bundle set while the node is stopped",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "host", "retire"],
-        summary: "Retire a stopped node's host service, or every orphaned one",
-        category: "lifecycle",
     },
     LocalCommandDescriptor {
         tokens: &["external-content", "product", "publish"],
@@ -351,12 +232,6 @@ pub async fn try_dispatch(
         #[cfg(feature = "model-provider-setup")]
         ("setup", _) => {
             run_setup_command(&argv[1..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("upgrade")) => {
-            crate::node_upgrade::run_node_upgrade_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err)?;
             Ok(true)
@@ -424,66 +299,12 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("bundle-state"))
-            if matches!(
-                argv.get(2).map(String::as_str),
-                Some("export" | "import" | "remove")
-            ) =>
-        {
-            crate::lifecycle_bundle_state::run(argv[2].as_str(), &argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("bundle-release"))
-            if argv.get(2).map(String::as_str) == Some("abandon-record") =>
-        {
-            crate::lifecycle_release_records::run_abandon(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
-            crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("bundle-staging"))
-            if argv.get(2).map(String::as_str) == Some("apply-plan") =>
-        {
-            crate::lifecycle_bundle_staging::run_apply_plan(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("registry", Some(verb @ ("add" | "remove"))) => {
-            crate::lifecycle_registry::run(verb, &argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("trust", Some("principal"))
-            if matches!(argv.get(2).map(String::as_str), Some("pin" | "unpin")) =>
-        {
-            crate::lifecycle_trust::run_principal(argv[2].as_str(), &argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        (
-            "trust",
-            Some(
-                verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed" | "succession-statement"),
-            ),
-        ) => {
-            crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
         ("bundle", Some("resign")) => {
             crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("bundle", Some("seal")) => {
             crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("project", Some(verb @ ("register" | "unregister" | "move"))) => {
-            crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("operator")) if argv.get(2).map(String::as_str) == Some("rotate") => {
@@ -496,28 +317,6 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
-        ("node", Some("host-access")) if argv.get(2).map(String::as_str) == Some("grant") => {
-            crate::lifecycle_host_access::run_grant(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("host-access")) if argv.get(2).map(String::as_str) == Some("revoke") => {
-            crate::lifecycle_host_access::run_revoke(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("host-access")) if argv.get(2).map(String::as_str) == Some("list") => {
-            crate::lifecycle_host_access::run_list(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("bundle-set")) if argv.get(2).map(String::as_str) == Some("update") => {
-            crate::bundle_set_update::run(&argv[3..], console)
-                .await
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("retire") => {
-            run_node_host_retire_command(&argv[3..], console).map_err(map_local_err)?;
-            Ok(true)
-        }
         _ => Ok(false),
     }
 }
@@ -527,9 +326,10 @@ pub async fn try_dispatch(
     name = "ryeos node host retire",
     about = "Retire an administrator-owned host service",
     long_about = "Removes the native host service that `ryeos node host setup` provisioned: the service is brought down, deactivated, and its service definition and logs are removed. With --app-root (or the default node), the node must be stopped; nothing is written in its app root, and the node can still run unsupervised. With --orphaned, every ryeos node service whose recorded app root no longer exists is listed and retired; a service whose app root exists is never touched by the sweep. Runs the installed ryeosd as administrator, like host setup.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeHostRetireArgs {
+pub(crate) struct NodeHostRetireArgs {
     /// App root whose host service to retire (defaults to the normal local node).
     #[arg(long, conflicts_with = "orphaned")]
     app_root: Option<PathBuf>,
