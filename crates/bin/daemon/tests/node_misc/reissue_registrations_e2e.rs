@@ -319,22 +319,18 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
 /// completion is sealed again after the plant), and its holder granted the
 /// re-issue capability.
 async fn node_before_the_rename() -> (common::DaemonHarness, Vec<u8>) {
-    let (mut b, fixture) = common::DaemonHarness::start_fast_core_only_with(|_, _, _| Ok(()))
-        .await
-        .expect("start the node");
+    // The operator's grant is logged as a first init logs it: the successor's
+    // proof records where the signer's grant stands in the authority log.
+    let (mut b, _fixture) = common::DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await
+    .expect("start the node");
     b.stop_gracefully().await.expect("stop to plant");
     let app_root = b.state_path.clone();
-    let key = b.user_key.clone().expect("operator key");
     plant_old_registrations(&app_root);
     common::fast_fixture::seal_initialized_state(&app_root)
         .expect("the completion pins the registrations as planted");
-    common::fast_fixture::write_authorized_key_with_scopes(
-        &app_root,
-        &key,
-        &fixture.node,
-        &["*", SCOPE],
-    )
-    .expect("the first holder holds the re-issue capability");
     let planted = registration_paths(&app_root);
     assert!(
         planted.iter().all(|path| path.contains("/.ai/")),
@@ -352,6 +348,10 @@ fn stopped_node_command(b: &common::DaemonHarness, args: &[&str]) -> Output {
         .env("RYEOS_APP_ROOT", &b.state_path)
         .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", b.user_space.path())
+        .env(
+            "RYEOS_CLIENT_KEY",
+            ryeos_engine::roots::RuntimeRoot::new(b.state_path.clone()).operator_signing_key_path(),
+        )
         .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::null())
         .output()
@@ -381,8 +381,6 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         moved.iter().all(|path| path.contains("/.ryeos/")),
         "{moved:?}"
     );
-    // The request was signed by the harness user key, a holder the node's
-    // init operator never was, and the node boots on the successor anyway.
     // The root completion was not rewritten: the chain holds it and one
     // successor, made under the re-issue request.
     let head: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
