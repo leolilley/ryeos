@@ -103,7 +103,11 @@ const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "ma
 /// The limit names a role may carry: each is declared by the reader that
 /// uses it. A role item naming another is refused when it is read for use,
 /// so a misspelt limit cannot pass for a missing one.
-pub const DECLARED_LIMITS: &[&str] = &[crate::remote_delegation::DELEGATION_LIFETIME_LIMIT];
+pub const DECLARED_LIMITS: &[&str] = &[
+    crate::remote_delegation::DELEGATION_LIFETIME_LIMIT,
+    crate::role_gate::OPEN_GRANTS_PER_WINDOW_LIMIT,
+    crate::role_gate::OPEN_GRANTS_WINDOW_SECS_LIMIT,
+];
 
 impl Role {
     /// Refuse a limit no reader declares.

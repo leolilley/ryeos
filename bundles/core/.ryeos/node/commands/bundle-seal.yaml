@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-25T02:04:41Z:1ca16a8b086f0ecdd3f013f6ed62ba27e1048d4cf825cc9986e36ffcd8385118:ed25519.jyAbBftN6c1xpyFvHEsNjuFzzEizRnGd3za/gB0dBLmvzHtreQOLswqTqA3CLX4iIMpPJIid2X4Vnm6zUt3NDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [bundle, seal]
+description: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node"
+help:
+  usage: "ryeos bundle seal --source <DIR> --profile <FILE> --trust-out <FILE> [--owner <LABEL>] [--registry-root <DIR>]... [--registry-publisher fp:<HEX>]... [--json]"
+  examples:
+    - "ryeos bundle seal --source seed/bundles/mine --profile seed/init/mine.yaml --trust-out seed/PUBLISHER_TRUST.toml"
+  options:
+    - flag: --source
+      summary: "The bundle source tree to seal"
+    - flag: --profile
+      summary: "The init profile to sign with the same key, in place"
+    - flag: --trust-out
+      summary: "Where to write the public trust document (`PUBLISHER_TRUST.toml`); must not exist"
+    - flag: --owner
+      summary: "The owner label written into the trust document. Without it, the seal item's `owner` setting"
+    - flag: --registry-root
+      summary: "A dependency bundle root that supplies kind schemas and parsers, with its publisher's `PUBLISHER_TRUST.toml` at the root; repeat for each"
+    - flag: --registry-publisher
+      summary: "The fingerprint (`fp:<64 hex>`) of the publisher of a registry root; repeat for each. The official publisher's needs no flag"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_bundle_seal
+  resolve: package
+  availability: any
+  settings:
+    owner: sealed-seed

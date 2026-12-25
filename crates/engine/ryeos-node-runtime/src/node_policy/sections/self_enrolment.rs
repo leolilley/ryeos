@@ -1,31 +1,36 @@
 //! Node-owned self-enrolment policy: which principals' keys may enrol
-//! themselves on this node, the scopes the grant of an enrolled key holds, and
-//! how long the grant lives.
+//! themselves on this node, and how long the grant of an enrolled key lives.
+//! What the grant gives is the role `caller_roles.unknown_key.listed` names.
 //!
 //! The operator signs the section once. A key whose owner (a pinned principal
 //! record or a succession lineage) is one of `principals`
-//! presents itself to the node, and the node writes an expiring grant carrying
-//! exactly `scopes`. Eligibility decides only whether the grant is written; the
-//! key's requests then run under the grant's scopes like any key's.
+//! presents itself to the node, and the node writes an expiring grant of the
+//! listed role. Eligibility decides only whether the grant is written; the
+//! key's requests then run under the grant like any key's.
 //!
 //! Every field is stated by the operator: there is no code default. An empty
 //! `principals` list disables self-enrolment. A generation that carries no
 //! section at all compiles to [`SelfEnrolmentRecord::Absent`], which also
 //! disables it, so a node whose profile predates the section keeps working.
+//! The section's old `scopes` field is refused by name
+//! ([`SELF_ENROLMENT_SCOPES_RETIRED`]): the listed role says what an enrolled
+//! key holds.
 //!
-//! The section caps itself. A scope is refused, naming it, when:
+//! The role a key gets with no grant of its own ([`PathRole`]: the listed
+//! role, and the role of a key's first contact) is capped. A capability of it
+//! is refused, naming the field, the role and the capability, when:
 //! - it holds a wildcard;
-//! - it names a service (a service scope is not enrollable until the roles an
-//!   enrolled key takes name what it may do), or an `authority_bearing`
-//!   offline operation (so an enrolled key can never enrol or authorize
-//!   another key, or touch trust, policy or authorization);
+//! - it names a service (a service capability is not enrollable until the
+//!   roles an enrolled key takes name what it may do), or an
+//!   `authority_bearing` offline operation (so an enrolled key can never enrol
+//!   or authorize another key, or touch trust, policy or authorization);
 //! - it names a service or an offline operation that does not exist;
 //! - the configured operator's own grant does not cover it;
 //! - it is a launch capability on a hosted-class node, where no key holds one.
 //!
-//! The classification of a scope reads the signed service items and the
+//! The classification of a capability reads the signed service items and the
 //! offline-operation table, never a list of names kept here. The node checks
-//! the scopes when it loads the policy and again each time it issues.
+//! the role when it loads the policy and again each time it issues.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -44,7 +49,7 @@ pub const CURRENT_SCHEMA: u32 = 1;
 /// Longest a self-enrolled grant may live, whatever the operator states.
 pub const MAX_GRANT_LIFETIME_SECS: u64 = 366 * 24 * 60 * 60;
 
-/// Most principals and most scopes one policy may list.
+/// Most principals one policy may list.
 pub const MAX_ENTRIES: usize = 256;
 
 /// The host class whose nodes never grant a launch capability to a key.
@@ -56,6 +61,8 @@ pub const SELF_ENROLMENT_SCOPE_WILDCARD: &str = "self_enrolment_scope_wildcard";
 pub const SELF_ENROLMENT_SCOPE_NOT_COVERED: &str = "self_enrolment_scope_not_covered_by_operator";
 pub const SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR: &str =
     "self_enrolment_scope_beyond_host_class_floor";
+/// The refusal for a section that still states `scopes`.
+pub const SELF_ENROLMENT_SCOPES_RETIRED: &str = "self_enrolment_scopes_retired";
 
 /// The policy as the operator states it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,8 +71,6 @@ pub struct SelfEnrolmentPolicy {
     pub schema: u32,
     /// `pid:v1:<64 hex>` principals whose keys may self-enrol. Empty disables.
     pub principals: Vec<String>,
-    /// The scopes an enrolled key's grant carries, exactly.
-    pub scopes: Vec<String>,
     /// Seconds an enrolled grant lasts from issue or renewal.
     pub grant_lifetime_secs: u64,
     /// A grant may be renewed once fewer than this many seconds remain.
@@ -107,14 +112,13 @@ impl SelfEnrolmentPolicy {
         self.principals.iter().any(|listed| listed == principal)
     }
 
-    /// Structural checks that need nothing outside the section. A scope's
-    /// wildcard is refused here whatever the principal list holds.
+    /// Structural checks that need nothing outside the section.
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema != CURRENT_SCHEMA {
             bail!("self_enrolment policy schema is not current");
         }
-        if self.principals.len() > MAX_ENTRIES || self.scopes.len() > MAX_ENTRIES {
-            bail!("self_enrolment lists more than {MAX_ENTRIES} principals or scopes");
+        if self.principals.len() > MAX_ENTRIES {
+            bail!("self_enrolment lists more than {MAX_ENTRIES} principals");
         }
         let mut seen = std::collections::BTreeSet::new();
         for principal in &self.principals {
@@ -128,25 +132,7 @@ impl SelfEnrolmentPolicy {
                 bail!("self_enrolment lists principal `{principal}` more than once");
             }
         }
-        let mut seen = std::collections::BTreeSet::new();
-        for scope in &self.scopes {
-            if scope.contains('*') {
-                return Err(SelfEnrolmentRefusal::ScopeWildcard {
-                    scope: scope.clone(),
-                }
-                .into());
-            }
-            ryeos_runtime::authorizer::validate_scope_pattern(scope).map_err(|reason| {
-                anyhow::anyhow!("self_enrolment scope `{scope}` is not a canonical scope: {reason}")
-            })?;
-            if !seen.insert(scope.as_str()) {
-                bail!("self_enrolment lists scope `{scope}` more than once");
-            }
-        }
         if self.enabled() {
-            if self.scopes.is_empty() {
-                bail!("self_enrolment names principals but no scopes");
-            }
             if self.grant_lifetime_secs == 0 || self.grant_lifetime_secs > MAX_GRANT_LIFETIME_SECS {
                 bail!(
                     "self_enrolment grant_lifetime_secs must be between 1 and \
@@ -190,31 +176,149 @@ impl SelfEnrolmentRecord {
         }
     }
 
-    /// Check the stated scopes against everything outside the section and
-    /// return the admitted policy, or `None` when self-enrolment is off.
-    /// `classify` says what a scope names; it is read from the signed service
-    /// items and the offline-operation table by the caller.
+    /// Check the listed role against everything outside the section and
+    /// return the admitted policy, or `None` when self-enrolment is off: no
+    /// principal listed, or no role named under `unknown_key.listed`.
+    /// `classify` says what a capability names; it is read from the signed
+    /// service items and the offline-operation table by the caller.
     pub fn admit(
         &self,
+        listed: Option<&PathRole<'_>>,
         facts: &AdmissionFacts<'_>,
         classify: &dyn Fn(&str) -> ScopeSubject,
-    ) -> Result<Option<AdmittedSelfEnrolment>, SelfEnrolmentRefusal> {
-        let Some(policy) = self.enabled_policy() else {
+    ) -> Result<Option<AdmittedSelfEnrolment>, RoleRefusal> {
+        let (Some(policy), Some(listed)) = (self.enabled_policy(), listed) else {
             return Ok(None);
         };
-        let mut subjects = BTreeMap::new();
-        for scope in &policy.scopes {
-            subjects.insert(scope.clone(), classify(scope));
-        }
-        check_scopes(&policy.scopes, &subjects, facts)?;
         Ok(Some(AdmittedSelfEnrolment {
             policy: policy.clone(),
-            subjects,
-            #[cfg(any(test, feature = "test-support"))]
-            unchecked: false,
+            role: AdmittedRole::admit(listed, facts, classify)?,
         }))
     }
 }
+
+/// The role a path gives a key the node holds no grant for, as the node read
+/// it: the `caller_roles` field that names it, its name, and the names of its
+/// capabilities.
+#[derive(Debug, Clone, Copy)]
+pub struct PathRole<'a> {
+    /// `unknown_key.listed` or `unknown_key.open`.
+    pub field: &'static str,
+    pub role: &'a str,
+    pub capabilities: &'a [String],
+}
+
+/// A path's role whose capabilities passed the caps, with what each named
+/// when it was read. The node judges the same capabilities again, against
+/// the current operator grant and host class, each time it issues.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedRole {
+    field: &'static str,
+    role: String,
+    capabilities: Vec<String>,
+    subjects: BTreeMap<String, ScopeSubject>,
+    #[cfg(any(test, feature = "test-support"))]
+    unchecked: bool,
+}
+
+impl AdmittedRole {
+    /// Judge `role`'s capabilities against what each names and the node's
+    /// facts.
+    pub fn admit(
+        role: &PathRole<'_>,
+        facts: &AdmissionFacts<'_>,
+        classify: &dyn Fn(&str) -> ScopeSubject,
+    ) -> Result<Self, RoleRefusal> {
+        let subjects = role
+            .capabilities
+            .iter()
+            .map(|capability| (capability.clone(), classify(capability)))
+            .collect();
+        let admitted = Self {
+            field: role.field,
+            role: role.role.to_owned(),
+            capabilities: role.capabilities.to_vec(),
+            subjects,
+            #[cfg(any(test, feature = "test-support"))]
+            unchecked: false,
+        };
+        admitted.recheck(facts)?;
+        Ok(admitted)
+    }
+
+    /// A role kept as admitted without judging its capabilities, so a test
+    /// can exercise the issue path over one the node's rules would refuse.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unchecked_for_tests(field: &'static str, role: &str, capabilities: &[String]) -> Self {
+        Self {
+            field,
+            role: role.to_owned(),
+            capabilities: capabilities.to_vec(),
+            subjects: BTreeMap::new(),
+            unchecked: true,
+        }
+    }
+
+    /// The role's name.
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+
+    /// The names of the role's capabilities, as read when it was admitted.
+    pub fn capabilities(&self) -> &[String] {
+        &self.capabilities
+    }
+
+    /// Judge the capabilities again against `facts`. Called at every issue
+    /// and renewal.
+    pub fn recheck(&self, facts: &AdmissionFacts<'_>) -> Result<(), RoleRefusal> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.unchecked {
+            return Ok(());
+        }
+        check_scopes(&self.capabilities, &self.subjects, facts).map_err(|refusal| RoleRefusal {
+            field: self.field,
+            role: self.role.clone(),
+            refusal,
+        })
+    }
+}
+
+/// A capability of a path's role refused by the caps, naming the field and
+/// the role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleRefusal {
+    pub field: &'static str,
+    pub role: String,
+    pub refusal: SelfEnrolmentRefusal,
+}
+
+impl RoleRefusal {
+    pub fn code(&self) -> &'static str {
+        self.refusal.code()
+    }
+
+    /// The capability the refusal names.
+    pub fn scope(&self) -> &str {
+        self.refusal.scope()
+    }
+}
+
+impl std::fmt::Display for RoleRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: node caller_roles policy `{}` names role `{}`, whose {}; a key holds that role \
+             with no grant of its own",
+            self.code(),
+            self.field,
+            self.role,
+            self.refusal
+        )
+    }
+}
+
+impl std::error::Error for RoleRefusal {}
 
 /// What a scope names, read from signed data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,8 +398,9 @@ impl SelfEnrolmentRefusal {
 }
 
 impl std::fmt::Display for SelfEnrolmentRefusal {
+    /// What is wrong with the capability, for [`RoleRefusal`] to name the
+    /// role around.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let code = self.code();
         match self {
             Self::ScopeNotEnrollable { scope, reason } => {
                 let why = match reason {
@@ -306,26 +411,23 @@ impl std::fmt::Display for SelfEnrolmentRefusal {
                         "it names an authority-bearing offline operation"
                     }
                 };
-                write!(
-                    formatter,
-                    "{code}: scope `{scope}` cannot be enrolled: {why}; remove it from the self_enrolment scopes"
-                )
+                write!(formatter, "capability `{scope}` cannot be enrolled: {why}")
             }
             Self::ScopeUnknown { scope } => write!(
                 formatter,
-                "{code}: scope `{scope}` names no installed service and no offline operation; fix or remove it"
+                "capability `{scope}` names no installed service and no offline operation"
             ),
             Self::ScopeWildcard { scope } => write!(
                 formatter,
-                "{code}: scope `{scope}` holds a wildcard; self-enrolment grants exact scopes only"
+                "capability `{scope}` holds a wildcard; an enrolled key holds exact capabilities only"
             ),
             Self::ScopeNotCovered { scope } => write!(
                 formatter,
-                "{code}: scope `{scope}` is not covered by the configured operator's own grant; an enrolled key never holds more than the operator"
+                "capability `{scope}` is not covered by the configured operator's own grant; an enrolled key never holds more than the operator"
             ),
             Self::ScopeBeyondHostFloor { scope, host_class } => write!(
                 formatter,
-                "{code}: scope `{scope}` is a launch capability, which no key holds on a `{host_class}` node"
+                "capability `{scope}` is a launch capability, which no key holds on a `{host_class}` node"
             ),
         }
     }
@@ -414,26 +516,28 @@ fn check_scopes(
     Ok(())
 }
 
-/// A policy whose scopes passed the load-time checks, with what each scope
-/// named when it was read. The node keeps it and judges the same scopes again,
-/// against the current operator grant and host class, each time it issues.
+/// A policy whose listed role passed the caps. The node keeps it and judges
+/// the role again, against the current operator grant and host class, each
+/// time it issues.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedSelfEnrolment {
     policy: SelfEnrolmentPolicy,
-    subjects: BTreeMap<String, ScopeSubject>,
-    #[cfg(any(test, feature = "test-support"))]
-    unchecked: bool,
+    role: AdmittedRole,
 }
 
 impl AdmittedSelfEnrolment {
-    /// A policy kept as admitted without judging its scopes, so a test can
-    /// exercise the issue path over a scope the node's rules would refuse.
+    /// A policy kept as admitted without judging the role, so a test can
+    /// exercise the issue path over a capability the node's rules would
+    /// refuse.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn unchecked_for_tests(policy: SelfEnrolmentPolicy) -> Self {
+    pub fn unchecked_for_tests(
+        policy: SelfEnrolmentPolicy,
+        role: &str,
+        capabilities: &[String],
+    ) -> Self {
         Self {
             policy,
-            subjects: BTreeMap::new(),
-            unchecked: true,
+            role: AdmittedRole::unchecked_for_tests("unknown_key.listed", role, capabilities),
         }
     }
 
@@ -441,14 +545,15 @@ impl AdmittedSelfEnrolment {
         &self.policy
     }
 
-    /// Judge the scopes again against `facts`. Called at every issue and
+    /// The listed role, as admitted.
+    pub fn role(&self) -> &AdmittedRole {
+        &self.role
+    }
+
+    /// Judge the role again against `facts`. Called at every issue and
     /// renewal.
-    pub fn recheck(&self, facts: &AdmissionFacts<'_>) -> Result<(), SelfEnrolmentRefusal> {
-        #[cfg(any(test, feature = "test-support"))]
-        if self.unchecked {
-            return Ok(());
-        }
-        check_scopes(&self.policy.scopes, &self.subjects, facts)
+    pub fn recheck(&self, facts: &AdmissionFacts<'_>) -> Result<(), RoleRefusal> {
+        self.role.recheck(facts)
     }
 }
 
@@ -468,6 +573,7 @@ impl NodePolicySection for SelfEnrolmentPolicySection {
         _context: &NodePolicyContext,
         body: &Value,
     ) -> anyhow::Result<Arc<dyn ErasedNodePolicy>> {
+        refuse_retired_scopes(body)?;
         let policy: SelfEnrolmentPolicy =
             serde_json::from_value(body.clone()).context("parse self_enrolment policy")?;
         policy.validate()?;
@@ -477,6 +583,19 @@ impl NodePolicySection for SelfEnrolmentPolicySection {
     fn when_absent(&self) -> Option<Arc<dyn ErasedNodePolicy>> {
         Some(Arc::new(SelfEnrolmentRecord::Absent))
     }
+}
+
+/// A body that still states `scopes`, from before the listed role said what
+/// an enrolled key holds, is refused by name.
+fn refuse_retired_scopes(body: &Value) -> anyhow::Result<()> {
+    if body.get("scopes").is_some() {
+        bail!(
+            "{SELF_ENROLMENT_SCOPES_RETIRED}: node self_enrolment policy states `scopes`, which \
+             is retired: an enrolled key's grant is the role `caller_roles.unknown_key.listed` \
+             names; remove `scopes` and name that role"
+        );
+    }
+    Ok(())
 }
 
 // ── Grant evidence ───────────────────────────────────────────────────────
@@ -542,7 +661,6 @@ pub fn grants_nothing() -> Value {
     serde_json::json!({
         "schema": CURRENT_SCHEMA,
         "principals": [],
-        "scopes": [],
         "grant_lifetime_secs": 0,
         "renew_before_secs": 0
     })
@@ -550,8 +668,8 @@ pub fn grants_nothing() -> Value {
 
 /// Whether `candidate` lets more keys enrol or gives an enrolled key more: it
 /// turns self-enrolment on from off (no principals), lists a principal the
-/// base does not, lists a scope the base does not, or raises the grant
-/// lifetime. A candidate with no principals enrols nobody and is never wider.
+/// base does not, or raises the grant lifetime. What an enrolled key holds is
+/// the listed role, judged with `caller_roles`. A candidate with no principals enrols nobody and is never wider.
 /// A body that does not read as the current schema of this section is judged
 /// wider; [`parses`] tells that case apart.
 pub fn widens(base: &Value, candidate: &Value) -> bool {
@@ -564,7 +682,6 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         // Checked on reading; grants nothing.
         schema: _,
         principals: base_principals,
-        scopes: base_scopes,
         grant_lifetime_secs: base_lifetime,
         // How early a grant may be renewed changes when a grant is renewed,
         // not what it holds or for how long.
@@ -573,7 +690,6 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
     let SelfEnrolmentPolicy {
         schema: _,
         principals,
-        scopes,
         grant_lifetime_secs,
         renew_before_secs: _,
     } = &candidate;
@@ -585,7 +701,6 @@ pub fn widens(base: &Value, candidate: &Value) -> bool {
         || principals
             .iter()
             .any(|principal| !base_principals.contains(principal))
-        || scopes.iter().any(|scope| !base_scopes.contains(scope))
         || grant_lifetime_secs > base_lifetime
 }
 
@@ -610,7 +725,6 @@ mod tests {
         json!({
             "schema": 1,
             "principals": [principal('a')],
-            "scopes": ["ryeos.offline.node.example"],
             "grant_lifetime_secs": 3600,
             "renew_before_secs": 600,
         })
@@ -663,12 +777,40 @@ mod tests {
         }
     }
 
-    fn refusal(
+    const LISTED: &str = "enrolled";
+
+    fn capabilities(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn listed(capabilities: &[String]) -> PathRole<'_> {
+        PathRole {
+            field: "unknown_key.listed",
+            role: LISTED,
+            capabilities,
+        }
+    }
+
+    fn example() -> Vec<String> {
+        capabilities(&["ryeos.offline.node.example"])
+    }
+
+    fn admit(
         record: &SelfEnrolmentRecord,
+        role: &[String],
         facts: &AdmissionFacts<'_>,
         classify: &dyn Fn(&str) -> ScopeSubject,
-    ) -> SelfEnrolmentRefusal {
-        record.admit(facts, classify).expect_err("a refusal")
+    ) -> Result<Option<AdmittedSelfEnrolment>, RoleRefusal> {
+        record.admit(Some(&listed(role)), facts, classify)
+    }
+
+    fn refusal(
+        record: &SelfEnrolmentRecord,
+        role: &[String],
+        facts: &AdmissionFacts<'_>,
+        classify: &dyn Fn(&str) -> ScopeSubject,
+    ) -> RoleRefusal {
+        admit(record, role, facts, classify).expect_err("a refusal")
     }
 
     #[test]
@@ -682,7 +824,6 @@ mod tests {
         for field in [
             "schema",
             "principals",
-            "scopes",
             "grant_lifetime_secs",
             "renew_before_secs",
         ] {
@@ -703,8 +844,41 @@ mod tests {
         assert!(record.enabled_policy().is_none());
         let scopes = operator_scopes();
         assert_eq!(
-            record.admit(&facts(&scopes, "local"), &plain_operation),
+            admit(
+                &record,
+                &example(),
+                &facts(&scopes, "local"),
+                &plain_operation
+            ),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn no_listed_role_disables_self_enrolment() {
+        let record = parsed(&body()).unwrap();
+        let scopes = operator_scopes();
+        assert_eq!(
+            record.admit(None, &facts(&scopes, "local"), &plain_operation),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_section_that_still_states_scopes_is_refused_by_name() {
+        let mut body = body();
+        body["scopes"] = json!(["ryeos.offline.node.example"]);
+        let error = parsed(&body).expect_err("refused").to_string();
+        assert!(error.starts_with(SELF_ENROLMENT_SCOPES_RETIRED), "{error}");
+        assert!(error.contains("`scopes`"), "{error}");
+        assert!(error.contains("caller_roles.unknown_key.listed"), "{error}");
+        // An empty list is still the retired field.
+        body["scopes"] = json!([]);
+        assert!(
+            parsed(&body)
+                .unwrap_err()
+                .to_string()
+                .starts_with(SELF_ENROLMENT_SCOPES_RETIRED)
         );
     }
 
@@ -722,16 +896,22 @@ mod tests {
     }
 
     #[test]
-    fn a_wildcard_scope_is_refused_by_name() {
+    fn a_wildcard_capability_is_refused_naming_the_field_and_role() {
+        let record = parsed(&body()).unwrap();
+        let held = operator_scopes();
         for scope in ["*", "ryeos.execute.service.*", "ryeos.*"] {
-            let mut body = body();
-            body["scopes"] = json!([scope]);
-            let error = parsed(&body).unwrap_err();
-            let refusal = error
-                .downcast_ref::<SelfEnrolmentRefusal>()
-                .expect("a typed refusal");
-            assert_eq!(refusal.code(), SELF_ENROLMENT_SCOPE_WILDCARD);
-            assert_eq!(refusal.scope(), scope);
+            let refused = refusal(
+                &record,
+                &capabilities(&[scope]),
+                &facts(&held, "local"),
+                &plain_operation,
+            );
+            assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_WILDCARD);
+            assert_eq!(refused.scope(), scope);
+            let text = refused.to_string();
+            assert!(text.starts_with(SELF_ENROLMENT_SCOPE_WILDCARD), "{text}");
+            assert!(text.contains("`unknown_key.listed`"), "{text}");
+            assert!(text.contains(&format!("role `{LISTED}`")), "{text}");
         }
     }
 
@@ -743,7 +923,6 @@ mod tests {
             ("grant_lifetime_secs", json!(0)),
             ("renew_before_secs", json!(0)),
             ("renew_before_secs", json!(7200)),
-            ("scopes", json!([])),
             ("schema", json!(2)),
         ] {
             let mut body = body();
@@ -754,11 +933,10 @@ mod tests {
 
     #[test]
     fn a_service_scope_is_refused_by_name_whatever_its_item_says() {
-        let mut body = body();
-        body["scopes"] = json!(["ryeos.execute.service.vault/list"]);
-        let record = parsed(&body).unwrap();
+        let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let refused = refusal(&record, &facts(&scopes, "local"), &|_| {
+        let role = capabilities(&["ryeos.execute.service.vault/list"]);
+        let refused = refusal(&record, &role, &facts(&scopes, "local"), &|_| {
             ScopeSubject::Service
         });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE);
@@ -767,25 +945,23 @@ mod tests {
 
     #[test]
     fn an_authority_bearing_offline_operation_is_refused_and_a_plain_one_is_not() {
-        let mut body = body();
-        body["scopes"] = json!(["ryeos.offline.node.example"]);
-        let record = parsed(&body).unwrap();
+        let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let refused = refusal(&record, &facts(&scopes, "local"), &|_| {
+        let refused = refusal(&record, &example(), &facts(&scopes, "local"), &|_| {
             ScopeSubject::OfflineOperation {
                 authority_bearing: true,
             }
         });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE);
         assert!(
-            record
-                .admit(&facts(&scopes, "local"), &|_| {
-                    ScopeSubject::OfflineOperation {
-                        authority_bearing: false,
-                    }
-                })
-                .unwrap()
-                .is_some()
+            admit(
+                &record,
+                &example(),
+                &facts(&scopes, "local"),
+                &plain_operation
+            )
+            .unwrap()
+            .is_some()
         );
     }
 
@@ -793,7 +969,7 @@ mod tests {
     fn a_scope_that_names_no_item_is_unknown() {
         let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let refused = refusal(&record, &facts(&scopes, "local"), &|_| {
+        let refused = refusal(&record, &example(), &facts(&scopes, "local"), &|_| {
             ScopeSubject::Unresolved
         });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_UNKNOWN);
@@ -803,24 +979,32 @@ mod tests {
     fn a_scope_beyond_the_operators_own_grant_is_refused() {
         let record = parsed(&body()).unwrap();
         let held = vec!["ryeos.offline.node.other".to_owned()];
-        let refused = refusal(&record, &facts(&held, "local"), &plain_operation);
+        let refused = refusal(
+            &record,
+            &example(),
+            &facts(&held, "local"),
+            &plain_operation,
+        );
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_NOT_COVERED);
         let held = vec!["ryeos.offline.node.example".to_owned()];
         assert!(
-            record
-                .admit(&facts(&held, "local"), &plain_operation)
-                .unwrap()
-                .is_some()
+            admit(
+                &record,
+                &example(),
+                &facts(&held, "local"),
+                &plain_operation
+            )
+            .unwrap()
+            .is_some()
         );
     }
 
     #[test]
     fn a_hosted_class_node_refuses_a_launch_scope_at_load() {
-        let mut body = body();
-        body["scopes"] = json!(["ryeos.execute.tool.example"]);
-        let record = parsed(&body).unwrap();
+        let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let refused = refusal(&record, &facts(&scopes, HOSTED_HOST_CLASS), &|_| {
+        let role = capabilities(&["ryeos.execute.tool.example"]);
+        let refused = refusal(&record, &role, &facts(&scopes, HOSTED_HOST_CLASS), &|_| {
             ScopeSubject::Other
         });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR);
@@ -828,11 +1012,12 @@ mod tests {
 
     #[test]
     fn a_launch_family_scope_is_unknown_at_load() {
-        let mut body = body();
-        body["scopes"] = json!(["ryeos.execute.directive.example"]);
-        let record = parsed(&body).unwrap();
+        let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let refused = refusal(&record, &facts(&scopes, "local"), &|_| ScopeSubject::Other);
+        let role = capabilities(&["ryeos.execute.directive.example"]);
+        let refused = refusal(&record, &role, &facts(&scopes, "local"), &|_| {
+            ScopeSubject::Other
+        });
         assert_eq!(refused.code(), SELF_ENROLMENT_SCOPE_UNKNOWN);
     }
 
@@ -840,10 +1025,16 @@ mod tests {
     fn the_scopes_are_judged_again_at_issue() {
         let record = parsed(&body()).unwrap();
         let scopes = operator_scopes();
-        let admitted = record
-            .admit(&facts(&scopes, "local"), &plain_operation)
-            .unwrap()
-            .unwrap();
+        let admitted = admit(
+            &record,
+            &example(),
+            &facts(&scopes, "local"),
+            &plain_operation,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(admitted.role().role(), LISTED);
+        assert_eq!(admitted.role().capabilities(), example().as_slice());
         admitted.recheck(&facts(&scopes, "local")).unwrap();
         let narrowed = vec!["ryeos.execute.service.vault/get".to_owned()];
         assert_eq!(
@@ -883,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn a_judged_self_enrolment_widening_is_a_principal_scope_or_lifetime_gain() {
+    fn a_judged_self_enrolment_widening_is_a_principal_or_lifetime_gain() {
         let base = body();
         for (what, candidate) in [
             (
@@ -893,12 +1084,6 @@ mod tests {
             (
                 "principal replaced",
                 with(|b| b["principals"] = json!([principal('b')])),
-            ),
-            (
-                "scope added",
-                with(|b| {
-                    b["scopes"] = json!(["ryeos.execute.service.vault/list", "ryeos.fetch.item.x"])
-                }),
             ),
             (
                 "lifetime raised",
@@ -925,7 +1110,6 @@ mod tests {
                 with(|b| b["grant_lifetime_secs"] = json!(60)),
             ),
             ("principals removed", with(|b| b["principals"] = json!([]))),
-            ("scopes removed", with(|b| b["scopes"] = json!([]))),
             (
                 "renewal window raised alone",
                 with(|b| b["renew_before_secs"] = json!(900)),
@@ -952,8 +1136,9 @@ mod tests {
             json!({"schema": 1}),
             with(|b| b["schema"] = json!(2)),
             with(|b| {
-                b.as_object_mut().unwrap().remove("scopes");
+                b.as_object_mut().unwrap().remove("principals");
             }),
+            with(|b| b["scopes"] = json!([])),
         ] {
             assert!(!super::parses(&unparsable));
             assert!(super::widens(&super::grants_nothing(), &unparsable));

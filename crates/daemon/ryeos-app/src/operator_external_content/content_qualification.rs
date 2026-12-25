@@ -372,7 +372,6 @@ pub fn prepare_after_reservation(
     acquisition_mode: AcquisitionMode,
 ) -> Result<PreparedContentQualificationSource> {
     request.validate()?;
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let realization = derive_admitted_realization(
         state,
         &request.activation_ref,

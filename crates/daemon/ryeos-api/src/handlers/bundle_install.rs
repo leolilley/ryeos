@@ -442,6 +442,21 @@ struct InstallEnv<'a> {
     seal: &'a dyn Fn() -> Result<()>,
 }
 
+/// Judge every signer in an install's own copy as the trust store stands now.
+/// The refusal is `publisher_standing_refused`, whose text names the check's
+/// own code. A local source has no manifest and is judged the same way.
+pub(crate) fn refuse_signers_without_standing(trust: &TrustStore, copy: &Path) -> Result<()> {
+    use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
+    ryeos_bundle::signer_standing::check_signer_standing(trust, None, Some(copy)).map_err(
+        |refusal| {
+            anyhow::Error::new(ApplyRefusal::new(
+                ApplyRefusalCode::PublisherStandingRefused,
+                refusal.to_string(),
+            ))
+        },
+    )
+}
+
 /// Install or replace one bundle from a source directory under `authority`.
 pub fn install(req: &Request, authority: &InstallAuthority<'_>) -> Result<Value> {
     install_with_checks(req, authority, &InstallChecks::none())
@@ -454,6 +469,22 @@ pub fn install_with_checks(
     authority: &InstallAuthority<'_>,
     checks: &InstallChecks<'_>,
 ) -> Result<Value> {
+    // Every install judges every signer in its own copy as the trust store
+    // stands now, whatever the source: a key revoked since a stage, or one
+    // that signed a local tree, refuses the manifest and each item by its own
+    // content hash.
+    let staged_with_standing = |copy: &Path| -> Result<()> {
+        refuse_signers_without_standing(authority.node_trust_store, copy)?;
+        (checks.staged)(copy)
+    };
+    let checks = &InstallChecks {
+        staged: &staged_with_standing,
+        activated: checks.activated,
+        converged: checks.converged,
+        admission_error: checks.admission_error,
+        lane: checks.lane.clone(),
+        update: checks.update,
+    };
     let lane_admission = checks.lane.as_ref().map(|lane| LaneAdmission {
         marker: &lane.marker,
         kinds: authority.kinds,
@@ -821,16 +852,6 @@ pub fn install_staged(
         // only directories no group or other can write.
         lillux::set_tree_directory_modes(copy).context("set the install copy's directory modes")?;
         verify_copy(copy, ApplyRefusalCode::TreeDigestMismatch)?;
-        // Signer standing is judged on the copy as the trust store stands
-        // now: a key revoked since the stage refuses the manifest and every
-        // item, each by its own content hash.
-        ryeos_bundle::signer_standing::audit_tree_signers(copy, authority.node_trust_store)
-            .map_err(|refusal| {
-                anyhow::Error::new(ApplyRefusal::new(
-                    ApplyRefusalCode::AdmissionRefused,
-                    refusal.to_string(),
-                ))
-            })?;
         // The publication-lane audit runs on this same copy as the first step
         // of admission, after the digest check above: the tree that is
         // audited is the tree that is activated. It takes its inputs from
@@ -868,12 +889,14 @@ pub fn install_staged(
     // judged by the update rules like any other.
     let converges = match (&update, &lane) {
         (Some(_), Some(lane)) => matches!(
-            super::lane_update::held_registration(
+            super::lane_update::registration_of(
                 authority.app_root,
                 authority.node_trust_store,
                 name
             )?,
-            super::lane_update::Held::Laned(marker) if marker.record_hash == lane.marker.record_hash
+            Some(ryeos_node_runtime::node_config_source::BundleRecord {
+                lane: Some(marker), ..
+            }) if marker.record_hash == lane.marker.record_hash
         ),
         _ => true,
     };
@@ -3532,8 +3555,10 @@ mod tests {
         assert_eq!(fs::read(installed.join("new.txt")).unwrap(), b"new");
         // The lane stays and its marker is the target's, never dropped.
         assert_eq!(
-            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
-            super::super::lane_update::Held::Laned(target.clone())
+            super::super::lane_update::registration_of(tmp.path(), &trust, "demo")
+                .unwrap()
+                .and_then(|record| record.lane),
+            Some(target.clone())
         );
         let registration =
             fs::read_to_string(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
@@ -3579,8 +3604,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::super::lane_update::held_registration(tmp.path(), &trust, "demo").unwrap(),
-            super::super::lane_update::Held::Laned(older)
+            super::super::lane_update::registration_of(tmp.path(), &trust, "demo")
+                .unwrap()
+                .and_then(|record| record.lane),
+            Some(older)
         );
     }
 
