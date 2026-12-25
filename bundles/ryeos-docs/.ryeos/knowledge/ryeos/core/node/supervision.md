@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-25T04:20:39Z:f536c120be98a6c5805d61b4a5924d2666dcad3cef62a65c3f5abade4b71af20:ed25519.0hLcIKYWv3OwoEZkbguLxYrk9HUuIgNgGwCSEIiyl89tSu4/rCBvrfo5RLU/NSFRPcvuoyMEgrOao5Qbxpa3AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-25T05:01:08Z:3d18d6dfbad1542412c587924949316b78b4dbe22a20ba377229dd16a4ba59ea:ed25519.EYKU4taoqo/TlEp1yg4NXS7iH0g54gx+q+WYGLhVod5wcziuEU+4Q6NPekjaBxqMnm5GmVfMaX39YbUAYQvHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, supervision, embedding, start, stop, status, restart, readiness]
@@ -76,9 +76,9 @@ read or pass any of them to init, start, stop or status.
 
 ## A refused start
 
-A stop the application asked for never blocks the next start. A node that
-stopped itself because something it could not settle was left behind records a
-restart inhibition, and `ryeos start` then refuses with a message like this:
+A planned stop can, today, leave the next start refused. A node that stopped
+itself because something it could not settle was left behind records a restart
+inhibition, and `ryeos start` then refuses with a message like this:
 
 ```text
 start refused: this node stopped itself at <time> with `<reason>` and must not
@@ -89,10 +89,16 @@ restart inhibition record: <app root>/.ryeos/state/restart-inhibited.json
 
 The command exits non-zero, and the record names the reason. The application
 does not loop on `ryeos start` and does not run `ryeos node allow-restart`
-itself: the inhibition exists so that a person looks at the cause first. It
-shows the person the message, runs `ryeos node doctor` for them to read, and
-waits. Once the person has resolved the cause they run
-`ryeos node allow-restart` and the application starts the node again.
+itself. It shows a person the message and waits.
+
+One reason is a known fault. A `ryeos stop` with a worker turn open, on a busy
+host, has been seen to end with `native_custody_unresolved`: the node could not
+settle everything it held before it exited, and `ryeos stop` still reported
+the node stopped. For that reason `ryeos node doctor` shows only the record, not
+what was left unsettled, so a person has nothing to resolve. `ryeos node
+allow-restart` clears the record; it checks nothing about what was left, and
+that a node starts soundly after it has not been proved. Treat a refusal with
+this reason as a fault to report, not as a step to clear.
 
 ## Not covered here
 
