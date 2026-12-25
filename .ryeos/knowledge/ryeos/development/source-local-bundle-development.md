@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-23T09:06:15Z:20ded1d4caa87ce89b53c0eec7bcf623be737d5eac5d662aab5b71f7dd5c5ccb:ed25519.n29ka+B5Dh3J73/WwZElID0aCUD26Pv0O/nJpYkVIYWftenMXd7vKFwiHoVzcwwQHTcdWMxsqac50fjjDmHVCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-23T20:00:59Z:db1263e686b2eb4ed9b615253dc24b7a2229df846ee2ecf100f22b0fc71f955a:ed25519.fxQRpEx3iLcX2vz36YzI2TGqCsD5Zmj478zBEjb70/32XQWHZBoZuF3Q0msFSv9ROxsR6BQ7RXe/LenZ4IZNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -2019,10 +2019,11 @@ project snapshot, and bind the staging
 capability to that pinned project consumer:
 
 ```bash
-ryeos --project <project-path> external-content bind \
+ryeos --project <project-path> external-content bind-selected \
   <staging_id> <request_digest> <manifest_hash> \
   tool:ryeos/development/<tool> pinned_project \
-  <project_snapshot_hash>
+  <project_snapshot_hash> --product-selections <json> \
+  --product-owner-principal <fp:hash>
 ```
 
 A Tool that declares no product selections is not a pinned-project consumer: a

@@ -390,6 +390,51 @@ fn a_scope_own_holder_creates_an_absent_record_and_claims_no_existing_one() {
     );
 }
 
+/// An item that names two records is judged at each: a scope own holder is
+/// admitted only when it owns both, and a scope any holder is admitted for
+/// any pair.
+#[test]
+fn a_call_naming_two_records_needs_the_scope_to_reach_each() {
+    let (a, b) = (pid('a'), pid('b'));
+    let own = holding_own(a.clone());
+    let any = CallerGrant {
+        identity: Some(a.clone()),
+        entries: vec![GrantEntry {
+            capability: LIST.to_owned(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    let judge_pair = |grant: &CallerGrant, project: &PrincipalId, stage: &PrincipalId| {
+        [project, stage].into_iter().try_for_each(|owner| {
+            judge_grant(
+                &Authorizer::new(),
+                Some(grant),
+                &grant.unnarrowed_names(),
+                SERVICE,
+                &[LIST.to_owned()],
+                false,
+                &owned_by(owner.clone()),
+                Some(NonOwnerRefusal::NotFound),
+            )
+            .map(|_| ())
+        })
+    };
+    assert!(judge_pair(&own, &a, &a).is_ok());
+    assert!(matches!(
+        judge_pair(&own, &a, &b),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(matches!(
+        judge_pair(&own, &b, &a),
+        Err(DispatchError::NotFound)
+    ));
+    assert!(judge_pair(&any, &a, &b).is_ok());
+    assert!(judge_pair(&any, &b, &b).is_ok());
+}
+
 /// A service whose item declares an exact grant is met only by an entry that
 /// names its capability; `*` never covers it.
 #[test]
@@ -424,6 +469,34 @@ fn an_exact_grant_service_is_met_only_by_an_entry_that_names_it() {
     let narrower = judge(&held("ryeos.execute.service.*"), true).unwrap_err();
     assert_eq!(narrower.http_status(), StatusCode::FORBIDDEN);
     judge(&held(LIST), true).expect("the exact entry meets it");
+}
+
+/// A request path with a `*` segment names the field of every list element,
+/// so a call naming several records is judged at each; an element that lacks
+/// the field refuses the whole path rather than being skipped.
+#[test]
+fn a_star_segment_names_the_field_of_each_list_element() {
+    let params = serde_json::json!({
+        "selections": [{"witness_hash": "a"}, {"witness_hash": "b"}],
+        "consumer_ref": "x",
+    });
+    assert_eq!(
+        fields_at(&params, "selections.*.witness_hash"),
+        Some(vec![&serde_json::json!("a"), &serde_json::json!("b")])
+    );
+    assert_eq!(
+        fields_at(&params, "consumer_ref"),
+        Some(vec![&serde_json::json!("x")])
+    );
+    assert_eq!(fields_at(&params, "consumer_ref.*.witness_hash"), None);
+    assert_eq!(fields_at(&params, "missing.*.field"), None);
+    for broken in [
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"other": "c"}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, {"witness_hash": null}]}),
+        serde_json::json!({"selections": [{"witness_hash": "a"}, "text"]}),
+    ] {
+        assert_eq!(fields_at(&broken, "selections.*.witness_hash"), None);
+    }
 }
 
 /// A service that must be the person's own act is refused a call that is not

@@ -3047,6 +3047,26 @@ impl RecoveryStore {
         })
     }
 
+    /// The key that owns an upload stage, read without opening or locking it,
+    /// or `None` when no stage has that id. A gate that must judge a call
+    /// against the stage's owner asks this before the handler opens the stage
+    /// under that same key.
+    pub fn durable_cas_upload_owner(&self, staging_id: &str) -> Result<Option<String>> {
+        validate_instance_id(staging_id)?;
+        let Some(directory) = self.open_child_directory("durable-cas-uploads")? else {
+            return Ok(None);
+        };
+        let record_name = format!("{staging_id}.json");
+        let record_path = directory.path().join(&record_name);
+        let Some(record_file) =
+            directory.open_regular(std::ffi::OsStr::new(&record_name), false)?
+        else {
+            return Ok(None);
+        };
+        let record = self.read_durable_upload_file(record_file, &record_path)?;
+        Ok(Some(record.owner_principal))
+    }
+
     /// Retire abandoned durable upload stages selected by an authoritative
     /// maintenance policy. There is deliberately no built-in age: callers must
     /// pass the signed policy's canonical cutoff, and omission means retain.

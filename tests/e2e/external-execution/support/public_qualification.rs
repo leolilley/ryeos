@@ -111,9 +111,9 @@ pub async fn import_tree(
     );
     let imported = production_service(
         harness,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source":"filesystem", "root":root,
+            "root":root,
             "path":member, "shape":"tree", "storage":storage,
             "maximum_bytes":maximum_bytes,
         }),
@@ -142,13 +142,12 @@ pub async fn bind_tree(
 ) -> Result<Value> {
     let bound = production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"],
             "request_digest":imported["request_digest"],
             "manifest_hash":imported["manifest_hash"],
             "consumer_ref":consumer_ref,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;

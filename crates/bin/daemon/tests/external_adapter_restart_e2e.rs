@@ -1007,9 +1007,8 @@ async fn capture_codex_subject_for_verifier(
 
     let imported = production_service(
         harness,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source":"filesystem",
             "root":codex_runtime_producer::IMPORT_ROOT,
             "path":"codex",
             "shape":"file",
@@ -1025,13 +1024,12 @@ async fn capture_codex_subject_for_verifier(
     );
     let bound = production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-installed",
         json!({
             "staging_id":imported["staging_id"],
             "request_digest":imported["request_digest"],
             "manifest_hash":imported["manifest_hash"],
             "consumer_ref":codex_runtime_producer::CONSUMER_REF,
-            "consumer_kind":"installed_bundle",
         }),
     )
     .await?;
@@ -1256,9 +1254,8 @@ async fn prepare_signed_direct_qualification_fixture(
     );
     let subject = production_service(
         &harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product",
             "witness_hash":captured_subject["witness_hash"],
             "witness_source":{"kind":"local_capture"},
             "maximum_bytes":268_435_456,
@@ -1522,9 +1519,8 @@ async fn host_backed_signed_direct_codex_diagnostic() -> anyhow::Result<()> {
     );
     let subject = production_service(
         &host,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product",
             "witness_hash":captured_subject["witness_hash"],
             "witness_source":{"kind":"local_capture"},
             "maximum_bytes":268_435_456,
@@ -2625,9 +2621,9 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
 
     let imported = production_service(
         &harness,
-        "service:external-content/import",
+        "service:external-content/import-filesystem",
         json!({
-            "source": "filesystem", "root": codex_runtime_producer::IMPORT_ROOT,
+            "root": codex_runtime_producer::IMPORT_ROOT,
             "path": "codex", "shape": "file", "storage": "large_content",
             "maximum_bytes": inputs.maximum_bytes, "expected_file_sha256": inputs.file_sha256,
         }),
@@ -2640,11 +2636,16 @@ async fn public_codex_runtime_production_captures_real_workspace_output() -> any
     );
     assert_eq!(imported["entry_count"], 1);
     assert_eq!(imported["total_bytes"], inputs.total_bytes);
-    let bound = production_service(&harness, "service:external-content/bind", json!({
-        "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
-        "manifest_hash": imported["manifest_hash"],
-        "consumer_ref": codex_runtime_producer::CONSUMER_REF, "consumer_kind": "installed_bundle",
-    })).await?;
+    let bound = production_service(
+        &harness,
+        "service:external-content/bind-installed",
+        json!({
+            "staging_id": imported["staging_id"], "request_digest": imported["request_digest"],
+            "manifest_hash": imported["manifest_hash"],
+            "consumer_ref": codex_runtime_producer::CONSUMER_REF,
+        }),
+    )
+    .await?;
     assert_eq!(bound["manifest_hash"], inputs.input_manifest_hash);
     assert_eq!(bound["consumer_ref"], codex_runtime_producer::CONSUMER_REF);
     assert_eq!(bound["publisher_fingerprint"], fixture.publisher_fp());
