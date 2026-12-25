@@ -395,6 +395,50 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         install_publisher_only: true,
         check_settings: |command| super::meta_items::bundle_seal_settings(command).map(drop),
     },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_compose",
+        run: super::external_items::run_node_external_execution_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_qualification_session_compose",
+        run: super::external_items::run_node_external_execution_qualification_session_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_snapshot_compose",
+        run: super::external_items::run_node_external_execution_snapshot_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_snapshot_qualification_compose",
+        run: super::external_items::run_node_external_execution_snapshot_qualification_compose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_recompose",
+        run: super::external_items::run_node_external_execution_recompose_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_retire",
+        run: super::external_items::run_node_external_execution_retire_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
+        name: "lifecycle_node_external_execution_provision_credential",
+        run: super::external_items::run_node_external_execution_provision_credential_item,
+        install_publisher_only: true,
+        check_settings: |command| {
+            super::external_items::provision_credential_settings(command).map(drop)
+        },
+    },
 ];
 
 /// `stop`'s settings: the wait the item gives when the command names none.

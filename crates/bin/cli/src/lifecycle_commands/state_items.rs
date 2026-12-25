@@ -4,6 +4,7 @@
 //! A handler that reads no settings refuses an item that carries some, then
 //! runs the verb on the CLI's own runtime with the command's own arguments.
 
+use super::item_handler::item_handler;
 use super::*;
 use crate::command_settings::item_settings;
 use ryeos_runtime::CommandDef;

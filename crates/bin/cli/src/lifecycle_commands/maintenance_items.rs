@@ -5,6 +5,7 @@
 //! is refused. It then runs the verb on the CLI's own runtime with the
 //! command's own arguments.
 
+use super::item_handler::item_handler;
 use super::*;
 
 item_handler!(run_node_reset_execution_history_item, sync run_execution_history_reset_command);

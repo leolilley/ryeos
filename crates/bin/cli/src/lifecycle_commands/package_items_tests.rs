@@ -290,6 +290,13 @@ fn handler_parser(handler: &str) -> clap::Command {
         }
         "lifecycle_bundle_resign" => crate::lifecycle_bundle_resign::ResignArgs::command(),
         "lifecycle_bundle_seal" => crate::lifecycle_bundle_seal::SealArgs::command(),
+        "lifecycle_node_external_execution_compose" => crate::lifecycle_external_compose::ExternalComposeArgs::command(),
+        "lifecycle_node_external_execution_qualification_session_compose" => crate::lifecycle_external_qualification_compose::QualificationSessionComposeArgs::command(),
+        "lifecycle_node_external_execution_snapshot_compose" => crate::lifecycle_external_snapshot_compose::SnapshotComposeArgs::command(),
+        "lifecycle_node_external_execution_snapshot_qualification_compose" => crate::lifecycle_external_snapshot_compose::SnapshotQualificationComposeArgs::command(),
+        "lifecycle_node_external_execution_recompose" => crate::lifecycle_external_recompose::RecomposeArgs::command(),
+        "lifecycle_node_external_execution_retire" => crate::lifecycle_external_retire::RetireArgs::command(),
+        "lifecycle_node_external_execution_provision_credential" => crate::lifecycle_external_credential::ExternalProvisionCredentialArgs::command(),
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }

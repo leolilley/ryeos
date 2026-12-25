@@ -67,11 +67,11 @@ use ryeos_node::{LifecycleController, LifecycleStatus, LocalLifecycleEnv, StopOp
 
 use crate::error::CliError;
 
+mod external_items;
 mod first_run_plan;
 mod host_setup;
 mod host_setup_derive;
 mod init;
-#[macro_use]
 mod item_handler;
 mod maintenance_items;
 mod meta_items;
@@ -106,49 +106,6 @@ pub struct LocalCommandDescriptor {
 }
 
 const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
-    LocalCommandDescriptor {
-        tokens: &["node", "external-execution", "compose"],
-        summary: "Compose and sign a stopped node's external-execution binding from installed bundles",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "external-execution", "provision-credential"],
-        summary: "Store the placement credential for an installed binding, read from stdin",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &[
-            "node",
-            "external-execution",
-            "qualification-session-compose",
-        ],
-        summary: "Compose and sign a stopped node's qualification-only session placement binding",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "external-execution", "snapshot-compose"],
-        summary: "Compose and sign a stopped node's runtime snapshot production binding",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &[
-            "node",
-            "external-execution",
-            "snapshot-qualification-compose",
-        ],
-        summary: "Compose and sign a stopped node's runtime snapshot qualification binding",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "external-execution", "recompose"],
-        summary: "Re-pin a stopped node's bindings to its installed bundles after a payload change",
-        category: "lifecycle",
-    },
-    LocalCommandDescriptor {
-        tokens: &["node", "external-execution", "retire"],
-        summary: "Remove a stopped node's binding that is signed under a retired schema",
-        category: "lifecycle",
-    },
     LocalCommandDescriptor {
         tokens: &["node", "reissue-registrations"],
         summary: "Re-point bundle registrations at the .ryeos control directory",
@@ -197,64 +154,6 @@ pub async fn try_dispatch(
         return Ok(false);
     }
     match (argv[0].as_str(), argv.get(1).map(String::as_str)) {
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("compose") =>
-        {
-            crate::lifecycle_external_compose::run_external_compose(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("provision-credential") =>
-        {
-            crate::lifecycle_external_credential::run_external_provision_credential(
-                &argv[3..],
-                console,
-            )
-            .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("qualification-session-compose") =>
-        {
-            crate::lifecycle_external_qualification_compose::run_qualification_session_compose(
-                &argv[3..],
-                console,
-            )
-            .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("snapshot-compose") =>
-        {
-            crate::lifecycle_external_snapshot_compose::run_snapshot_compose(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("snapshot-qualification-compose") =>
-        {
-            crate::lifecycle_external_snapshot_compose::run_snapshot_qualification_compose(
-                &argv[3..],
-                console,
-            )
-            .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("recompose") =>
-        {
-            crate::lifecycle_external_recompose::run_recompose(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        ("node", Some("external-execution"))
-            if argv.get(2).map(String::as_str) == Some("retire") =>
-        {
-            crate::lifecycle_external_retire::run_retire(&argv[3..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
         ("node", Some("reissue-registrations")) => {
             crate::reissue_registrations_command::run(&argv[2..], console)
                 .map_err(map_local_err)?;

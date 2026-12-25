@@ -436,6 +436,21 @@ pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
     &["node", "authoring", "rotate"],
     &["bundle", "resign"],
     &["bundle", "seal"],
+    &["node", "external-execution", "compose"],
+    &[
+        "node",
+        "external-execution",
+        "qualification-session-compose",
+    ],
+    &["node", "external-execution", "snapshot-compose"],
+    &[
+        "node",
+        "external-execution",
+        "snapshot-qualification-compose",
+    ],
+    &["node", "external-execution", "recompose"],
+    &["node", "external-execution", "retire"],
+    &["node", "external-execution", "provision-credential"],
 ];
 
 /// With no installed package (`package` came from no install), refuse a

@@ -27,9 +27,10 @@ use crate::lifecycle_external_snapshot_compose::parse_args;
              is verified and a binding that is still current is refused. The report names the \
              secret handle the binding carried, so compose it again and provision its \
              credential.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RetireArgs {
+pub(crate) struct RetireArgs {
     /// Binding to retire, as `<section>/<id>`. `ryeos node doctor` lists the
     /// stale ones with this exact spelling in its fix.
     #[arg(value_parser = BindingRef::parse)]

@@ -8,6 +8,8 @@ So are the bundle, trust, project and host verbs: `ryeos node bundle-state expor
 
 So are `ryeos identity`, `ryeos setup`, `ryeos node operator rotate`, `ryeos node authoring rotate`, `ryeos bundle resign` and `ryeos bundle seal`. Each runs with or without a node, as before; their flags, output and refusal codes are unchanged, and their help comes from their items. A ryeos built without provider setup ships the `setup` item too, leaves it out of help, and refuses it `command_handler_not_built`, naming the item and its handler. Any package item that names a handler the running binary lacks is refused the same way; before, it was refused `command_needs_node`.
 
+So are the seven `ryeos node external-execution` verbs: `compose`, `provision-credential`, `qualification-session-compose`, `snapshot-compose`, `snapshot-qualification-compose`, `recompose` and `retire`. Each runs with or without a node, as before, and keeps its own refusal for a running node; their flags, output and refusal codes are unchanged, and their help comes from their items. The section `provision-credential` stores a credential under when the command names no `--section` (`external_execution`, unchanged) is now its item's `section` setting.
+
 The owner label `ryeos bundle seal` writes into the trust document when the command names no `--owner` (`sealed-seed`, unchanged) is now the seal item's `owner` setting.
 
 The containment `ryeos node host-access grant` gives a grant when the command names no `--containment` (`scope_required`, unchanged) is now the grant item's `containment` setting.
