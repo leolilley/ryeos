@@ -69,31 +69,56 @@ fn from_answer(answer: &Value) -> CheckResult {
         .as_array()
         .cloned()
         .unwrap_or_default();
+    // Both the route file's own concurrency limit and the policy's are
+    // enforced, so the lower applies; each route where they differ is shown
+    // with the one that applies.
+    let concurrency: Vec<Value> = answer["public_route_concurrency"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let with_concurrency = |mut detail: Value| {
+        if !concurrency.is_empty() {
+            detail["concurrency"] = json!(concurrency);
+            detail["concurrency_note"] = json!(
+                "a keyless route is held to both its route file's limits.concurrent_max and the public_routes policy's concurrent_max; the lower applies (effective_concurrent_max)"
+            );
+        }
+        detail
+    };
     if skipped.is_empty() {
-        return row(OK, json!({ "skipped": [] }));
+        return row(OK, with_concurrency(json!({ "skipped": [] })));
     }
-    let lending = skipped
-        .iter()
-        .any(|route| route["code"] == "route_lends_beyond_no_key_role");
-    if lending {
+    let any = |code: &str| skipped.iter().any(|route| route["code"] == code);
+    if any("route_lends_beyond_no_key_role") {
         return row(
             WARN,
-            json!({
+            with_concurrency(json!({
                 "code": "route_lends_beyond_no_key_role",
                 "skipped": skipped,
                 "note": "a keyless route lends a capability the node's no-key role does not hold, so the node does not serve it (each skipped route carries its own code)",
                 "fix": "add the capability to the role the caller_roles policy names for no_key, or remove the bundle that carries the route, then restart",
-            }),
+            })),
+        );
+    }
+    if any("public_route_byte_limit_on_stream") {
+        return row(
+            WARN,
+            with_concurrency(json!({
+                "code": "public_route_byte_limit_on_stream",
+                "skipped": skipped,
+                "note": "a keyless route whose answer streams has a daily_bytes limit in the public_routes policy; a streamed body cannot be charged before it is sent, so the node does not serve it (each skipped route carries its own code)",
+                "fix": "set daily_bytes to null for that route in the public_routes policy section, then restart",
+            })),
         );
     }
     row(
         WARN,
-        json!({
+        with_concurrency(json!({
             "code": "public_route_limits_missing",
             "skipped": skipped,
             "note": "these routes are keyless, but the node's public_routes policy does not name them with their limits, so the node does not serve them",
             "fix": "name each route id in the public_routes policy section with its limits, then restart; or remove the bundle that carries them",
-        }),
+        })),
     )
 }
 
@@ -128,5 +153,51 @@ mod tests {
             ]
         }));
         assert_eq!(check.detail["code"], "route_lends_beyond_no_key_role");
+    }
+
+    #[test]
+    fn a_byte_limit_on_a_streaming_route_is_named_by_its_code_and_fix() {
+        let check = from_answer(&json!({
+            "skipped_public_routes": [
+                {
+                    "id": "external-execution/channel-stream",
+                    "path": "/external-execution/channel/{a}/{b}/stream",
+                    "code": "public_route_byte_limit_on_stream"
+                }
+            ]
+        }));
+        assert_eq!(check.status, WARN);
+        assert_eq!(check.detail["code"], "public_route_byte_limit_on_stream");
+        assert!(
+            check.detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("daily_bytes")
+        );
+    }
+
+    #[test]
+    fn the_effective_concurrency_is_shown_where_route_and_policy_differ() {
+        let differing = json!([{
+            "id": "public/front",
+            "route_concurrent_max": 64,
+            "policy_concurrent_max": 200,
+            "effective_concurrent_max": 64
+        }]);
+        let check = from_answer(&json!({
+            "skipped_public_routes": [],
+            "public_route_concurrency": differing
+        }));
+        assert_eq!(check.status, OK);
+        assert_eq!(check.detail["concurrency"], differing);
+        assert!(
+            check.detail["concurrency_note"]
+                .as_str()
+                .unwrap()
+                .contains("the lower applies")
+        );
+        // Where they agree there is nothing to show.
+        let same = from_answer(&json!({ "skipped_public_routes": [] }));
+        assert!(same.detail.get("concurrency").is_none());
     }
 }
