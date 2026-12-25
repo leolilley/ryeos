@@ -149,7 +149,7 @@ impl SetUp {
         .unwrap();
     }
 
-    pub(super) fn lock(&self) -> StateLock {
+    fn lock(&self) -> StateLock {
         StateLock::acquire(&default_lock_path(&self.root)).unwrap()
     }
 
@@ -296,7 +296,7 @@ fn a_digest_of_another_list_or_another_key_adds_nothing() {
 }
 
 #[test]
-fn a_statement_signed_by_a_key_the_registry_does_not_hold_is_refused() {
+fn a_statement_signed_by_a_key_other_than_the_grants_is_refused() {
     let node = set_up();
     node.without(&a_table_scope(false));
     let plan = node.plan().unwrap();
