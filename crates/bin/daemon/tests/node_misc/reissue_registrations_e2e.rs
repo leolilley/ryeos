@@ -470,14 +470,17 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
     );
     assert_eq!(chain_links(&app_root).len(), 2);
     // Nothing else moved: no object, projection, history or key file differs
-    // from before the command. What changed is the registrations and the
-    // completion's own files.
+    // from before the command. What changed is the registrations, the
+    // completion's own files, the request's ledger record and the lock file.
     let changed = changed_files(&before_tree, &file_digests(&app_root));
     let outside: Vec<&String> = changed
         .iter()
         .filter(|path| {
             !path.starts_with(".ryeos/node/bundles/")
                 && !path.starts_with(".ryeos/config/onboarding/")
+                // The request's own record and the lock it ran under.
+                && !path.starts_with(".ryeos/state/offline-operations/ledger/")
+                && path.as_str() != ".ryeos/state/operator.lock"
         })
         .collect();
     assert!(
