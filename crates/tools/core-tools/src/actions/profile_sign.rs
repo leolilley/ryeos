@@ -60,29 +60,35 @@ pub fn profile_sign(profile: &Path, signing_key: &Ed25519SigningKey) -> Result<P
     })
 }
 
-/// Sign `body` at the time the existing signature line of `raw` carries, or
-/// now when `raw` has none, so signing an unchanged body again reproduces the
-/// file exactly.
+/// The signed profile for `body`: the file as it is when signing at the time
+/// its first line already carries reproduces it byte for byte (an unchanged
+/// body by the same key), otherwise a fresh signing now.
 fn sign_unchanged_or_now(raw: &str, body: &str, signing_key: &Ed25519SigningKey) -> Result<String> {
     let existing_time = raw
         .lines()
         .next()
         .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
         .map(|header| header.timestamp);
-    let signed = match existing_time {
-        Some(at) => lillux::signature::try_sign_content_at_with_options(
+    if let Some(at) = existing_time {
+        let again = lillux::signature::try_sign_content_at_with_options(
             body,
             signing_key,
             "#",
             None,
             &at,
             false,
-        ),
-        None => {
-            lillux::signature::try_sign_content_with_options(body, signing_key, "#", None, false)
+        )?;
+        if again == raw {
+            return Ok(again);
         }
-    };
-    Ok(signed?)
+    }
+    Ok(lillux::signature::try_sign_content_with_options(
+        body,
+        signing_key,
+        "#",
+        None,
+        false,
+    )?)
 }
 
 #[cfg(test)]
@@ -211,9 +217,15 @@ mod tests {
             "the same body by the same key is unchanged"
         );
         assert_eq!(old, std::fs::read_to_string(&path).unwrap());
-        // An edited body is signed again, now.
-        std::fs::write(&path, format!("{old}\n")).unwrap();
+        // An edited body is signed again, now: not at the old time.
+        let edited = old.replacen("\n", "\n# an edit\n", 1);
+        std::fs::write(&path, &edited).unwrap();
         assert!(profile_sign(&path, &signer).unwrap().changed);
+        let after = std::fs::read_to_string(&path).unwrap();
+        let line = after.lines().next().unwrap();
+        let header = lillux::signature::parse_signature_line(line, "#", None).unwrap();
+        assert_ne!(header.timestamp, "2020-01-01T00:00:00Z");
+        assert!(header.timestamp.as_str() > "2026-01-01T00:00:00Z");
     }
 
     #[test]
