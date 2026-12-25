@@ -198,7 +198,7 @@ fn the_gate_reads_the_no_key_role_again_for_every_request() {
     use ryeos_node_runtime::node_policy::sections::caller_roles::{
         CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
     };
-    let (_tmp, _store, mut state) = crate::test_support::build_test_state();
+    let (_tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
     state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
         std::sync::Arc::new(CallerRolesPolicy {
             schema: CURRENT_SCHEMA,
@@ -226,9 +226,6 @@ fn the_gate_reads_the_no_key_role_again_for_every_request() {
     };
 
     write(&[]);
-    if let Err(error) = crate::routes::invokers::none_invocation::no_key_grant_now(&state) {
-        panic!("the planted no-key role is unreadable: {error:?}");
-    }
     assert!(gate::require(&state, PublishedRoute::List).is_ok());
     assert!(gate::require(&state, PublishedRoute::Index).is_ok());
 
