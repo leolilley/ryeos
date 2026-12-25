@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T10:19:11Z:5186648be7e727fd6c00a2a71a744f801ca8514c43c057b8247969ea8f3965ec:ed25519.3pMiZ1QeNMiqk0ZtMlf2KjRfDSjDl1PWRkBBZ0/m0fNlQHHSpa7bBM69UC4RHwK9nk5e8nDAJdX4YZWoB4q9Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T10:57:46Z:4731031584d604446a486dadeb453fe86d7c81bd09bb99b0e94bf23471ba0abd:ed25519.fj9QI0EGUvtR0brYHN0Z3Gy6Rkuve/ARqEX+Km6BCjPUIs+KXX5HoB8wnrrvywTStiDZw6OFWeaygGD1FD68Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -66,9 +66,11 @@ note "service: service:$service; capability: $cap"
 
 make_key holder
 make_key outsider
-# `holder` holds only the launch capability; `outsider` holds a read that has
-# nothing to do with it. Role `member` is installed once, with both entries.
-member_role "$cap,ryeos.execute.service.threads/get@own"
+# Role `member` carries one read of a member's own threads and nothing that
+# launches a qualification. `holder` is admitted with the launch capability as
+# a direct entry beside the role (a token's scopes are direct entries at scope
+# any); `outsider` has the role alone.
+member_role "ryeos.execute.service.threads/get@own"
 stopped true
 admit_member holder "$cap"
 admit_member outsider "ryeos.execute.service.threads/get"
@@ -78,7 +80,11 @@ launch_input() { # LAUNCH_ID
 }
 new_id() { printf 'L-%s' "$(openssl rand -hex 16)"; }
 
-# 2 first, so the id it names is the one the operator reuses after.
+# 2 first. Nothing is written: no launch record exists for the id the outsider
+# named, read through the owner-bound status service as the operator would
+# read an id of its own (a launch record is owner-bound, so the operator reads
+# its own ids only; the outsider's id is absent for it either way, which is why
+# the check is the operator's reuse of the id after).
 id_outsider="$(new_id)"
 got="$(as_key outsider "$service" "$(launch_input "$id_outsider")")"
 expect_contains "2. the outsider is refused by the gate's typed code" missing_required_capability "$got"
@@ -93,6 +99,13 @@ got="$(as_key operator "$service" "$(launch_input "$id_operator")")"
 expect_lacks "1. the operator is not refused by the gate" missing_required_capability "$got"
 expect_lacks "1. nor by an operator check" operator_key_required "$got"
 expect_contains "1. the answer is the launch's own refusal of the witness this node does not hold" "qualification preparation refused" "$got"
+# The launch is a real record: the id is reserved to the operator, and the
+# owner-bound status answers it. A repeat of the same id is not run again.
+got="$(as_key operator launch/status "$(json_of launch_id "$id_operator")")"
+[[ "$got" == 200\ * ]] && pass "1. the launch id is a stored record the operator reads back: ${got:0:240}" \
+    || fail_check "1. no launch record for the operator's id: ${got:0:400}"
+got="$(as_key operator "$service" "$(launch_input "$id_operator")")"
+expect_contains "1. the same id is not launched again" "launch_id is unavailable" "$got"
 
 # 3. Another row's: a holder who is no operator signer.
 id_holder="$(new_id)"
