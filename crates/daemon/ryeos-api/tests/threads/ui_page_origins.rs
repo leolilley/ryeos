@@ -194,10 +194,14 @@ fn api_state(pages: &[&str], max_age: u64) -> (tempfile::TempDir, impl Sized, Ap
         .unwrap_or_else(|errors| panic!("routes do not compile: {errors:?}"));
     let api = ApiState {
         app: Arc::new(state),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
     };
     (tmp, owner, api)
 }
