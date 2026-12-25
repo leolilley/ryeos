@@ -60,10 +60,14 @@ fn router(state: ryeos_app::state::AppState) -> ApiState {
     .unwrap_or_else(|errors| panic!("routes do not compile: {errors:?}"));
     ApiState {
         app: Arc::new(state),
+        public_routes: Arc::new(
+            ryeos_api::routes::public_limits::PublicRouteLimiter::naming_every_keyless_route(
+                &table,
+            ),
+        ),
         route_table: Arc::new(table),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
     }
 }
 
