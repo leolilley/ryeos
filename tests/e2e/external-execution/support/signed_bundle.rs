@@ -195,3 +195,4 @@ external_lifecycle_adapters:
         .with_succession_chain(&[]);
     (bundle, trust, adapter_path.unwrap())
 }
+// probe: one support file changed
