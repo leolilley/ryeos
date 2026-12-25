@@ -2,21 +2,13 @@
 
 use super::*;
 
-fn chain_of(k: &Keys, disk: &Disk, head: &Link) -> Chain {
+fn chain_of(k: &Keys, disk: &Disk) -> Chain {
     let node = k.node.public_key();
     let operator = k.operator_key();
-    let named = head.digest.clone();
     read_chain(
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(k, &node, &operator),
-        &move |_| {
-            if named.is_empty() {
-                Ok(Receipt::Dropped)
-            } else {
-                Ok(Receipt::Names(named.clone()))
-            }
-        },
     )
     .unwrap()
 }
@@ -29,7 +21,6 @@ fn chain_without_receipt(k: &Keys, disk: &Disk) -> Chain {
         disk.onboarding(),
         &disk.head_bytes(),
         &verifier(k, &node, &operator),
-        &|_| Ok(Receipt::Dropped),
     )
     .unwrap()
 }
@@ -47,7 +38,6 @@ fn root_and_successor(k: &Keys, disk: &Disk) -> (Link, Link) {
         k,
         &pred,
         &registrations(&[("core", 'a'), ("docs", 'c')]),
-        "docs",
         Shape::good(),
     );
     (pred, next)
@@ -61,7 +51,7 @@ fn a_successor_published_over_a_root_reads_back_as_a_chain_and_a_repeat_changes_
     publish_at(&disk.head(), &next.bytes).unwrap();
     assert_eq!(disk.head_bytes(), next.bytes);
     assert_eq!(link_files(&disk), 2);
-    assert_eq!(chain_of(&k, &disk, &next).head().digest, next.digest);
+    assert_eq!(chain_of(&k, &disk).head().digest, next.digest);
 
     publish_at(&disk.head(), &next.bytes).unwrap();
     assert_eq!(disk.head_bytes(), next.bytes);
@@ -87,7 +77,7 @@ fn a_crash_between_the_link_and_the_head_boots_and_the_retry_writes_the_head_onc
     publish_at(&disk.head(), &next.bytes).unwrap();
     assert_eq!(disk.head_bytes(), next.bytes);
     assert_eq!(link_files(&disk), 2);
-    assert!(chain_of(&k, &disk, &next).unpublished.is_empty());
+    assert!(chain_of(&k, &disk).unpublished.is_empty());
 }
 
 #[test]
@@ -110,7 +100,7 @@ fn a_rollback_after_the_link_boots_on_the_old_head_and_the_next_publication_sets
     // aside and the new chain is written afresh.
     publish_at(&disk.head(), &next.bytes).unwrap();
     assert_eq!(link_files(&disk), 2);
-    assert!(chain_of(&k, &disk, &next).unpublished.is_empty());
+    assert!(chain_of(&k, &disk).unpublished.is_empty());
 }
 
 #[test]
