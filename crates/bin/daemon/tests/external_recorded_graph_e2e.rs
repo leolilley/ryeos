@@ -226,3 +226,62 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     );
     Ok(())
 }
+
+/// The external Tool launched on its own and detached reaches its start: the
+/// detached launch takes its admission guard only after the start check ran,
+/// as the recorded graph's waited child does.
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn detached_external_tool_reaches_its_start_and_completes() -> anyhow::Result<()> {
+    let fixture = prepare_public_ordinary_fixture(false).await?;
+    let mut request = ordinary_direct::request(
+        fixture.project.path(),
+        &fixture.snapshot_hash,
+        ExecutionResponse::Accepted,
+    )?;
+    request["launch_id"] = json!("L-f87889391aeb628e19d2cf0ab3444510");
+    let (status, accepted) = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        fixture.harness.post_json("/execute/launch", request),
+    )
+    .await
+    .context("detached external acceptance uncertain; retain launch ID, never relaunch")??;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::ACCEPTED,
+        "detached external tool refused: {status}: {accepted}"
+    );
+    let root = accepted["thread_id"]
+        .as_str()
+        .context("accepted detached external tool")?
+        .to_owned();
+    let detail = tokio::time::timeout(std::time::Duration::from_secs(180), async {
+        loop {
+            let response = production_service(
+                &fixture.harness,
+                "service:threads/get",
+                json!({"thread_id":root}),
+            )
+            .await?;
+            let status = response
+                .pointer("/thread/status")
+                .and_then(Value::as_str)
+                .context("detached external thread status")?;
+            if ryeos_state::objects::ThreadStatus::from_str_lossy(status)
+                .is_some_and(|status| status.is_terminal())
+            {
+                return Ok::<_, anyhow::Error>(response);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .context("detached external tool did not finish")??;
+    anyhow::ensure!(
+        detail.pointer("/thread/status") == Some(&json!("completed"))
+            && detail.pointer("/result/outcome_code") == Some(&json!("exit:0"))
+            && detail.pointer("/result/error") == Some(&Value::Null),
+        "detached external tool did not complete: {detail}"
+    );
+    assert_eq!(detail["thread"]["item_ref"], ordinary_direct::TOOL_REF);
+    Ok(())
+}
