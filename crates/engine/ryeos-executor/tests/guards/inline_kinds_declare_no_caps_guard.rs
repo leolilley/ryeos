@@ -1,8 +1,10 @@
-//! An item that runs inline (a tool or a service) declares no capability of
-//! its own: its kind schema carries no `effective_caps` policy fact, so an
-//! inline child has nothing the calling thread's grant could fail to cover
-//! and the only inline refusal is the execute capability. A kind schema that
-//! gains the fact makes that refusal reachable, and the inline tests that
+//! An ordinary inline child (a tool or a service) declares no capability of
+//! its own: its kind schema carries no `effective_caps` policy fact, so it has
+//! nothing the calling thread's grant could fail to cover, and its only
+//! parent-held rule is the execute capability. A graph or directive runs inline
+//! only as an awaited product root and is judged by root admission against the
+//! callback's own capabilities. A tool or service kind schema that gains the
+//! fact makes an inline capability refusal reachable for it, and the tests that
 //! assume it cannot be reached must then be written; this guard fails first.
 
 use std::path::{Path, PathBuf};
