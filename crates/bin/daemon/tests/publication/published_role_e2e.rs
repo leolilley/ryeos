@@ -131,7 +131,10 @@ async fn a_role_without_the_read_shapes_refuses_each_path_alike_whether_or_not_i
         let (status, body) = get(&h, &path).await;
         let (status, body) = refusal(status, &body);
         assert_eq!(status, 403, "{shape}: {body}");
-        assert_eq!(body["code"], "missing_required_capability", "{shape}: {body}");
+        assert_eq!(
+            body["code"], "missing_required_capability",
+            "{shape}: {body}"
+        );
         assert_eq!(body["required"], json!([capability]), "{shape}: {body}");
         answers.push((shape, body));
     }
