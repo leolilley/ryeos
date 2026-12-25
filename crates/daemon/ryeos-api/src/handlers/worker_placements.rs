@@ -268,6 +268,7 @@ pub async fn preflight(
                 job_id: Some(job_id.clone()),
             },
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_PREFLIGHT_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
@@ -623,6 +624,7 @@ pub async fn prepare(
                 job_id: Some(job_id.clone()),
             },
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
@@ -1053,6 +1055,7 @@ pub async fn abort(
         .state_store
         .claim_worker_handoff_target_abort(
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().map_err(internal)?,
