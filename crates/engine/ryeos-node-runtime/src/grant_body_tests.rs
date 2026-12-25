@@ -150,3 +150,33 @@ fn pass_on_is_written_either_way_and_an_older_entry_without_it_reads_as_passable
     let older: One = toml::from_str("[[capabilities]]\nname = \"a.b\"\nscope = \"any\"\n").unwrap();
     assert!(older.capabilities[0].pass_on);
 }
+
+#[test]
+fn a_self_enrolment_written_as_an_admission_is_refused_and_the_enrolled_kind_is_not() {
+    let owner = test_identity();
+    let evidence = format!(
+        "{}{owner}|{}|{{\"kind\":\"record\"}}",
+        crate::node_policy::sections::self_enrolment::EVIDENCE_PREFIX,
+        "a".repeat(64)
+    );
+    // The grants written before enrolled grants were bounded by their owner.
+    let old = Issuance::admission(test_identity(), evidence.clone());
+    let refusal = old.validate().unwrap_err();
+    assert_eq!(refusal.field, "issued.evidence");
+    assert!(
+        refusal.problem.starts_with(ENROLMENT_PREDATES_OWNER_BOUND),
+        "{}",
+        refusal.problem
+    );
+    // Other admissions stand on their own, and the enrolled kind is accepted.
+    assert!(
+        Issuance::admission(test_identity(), "genesis")
+            .validate()
+            .is_ok()
+    );
+    assert!(
+        Issuance::enrolled(owner, &"b".repeat(64), evidence)
+            .validate()
+            .is_ok()
+    );
+}

@@ -602,7 +602,8 @@ fn refuse_retired_scopes(body: &Value) -> anyhow::Result<()> {
 
 /// Marks a grant the node wrote for a self-enrolled key. The grant's
 /// `granted_by` field carries the evidence behind it.
-const EVIDENCE_PREFIX: &str = "self-enrol|";
+/// What the evidence of a self-enrolled grant starts with.
+pub const EVIDENCE_PREFIX: &str = "self-enrol|";
 
 /// What the node recorded about why it wrote an enrolled grant: the principal
 /// the key's owner resolved to, the policy generation it read, and how the
