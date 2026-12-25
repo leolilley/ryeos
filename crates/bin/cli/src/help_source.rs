@@ -106,7 +106,8 @@ pub const NO_INSTALL_NOTE: &str = "Bundle commands, init, start, stop and node h
                                    CLI is installed.";
 
 /// The node help is explicitly pointed at, if any: the value of `--app-root`
-/// in `args`, else `RYEOS_APP_ROOT` when set and its directory is readable.
+/// in `args` before any `--`, else `RYEOS_APP_ROOT` when set and its
+/// directory is readable.
 /// Help never falls back to the default data directory, so with neither it
 /// has no node and node-backed features stay off.
 pub fn explicit_app_root(args: &[String]) -> Option<PathBuf> {
@@ -120,6 +121,10 @@ pub fn explicit_app_root_from(
 ) -> Option<PathBuf> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        // Past `--` every word is a value, as the verb's own parser reads it.
+        if arg == "--" {
+            break;
+        }
         if arg == "--app-root" {
             return iter.next().map(PathBuf::from);
         }
@@ -512,6 +517,18 @@ mod tests {
             None
         );
         assert_eq!(explicit_app_root_from(&args(&["help"]), None), None);
+        assert_eq!(
+            explicit_app_root_from(&args(&["exec", "--", "--app-root", "/x"]), None),
+            None,
+            "a word past `--` is a value, not the flag"
+        );
+        assert_eq!(
+            explicit_app_root_from(
+                &args(&["x", "--app-root=/y", "--", "--app-root", "/x"]),
+                None
+            ),
+            Some(PathBuf::from("/y"))
+        );
         assert_eq!(
             without_app_root_flag(&args(&["help", "--app-root", "/x", "init"])),
             args(&["help", "init"])

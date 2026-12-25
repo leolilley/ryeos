@@ -361,6 +361,72 @@ fn a_node_verb_finds_its_node_by_its_own_app_root_flag() {
     );
 }
 
+/// The verb's own `--app-root` wins over a set `RYEOS_APP_ROOT` that names
+/// another directory, as the built-in verbs read it.
+#[test]
+fn a_node_verb_app_root_flag_wins_over_the_environment() {
+    let root = tempfile::tempdir().unwrap();
+    let binary = installed_binary(
+        root.path(),
+        &[(
+            "node-policy-apply.yaml",
+            item(
+                "node, policy-apply",
+                "lifecycle_node_policy_apply",
+                "  availability: node\n  settings:\n    source_max_bytes: 262144\n",
+            ),
+        )],
+    );
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join(".ryeos/node")).unwrap();
+    // The environment names a readable directory that holds no node.
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let missing = root.path().join("missing-policy.yaml");
+    let run = |flag: Option<&Path>| {
+        let mut command = std::process::Command::new(&binary);
+        command.args([
+            "node",
+            "policy-apply",
+            "external_content",
+            missing.to_str().unwrap(),
+        ]);
+        if let Some(flag) = flag {
+            command.args(["--app-root", flag.to_str().unwrap()]);
+        }
+        let output = command
+            .arg("--json")
+            .env_clear()
+            .env("RYEOS_APP_ROOT", &elsewhere)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", std::env::temp_dir())
+            .env("HOME", &home)
+            .env("RYEOS_TTY", "never")
+            .current_dir(&home)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        serde_json::from_str::<Value>(stdout.trim_end()).unwrap_or_else(|error| {
+            panic!(
+                "{error}: {stdout}; stderr: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
+    };
+    assert_eq!(
+        run(Some(&app))["error"]["code"],
+        "policy_source_unreadable",
+        "the flag's node is used, not the environment's directory"
+    );
+    assert_eq!(
+        run(None)["error"]["code"],
+        "command_needs_node",
+        "with no flag the environment's directory is used, and it holds no node"
+    );
+}
+
 #[test]
 fn node_policy_apply_reports_its_unreadable_source_code() {
     let root = tempfile::tempdir().unwrap();
