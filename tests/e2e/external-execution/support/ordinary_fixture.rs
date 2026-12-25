@@ -684,12 +684,8 @@ pub async fn ordinary_recorded_pass_of(
         }
         for id in &named {
             for service in ["service:threads/get", "service:threads/diagnostics"] {
-                let answer = production_service(
-                    &fixture.harness,
-                    service,
-                    json!({"thread_id": id}),
-                )
-                .await;
+                let answer =
+                    production_service(&fixture.harness, service, json!({"thread_id": id})).await;
                 eprintln!("recorded external named thread {service} {id}: {answer:?}");
             }
         }
