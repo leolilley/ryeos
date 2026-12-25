@@ -341,6 +341,23 @@ class E2ESelection(unittest.TestCase):
         )
         self.assertEqual([g["isolation"] for g in groups], ["process_scope"])
 
+    def test_a_support_file_a_daemon_test_includes_selects_that_test_in_this_tree(self):
+        # A merge gate dispatched on a branch whose only change was a file under
+        # tests/e2e/external-execution/support/ selected 0 daemon test binaries:
+        # those files are `#[path]` modules of daemon tests and no map entry named
+        # them. Every such file a test includes must select that test.
+        import re
+
+        top = str(TOP)
+        support = "tests/e2e/external-execution/support/"
+        seen = 0
+        for test in sorted((TOP / "crates/bin/daemon/tests").glob("*.rs")):
+            for name in re.findall(r'#\[path = "[^"]*external-execution/support/([a-z_]+\.rs)"\]', test.read_text()):
+                seen += 1
+                selected, _, _ = classify_mod.select_e2e_tests(top, [support + name])
+                self.assertIn(test.stem, selected, f"{support}{name} is included by {test.name} but selects it not")
+        self.assertGreater(seen, 20)
+
     def test_changed_test_binary_selects_itself(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"}), (["two_e2e"], []))
 
