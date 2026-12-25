@@ -51,7 +51,7 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
-        "standalone dispatch on the stopped node's own lock writes directly; a running node's call goes through the applier",
+        "standalone dispatch on the stopped node's own lock writes directly until the offline-operation services are admitted as capabilities; a running node's call goes through the applier",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
