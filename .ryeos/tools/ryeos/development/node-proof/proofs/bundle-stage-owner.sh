@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T09:18:35Z:dfc5e3edb5cea6610aed48fcd20aa65187151752ab2e2246673461ef4f813eb3:ed25519.zmaQE++m9mMWDiHR2Qb/Gi1x6pPfnVFjZ0IrcePN9t7yKmXtufjyIIp/xEdqCLsrpiJkMwqGTaQNAS7Cd7AgDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T09:58:50Z:080c7e8f08371e24d1b9ccd64cf2619b3289cdbde43bcaccdf0979ba552468a6:ed25519.3zsAcURcU8Ezp0Mu/XtSJhjYC7Yuj2FDjEbj2uj0DJrkYj2kc/BQkvXpDKxBWYLPfaJgJGLmPZleqF+OR2BuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -151,7 +151,7 @@ doc = json.load(open(sys.argv[1]))
 doc = doc.get("result", doc)
 share = doc["share"]
 share = json.loads(share) if isinstance(share, str) else share
-print(share["node"])' "$work/out")" || die "the publish answer carries no node fingerprint"
+print(share["node"].removeprefix("fp:"))' "$work/out")" || die "the publish answer carries no node fingerprint"
 [[ "$publisher_fp" =~ ^[0-9a-f]{64}$ ]] || die "the publisher fingerprint is '$publisher_fp'"
 note "node 2 published $bundle@$version"
 
