@@ -894,6 +894,7 @@ fn a_chain_that_cannot_be_read_does_not_refuse_the_start() {
     let directory = chain_directory(disk.onboarding());
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o000)).unwrap();
     // Skipped where the process reads a closed directory anyway, as root does.
+    eprintln!("PROBE chain unreadable case: reads_closed_dir={}", std::fs::read_dir(&directory).is_ok());
     if std::fs::read_dir(&directory).is_err() {
         let node = k.node.public_key();
         let operator = k.operator_key();

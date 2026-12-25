@@ -572,9 +572,15 @@ fn a_role_file_that_is_a_link_or_not_a_file_refuses_the_start_and_one_that_canno
     plant(&fx, "locked", ROLE);
     let path = role_path(&fx, "locked");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    eprintln!("PROBE role-file unreadable case: uid={} reads_closed_file={}", unsafe { libc_geteuid() }, std::fs::read(&path).is_ok());
     if std::fs::read(&path).is_err() {
         let error = settle(&fx).unwrap_err();
         assert!(StartupRefused::find(&error).is_none(), "{error:#}");
     }
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+unsafe extern "C" {
+    #[link_name = "geteuid"]
+    fn libc_geteuid() -> u32;
 }
