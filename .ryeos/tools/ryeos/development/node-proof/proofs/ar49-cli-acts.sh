@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T10:28:05Z:b51140f7008c1f6478b46afb5ce6729627fa057dc855bc9c3e074fc056866e2d:ed25519.BeNoUSdDZR3yeIpMTTQ3Hcy2D/jcB1mzKQr4M8kXdfSasUxS5UP22atOd4HLaXI8yx14i/o/UlMj/snLvl9DCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T11:16:06Z:822954b472ed654b78daba9a134c81c590be022bc00b25723f9fb2db103dc2f3:ed25519.IbCRPCgO1PDoNWYLpxLI9EIRAJ8W2tPr3BXf9YYdVdC49SJ3Lqpxpx0syiu+8ldP6kXciBJVlG5ptpI9mNYHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -116,6 +116,12 @@ fi
 member_role "ryeos.execute.service.threads/get" >/dev/null 2>"$work/role.err" \
     || { note "FAIL setup: member role: $(tail -c 400 "$work/role.err")"; exit 1; }
 log_member_role || exit 1
+# The role is a logged act only once the node starts and applies it; a stopped
+# node reads roles that are already logged, so start and stop it once more.
+"$here/../lib/node-start.sh" --work "$node_work" >"$work/start-role.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not start with the member role: $(tail -c 600 "$work/start-role.log")"; exit 1; }
+"$here/../lib/node-stop.sh" --work "$node_work" >"$work/stop-role.log" 2>&1 \
+    || { note "FAIL setup: node 1 did not stop again: $(tail -c 400 "$work/stop-role.log")"; exit 1; }
 openssl genpkey -algorithm ed25519 -out "$work/stopped.pem" 2>/dev/null
 chmod 600 "$work/stopped.pem"
 stopped_b64="$(openssl pkey -in "$work/stopped.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
