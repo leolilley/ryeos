@@ -525,7 +525,7 @@ pub fn log_fixture_genesis(
     app_root: &Path,
     node_key: &Ed25519SigningKey,
     node: (&PrincipalId, &str),
-    holder: (&PrincipalId, &str),
+    holders: &[(&PrincipalId, &str)],
     retention: &ryeos_node_runtime::authority_log::trim::Retention,
 ) -> Result<()> {
     let genesis = NodeGenesis {
@@ -535,12 +535,15 @@ pub fn log_fixture_genesis(
             key: format!("fp:{}", node.1),
             role: "node".to_owned(),
         },
-        holders: vec![GenesisHolder {
-            identity: holder.0.clone(),
-            key: format!("fp:{}", holder.1),
-            role: "first-holder".to_owned(),
-            custody: KeyCustody::NodeVolumeFile,
-        }],
+        holders: holders
+            .iter()
+            .map(|holder| GenesisHolder {
+                identity: holder.0.clone(),
+                key: format!("fp:{}", holder.1),
+                role: "first-holder".to_owned(),
+                custody: KeyCustody::NodeVolumeFile,
+            })
+            .collect(),
     };
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),

@@ -316,13 +316,22 @@ fn a_node_renamed_by_hand_tops_up_re_issues_its_registrations_and_starts() {
 
 /// A node as it stood before the rename: stopped, its registrations naming
 /// the old directory, its init completion pinning exactly those bytes (so the
-/// completion is sealed again after the plant), and its holder granted the
-/// re-issue capability.
-async fn node_before_the_rename() -> (common::DaemonHarness, Vec<u8>) {
-    // The operator's grant is logged as a first init logs it: the successor's
-    // proof records where the signer's grant stands in the authority log.
+/// completion is sealed again after the plant). Two holders were named at
+/// first init, so each grant is in the authority log: the init operator, and a
+/// second holder the completion never named as its operator.
+struct OldNode {
+    b: common::DaemonHarness,
+    root_completion: Vec<u8>,
+    second_key: std::path::PathBuf,
+    _keys: tempfile::TempDir,
+}
+
+async fn node_before_the_rename() -> OldNode {
+    let keys = tempfile::tempdir().expect("key directory");
+    let second_key = keys.path().join("second-holder.pem");
+    let second = lillux::crypto::create_signing_key(&second_key).expect("second holder key");
     let (mut b, _fixture) = common::DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
-        common::fast_fixture::log_genesis_for_operator(state_path)
+        common::fast_fixture::log_genesis_for_holders(state_path, &[&second])
     })
     .await
     .expect("start the node");
@@ -338,24 +347,31 @@ async fn node_before_the_rename() -> (common::DaemonHarness, Vec<u8>) {
     );
     let root_completion = completion_bytes(&app_root);
     assert!(chain_links(&app_root).is_empty(), "a root has no chain");
-    (b, root_completion)
+    OldNode {
+        b,
+        root_completion,
+        second_key,
+        _keys: keys,
+    }
 }
 
-fn stopped_node_command(b: &common::DaemonHarness, args: &[&str]) -> Output {
+/// A stopped-node command signed with `key`.
+fn stopped_node_command(b: &common::DaemonHarness, key: &Path, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
         .args(args)
         .args(["--app-root", text(&b.state_path), "--json"])
         .env("RYEOS_APP_ROOT", &b.state_path)
         .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", b.user_space.path())
-        .env(
-            "RYEOS_CLIENT_KEY",
-            ryeos_engine::roots::RuntimeRoot::new(b.state_path.clone()).operator_signing_key_path(),
-        )
+        .env("RYEOS_CLIENT_KEY", key)
         .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run ryeos")
+}
+
+fn operator_key_path(b: &common::DaemonHarness) -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(b.state_path.clone()).operator_signing_key_path()
 }
 
 /// The node's start after the re-issue: a node whose registrations name the
@@ -364,7 +380,12 @@ fn stopped_node_command(b: &common::DaemonHarness, args: &[&str]) -> Output {
 /// for a CLI-started node).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
-    let (mut b, root_completion) = node_before_the_rename().await;
+    let OldNode {
+        mut b,
+        root_completion,
+        second_key,
+        ..
+    } = node_before_the_rename().await;
     let app_root = b.state_path.clone();
     let node_fingerprint = fingerprint_of_key(&app_root);
 
@@ -374,7 +395,13 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .expect_err("the node booted on registrations naming the old directory");
 
     // The command, run with the node stopped, moves them; the node boots.
-    let done = stopped_node_command(&b, &["node", "reissue-registrations", "--confirm"]);
+    // by the second holder, a key the node's init completion never named as
+    // its operator.
+    let done = stopped_node_command(
+        &b,
+        &second_key,
+        &["node", "reissue-registrations", "--confirm"],
+    );
     assert!(done.status.success(), "{}", printed(&done));
     let moved = registration_paths(&app_root);
     assert!(
@@ -384,6 +411,14 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
     // The root completion was not rewritten: the chain holds it and one
     // successor, made under the re-issue request.
     let head: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
+    let operator = ryeos_node::init::verify_init_completion(&app_root)
+        .expect("the chain verifies")
+        .expect("a completion exists")
+        .operator_fingerprint;
+    assert_ne!(
+        head["request"]["body"]["signer_fingerprint"], operator,
+        "the re-issue was not signed by the init operator"
+    );
     assert_ne!(completion_bytes(&app_root), root_completion);
     assert_eq!(
         head["request"]["body"]["operation"],
@@ -406,12 +441,19 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
 /// signed, and the node boots.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
-    let (mut b, _root) = node_before_the_rename().await;
+    let OldNode {
+        mut b, second_key, ..
+    } = node_before_the_rename().await;
     let app_root = b.state_path.clone();
-    let done = stopped_node_command(&b, &["node", "reissue-registrations", "--confirm"]);
+    let done = stopped_node_command(
+        &b,
+        &second_key,
+        &["node", "reissue-registrations", "--confirm"],
+    );
     assert!(done.status.success(), "{}", printed(&done));
     let before: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
-    let rotated = stopped_node_command(&b, &["node", "operator", "rotate"]);
+    let operator_key = operator_key_path(&b);
+    let rotated = stopped_node_command(&b, &operator_key, &["node", "operator", "rotate"]);
     assert!(rotated.status.success(), "{}", printed(&rotated));
     let after: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();
     assert_ne!(

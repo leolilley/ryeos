@@ -699,6 +699,13 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
 /// [`seal_initialized_state`]; that step then finds the operator's grant
 /// already written and leaves it alone.
 pub fn log_genesis_for_operator(state_path: &Path) -> Result<()> {
+    log_genesis_for_holders(state_path, &[])
+}
+
+/// [`log_genesis_for_operator`] with more genesis holders: each key in
+/// `others` is granted every capability the operator holds and logged beside
+/// the operator, as a second `--holder` named at first init is.
+pub fn log_genesis_for_holders(state_path: &Path, others: &[&Ed25519SigningKey]) -> Result<()> {
     let operator = lillux::crypto::load_signing_key(
         &ryeos_engine::roots::RuntimeRoot::new(state_path.to_path_buf())
             .operator_signing_key_path(),
@@ -719,15 +726,37 @@ pub fn log_genesis_for_operator(state_path: &Path) -> Result<()> {
     .context("write the fixture operator's grant")?;
     write_authorized_key_with_capabilities(state_path, &node, &node, &[])
         .context("write the fixture node's own grant")?;
+    for other in others {
+        write_authorized_key_with_capabilities(
+            state_path,
+            other,
+            &node,
+            &operator_first_holder_capabilities(),
+        )
+        .context("write a second holder's grant")?;
+    }
     let fingerprint =
         |key: &Ed25519SigningKey| lillux::signature::compute_fingerprint(&key.public_key());
-    let (node_fp, operator_fp) = (fingerprint(&node), fingerprint(&operator));
-    let (node_id, operator_id) = (solo_identity(&node_fp)?, solo_identity(&operator_fp)?);
+    let node_fp = fingerprint(&node);
+    let node_id = solo_identity(&node_fp)?;
+    let holder_fps: Vec<String> = std::iter::once(&operator)
+        .chain(others.iter().copied())
+        .map(fingerprint)
+        .collect();
+    let holder_ids = holder_fps
+        .iter()
+        .map(|fp| solo_identity(fp))
+        .collect::<Result<Vec<_>>>()?;
+    let holders: Vec<_> = holder_ids
+        .iter()
+        .zip(&holder_fps)
+        .map(|(id, fp)| (id, fp.as_str()))
+        .collect();
     ryeos_node::init::genesis::log_fixture_genesis(
         state_path,
         &node,
         (&node_id, &node_fp),
-        (&operator_id, &operator_fp),
+        &holders,
         &ryeos_node_runtime::authority_log::trim::Retention {
             body_retention_secs: 90 * 86_400,
             envelope_retention_secs: 400 * 86_400,
