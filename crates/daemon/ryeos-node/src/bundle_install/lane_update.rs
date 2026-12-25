@@ -12,21 +12,21 @@
 
 use std::path::Path;
 
+use crate::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
+
+use super::request::LaneInstall;
 use anyhow::{Context as _, Result};
 use ryeos_bundle::update::{
     LaneCoordinate, UpdateVerdict, judge_update, refuse_stranding_dependents,
 };
 use ryeos_engine::trust::{BundleLane, TrustStore};
-use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
 use ryeos_node_runtime::node_config_source::BundleRecord;
-
-use super::bundle_install::LaneInstall;
 
 /// What `name` is registered as, read through the verified registrations with
 /// no lane audit: a laned bundle the boot audit skips is still laned. No
 /// record means the name is free; a record with no lane marker is a native
 /// install; a record with its marker is a publication-lane bundle.
-pub(crate) fn registration_of(
+pub fn registration_of(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
@@ -40,7 +40,7 @@ pub(crate) fn registration_of(
     Ok(records.into_iter().find(|record| record.name == name))
 }
 
-pub(crate) fn coordinate(marker: &BundleLane) -> LaneCoordinate {
+pub fn coordinate(marker: &BundleLane) -> LaneCoordinate {
     LaneCoordinate {
         publisher_fingerprint: marker.publisher_fingerprint.clone(),
         node_fingerprint: marker.node_fingerprint.clone(),
@@ -58,7 +58,7 @@ fn refusal(code: ApplyRefusalCode, detail: impl Into<String>) -> anyhow::Error {
 /// marker is `target`, against the installed marker as it stands now.
 /// `allow_rollback` lifts only the version order; the publisher, the node, the
 /// index sequence floor and one version meaning one record are never lifted.
-pub(crate) fn judge_lane_update(
+pub fn judge_lane_update(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
@@ -105,7 +105,7 @@ pub(crate) fn judge_lane_update(
 /// The requirements of every other installed bundle, read from its installed
 /// verified manifest: what replacing `name` must not leave unmet. A bundle
 /// whose manifest does not verify is not running and requires nothing.
-pub(crate) fn installed_dependents(
+pub fn installed_dependents(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
@@ -142,7 +142,7 @@ pub(crate) fn installed_dependents(
 /// target's version. The dependents' requirements come from their installed
 /// verified manifests; one whose manifest does not verify is not running and
 /// requires nothing.
-pub(crate) fn refuse_update_target(
+pub fn refuse_update_target(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
@@ -154,7 +154,7 @@ pub(crate) fn refuse_update_target(
         trust_store,
     )
     .context("read the manifest of the staged update")?;
-    if !super::bundle_pull::publisher_admitted(trust_store, &target.signer_fingerprint) {
+    if !ryeos_bundle::signer_standing::publisher_admitted(trust_store, &target.signer_fingerprint) {
         return Err(refusal(
             ApplyRefusalCode::PublisherStandingRefused,
             format!(
@@ -164,6 +164,7 @@ pub(crate) fn refuse_update_target(
         ));
     }
     let dependents = installed_dependents(app_root, trust_store, name)?;
+
     refuse_stranding_dependents(
         name,
         &target.manifest.version,

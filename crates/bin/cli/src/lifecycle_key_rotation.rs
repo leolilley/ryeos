@@ -21,9 +21,10 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos node operator rotate",
     about = "Rotate the operator key on a stopped node",
     long_about = "Generates a new operator key, records the succession from the old key to the new in the signer registry (the old key is retired and still verifies what it signed), re-issues the operator's authorized-key grant under the new key, replaces the operator genesis and reseals the init completion. The old private key is destroyed when the new key is installed.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct OperatorArgs {
+pub(crate) struct OperatorArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
     /// Where the new operator key is held (`file`, `hardware_store`,
@@ -40,9 +41,10 @@ struct OperatorArgs {
     name = "ryeos node authoring rotate",
     about = "Rotate the authoring key on a stopped node",
     long_about = "Generates a new authoring key and records the succession from the old key to the new in the signer registry. The new key takes over the old key's scope; the old key is retired and items it signed keep verifying.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct AuthoringArgs {
+pub(crate) struct AuthoringArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
     #[arg(long)]

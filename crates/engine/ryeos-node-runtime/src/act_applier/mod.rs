@@ -17,7 +17,8 @@
 //! discards what a crash left between those steps.
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
-//! judged by the one check as a stopped-node read. The node's genesis is
+//! judged by the one check as a stopped-node read. A key's first contact is
+//! admitted by the running node under its signed open role. The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -72,6 +73,11 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// A key's first contact, admitted by the running node itself under the
+    /// role its signed `caller_roles.unknown_key.open` names. The caller has
+    /// judged that role, its capabilities and its bound against the live
+    /// policy and this log; nothing here has a signer to judge.
+    OpenContact,
     /// An act of an operation the one service gate already judged: the gate
     /// admitted the caller's grant for the operation's capability before the
     /// handler ran, so the applier judges nothing more.
@@ -254,6 +260,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            // The one service gate judged the caller's grant before the handler ran.
             Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
@@ -282,6 +289,8 @@ impl Applier<'_> {
                     ActRefusal::Failed(anyhow!("the signer cannot be judged now: {detail}"))
                 }
             }),
+            // The caller judged the open role against the live policy and the log.
+            Admission::OpenContact => Ok(()),
         }
     }
 
@@ -453,9 +462,10 @@ impl Applier<'_> {
     }
 
     /// The node's genesis entries, `bodies` in order. Admitted only before
-    /// the node's first run completes, into an empty log or the start of
-    /// these same entries that a crashed first run left; it appends what
-    /// is missing.
+    /// the node's first run completes, into an empty log, the start of these
+    /// same entries that a crashed first run left, or all of them followed by
+    /// the acts the same run applied after them (a bundle's admission); it
+    /// appends what is missing and nothing when none is.
     pub fn genesis(&self, bodies: Vec<Body>) -> Result<(), ActRefusal> {
         if init_completion_path(self.app_root).exists() {
             return Err(ActRefusal::Genesis(
@@ -464,15 +474,12 @@ impl Applier<'_> {
         }
         let mut log = self.open_settled()?;
         let held = log.entries().len();
-        let is_prefix = held <= bodies.len()
-            && log.entries().iter().zip(&bodies).all(|(entry, want)| {
-                entry.envelope.kind == GENESIS_GRANT_KIND
-                    && entry.body.as_ref().is_some_and(|body| {
-                        body.subject == want.subject
-                            && body.act == want.act
-                            && body.after == want.after
-                    })
-            });
+        let is_prefix = log.entries().iter().zip(&bodies).all(|(entry, want)| {
+            entry.envelope.kind == GENESIS_GRANT_KIND
+                && entry.body.as_ref().is_some_and(|body| {
+                    body.subject == want.subject && body.act == want.act && body.after == want.after
+                })
+        });
         if !is_prefix {
             return Err(ActRefusal::Genesis(format!(
                 "authority_log_genesis_mismatch: the authority log holds {held} entries that \

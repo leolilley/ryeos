@@ -81,7 +81,6 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
-pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
 pub mod maintenance_gc;
@@ -172,6 +171,7 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+mod self_enrol_open;
 pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;

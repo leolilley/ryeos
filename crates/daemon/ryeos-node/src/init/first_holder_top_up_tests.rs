@@ -653,6 +653,45 @@ fn a_recording_of_a_grant_is_one_entry_that_changes_no_capability() {
 }
 
 #[test]
+fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundle() {
+    let node = set_up();
+    let scope = a_table_scope(false);
+    node.without(&scope);
+    let confirmation = node.plan().expect("the grant lacks one").confirmation;
+    let opts = set_up_options(&node.root);
+    let held_before_the_first_bundle = std::cell::Cell::new(None);
+    let stopped = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(confirmation),
+        },
+        |progress| {
+            if progress.phase == super::super::InitPhase::InstallingBundles {
+                held_before_the_first_bundle.set(Some(
+                    node.grant(&node.holder)
+                        .content
+                        .capabilities
+                        .iter()
+                        .any(|held| held.name == scope),
+                ));
+                anyhow::bail!("stopped at the first bundle");
+            }
+            Ok(())
+        },
+    );
+    assert!(stopped.is_err());
+    assert_eq!(
+        held_before_the_first_bundle.get(),
+        Some(true),
+        "the grant held the capability when the first bundle was about to be judged"
+    );
+}
+
+#[test]
 fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
     let node = set_up();
     node.without(&a_table_scope(false));
@@ -703,11 +742,7 @@ fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
 fn files_of(node: &SetUp) -> Vec<Vec<u8>> {
     vec![
         std::fs::read(super::super::init_completion_path(&node.root)).unwrap(),
-        std::fs::read(
-            node.keys()
-                .join(format!("{}.toml", node.holder)),
-        )
-        .unwrap(),
+        std::fs::read(node.keys().join(format!("{}.toml", node.holder))).unwrap(),
     ]
 }
 
@@ -734,8 +769,90 @@ fn a_node_born_with_a_log_that_lost_its_log_is_refused_at_its_first_read() {
     let before = files_of(&node);
     let refused = try_rerun(&node, None).expect_err("a bare init over it is refused");
     assert!(
-        format!("{refused:#}").contains("completion_root_grant_unrecorded"),
+        format!("{refused:#}").contains("authority_log_missing"),
         "{refused:#}"
     );
     assert_eq!(files_of(&node), before, "nothing changed");
+}
+
+#[test]
+fn a_bare_init_over_a_node_with_no_log_shows_the_list_and_changes_nothing_then_a_confirmed_one_succeeds()
+ {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
+    before_the_log(&node);
+    let completion = super::super::init_completion_path(&node.root);
+    let before = std::fs::read(&completion).unwrap();
+    let grant = node.file_digest(&node.holder);
+    let opts = set_up_options(&node.root);
+    let shown = super::super::run_init(&opts)
+        .expect("a bare run shows the list")
+        .first_holder_scope_additions
+        .expect("the list");
+    assert!(!shown.applied);
+    assert_eq!(std::fs::read(&completion).unwrap(), before);
+    assert_eq!(node.file_digest(&node.holder), grant);
+    assert!(!log.exists(), "a bare run starts no log");
+    let report = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(shown.confirmation),
+        },
+        |_| Ok(()),
+    )
+    .expect("the confirmed run succeeds");
+    assert!(
+        report
+            .first_holder_scope_additions
+            .is_some_and(|added| added.applied)
+    );
+    assert!(log.exists(), "the top-up gave the log its first entry");
+}
+
+#[test]
+fn an_init_over_a_node_that_lost_its_log_is_refused_with_the_cure() {
+    let node = set_up();
+    // The completion records that a log held an entry; the folder is gone.
+    without_log(&node);
+    let refused = format!(
+        "{:#}",
+        super::super::run_init(&set_up_options(&node.root)).unwrap_err()
+    );
+    assert!(refused.contains("authority_log_missing"), "{refused}");
+    assert!(
+        refused.contains("restore the log from a backup"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_node_before_the_log_whose_holder_lacks_nothing_is_shown_the_empty_list_then_recorded_and_starts()
+ {
+    let node = set_up();
+    before_the_log(&node);
+    let completion = super::super::init_completion_path(&node.root);
+    let before = std::fs::read(&completion).unwrap();
+    let shown = rerun(&node, None)
+        .first_holder_scope_additions
+        .expect("the empty list is shown");
+    assert!(!shown.applied && shown.additions.is_empty());
+    assert_eq!(
+        std::fs::read(&completion).unwrap(),
+        before,
+        "a bare run changes nothing"
+    );
+    let applied = rerun(&node, Some(&shown.confirmation))
+        .first_holder_scope_additions
+        .expect("the recording is applied");
+    assert!(applied.applied && applied.additions.is_empty());
+    let log = AuthorityLog::open_read(&node.root, &node.node_key.public_key()).unwrap();
+    assert_eq!(log.entries().len(), 1);
+    super::super::verify_init_completion(&node.root)
+        .expect("the node starts")
+        .expect("a completion");
 }

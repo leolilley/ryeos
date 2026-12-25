@@ -415,7 +415,6 @@ pub fn prepare_after_reservation(
     context: &HandlerContext,
     request: &ProductQualificationLaunchRequest,
 ) -> Result<PreparedProductQualificationLaunch> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     request.validate()?;
     // Policy, consumer and verifier resolution below start handler processes,
     // so no CAS guard spans this preparation. The fresh product witness and
