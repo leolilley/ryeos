@@ -154,6 +154,16 @@ impl VerifiedUpdateProof {
     }
 }
 
+/// What the prepared record says about the bundle set, which only an update
+/// has: the set the request signed as its argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetRule {
+    /// The prepared record names the `expected_bundle_set` the request signed.
+    SignedArgument,
+    /// The operation names no bundle set: the prepared record names none.
+    Unnamed,
+}
+
 /// Verify `proof` for `request` and a successor holding `registrations`,
 /// against the node's key and a way to judge the grant position. No ledger,
 /// grant file or trust record is read: a grant revoked since, a receipt
@@ -165,9 +175,33 @@ pub fn verify_update_proof(
     registrations: &BTreeMap<String, String>,
     position: &dyn Fn(&GrantPosition, &str) -> Result<(), PositionRefusal>,
 ) -> Result<VerifiedUpdateProof, ProofRefusal> {
+    verify_proof(
+        crate::offline_operation::applied_update::UPDATE_OPERATION,
+        SetRule::SignedArgument,
+        request,
+        proof,
+        node_key,
+        registrations,
+        position,
+    )
+}
+
+/// The one proof check: the request is for `operation` on this node and its
+/// signer's own key signed it, the node prepared exactly these registrations
+/// for it, and the signer's grant stood in the authority log. What the
+/// operation says about the bundle set is `set_rule`.
+pub fn verify_proof(
+    operation: &str,
+    set_rule: SetRule,
+    request: &SignedRequest,
+    proof: &UpdateProof,
+    node_key: &PublicKey,
+    registrations: &BTreeMap<String, String>,
+    position: &dyn Fn(&GrantPosition, &str) -> Result<(), PositionRefusal>,
+) -> Result<VerifiedUpdateProof, ProofRefusal> {
     // Judged here directly, whatever list the caller looked the operation up
-    // in: the request is for this node and is the update operation.
-    if request.body.operation != crate::offline_operation::applied_update::UPDATE_OPERATION
+    // in: the request is for this node and is the operation.
+    if request.body.operation != operation
         || request.body.node_fingerprint != ryeos_engine::trust::compute_fingerprint(node_key)
     {
         return Err(ProofRefusal::RequestNotAnUpdateForThisNode);
@@ -197,11 +231,14 @@ pub fn verify_update_proof(
     if prepared.body.request_digest != request_digest {
         return Err(ProofRefusal::PreparedRequest);
     }
-    let signed_set = request
-        .body
-        .arguments
-        .get("expected_bundle_set")
-        .and_then(Value::as_str);
+    let signed_set = match set_rule {
+        SetRule::SignedArgument => request
+            .body
+            .arguments
+            .get("expected_bundle_set")
+            .and_then(Value::as_str),
+        SetRule::Unnamed => Some(""),
+    };
     if signed_set != Some(prepared.body.expected_bundle_set.as_str()) {
         return Err(ProofRefusal::PreparedSet);
     }

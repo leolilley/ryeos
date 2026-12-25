@@ -20,9 +20,10 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos project register",
     about = "Register a live checkout under its project name on a stopped node",
     long_about = "Writes a node-signed registration of the checkout under pid:v1:<owner>/<name>. The checkout's .ryeos/manifest.yaml must carry the name (its top-level `name:`). The owner defaults to the node's operator. The node must be stopped. Registrations are inert until the owner+name trust cut; at the cut they become what lets a live checkout state its project identity.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RegisterArgs {
+pub(crate) struct RegisterArgs {
     /// The checkout directory (absolute or relative to the current directory).
     path: PathBuf,
 
@@ -46,9 +47,10 @@ struct RegisterArgs {
     name = "ryeos project unregister",
     about = "Remove a checkout from its project registration on a stopped node",
     long_about = "Removes the checkout from the owner's registration under the project name; the record is deleted when no checkout remains. A checkout that no longer exists can be unregistered by naming --name. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct UnregisterArgs {
+pub(crate) struct UnregisterArgs {
     /// The checkout directory as it was registered.
     path: PathBuf,
 
@@ -73,9 +75,10 @@ struct UnregisterArgs {
     name = "ryeos project move",
     about = "Record that a registered checkout now lives at a new path on a stopped node",
     long_about = "Re-points the registered checkout at FROM to TO, keeping the checkout's registration id so revision heads and announce cursors stay in place. TO must be a checkout declaring the registered name; FROM may no longer exist. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct MoveArgs {
+pub(crate) struct MoveArgs {
     /// The checkout directory as it was registered.
     from: PathBuf,
 

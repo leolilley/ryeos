@@ -24,9 +24,10 @@ use crate::lifecycle_external_snapshot_compose::{parse_args, read_bytes};
              stopped node. Production bindings come first, then the qualifications that name \
              them, then placements. Every operator-stated fact and the credential generation \
              are carried, so no secret is provisioned again. Restart the node to load them.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RecomposeArgs {
+pub(crate) struct RecomposeArgs {
     /// Binding to recompose, as `<section>/<id>` (repeatable). Without any,
     /// every binding whose pins `ryeos node doctor` fails is recomposed.
     #[arg(long = "binding", action = clap::ArgAction::Append, value_parser = BindingRef::parse)]

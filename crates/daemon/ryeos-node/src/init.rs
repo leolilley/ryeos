@@ -72,6 +72,7 @@ pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
+pub mod reissue_completion;
 mod rollback;
 pub mod update_completion;
 pub mod update_proof;
@@ -2418,7 +2419,7 @@ fn invalidate_init_completion(app_root: &Path) -> Result<()> {
     })
 }
 
-fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
+pub(crate) fn registration_digests(app_root: &Path) -> Result<BTreeMap<String, String>> {
     let directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let paths = lillux::collect_regular_files_no_follow(&directory, false)?
         .ok_or_else(|| anyhow!("bundle registration directory is absent"))?;

@@ -180,11 +180,17 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
         .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
 
+    // A package item finds its node where the verb's own `--app-root` names
+    // it, as the verb did when it was a built-in, else where the CLI looks.
+    let package_app_root =
+        crate::help_source::explicit_app_root(&cli.rest).unwrap_or_else(|| app_root.clone());
+
     // Items that resolve from the installed package (the lifecycle verbs
     // among them) run before any built-in and before any node config loads,
     // with or without a node. See `package_dispatch`.
     if let Some(result) = crate::package_dispatch::dispatch_package_items(
-        &app_root,
+        &package_app_root,
+        cli.project.as_deref(),
         &cli.rest,
         &load_package,
         &crate::package_dispatch::FsReads,
@@ -210,7 +216,8 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // node, the node's own registry below is the only path.
     if !cli.rest.is_empty()
         && let Some(result) = crate::package_dispatch::dispatch_before_node(
-            &app_root,
+            &package_app_root,
+            cli.project.as_deref(),
             &cli.rest,
             &load_package,
             &crate::package_dispatch::FsReads,
@@ -251,68 +258,17 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return Ok(());
     }
 
-    // Past help: offline and daemon dispatch require verified node config.
-    let snapshot = match &snapshot {
-        Ok(snapshot) => snapshot,
-        Err(err) => {
-            return Err(CliError::from_local_chain(
-                Some("load verified node config"),
-                err.as_ref(),
-                format!("{err:#}"),
-                crate::error::fix::NODE,
-            ));
-        }
-    };
-    let node_policy =
-        crate::node_descriptors::load_verified_policy_snapshot(&app_root).map_err(|error| {
-            CliError::from_local_chain(
-                Some("load verified node policy"),
-                error.as_ref(),
-                format!("{error:#}"),
-                crate::error::fix::NODE,
-            )
-        })?;
-    let command_registration = node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()
-        .map_err(|error| CliError::Local {
-            detail: format!("load command-registration policy: {error:#}"),
-            fix: crate::error::fix::NODE.into(),
-        })?;
-    let command_registration_policy = command_registration.runtime_policy();
+    // Past help: offline and daemon dispatch require verified node config,
+    // loaded and refused exactly as a package command's context loads it.
+    let node_config = crate::package_dispatch::NodeCommandConfig::load(&app_root, snapshot)?;
+    let snapshot = &node_config.snapshot;
+    let command_registration_policy = &node_config.registration;
 
     // `--project` and `--no-project` are global selectors when written before
     // the command, while descriptor binding also accepts them after the
     // command. Normalize the global no-project choice into the same tail form
     // so every dispatch path observes one data-driven project policy.
     let dispatch_rest = rest_with_global_no_project(&cli.rest, cli.no_project);
-
-    // `codex login device` is a client composite: it sequences verified node
-    // commands and needs the terminal for the device code and confirmation.
-    // Every step is an ordinary signed request the daemon authorizes itself.
-    if crate::codex_device_login::matches(&cli.rest) {
-        return crate::codex_device_login::run(
-            &cli.rest[crate::codex_device_login::TOKENS.len()..],
-            &app_root,
-            snapshot,
-            &command_registration_policy,
-            console,
-        )
-        .await;
-    }
-
-    // `external-content product publish` is a client composite too: it
-    // sequences the verified produce, capture, admit and push commands.
-    if crate::product_publish::matches(&cli.rest) {
-        return crate::product_publish::run(
-            &cli.rest[crate::product_publish::TOKENS.len()..],
-            &app_root,
-            cli.project.as_deref(),
-            snapshot,
-            &command_registration_policy,
-            console,
-        )
-        .await;
-    }
 
     // Node-registered client handlers own local byte-oriented UX that cannot
     // be represented as an `/execute` JSON result. The verified command is
@@ -323,7 +279,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         console,
         &app_root,
         snapshot,
-        &command_registration_policy,
+        command_registration_policy,
         cli.project.as_deref(),
     )
     .await?
@@ -364,7 +320,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     let resolved = resolve_command_for_daemon(
         &dispatch_rest,
         snapshot,
-        &command_registration_policy,
+        command_registration_policy,
         cli.project.as_deref(),
     )?;
     let mut presenter = Presenter::for_console(console);

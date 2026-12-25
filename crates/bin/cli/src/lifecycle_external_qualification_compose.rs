@@ -34,9 +34,10 @@ use crate::lifecycle_external_snapshot_compose::{
              installed bundles carry, and artifact identities and the configuration destination \
              from the installed bundles and provider declaration. The credential generation is \
              fresh on every run; provision it with `provision-credential`, then restart the node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct QualificationSessionComposeArgs {
+pub(crate) struct QualificationSessionComposeArgs {
     /// Binding id (the file stem under `.ryeos/node/external_execution/`).
     #[arg(long)]
     id: String,

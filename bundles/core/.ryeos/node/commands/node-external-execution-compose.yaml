@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-25T02:33:47Z:bae3be47a6087bad75029d5a38514fd2f3a214b790fd01786b950b085ce2ee4c:ed25519.8pirPiv+6kcDU3GpgZSCzAAdRCwybrgmQ46irHNjk+XcWvGxLKPts7mpaDqR0KzeLmTuNM0agTjS11NwIXo5Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, compose]
+description: "Compose and sign a stopped node's external-execution binding from installed bundles"
+help:
+  usage: "ryeos node external-execution compose --id <ID> --backend <BACKEND> --transport <TRANSPORT> [--origin <ORIGIN>] [--roots <ROOTS>] [--owner-workspace-id <OWNER_WORKSPACE_ID>] [--private-mailbox-parent <PRIVATE_MAILBOX_PARENT>] --account <ACCOUNT> --settings <SETTINGS> --program <PROGRAM> [--capacity-group <CAPACITY_GROUP>] [--runtime-qualification <RUNTIME_QUALIFICATION>] [--runtime-content-qualification <RUNTIME_CONTENT_QUALIFICATION>] [--guest-runtime-manifest-hash <GUEST_RUNTIME_MANIFEST_HASH>] [--limits <LIMITS>] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution compose --help"
+  options:
+    - flag: --id
+      summary: "Binding id (the file stem under `.ryeos/node/external_execution/`)"
+    - flag: --backend
+      summary: "Installed lifecycle adapter backend id"
+    - flag: --transport
+      summary: "Controller transport: `https` or `file-relay`"
+    - flag: --origin
+      summary: "https: controller origin, https://host[:port] only"
+    - flag: --roots
+      summary: "https: PEM file of the CERTIFICATE roots the controller is served under"
+    - flag: --owner-workspace-id
+      summary: "file-relay: provider owner workspace id; must equal settings `owner_id`"
+    - flag: --private-mailbox-parent
+      summary: "file-relay: absolute private mailbox parent directory"
+    - flag: --account
+      summary: "Provider account label that scopes capacity and the credential"
+    - flag: --settings
+      summary: "JSON or YAML file with the adapter settings object"
+    - flag: --program
+      summary: "An admitted candidate program JSON document for the runtime this binding selects, derived on the node from the same qualification the launch will re-check"
+    - flag: --capacity-group
+      summary: "Capacity group; defaults to `candidate-workers`"
+    - flag: --runtime-qualification
+      summary: "JSON file selecting a published runtime qualification, or `none`"
+    - flag: --runtime-content-qualification
+      summary: "JSON file selecting a published runtime content qualification, or `none`. Required for an activated-content program, refused otherwise"
+    - flag: --guest-runtime-manifest-hash
+      summary: "Expected independently qualified guest-owner runtime manifest hash"
+    - flag: --limits
+      summary: "JSON file overriding the placement bounds; omitted fields keep defaults"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_compose
+  resolve: package
+  availability: any

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-25T02:04:41Z:cbdc05157fb3b820c47698b019ca2e4df91fda0b1afdac3ee2bda89d4d885320:ed25519.q3idATxvuLODYLk8GkcQV1xvLEzYjTPFuMgd5HJonaT1cJPTCP9lNDLdZPezOPPiTcp+TcHa3+L0DVhScZyiCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [setup]
+description: "Configure a verified model provider and default model"
+help:
+  usage: "ryeos setup [--app-root <DIR>]"
+  examples:
+    - "ryeos setup"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_setup
+  resolve: package
+  availability: any

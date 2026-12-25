@@ -245,7 +245,6 @@ fn bootstrap_source_checked(
     context: &HandlerContext,
     request: SnapshotBootstrapRequest,
 ) -> Result<SnapshotBootstrapRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let binding = state
         .node_config
         .runtime_snapshot_production
@@ -263,7 +262,7 @@ fn bootstrap_source_checked(
             .contains(&request.maximum_lifetime_seconds),
         "bootstrap lifetime exceeds current signed producer ceiling"
     );
-    let source_ceiling = staging_source_ceiling(state, context, &request.binding_id)?;
+    let source_ceiling = staging_source_ceiling(state, &request.binding_id)?;
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     let (source, identity) = current_bootstrap_source(
@@ -752,12 +751,7 @@ pub fn recover_bootstrap_source_cleanups(
 
 /// Resolve a bounded staging ceiling exclusively from the current signed
 /// producer binding. The API must not accept an upload budget from its caller.
-pub fn staging_source_ceiling(
-    state: &AppState,
-    context: &HandlerContext,
-    binding_id: &str,
-) -> Result<u64> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
+pub fn staging_source_ceiling(state: &AppState, binding_id: &str) -> Result<u64> {
     let binding = state
         .node_config
         .runtime_snapshot_production
@@ -2720,7 +2714,6 @@ fn produce_checked(
     context: &HandlerContext,
     request: SnapshotProductionRequest,
 ) -> Result<RuntimeSnapshotRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     // A timely proxy upload acknowledgment is not a remote writer fence.
     // The materialized path may therefore yield an unusable snapshot. Its
     // one-shot staged journal permits only an unqualified locator; captured-
@@ -2738,7 +2731,7 @@ fn produce_checked(
                 "current signed snapshot producer binding is absent",
             )
         })?;
-    let source_ceiling = staging_source_ceiling(state, context, &request.binding_id)?;
+    let source_ceiling = staging_source_ceiling(state, &request.binding_id)?;
 
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
