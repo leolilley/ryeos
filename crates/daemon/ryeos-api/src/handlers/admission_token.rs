@@ -53,6 +53,9 @@ pub async fn handle(
                 ),
             ))
         })?;
+    // The role is within the node's token ceiling, compared whole.
+    super::grant_terms::require_token_role_within_ceiling(&state, &role)
+        .map_err(anyhow::Error::new)?;
     super::grant_terms::require_caller_holds_role(&state, &context, &role)
         .map_err(anyhow::Error::new)?;
     // The token's direct scopes are passed on by the minter too: one it could

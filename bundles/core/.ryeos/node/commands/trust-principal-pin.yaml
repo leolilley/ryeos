@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:1b72ec62a4cc3ffe860fdb86a40fdf030d852d74565d22b125475b34cfad439a:ed25519.dWtq4pjy6mg6r9ERJUDbOeCpeHSCIozLx6Jc2XsUA/ax1f4M/DIetM2Z5V4kYakuiD4/DftAc5ykLUtcK/OpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, principal, pin]
+description: "Pin a principal record on a stopped node, showing its keys and the events the pin adds"
+help:
+  usage: "ryeos trust principal pin [OPTIONS] --record <RECORD> --expect-head <EXPECT_HEAD>"
+  examples:
+    - "ryeos trust principal pin"
+  options:
+    - flag: --record
+      summary: "The principal record file (JSON)"
+    - flag: --expect-head
+      summary: "Digest of the record's last event, as `sha256:<64 lowercase hex>`"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_principal_pin
+  resolve: package
+  availability: any

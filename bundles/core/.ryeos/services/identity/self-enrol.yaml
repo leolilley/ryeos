@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:55Z:b517887fe4a561a53993767b8487693011b6bdad1689edee09f399e480506796:ed25519.mb+0whCIWh9AHkG5RVUcyPKpjr6zWzbPHp2RwMw1vjLQ/+nFk393xM7oTrAg8DVbAtGkD/5AW7MdvQj8bFQ7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T22:33:07Z:5971c2c032810c0a1e2e329cfb6001e0cc2b27162b9a506ac23c88f9159dbddf:ed25519.X+9xGkg1csui1GF6QzH7A+3VjpeWVDRT8+zufNkkgh4B1BtmdwYvNxlReKFLoLAtLJDo2mKYhpcWq26z/Av7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.self-enrol
 owner:
@@ -9,10 +9,12 @@ record_thread: false
 required_caps: []
 schema:
   public_key: string
-description: "A key that holds no grant enrols itself: when its owner is a principal the node's signed self_enrolment policy lists, the node writes an expiring grant carrying exactly the policy's scopes. Reached only through the self-certified route, never by grant scope."
+description: "A key that holds no grant enrols itself: when its owner is a principal the node's signed self_enrolment policy lists, the node writes an expiring grant of the role caller_roles.unknown_key.listed names; when it is not listed and caller_roles.unknown_key.open names a role, the node writes an expiring grant of that role through the authority log, within the role's bound per window. Reached only through the self-certified route, never by grant scope."
 disclosure:
   principal:
     - "/fingerprint"
+    - "/path"
+    - "/role"
     - "/scopes"
     - "/expires_at"
     - "/owner"

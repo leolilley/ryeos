@@ -504,6 +504,17 @@ pub enum CommandResolve {
     Package,
 }
 
+/// Whether a package-resolved item runs with or without a node: a node
+/// exists when `<app_root>/.ryeos/node` does.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeAvailability {
+    /// Needs a node; with none it is refused naming the item.
+    Node,
+    /// Runs with or without a node.
+    Any,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommandDispatch {
@@ -514,6 +525,11 @@ pub enum CommandDispatch {
         /// installed package before any node config loads.
         #[serde(default)]
         resolve: CommandResolve,
+        /// Whether the item runs with or without a node. Required for an item
+        /// that resolves from the package, and refused on one that resolves
+        /// from the node, which always has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        availability: Option<NodeAvailability>,
         /// The handler's own settings, part of the signed item. Each handler
         /// reads them into its own typed shape; a handler that takes none
         /// leaves this out.
@@ -562,6 +578,14 @@ pub enum CommandRegistryError {
     EmptyTokens { name: String },
     #[error("command '{name}' token '{token}' is invalid")]
     InvalidToken { name: String, token: String },
+    #[error(
+        "command_item_availability_missing: command '{name}' resolves from the package and declares no availability (node or any)"
+    )]
+    AvailabilityMissing { name: String },
+    #[error(
+        "command '{name}' declares availability but resolves from the node (resolve: node), which always has one"
+    )]
+    AvailabilityWithoutPackageResolve { name: String },
     #[error("command '{name}' declares no_node_tokens but resolves from the node (resolve: node)")]
     NoNodeTokensWithoutPackageResolve { name: String },
     #[error("command token collision for {tokens:?}: '{first}' and '{second}'")]
@@ -761,6 +785,26 @@ fn validate_command(
             name: record.name.clone(),
             field: field.clone(),
         });
+    }
+    if let CommandDispatch::LocalHandler {
+        resolve,
+        availability,
+        ..
+    } = &record.dispatch
+    {
+        match (resolve, availability) {
+            (CommandResolve::Package, None) => {
+                return Err(CommandRegistryError::AvailabilityMissing {
+                    name: record.name.clone(),
+                });
+            }
+            (CommandResolve::Node, Some(_)) => {
+                return Err(CommandRegistryError::AvailabilityWithoutPackageResolve {
+                    name: record.name.clone(),
+                });
+            }
+            _ => {}
+        }
     }
     if let CommandDispatch::ExecuteRef { execute, .. } = &record.dispatch {
         ryeos_engine::canonical_ref::CanonicalRef::parse(execute).map_err(|e| {
@@ -1035,12 +1079,49 @@ mod tests {
     /// only); a word after it names another command and never resolves to
     /// the bare one, so `ryeos node status` on a machine with no node is not
     /// read as the bare command with `node status` as its arguments.
+    /// A package-resolved item says whether it needs a node; a node-resolved
+    /// one always has one and may not say.
+    #[test]
+    fn availability_is_required_on_package_items_and_refused_on_node_items() {
+        let local = |resolve, availability| {
+            let mut item = command("demo", &["demo"]);
+            item.dispatch = CommandDispatch::LocalHandler {
+                handler: "demo".into(),
+                resolve,
+                availability,
+                settings: None,
+                no_node_tokens: Vec::new(),
+            };
+            CommandRegistry::from_records(&[item], &policy())
+        };
+        assert!(matches!(
+            local(CommandResolve::Package, None),
+            Err(CommandRegistryError::AvailabilityMissing { name }) if name == "demo"
+        ));
+        assert!(matches!(
+            local(CommandResolve::Node, Some(NodeAvailability::Any)),
+            Err(CommandRegistryError::AvailabilityWithoutPackageResolve { .. })
+        ));
+        for availability in [NodeAvailability::Node, NodeAvailability::Any] {
+            local(CommandResolve::Package, Some(availability)).unwrap();
+        }
+        local(CommandResolve::Node, None).unwrap();
+        let no_node = serde_json::from_value::<CommandDispatch>(serde_json::json!({
+            "kind": "local_handler",
+            "handler": "demo",
+            "resolve": "package",
+            "availability": "no_node",
+        }));
+        assert!(no_node.is_err(), "no_node is not a value");
+    }
+
     #[test]
     fn the_empty_no_node_sequence_takes_a_bare_invocation_only() {
         let mut bare = command("init", &["init"]);
         bare.dispatch = CommandDispatch::LocalHandler {
             handler: "init".into(),
             resolve: CommandResolve::Package,
+            availability: Some(NodeAvailability::Any),
             settings: None,
             no_node_tokens: vec![Vec::new()],
         };

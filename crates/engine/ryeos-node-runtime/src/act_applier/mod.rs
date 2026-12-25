@@ -17,7 +17,8 @@
 //! discards what a crash left between those steps.
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
-//! judged by the one check as a stopped-node read. The node's genesis is
+//! judged by the one check as a stopped-node read. A key's first contact is
+//! admitted by the running node under its signed open role. The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -35,9 +36,11 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod recover;
+mod rotate;
 mod top_up;
 
 pub use recover::RecoverReport;
+pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
 /// The kind of a node's genesis grant entry.
@@ -68,6 +71,11 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// A key's first contact, admitted by the running node itself under the
+    /// role its signed `caller_roles.unknown_key.open` names. The caller has
+    /// judged that role, its capabilities and its bound against the live
+    /// policy and this log; nothing here has a signer to judge.
+    OpenContact,
     /// An act of an operation the one service gate already judged: the gate
     /// admitted the caller's grant for the operation's capability before the
     /// handler ran, so the applier judges nothing more.
@@ -209,6 +217,12 @@ impl Applier<'_> {
         Ok(log)
     }
 
+    /// Finish what a crash left staged, under the held lock, before anything
+    /// reads the files an act changes.
+    pub fn settle(&self) -> Result<()> {
+        self.open_settled().map(|_| ())
+    }
+
     /// The log's head, verified under the node key and against the stored
     /// chain, read under the held lock after settling what a crash left
     /// staged.
@@ -244,6 +258,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            // The one service gate judged the caller's grant before the handler ran.
             Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
@@ -272,6 +287,8 @@ impl Applier<'_> {
                     ActRefusal::Failed(anyhow!("the signer cannot be judged now: {detail}"))
                 }
             }),
+            // The caller judged the open role against the live policy and the log.
+            Admission::OpenContact => Ok(()),
         }
     }
 

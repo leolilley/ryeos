@@ -37,9 +37,10 @@ use ryeos_node::offline_operation::bundle_apply_plan::{
     name = "ryeos node bundle-staging apply",
     about = "Queue the signed request that activates a staged bundle at the node's next start",
     long_about = "Signs a `node.bundle.apply-staged` request with this machine's client key and queues it. Nothing is applied now. At its next start the node reads the stage, verifies its node-signed record and evidence, copies the tree into its own install staging directory, recomputes the tree digest on that copy, verifies the bundle's signers against its trust store as it stands then, installs it by the same path as `bundle install`, checks the digest again after the tree is in place, and removes the stage. The request pins the bundle set that results, so a bundle installed or removed in between refuses it. A refusal is a receipt with a closed code (see `ryeos node offline-operation list`), the stage stays and shows as apply_refused to the operator, and the node boots without the bundle. The node judges the signing key's grant: only a key holding the operation's exact scope can queue it. A stage that will not be applied is removed while the node runs with `ryeos bundle stage-clear`. With `--now` the command then stops the node gracefully within `--wait-secs` (running threads get their grace and are recovered at restart, as on any `ryeos stop`), starts it so its startup applies the request, and prints the receipt; a node that does not stop in time, or does not start, is left with the request queued and the command exits non-zero.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ApplyArgs {
+pub(crate) struct ApplyArgs {
     /// The bundle's name, as `bundle list` shows it for the stage.
     #[arg(long)]
     name: String,
@@ -381,9 +382,10 @@ fn sign_and_queue(
     name = "ryeos node bundle-staging apply-plan",
     about = "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
     long_about = "Signs a `node.bundle.apply-staged-plan` request with this node's operator key and queues it. Nothing is applied now. Give one `--stage` per bundle of the plan in the order `ryeos pull <bundle>@<version>` listed them, dependencies first: each as `<name>:<tree digest>:<record hash>`, from the pull's `stages` (`bundle_name`, `tree_digest`, `record_hash`). A stage from `ryeos pull <bundle>@<version> --replace true` is an update of the publication-lane bundle the node holds under that name: name it again with `--replace <name>` so the signed stage states `replace`, and add `--allow-rollback <name>` only to let a version that does not order above the installed one through (it needs `--replace` for the same name, and lifts only that version order). Every other stage is signed with replace and allow_rollback both false. At its next start the node applies each stage by the same path as `node bundle-staging apply`, in order. The request pins the bundle set the whole plan leaves, so a bundle installed or removed in between refuses it. A stage that is refused stops the plan: the stages before it stay installed, it and the stages after it stay staged, and the receipt is `partially_applied` with the refusal (see `ryeos node offline-operation list`). Only the node's own operator key can sign this operation.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ApplyPlanArgs {
+pub(crate) struct ApplyPlanArgs {
     /// One stage of the plan, as `<name>:<tree digest>:<record hash>`; repeat
     /// it for each bundle, dependencies first.
     #[arg(long = "stage", required = true)]

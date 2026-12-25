@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T00:50:31Z:f720cbf468befd95bcd78b37887a3c310ccf13488cb66fdf9a0450763c022be2:ed25519.tROhxyNx+kgsb8jW5bhohhjOWbWtnkhBtZGzqwBgNTkWfdGwhQY6sc6R7VsfWHEaaEOeGnJDGhTZArSWsxDECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, large-objects, purge-quarantine]
+description: "Discard the damaged large objects scrub quarantined"
+help:
+  usage: "ryeos node large-objects purge-quarantine [--dry-run | --confirm] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node large-objects purge-quarantine"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --dry-run
+      summary: "Count the quarantined objects without removing them"
+    - flag: --confirm
+      summary: "Required acknowledgement that the quarantined evidence is discarded"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_large_objects_purge_quarantine
+  resolve: package
+  availability: any

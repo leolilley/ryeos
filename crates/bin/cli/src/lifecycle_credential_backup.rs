@@ -24,9 +24,10 @@ const RECOVERY_KEY_MAX_BYTES: u64 = 4096;
     name = "ryeos node backup recovery-key create",
     about = "Create the operator-held key a credential backup is sealed to",
     long_about = "Writes a new X25519 recovery key to --out, a new file outside the node's app root, readable only by its owner, and prints its public half. Pass that public half to `ryeos node backup create --recipient`. The node never holds this key: keep it off the node. Without it a backup's private keys cannot be restored.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RecoveryKeyArgs {
+pub(crate) struct RecoveryKeyArgs {
     #[arg(long)]
     out: PathBuf,
     #[arg(long)]
@@ -40,9 +41,10 @@ struct RecoveryKeyArgs {
     name = "ryeos node backup create",
     about = "Write a signed backup of a stopped node's credentials",
     long_about = "Writes one node-signed backup of the node's grants, revocation tombstones, delegations, signer registry, principal records and pins, vault store and keys. Every private key is sealed to --recipient, the public half of a recovery key from `ryeos node backup recovery-key create`; none is written in plaintext. A key the node does not hold is recorded as absent. The node must be stopped. --out is a new file outside the app root.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct CreateArgs {
+pub(crate) struct CreateArgs {
     #[arg(long)]
     recipient: String,
     #[arg(long)]
@@ -58,9 +60,10 @@ struct CreateArgs {
     name = "ryeos node backup verify",
     about = "Verify a credential backup or revocation export offline",
     long_about = "Proves the manifest is signed by the node key the backup names, every file matches its manifest entry, and every node-signed record verifies under that key. --node pins the node fingerprint the backup must belong to; without it only internal consistency is proved, and the output says so. --recovery-key also opens every sealed file in memory and proves the sealed node key is that node and the sealed vault key opens the vault store. Needs no node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct VerifyArgs {
+pub(crate) struct VerifyArgs {
     file: PathBuf,
     #[arg(long = "node")]
     node: Option<String>,
@@ -75,9 +78,10 @@ struct VerifyArgs {
     name = "ryeos node authorization export-revocations",
     about = "Write a signed export of every revocation the node holds",
     long_about = "Writes a node-signed export of the signer registry and its event chain, every grant tombstone, delegation revocation and principal unpin tombstone. It reads only finished files and runs on a live node. A restore applies it before any grant, so a grant revoked after a backup was taken stays revoked.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ExportArgs {
+pub(crate) struct ExportArgs {
     #[arg(long)]
     out: PathBuf,
     #[arg(long)]
