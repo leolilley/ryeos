@@ -840,12 +840,6 @@ pub fn held_by(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
 /// substrate release. Empty when the node has no active selection.
 fn held_publication_attestations(app_root: &Path, fingerprint: &str) -> Result<BTreeSet<String>> {
     let mut held = BTreeSet::new();
-    if ryeos_app::bundle_set_transaction::ActiveBundleSelectionStore::new(app_root)
-        .load()?
-        .is_none()
-    {
-        return Ok(held);
-    }
     let cas = crate::bundle_set_update::open_stopped_bundle_cas(app_root)?;
     let Some((active, selection, set)) =
         crate::bundle_set_update::load_active_published_set(app_root, &cas)?

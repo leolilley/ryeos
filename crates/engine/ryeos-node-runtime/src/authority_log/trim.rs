@@ -8,6 +8,8 @@ use anyhow::Result;
 use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 
+use super::grant_keep::grants_in_force;
+use super::store::newest_checkpoint;
 use super::{AuthorityLog, Body, CHECKPOINT_KIND, Checkpoint};
 use crate::grant_body::PrincipalId;
 use crate::state_lock::HeldStateLock;
@@ -45,9 +47,17 @@ impl AuthorityLog {
     ) -> Result<TrimReport> {
         self.ensure_held(held)?;
         let mut entries = self.entries().to_vec();
+        // The newest entry of every grant in force keeps its body, and when
+        // its envelope goes the checkpoint names it, so a holder's grant
+        // stays findable however old it is.
+        let carried = newest_checkpoint(&entries)
+            .map(|checkpoint| checkpoint.retained)
+            .unwrap_or_default();
+        let kept = grants_in_force(&carried, &entries)?;
         let mut bodies_removed = 0;
         for entry in &mut entries {
             if entry.envelope.kind != CHECKPOINT_KIND
+                && !kept.values().any(|item| item.seq == entry.envelope.seq)
                 && entry.body.is_some()
                 && entry
                     .envelope
@@ -82,6 +92,11 @@ impl AuthorityLog {
                 trimmed_from_time: dropped[0].envelope.time,
                 trimmed_to_time: last.time,
                 envelope_window_secs: retention.envelope_retention_secs,
+                retained: kept
+                    .values()
+                    .filter(|item| item.seq <= last.seq)
+                    .cloned()
+                    .collect(),
             };
             let entry = self.next_entry(
                 now,

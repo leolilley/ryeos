@@ -17,7 +17,6 @@ use ryeos_app::operator_external_content::qualification_testimony::{
     prepare_content_testimony_blocking, prepare_testimony_blocking, testimony_issue_time,
 };
 use ryeos_app::state::AppState;
-use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_state::objects::Attestation;
 use serde::Serialize;
 use serde_json::Value;
@@ -64,13 +63,10 @@ async fn prepare(
         // verifier on the pinned project lane needs its retained snapshot.
         let project_context_resolver =
             crate::handlers::qualification_project_context::resolver(state.as_ref());
-        let operator = OperatorPublicIdentity::load(&state.config.app_root)
-            .context("load configured operator identity for testimony export")?;
         match &request.content {
             None => prepare_testimony_blocking(
                 &state,
                 &ctx,
-                &operator,
                 &request.qualification_hash,
                 &request.acceptance_policy_ref,
                 &now,
@@ -79,7 +75,6 @@ async fn prepare(
             Some(selection) => prepare_content_testimony_blocking(
                 &state,
                 &ctx,
-                &operator,
                 selection,
                 &request.qualification_hash,
                 &request.acceptance_policy_ref,
@@ -138,13 +133,9 @@ pub async fn export_qualification_testimony(
     let export = {
         let state = Arc::clone(state);
         let signed = signed.clone();
-        tokio::task::spawn_blocking(move || {
-            let operator = OperatorPublicIdentity::load(&state.config.app_root)
-                .context("load configured operator identity for testimony export")?;
-            finish_testimony_export(&state, &operator, prepared, &signed)
-        })
-        .await
-        .context("qualification testimony verification task stopped")??
+        tokio::task::spawn_blocking(move || finish_testimony_export(&state, prepared, &signed))
+            .await
+            .context("qualification testimony verification task stopped")??
     };
     let testimony = export.testimony.to_value();
     tracing::info!(

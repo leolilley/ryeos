@@ -68,6 +68,7 @@ class ConsumerUpdateContract(unittest.TestCase):
         item = (ROOT / "bundles/core/.ryeos/node/commands/node-bundle-set-update.yaml").read_text()
         handlers = (ROOT / "crates/bin/cli/src/lifecycle_commands/state_items.rs").read_text()
         remote = (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update.rs").read_text()
+        remote += (ROOT / "crates/daemon/ryeos-api/src/remote/bundle_set_update_start.rs").read_text()
         self.assertIn("tokens: [node, bundle-set, update]", item)
         self.assertIn("handler: lifecycle_node_bundle_set_update", item)
         self.assertIn("run_node_bundle_set_update_item, async crate::bundle_set_update::run", handlers)

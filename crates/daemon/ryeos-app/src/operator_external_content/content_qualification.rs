@@ -285,7 +285,6 @@ pub fn prepare_source(
     acquisition_mode: AcquisitionMode,
     admitted_realization: &ExternalContentRealization,
 ) -> Result<PreparedContentQualificationSource> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let (allowance, policy, records, declaration_authority) =
         load_current_runtime_qualification_inputs(
             state,
