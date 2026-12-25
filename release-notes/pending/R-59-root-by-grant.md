@@ -8,3 +8,4 @@ Operator steps:
 - On such a node, a first holder re-issues every other holder's grant, remote and delegated grants included, with the ordinary grant-issue act after it starts and before those holders act: their grants are not in the log until then, so anything that names a grant's position refuses.
 - A node with no first holder's key left is set up fresh.
 - On such a node the launch_trust admission stays ended unless it is set up fresh.
+- A node set up after the authority log began and before this release records that a log held an entry at its next `ryeos init`; run it once after upgrading (these are development and test nodes if the log never shipped before). Until then, if such a node also loses its log folder, it is treated as a node from before the log.
