@@ -36,10 +36,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live key revoke; moves with the live grant handlers",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
-        "live self-enrolment; moves with the live grant handlers",
-    ),
-    (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
         "a schedule's own grant; moves with the live grant handlers",
     ),
@@ -151,10 +147,6 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
     (
         "crates/bin/cli/src/node_sign_edit.rs",
         "the sign-edit command; the edit line it writes is trusted only once the start takes it as an act",
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
-        "its tests plant a node-signed role; no product write",
     ),
     (
         "crates/daemon/ryeos-bundle/src/preflight.rs",
