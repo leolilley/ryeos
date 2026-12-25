@@ -152,6 +152,7 @@ pub mod remote_worker_workflows;
 pub mod renew_key;
 pub mod revisions;
 pub mod revoke_key;
+mod revoke_pass;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]

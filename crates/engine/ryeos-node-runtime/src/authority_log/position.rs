@@ -125,4 +125,22 @@ impl AuthorityLog {
             })
             .map(|item| (item.seq, item.envelope_hash)))
     }
+
+    /// Where the log holds the policy generation `generation`: the newest
+    /// live `policy_change` entry whose act names it. A generation no entry
+    /// wrote (the one initialization wrote from its profile) or whose entry
+    /// has lost its body has none.
+    pub fn policy_position(&self, generation: &str) -> Option<(u64, String)> {
+        self.entries()
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.envelope.kind == "policy_change"
+                    && entry.body.as_ref().is_some_and(|body| {
+                        body.act.get("generation").and_then(|value| value.as_str())
+                            == Some(generation)
+                    })
+            })
+            .and_then(|entry| Some((entry.envelope.seq, entry.envelope.hash().ok()?)))
+    }
 }

@@ -172,7 +172,8 @@ pub async fn handle(
             .into_iter()
             .filter_map(|entry| match entry.state {
                 GrantFileState::Current(grant)
-                    if (grant.was_granted_by(&fingerprint) || grant.was_enrolled_under(&fingerprint))
+                    if (grant.was_granted_by(&fingerprint)
+                        || grant.was_enrolled_under(&fingerprint))
                         && grant.fingerprint != fingerprint =>
                 {
                     Some(grant.fingerprint)
@@ -183,49 +184,18 @@ pub async fn handle(
     } else {
         Vec::new()
     };
-    // Each withdrawal is one act, written by the act applier with its log
-    // entry as the caller's: the tombstone first, so the grant is refused
-    // from then on, then the grant file's removal.
-    let planned = ryeos_node_runtime::identity::plan_revocation_withdrawals(
-        &auth_dir,
-        &fingerprint,
-        &req.reason,
-        bare(&ctx.fingerprint),
-        req.keep_delegates,
-        &protected,
-        &state.identity,
-    )
-    .map_err(
-        |error| match error.downcast_ref::<AuthorizedKeyRevokeError>() {
-            Some(refusal) => super::grant_terms::revocation_refusal(refusal),
-            None => HandlerError::Internal(format!("{error:#}")),
+    let revoked = super::revoke_pass::withdraw_all(
+        &state,
+        &ctx,
+        &super::revoke_pass::Revocation {
+            fingerprint: &fingerprint,
+            reason: &req.reason,
+            revoked_by: bare(&ctx.fingerprint),
+            keep_delegates: req.keep_delegates,
+            protected: &protected,
         },
+        |_| {},
     )?;
-    let withdrawals = planned
-        .iter()
-        .map(|withdrawal| {
-            let receipt = &withdrawal.receipt;
-            super::grant_acts::WithdrawalWrite {
-                subject: super::grant_terms::identity_of(&state, &receipt.fingerprint).ok(),
-                act: serde_json::json!({
-                    "service": "identity/revoke-key",
-                    "key": format!("fp:{}", receipt.fingerprint),
-                    "grant_digest": receipt.grant_digest,
-                    "cascaded_from": receipt.cascaded_from.as_ref().map(|fp| format!("fp:{fp}")),
-                }),
-                tombstone: withdrawal
-                    .tombstone
-                    .as_ref()
-                    .map(|tombstone| (tombstone.path.clone(), tombstone.signed.clone())),
-                grant_file: withdrawal.grant_file.clone(),
-            }
-        })
-        .collect();
-    super::grant_acts::apply_withdrawals(&state, &ctx, withdrawals)?;
-    let revoked: Vec<RevokedAuthorizedKey> = planned
-        .into_iter()
-        .map(|withdrawal| withdrawal.receipt)
-        .collect();
     let digests: Vec<String> = revoked
         .iter()
         .map(|grant| grant.grant_digest.clone())
