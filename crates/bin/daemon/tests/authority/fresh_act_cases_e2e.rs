@@ -154,24 +154,18 @@ config:
     std::fs::write(graphs_dir.join(format!("{}.yaml", case.name)), signed).expect("write graph");
 }
 
-/// `body` without the time each read was taken, the one field that differs
-/// between two reads of the same records.
-fn without_read_times(mut body: Value) -> Value {
-    match &mut body {
-        Value::Object(map) => {
-            map.remove("as_of");
-            for value in map.values_mut() {
-                *value = without_read_times(value.take());
-            }
+/// The `/result` of a read without the clocks it carries, each removed by its
+/// exact path: the envelope's `as_of` (every read) and the `now` of the
+/// delegation list. Everything else, the list's `revision` included, stays.
+fn result_without_clocks(body: &Value, extra_clock: Option<&str>) -> Value {
+    let mut result = body.get("result").cloned().expect("a read has a result");
+    if let Some(map) = result.as_object_mut() {
+        map.remove("as_of");
+        if let Some(clock) = extra_clock {
+            map.remove(clock);
         }
-        Value::Array(items) => {
-            for value in items.iter_mut() {
-                *value = without_read_times(value.take());
-            }
-        }
-        _ => {}
     }
-    body
+    result
 }
 
 /// What the node holds that an act could change: every grant, the pinned
@@ -180,18 +174,18 @@ fn without_read_times(mut body: Value) -> Value {
 async fn node_records(h: &DaemonHarness) -> Vec<(&'static str, Value)> {
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let mut records = Vec::new();
-    for (name, service) in [
-        ("grants", "service:identity/grants/list"),
-        ("remotes", "service:remote/list"),
-        ("delegations", "service:remote/delegation-list"),
-        ("endorsements", "service:endorsements/list"),
+    for (name, service, clock) in [
+        ("grants", "service:identity/grants/list", None),
+        ("remotes", "service:remote/list", None),
+        ("delegations", "service:remote/delegation-list", Some("now")),
+        ("endorsements", "service:endorsements/list", None),
     ] {
         let (status, body) = execute_as(h, &operator, projectless(service, json!({}))).await;
         assert!(
             status.is_success(),
             "{name} is readable as the operator: {status} {body:#}"
         );
-        records.push((name, without_read_times(body)));
+        records.push((name, result_without_clocks(&body, clock)));
     }
     records
 }
