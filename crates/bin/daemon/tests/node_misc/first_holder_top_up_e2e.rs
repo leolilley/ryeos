@@ -229,9 +229,18 @@ fn a_node_set_up_before_the_authority_log_is_topped_up_and_the_log_starts_with_t
         log.entries()[0].envelope.kind,
         ryeos_node_runtime::act_applier::TOP_UP_KIND
     );
-    assert!(
-        log.head().expect("a head").body.envelope_window_secs > 0,
-        "the head carries the policy's window"
+    let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key).unwrap();
+    let window =
+        ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy::load_offline(
+            &app_root, &node,
+        )
+        .expect("the node's policy")
+        .retention()
+        .envelope_retention_secs;
+    assert_eq!(
+        log.head().expect("a head").body.envelope_window_secs,
+        window,
+        "the head carries the window the policy declares"
     );
     // The start's own check of the completion against what is on disk.
     ryeos_node::init::verify_init_completion(&app_root)
