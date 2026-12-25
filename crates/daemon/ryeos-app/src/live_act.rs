@@ -18,20 +18,17 @@ pub fn live_act<'a>(
     authorized_keys_dir: &Path,
     holdings: &'a dyn LiveHoldings,
 ) -> LiveAct<'a> {
-    let key = context
-        .fingerprint
-        .strip_prefix("fp:")
-        .unwrap_or(&context.fingerprint);
-    let grant_file = context
-        .authenticated_grant_authority
-        .as_ref()
-        .filter(|_| !key.is_empty())
-        .map(|authority| {
-            (
-                authorized_keys_dir.join(format!("{key}.toml")),
-                authority.principal_grant_hash.clone(),
-            )
-        });
+    // Only a caller named by a canonical key fingerprint has a grant file;
+    // any other spelling has none, and the act is refused for it.
+    let key = crate::operator_authority::canonical_key_fingerprint(&context.fingerprint).ok();
+    let grant_file =
+        key.zip(context.authenticated_grant_authority.as_ref())
+            .map(|(key, authority)| {
+                (
+                    authorized_keys_dir.join(format!("{key}.toml")),
+                    authority.principal_grant_hash.clone(),
+                )
+            });
     LiveAct::from_gate(
         context.grant_at_gate(),
         context.gate_proof.as_ref(),

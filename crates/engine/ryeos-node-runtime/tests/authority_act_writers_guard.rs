@@ -26,11 +26,79 @@ const WRITER_CALLS: &[&str] = &[
 /// A file's product text: the file up to its inline test module, which
 /// plants grants for its tests and writes nothing a node runs.
 fn product_text(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    match text.find("\n#[cfg(test)]\nmod tests {") {
-        Some(at) => text[..at].to_owned(),
-        None => text,
+    without_test_modules(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+/// `text` with each inline `#[cfg(test)] mod <name> { ... }` removed,
+/// braces and all, so product code after a test module is still read.
+fn without_test_modules(text: &str) -> String {
+    const START: &str = "#[cfg(test)]\nmod ";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(START) {
+        let after = &rest[at + START.len()..];
+        let name_len = after
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let Some(body) = after[name_len..].strip_prefix(" {") else {
+            // `mod name;`: the module is its own file, read on its own.
+            out.push_str(&rest[..at + START.len()]);
+            rest = after;
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        match block_end(body) {
+            Some(end) => rest = &body[end..],
+            // An unclosed module: nothing after it is product code.
+            None => return out,
+        }
     }
+    out.push_str(rest);
+    out
+}
+
+/// The byte just past the `}` that closes a block whose `{` came before
+/// `body`. Braces in strings, character literals and line comments are not
+/// counted.
+fn block_end(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut depth = 1usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' if bytes.get(i + 2) == Some(&b'\'') => i += 2,
+            b'\'' if bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 3) == Some(&b'\'') => i += 3,
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+#[test]
+fn product_code_after_a_test_module_is_still_read() {
+    let text = "fn a() {}\n#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod recovery_tests {\n    fn t() { let _ = \"}\"; let _ = '{'; // }\n        write_tombstone(x);\n    }\n}\nfn b() { revoke_authorized_key(y); }\n";
+    let product = without_test_modules(text);
+    assert!(!calls(&product, "write_tombstone("), "{product}");
+    assert!(calls(&product, "revoke_authorized_key("), "{product}");
 }
 
 /// Whether `text` calls `call` itself, not a longer name ending in it.
