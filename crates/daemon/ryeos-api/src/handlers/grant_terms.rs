@@ -64,41 +64,26 @@ pub(crate) fn require_caller_holds(
     context: &HandlerContext,
     names: &[String],
 ) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
-    use ryeos_node_runtime::issuer_chain::{Holding, conditions_passed_on, issuer_holds};
     let (issuer, held) = caller_live_holdings(state, context)?;
-    let mut carried = Vec::new();
-    for name in names {
-        for condition in conditions_passed_on(&held, name) {
-            if !carried.contains(&condition) {
-                carried.push(condition);
-            }
-        }
+    ryeos_node_runtime::issuer_chain::pass_on_bound(&issuer, &held, names)
+        .map_err(|name| issuer_not_holding(&issuer, &name))
+}
+
+/// The refusal of a grant passing `name` on that `issuer` does not hold now
+/// at scope any, or may not pass on.
+pub(crate) fn issuer_not_holding(issuer: &PrincipalId, name: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: "issuer_not_holding".to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "error": format!(
+                "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
+                 or may not pass it on"
+            ),
+            "error_code": "issuer_not_holding",
+            "capability": name,
+        }),
     }
-    for name in names {
-        let passed = Holding {
-            capability: name.clone(),
-            scope: ryeos_runtime::grant_check::Scope::Any,
-            resources: None,
-            conditions: carried.clone(),
-            pass_on: true,
-            max_hops: None,
-        };
-        if !issuer_holds(&issuer, &held, &passed) {
-            return Err(HandlerError::Structured {
-                code: "issuer_not_holding".to_owned(),
-                status: 403,
-                body: serde_json::json!({
-                    "error": format!(
-                        "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
-                         or may not pass it on"
-                    ),
-                    "error_code": "issuer_not_holding",
-                    "capability": name,
-                }),
-            });
-        }
-    }
-    Ok(carried)
 }
 
 /// What the caller holds now, across its live grants, each passed-on

@@ -17,7 +17,8 @@
 //! discards what a crash left between those steps.
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
-//! judged by the one check as a stopped-node read. The node's genesis is
+//! judged by the one check as a stopped-node read; a live act by the gate's
+//! record of the call, judged again ([`LiveAct`]). The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -34,9 +35,11 @@ use crate::grant_body::PrincipalId;
 use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
+mod live;
 mod recover;
 mod top_up;
 
+pub use live::{LiveAct, LiveHolding, LiveHoldings};
 pub use recover::RecoverReport;
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
@@ -48,6 +51,14 @@ pub const GRANT_ISSUE_KIND: &str = "grant_issue";
 
 /// The kind of a log entry that ends a grant.
 pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+
+/// The kind of a log entry that renews a grant: its file is replaced by one
+/// with a later expiry.
+pub const GRANT_RENEW_KIND: &str = "grant_renew";
+
+/// The kind of a log entry that ends a grant early, keeping its file as the
+/// record that it ended.
+pub const GRANT_END_KIND: &str = "grant_end";
 
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
@@ -72,6 +83,9 @@ pub enum Admission<'a> {
     /// admitted the caller's grant for the operation's capability before the
     /// handler ran, so the applier judges nothing more.
     Gated,
+    /// The caller of a live service, as its handler context recorded the
+    /// call: judged again by the applier ([`LiveAct`]).
+    Live(LiveAct<'a>),
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -235,16 +249,18 @@ impl Applier<'_> {
         admission: Admission<'_>,
         acts: Vec<Act>,
     ) -> Result<Vec<Envelope>, ActRefusal> {
-        self.judge(&admission)?;
+        let mut acts = acts;
+        self.judge(&admission, &mut acts)?;
         let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
             .collect()
     }
 
-    fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
+    fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {
         match admission {
             Admission::Gated => Ok(()),
+            Admission::Live(live) => live::judge(live, acts),
             Admission::Offline {
                 authorized_keys_dir,
                 node,
