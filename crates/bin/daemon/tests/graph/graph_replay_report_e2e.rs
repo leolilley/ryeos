@@ -14,9 +14,9 @@
 //! What this does not prove: that a node which publishes a new record on every
 //! run is named. A recorded dispatch completes only for an admitted
 //! retained-product launch, which this fixture has none of. That half is
-//! proved on a real daemon by the ignored
+//! proved on a real daemon by
 //! `recorded_external_tool_replays_after_real_daemon_restart` in
-//! `external_adapter_restart_e2e.rs` (a varied-marker recorded graph: three
+//! `external_recorded_graph_e2e.rs` (a varied-marker recorded graph: three
 //! Misses name its node through the service and doctor; a replayed graph names
 //! none), and by the judgement's unit tests over receipt evidence.
 

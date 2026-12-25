@@ -257,9 +257,8 @@ impl GuestFlow {
 
         let subject = public_qualification::production_service(
             harness,
-            "service:external-content/import",
+            "service:external-content/import-retained-product",
             json!({
-                "source":"retained_product",
                 "witness_hash":captured["witness_hash"],
                 "witness_source":{"kind":"local_capture"},
                 "maximum_bytes":4 * 1024 * 1024,

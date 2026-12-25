@@ -387,9 +387,9 @@ pub async fn prepare_public_ordinary_fixture(
     );
     let imported = production_service(
         &harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product", "witness_hash":captured["witness_hash"],
+            "witness_hash":captured["witness_hash"],
             "witness_source":{"kind":"local_capture"},
             "maximum_bytes":evidence.declaration.bounds.maximum_total_bytes,
         }),
@@ -408,10 +408,10 @@ pub async fn prepare_public_ordinary_fixture(
     );
     let bound = production_service(
         &harness,
-        "service:external-content/bind",
+        "service:external-content/bind-project-product",
         json!({
             "staging_id":imported["staging_id"], "request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"], "consumer_kind":"project_product",
+            "manifest_hash":imported["manifest_hash"],
             "project_identity":project_identity,
         }),
     )
