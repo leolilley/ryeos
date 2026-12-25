@@ -37,8 +37,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::apply_authority::{self, Acceptance, Authority};
+use crate::init::reissue_completion::REISSUE_OPERATION;
 use crate::init::update_proof::{
-    GrantPosition, ProofRefusal, UpdateProof, VerifiedUpdateProof, verify_update_proof,
+    GrantPosition, ProofRefusal, SetRule, UpdateProof, VerifiedUpdateProof, verify_proof,
 };
 use crate::offline_operation::applied_update;
 use crate::offline_operation::bundle_apply::{
@@ -312,14 +313,14 @@ fn judge_link(
             ),
         ));
     };
-    match (&entry.check, link.selection.is_some()) {
-        (SuccessorCheck::KeySigned(_), _) if link.selection != pred.selection => {
+    match (entry.changes_selection, link.selection.is_some()) {
+        (false, _) if link.selection != pred.selection => {
             return Err(ChainRefusal::new(
                 "completion_successor_changed_field",
                 "only a bundle-set update changes the active-selection digest the completion pins",
             ));
         }
-        (SuccessorCheck::Receipted(_), false) => {
+        (true, false) => {
             return Err(ChainRefusal::new(
                 "completion_successor_selection_unpinned",
                 "a bundle-set update's successor pins the active selection it activates",
@@ -333,7 +334,7 @@ fn judge_link(
             check(pred, link, request, verifier)
         }
         SuccessorCheck::Receipted(check) => {
-            let proof = verified_proof(link, request, verifier)?;
+            let proof = verified_proof(entry.operation, entry.set_rule, link, request, verifier)?;
             check(pred, link, request, &proof, verifier)
         }
     }
@@ -349,7 +350,7 @@ fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
     if link.update_proof.is_some() || digest {
         return Err(ChainRefusal::new(
             "completion_successor_proof_unexpected",
-            "the completion document carries `update_proof` or `authority.proof_digest`, which only a bundle-set update successor may",
+            "the completion document carries `update_proof` or `authority.proof_digest`, which only a successor that stands on a proof may",
         ));
     }
     Ok(())
@@ -357,6 +358,8 @@ fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
 
 /// The proof an update successor carries, checked with no ledger.
 fn verified_proof(
+    operation: &str,
+    set_rule: SetRule,
     link: &Link,
     request: &SignedRequest,
     verifier: &Verifier<'_>,
@@ -380,7 +383,9 @@ fn verified_proof(
             "`authority.proof_digest` is not the digest of the canonical `update_proof`",
         ));
     }
-    verify_update_proof(
+    verify_proof(
+        operation,
+        set_rule,
         request,
         proof,
         verifier.node_key,
@@ -432,6 +437,20 @@ enum SuccessorCheck {
 struct Successor {
     operation: &'static str,
     check: SuccessorCheck,
+    /// Whether the successor pins an active selection of its own. Only a
+    /// bundle-set update does; every other successor holds its predecessor's.
+    changes_selection: bool,
+    /// What the entry's proof says about the bundle set: the update names the
+    /// set its request signed; the others name none.
+    set_rule: SetRule,
+}
+
+/// Whether the successor for `operation` stands on its own proof, so boot
+/// reads no ledger for it and a rotated receipt cannot stop the node.
+fn stands_on_proof(operation: &str) -> bool {
+    SUCCESSORS.iter().any(|entry| {
+        entry.operation == operation && matches!(entry.check, SuccessorCheck::Receipted(_))
+    })
 }
 
 /// The one list of operations whose request may authorize a successor
@@ -440,19 +459,25 @@ const SUCCESSORS: &[Successor] = &[
     Successor {
         operation: SUCCESSOR_OPERATION,
         check: SuccessorCheck::KeySigned(judge_apply_staged),
+        changes_selection: false,
+        set_rule: SetRule::Unnamed,
     },
     Successor {
         operation: applied_update::UPDATE_OPERATION,
         check: SuccessorCheck::Receipted(judge_bundle_set_update),
+        changes_selection: true,
+        set_rule: SetRule::SignedArgument,
+    },
+    Successor {
+        operation: REISSUE_OPERATION,
+        check: SuccessorCheck::Receipted(judge_registrations_reissue),
+        changes_selection: false,
+        set_rule: SetRule::Unnamed,
     },
 ];
 
-/// A successor a `node.bundle-set.update` request stands behind. The proof
-/// already tied the signer's key, the request, the prepared record and the
-/// registrations together; what is left is the node's signature on the
-/// successor under that request, and that the proof is for this request.
-fn judge_bundle_set_update(
-    _pred: &Link,
+/// The node signed the successor under the request the proof is for.
+fn verify_under_proof(
     link: &Link,
     request: &SignedRequest,
     proof: &VerifiedUpdateProof,
@@ -480,15 +505,29 @@ fn judge_bundle_set_update(
     Ok(())
 }
 
-/// A successor an operator-signed `node.bundle.apply-staged` request stands
-/// behind.
-fn judge_apply_staged(
-    pred: &Link,
+/// A successor a `node.bundle-set.update` request stands behind. The proof
+/// already tied the signer's key, the request, the prepared record and the
+/// registrations together; what is left is the node's signature on the
+/// successor under that request, and that the proof is for this request.
+fn judge_bundle_set_update(
+    _pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    proof: &VerifiedUpdateProof,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_under_proof(link, request, proof, verifier)
+}
+
+/// The request behind a successor verifies under the key it names, for the
+/// one operation that authorizes this kind of successor, and the node signed
+/// the successor under it.
+fn verify_request_authority(
     link: &Link,
     request: &SignedRequest,
     verifier: &Verifier<'_>,
+    operation: &str,
 ) -> std::result::Result<(), ChainRefusal> {
-    let claimed = request.body.signer_fingerprint.as_str();
     apply_authority::verify(
         &link.canonical,
         &link.signature,
@@ -497,14 +536,79 @@ fn judge_apply_staged(
         &Acceptance {
             node_key: verifier.node_key,
             operator_key: verifier.operator_key,
-            operations: &[SUCCESSOR_OPERATION],
+            operations: &[operation],
             allow_node_alone: false,
-            claimed_operator: claimed,
+            claimed_operator: request.body.signer_fingerprint.as_str(),
         },
     )
+    .map(|_| ())
     .map_err(|error| {
         ChainRefusal::new("completion_successor_request_invalid", format!("{error:#}"))
-    })?;
+    })
+}
+
+/// The request was judged against the completion this successor replaces.
+fn require_judged_against(
+    pred: &Link,
+    request: &SignedRequest,
+) -> std::result::Result<(), ChainRefusal> {
+    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
+    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
+        return Err(ChainRefusal::new(
+            "completion_successor_judged_against",
+            "the request was judged against another completion than the one this succeeds",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor a `node.registrations.reissue` request stands behind. The
+/// signer is whoever the one check admitted and holds a grant the log
+/// records; no operator lineage is read. It changes the digest of
+/// registrations the completion already names, and nothing else.
+fn judge_registrations_reissue(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    proof: &VerifiedUpdateProof,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_under_proof(link, request, proof, verifier)?;
+    require_judged_against(pred, request)?;
+    for name in pred.registrations.keys() {
+        if !link.registrations.contains_key(name) {
+            return Err(ChainRefusal::new(
+                "completion_successor_registration_removed",
+                format!("the successor drops the registration of `{name}`"),
+            ));
+        }
+    }
+    for name in link.registrations.keys() {
+        if !pred.registrations.contains_key(name) {
+            return Err(ChainRefusal::new(
+                "completion_successor_registration_added",
+                format!("the successor adds the registration of `{name}`; a re-issue adds none"),
+            ));
+        }
+    }
+    if link.registrations == pred.registrations {
+        return Err(ChainRefusal::new(
+            "completion_successor_no_change",
+            "the successor changes no registration",
+        ));
+    }
+    Ok(())
+}
+
+/// A successor an operator-signed `node.bundle.apply-staged` request stands
+/// behind.
+fn judge_apply_staged(
+    pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_request_authority(link, request, verifier, SUCCESSOR_OPERATION)?;
     let arguments = parse_arguments(request)?;
     if arguments.mode != ApplyMode::Live {
         return Err(ChainRefusal::new(
@@ -512,13 +616,7 @@ fn judge_apply_staged(
             "the apply request says `next_start`; only a request that says `live` authorizes a successor",
         ));
     }
-    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
-    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
-        return Err(ChainRefusal::new(
-            "completion_successor_judged_against",
-            "the apply request was judged against another completion than the one this succeeds",
-        ));
-    }
+    require_judged_against(pred, request)?;
     check_registrations(pred, link, &arguments.name)?;
     let names = link.registrations.keys().cloned().collect();
     let after =
@@ -763,7 +861,7 @@ pub(super) fn read_chain(
             .expect("judged links carry a request");
         // An update successor stands on its own proof; boot never reads the
         // ledger for it, so a rotated receipt cannot stop the node.
-        if request.body.operation == applied_update::UPDATE_OPERATION {
+        if stands_on_proof(&request.body.operation) {
             continue;
         }
         let request_digest = request
@@ -802,6 +900,19 @@ pub(super) fn write_successor(
     pinned: &Link,
     successor: &Link,
 ) -> Result<()> {
+    stage_successor(onboarding, head_path, pinned, successor)?;
+    publish_head(head_path, successor)
+}
+
+/// Write the successor's link file beside the chain without publishing it.
+/// A link file beyond the pinned head that a crashed run left is set aside
+/// first, so the new link follows the head.
+pub(super) fn stage_successor(
+    onboarding: &Path,
+    head_path: &Path,
+    pinned: &Link,
+    successor: &Link,
+) -> Result<()> {
     let current =
         lillux::read_regular_file_bounded_no_follow(head_path, super::INIT_COMPLETION_MAX_BYTES)?;
     if current != pinned.bytes {
@@ -817,23 +928,33 @@ pub(super) fn write_successor(
     }
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("create {}", directory.display()))?;
-    // The next link follows the highest sequence in the link names, not the
-    // number of entries.
     let mut highest: Option<u64> = None;
+    let mut pinned_sequence: Option<u64> = None;
+    let mut present = false;
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(&directory)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        if let Some((sequence, _)) = parse_link_file_name(&name) {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some((sequence, digest)) = parse_link_file_name(&name) {
             highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
+            if digest == pinned.digest {
+                pinned_sequence = Some(sequence);
+            }
+            present |= digest == successor.digest;
+            files.push((sequence, digest.to_owned(), name, entry.path()));
         }
     }
-    // A link a crashed publication already wrote stays; only the head is
-    // missing.
-    let present = std::fs::read_dir(&directory)?.any(|entry| {
-        entry.is_ok_and(|entry| {
-            parse_link_file_name(&entry.file_name().to_string_lossy())
-                .is_some_and(|(_, digest)| digest == successor.digest)
-        })
-    });
+    // Links after the pinned head belong to a run that never published.
+    if let Some(head_sequence) = pinned_sequence {
+        let aside = onboarding.join(UNPUBLISHED_DIRECTORY);
+        for (sequence, digest, name, path) in &files {
+            if *sequence > head_sequence && *digest != successor.digest {
+                std::fs::create_dir_all(&aside)?;
+                std::fs::rename(path, aside.join(name))?;
+            }
+        }
+        highest = Some(head_sequence);
+    }
     if !present {
         let sequence = match highest {
             Some(held) => held + 1,
@@ -844,6 +965,11 @@ pub(super) fn write_successor(
         };
         write_link_file(&directory, sequence, successor)?;
     }
+    Ok(())
+}
+
+/// Publish a staged successor as the head record: the commit point.
+pub(super) fn publish_head(head_path: &Path, successor: &Link) -> Result<()> {
     lillux::atomic_write(head_path, &successor.bytes)
         .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
 }
