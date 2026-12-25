@@ -371,13 +371,13 @@ class E2ESelection(unittest.TestCase):
     def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
         # Only a file no Cargo package owns may start reading the map's `paths`;
         # a package-owned file selects as it always did (here by its own `paths`
-        # entry, which also names a second binary), and an unowned file no entry
+        # entry, which also names more binaries), and an unowned file no entry
         # names selects nothing and is not reported as an uncovered package.
         top = str(TOP)
         worker = "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs"
         self.assertEqual(
             classify_mod.select_e2e_tests(top, [worker])[:2],
-            (["external_adapter_restart_e2e", "local_worker_route_e2e"], []),
+            (["external_adapter_restart_e2e", "external_recorded_graph_e2e", "local_worker_route_e2e"], []),
         )
         unowned = sorted(p for p in (TOP / "tests/e2e/external-execution/fixtures").rglob("*") if p.is_file())[0]
         self.assertEqual(
