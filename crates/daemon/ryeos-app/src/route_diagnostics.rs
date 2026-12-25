@@ -24,12 +24,12 @@ pub struct RouteDiagnosticEntry {
     pub response_source: Option<String>,
 }
 
-/// A public route the node left out at boot, and why.
+/// A keyless route the node left out at boot, and why.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SkippedRouteDiagnostic {
     pub id: String,
     pub path: String,
-    /// Stable code, e.g. `public_route_not_named`.
+    /// Stable code, e.g. `public_route_limits_missing`.
     pub code: String,
 }
 
@@ -103,12 +103,12 @@ mod tests {
             vec![SkippedRouteDiagnostic {
                 id: "public/front".into(),
                 path: "/".into(),
-                code: "public_route_not_named".into(),
+                code: "public_route_limits_missing".into(),
             }],
         );
 
         assert_eq!(diags.skipped().len(), 1);
-        assert_eq!(diags.skipped()[0].code, "public_route_not_named");
+        assert_eq!(diags.skipped()[0].code, "public_route_limits_missing");
         assert_eq!(diags.fingerprint().as_str(), "fp-1");
         assert_eq!(diags.entries().len(), 1);
         assert_eq!(diags.entries()[0].id, "core/execute");

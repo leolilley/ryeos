@@ -142,6 +142,7 @@ fn terms_for(needed: &[String]) -> GateTerms {
     GateTerms {
         required_caps: needed.to_vec(),
         exact: false,
+        named: Vec::new(),
         requires_fresh_act: false,
     }
 }

@@ -293,7 +293,7 @@ mod tests {
             json!({
                 "request_field": "intent",
                 "applies": "record_named",
-                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt"}],
+                "cases": [{"value": "interrupt", "adds": "ryeos.act.thread.interrupt", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "nothing",
             }),
@@ -314,7 +314,7 @@ mod tests {
                 "request_field": "route_id",
                 "declared_by": {"resolver": "no_such_resolver", "record_field": "chain_root_id"},
                 "applies": "always",
-                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup"}],
+                "cases": [{"value": "followup", "adds": "ryeos.act.thread.followup", "must_be_named": false}],
                 "other_value": "refused",
                 "absent": "refused",
             }),

@@ -95,7 +95,10 @@ fn plant_second_publisher_bundle(
         std::fs::write(path, sign(body))?;
     }
     std::fs::write(root.join(".ryeos/manifest.yaml"), sign(&manifest))?;
-    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)
+    register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)?;
+    // The node serves the keyless route only once its limits are named.
+    common::public_routes::name_planted_keyless_routes(state_path, &fixture.node)?;
+    Ok(())
 }
 
 async fn get_signed(h: &DaemonHarness, path: &str) -> (u16, Value) {

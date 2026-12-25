@@ -149,7 +149,10 @@ async fn start() -> (DaemonHarness, tempfile::TempDir) {
         |state: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state, fixture)?;
             plant_declaring_graph(&project_path, fixture)?;
-            plant_route_bundle(state, &project_path, fixture)
+            plant_route_bundle(state, &project_path, fixture)?;
+            // The node serves a keyless route only once its limits are named.
+            common::public_routes::name_planted_keyless_routes(state, &fixture.node)?;
+            Ok(())
         },
         |cmd| {
             cmd.env(HMAC_SECRET_ENV, HMAC_SECRET);

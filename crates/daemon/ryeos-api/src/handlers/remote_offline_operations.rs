@@ -38,9 +38,6 @@ use ryeos_node_runtime::remote_delegation::DelegationError;
 pub const REMOTE_SUBMIT_CAP: &str = "ryeos.execute.service.offline-operations/submit";
 pub const REMOTE_FACTS_CAP: &str = "ryeos.execute.service.offline-operations/facts";
 pub const REMOTE_STATUS_CAP: &str = "ryeos.execute.service.offline-operations/status";
-/// What a delivery that asks the remote to stop also needs: stopping is a
-/// separate scope from queueing.
-pub const REMOTE_STOP_CAP: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
 
 /// The operator's stored delegation does not lend the remote route's
 /// capability.
@@ -92,7 +89,7 @@ fn scope_missing(remote: &str, required: &str) -> HandlerError {
                 "your delegation for remote `{remote}` does not lend `{required}`, and the remote \
                  acts for you only within what the delegation lends; sign one that does: \
                  `ryeos remote delegate --remote {remote} --scopes {REMOTE_SUBMIT_CAP},{REMOTE_FACTS_CAP},{REMOTE_STATUS_CAP}` \
-                 (add `{REMOTE_STOP_CAP}` to deliver with --stop)"
+                 (to deliver with --stop, also name the stop capability the submit item declares)"
             ),
             "remote": remote,
             "required_scope": required,
@@ -109,6 +106,7 @@ fn delegated_client(
     ctx: &HandlerContext,
     remote_name: &str,
     required: &[&str],
+    must_be_named: &[&str],
 ) -> HandlerResult<(RemoteClient, String)> {
     ctx.require_verified()?;
     let remote = load_remote(state, remote_name)?;
@@ -133,23 +131,25 @@ fn delegated_client(
     })?;
     if let Some(missing) = required
         .iter()
-        .find(|required| !delegation_lends(&delegation.body, required))
+        .find(|required| !delegation_lends(&delegation.body, required, must_be_named))
     {
         return Err(scope_missing(&remote.name, missing));
     }
     Ok((client, delegator))
 }
 
-/// Whether the delegation lends `required`. The stop is judged by the exact
-/// rule the remote applies to the forwarding grant, so a wildcard delegation is
-/// refused here and not one hop later; every other capability keeps the
-/// delegation's ordinary cover check.
+/// Whether the delegation lends `required`. A capability the submit item
+/// declares must be named (`must_be_named`) is judged by the exact rule the
+/// remote applies to the forwarding grant, so a wildcard delegation is refused
+/// here and not one hop later; every other capability keeps the delegation's
+/// ordinary cover check.
 fn delegation_lends(
     body: &ryeos_node_runtime::remote_delegation::DelegationBody,
     required: &str,
+    must_be_named: &[&str],
 ) -> bool {
-    if required == REMOTE_STOP_CAP {
-        return ryeos_node_runtime::identity::holds_offline_stop_scope(&body.scopes);
+    if must_be_named.contains(&required) {
+        return ryeos_node_runtime::identity::holds_named_capability(&body.scopes, required);
     }
     body.covers(required)
 }
@@ -250,12 +250,20 @@ pub async fn submit(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    let required: &[&str] = if req.stop == Some(StopWhen::Now) {
-        &[REMOTE_SUBMIT_CAP, REMOTE_STOP_CAP]
+    // A stop asks for the capability this node's own submit item declares must
+    // be named; a node whose item cannot be read refuses, typed.
+    let stop = if req.stop == Some(StopWhen::Now) {
+        Some(super::offline_stop_declaration::stop_requirement(&state)?)
     } else {
-        &[REMOTE_SUBMIT_CAP]
+        None
     };
-    let (client, delegator) = delegated_client(&state, &ctx, &req.remote, required)?;
+    let mut required = vec![REMOTE_SUBMIT_CAP];
+    let mut named = Vec::new();
+    if let Some(stop) = &stop {
+        required.push(stop.capability.as_str());
+        named.push(stop.capability.as_str());
+    }
+    let (client, delegator) = delegated_client(&state, &ctx, &req.remote, &required, &named)?;
     // The remote queues a request only from the key that signed it, and the
     // remote sees the caller as that key. Say so here, with the fix.
     if req.request.body.signer_fingerprint != delegator {
@@ -288,7 +296,7 @@ pub async fn facts(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    let (client, _) = delegated_client(&state, &ctx, &req.remote, &[REMOTE_FACTS_CAP])?;
+    let (client, _) = delegated_client(&state, &ctx, &req.remote, &[REMOTE_FACTS_CAP], &[])?;
     let mut report = client
         .offline_operations_facts()
         .await
@@ -304,7 +312,7 @@ pub async fn status(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    let (client, _) = delegated_client(&state, &ctx, &req.remote, &[REMOTE_STATUS_CAP])?;
+    let (client, _) = delegated_client(&state, &ctx, &req.remote, &[REMOTE_STATUS_CAP], &[])?;
     let mut report = client
         .offline_operations_status()
         .await
@@ -388,16 +396,49 @@ mod tests {
 
     #[test]
     fn a_wildcard_only_delegation_is_refused_for_a_stop_at_the_origin() {
+        const STOP: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
         let wildcard = delegation_lending(&["*", REMOTE_SUBMIT_CAP]);
-        assert!(delegation_lends(&wildcard, REMOTE_SUBMIT_CAP));
+        assert!(delegation_lends(&wildcard, REMOTE_SUBMIT_CAP, &[STOP]));
         assert!(
-            !delegation_lends(&wildcard, REMOTE_STOP_CAP),
+            !delegation_lends(&wildcard, STOP, &[STOP]),
             "a wildcard must not carry the stop at the origin either"
         );
         let family = delegation_lending(&["ryeos.execute.service.offline-operations/*"]);
-        assert!(!delegation_lends(&family, REMOTE_STOP_CAP));
-        let named = delegation_lending(&[REMOTE_SUBMIT_CAP, REMOTE_STOP_CAP]);
-        assert!(delegation_lends(&named, REMOTE_STOP_CAP));
+        assert!(!delegation_lends(&family, STOP, &[STOP]));
+        let named = delegation_lending(&[REMOTE_SUBMIT_CAP, STOP]);
+        assert!(delegation_lends(&named, STOP, &[STOP]));
+        // With no declaration naming it, the same wildcard delegation lends it.
+        assert!(delegation_lends(&wildcard, STOP, &[]));
+    }
+
+    #[test]
+    fn a_delegation_missing_the_stop_is_refused_naming_the_capability_the_item_declares() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+        let item: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let fields: std::collections::HashMap<String, Value> =
+            serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+        let declared = super::super::offline_stop_declaration::requirement_in(&fields).unwrap();
+        // The delegation lends the queue capability only, so the stop is the
+        // first one it does not lend.
+        let queue_only = delegation_lending(&[REMOTE_SUBMIT_CAP]);
+        let must_be_named = [declared.capability.as_str()];
+        let missing = [REMOTE_SUBMIT_CAP, declared.capability.as_str()]
+            .into_iter()
+            .find(|required| !delegation_lends(&queue_only, required, &must_be_named))
+            .expect("a queue-only delegation lends no stop");
+        let (code, status, body) = structured(scope_missing("hosted", missing));
+        assert_eq!(code, DELEGATION_SCOPE_MISSING);
+        assert_eq!(status, 403);
+        assert_eq!(body["required_scope"], declared.capability);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains(&declared.capability),
+            "{body}"
+        );
     }
 
     #[test]

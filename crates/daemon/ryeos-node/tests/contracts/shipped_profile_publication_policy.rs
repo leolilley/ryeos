@@ -47,13 +47,54 @@ fn every_shipped_profile_carries_a_publication_policy_the_node_accepts() {
     );
 }
 
-/// Every shipped profile carries the public-routes section and names no
-/// route: no shipped node serves a keyless route of the public page. Only the
-/// public node's own profile names them, and none ships yet; when it does, it
-/// is the one exception here.
+/// The keyless routes (`auth: none`) a bundle ships, by route id, with the
+/// `concurrent_max` its route file states.
+fn keyless_routes_of(bundle: &str) -> Vec<(String, u32)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in read {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "yaml")
+            {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &profiles_dir().join(format!("../../../../{bundle}/.ryeos/node/routes")),
+        &mut files,
+    );
+    let mut routes = Vec::new();
+    for path in files {
+        let route: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        if route["auth"].as_str() == Some("none") {
+            routes.push((
+                route["id"].as_str().unwrap().to_owned(),
+                u32::try_from(route["limits"]["concurrent_max"].as_u64().unwrap()).unwrap(),
+            ));
+        }
+    }
+    routes
+}
+
+/// Every shipped profile's public-routes section names exactly the keyless
+/// routes of the bundles it installs, each with no byte limit and its route
+/// file's own concurrency, so nothing a visitor sees changes, and no other
+/// route.
 #[test]
-fn every_shipped_profile_carries_public_routes_and_names_no_route() {
-    use ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy;
+fn every_shipped_profile_names_exactly_its_bundles_keyless_routes() {
+    use ryeos_node_runtime::node_policy::sections::public_routes::{
+        PublicRouteLimits, PublicRoutesPolicy,
+    };
 
     let mut checked = 0usize;
     for entry in std::fs::read_dir(profiles_dir()).unwrap() {
@@ -75,12 +116,20 @@ fn every_shipped_profile_carries_public_routes_and_names_no_route() {
         policy
             .validate()
             .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
-        assert!(
-            policy.routes.is_empty(),
-            "{} names public routes; only the public node's profile may",
-            path.display()
-        );
-        assert_eq!(policy, PublicRoutesPolicy::as_shipped());
+        let mut expected = PublicRoutesPolicy::as_shipped();
+        for bundle in profile["exact_bundles"].as_sequence().unwrap() {
+            for (id, concurrent_max) in keyless_routes_of(bundle.as_str().unwrap()) {
+                expected.routes.insert(
+                    id,
+                    PublicRouteLimits {
+                        daily_bytes: None,
+                        concurrent_max,
+                    },
+                );
+            }
+        }
+        assert!(!expected.routes.is_empty(), "every profile installs core");
+        assert_eq!(policy, expected, "{}", path.display());
         checked += 1;
     }
     assert!(

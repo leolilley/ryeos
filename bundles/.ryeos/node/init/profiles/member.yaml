@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:2828157a20e091c55b41ee7ebd677c19b1a67d1a4d728050763227e1c4543113:ed25519.ENqtAmLIlsmflDgOXpbpfHCY7SAgASTn8pishAOcs2mXKHUKbLbQWfpqkEAffcD38awy+yDhJKBZyFvAhCl/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T21:13:07Z:d77f36283b4676dfa1be1c884c34fa4534f1d8f707ee56e0117bcf935948b5c3:ed25519.ixXMggPKYzD7TFrvvVp/VoVVLi2nAncxAv5yL1lLzIfVw2Ad/GUSUcKU225NqLjdw0TV5KDkn/MZpy2qIeGyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -267,12 +267,33 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/assets:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/index:
+        daily_bytes: null
+        concurrent_max: 256
+      ui/launch:
+        daily_bytes: null
+        concurrent_max: 64
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the

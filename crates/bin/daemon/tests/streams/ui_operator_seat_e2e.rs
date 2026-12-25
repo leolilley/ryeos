@@ -244,18 +244,23 @@ fn plant_assistant_seat_config(
     )
 }
 
+/// A seat that is minted, activated and has claimed its producer.
+struct OpenSeat {
+    session_id: String,
+    producer: Value,
+    attachment: Value,
+}
+
 /// Mint a seat from `config` with the operator's signed key (`hosted` names a
 /// hosted principal; none is the operator's own projectless seat), activate
-/// it, claim its producer and dispatch one act on `surface`. A refused mint is
-/// returned as the mint's own status and body.
-async fn seat_act(
+/// it, claim its producer and find the attachment for `surface`. A refused
+/// mint is returned as the mint's own status and body.
+async fn open_seat(
     harness: &DaemonHarness,
     config: &str,
     surface: &str,
     hosted: Option<String>,
-    coordinate: Value,
-    payload: Value,
-) -> anyhow::Result<(StatusCode, Value)> {
+) -> anyhow::Result<Result<OpenSeat, (StatusCode, Value)>> {
     let mut body = json!({
         "ui_binding_contract_revision": ryeos_ui::UI_BINDING_CONTRACT_REVISION,
         "root_ref": config,
@@ -265,7 +270,7 @@ async fn seat_act(
     }
     let (status, minted) = harness.post_json("/ui/api/launch/mint", body).await?;
     if status != StatusCode::OK {
-        return Ok((status, minted));
+        return Ok(Err((status, minted)));
     }
     let root = json!({
         "binding_attachment_id": minted["attachment"]["binding_attachment_id"],
@@ -291,21 +296,52 @@ async fn seat_act(
         .find(|attachment| attachment["root_ref"] == surface)
         .cloned()
         .unwrap_or_else(|| panic!("the seat opens {surface}"));
+    Ok(Ok(OpenSeat {
+        session_id,
+        producer,
+        attachment,
+    }))
+}
+
+/// The body of one dispatch on a seat's attachment.
+fn dispatch_body(seat: &OpenSeat, producer: Value, coordinate: Value, payload: Value) -> Value {
+    json!({
+        "producer": producer,
+        "binding": {
+            "binding_attachment_id": seat.attachment["binding_attachment_id"],
+            "binding_generation": seat.attachment["binding_generation"],
+            "binding_digest": seat.attachment["binding_digest"],
+            "coordinate": coordinate,
+            "payload": payload,
+        },
+    })
+}
+
+/// Mint a seat from `config`, claim its producer and dispatch one act on
+/// `surface`. A refused mint is returned as the mint's own status and body.
+async fn seat_act(
+    harness: &DaemonHarness,
+    config: &str,
+    surface: &str,
+    hosted: Option<String>,
+    coordinate: Value,
+    payload: Value,
+) -> anyhow::Result<(StatusCode, Value)> {
+    let seat = match open_seat(harness, config, surface, hosted).await? {
+        Ok(seat) => seat,
+        Err(refused) => return Ok(refused),
+    };
     cookie_request(
         harness,
         reqwest::Method::POST,
         "/ui/api/invocations/dispatch",
-        &session_id,
-        Some(json!({
-            "producer": producer,
-            "binding": {
-                "binding_attachment_id": attachment["binding_attachment_id"],
-                "binding_generation": attachment["binding_generation"],
-                "binding_digest": attachment["binding_digest"],
-                "coordinate": coordinate,
-                "payload": payload,
-            },
-        })),
+        &seat.session_id,
+        Some(dispatch_body(
+            &seat,
+            seat.producer.clone(),
+            coordinate,
+            payload,
+        )),
     )
     .await
 }
@@ -437,6 +473,146 @@ async fn only_the_operators_own_seat_registers_a_project_over_http() -> anyhow::
     assert!(
         answer.to_string().contains("\"created\":true"),
         "the registration is new, so the refused leg wrote nothing: {answer}"
+    );
+    Ok(())
+}
+
+fn decline_coordinate() -> Value {
+    json!({"kind": "affordance", "view_ref": "view:ryeos/work/approvals", "affordance_id": "decline"})
+}
+
+fn decline_payload() -> Value {
+    json!({"kind": "selection", "record": {
+        "chain_root_id": "T-no-such-chain",
+        "approval_id": "no-such-approval",
+        "request_digest": format!("sha256:{}", "00".repeat(32)),
+        "option_set_digest": format!("sha256:{}", "00".repeat(32)),
+        "state": "pending"
+    }})
+}
+
+/// A signed graph whose one step calls the UI dispatch service with the
+/// seat's own binding, as a run's callback does.
+fn plant_dispatching_graph(
+    project: &std::path::Path,
+    fixture: &FastFixture,
+    params: &Value,
+) -> anyhow::Result<()> {
+    let dir = project.join(".ryeos/graphs");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.service.ui/invocations/dispatch
+config:
+  start: act
+  nodes:
+    act:
+      action:
+        item_id: "service:ui/invocations/dispatch"
+        ref_bindings: {{}}
+        params: {params}
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+"#
+    );
+    std::fs::write(
+        dir.join("seat_dispatch_probe.yaml"),
+        lillux::signature::sign_content(&body, &fixture.publisher, "#", None),
+    )?;
+    Ok(())
+}
+
+/// A run started beside a real seat that calls `ui/invocations/dispatch`
+/// with the seat's own binding is refused `fresh_request_required` and
+/// resolves nothing, while the same seat's direct click still reaches the
+/// service it targets. A request body that names another producer than the
+/// seat's is not accepted as that producer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cannot_dispatch_for_a_real_seat_but_the_seats_own_click_can() -> anyhow::Result<()> {
+    let (harness, fixture) = DaemonHarness::start_fast_with(
+        |state_path: &std::path::Path, _user: &std::path::Path, fixture: &FastFixture| {
+            common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
+            plant_assistant_seat_config(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await?;
+    let seat = open_seat(&harness, ASSISTANT_SEAT_CONFIG, ASSISTANT, None)
+        .await?
+        .map_err(|refused| anyhow::anyhow!("the operator's own seat mints: {refused:?}"))?;
+    let body = dispatch_body(
+        &seat,
+        seat.producer.clone(),
+        decline_coordinate(),
+        decline_payload(),
+    );
+
+    // The run: its step carries the seat's binding to the dispatch service.
+    let project = tempfile::TempDir::new()?;
+    plant_dispatching_graph(project.path(), &fixture, &body)?;
+    let (status, run) = harness
+        .post_execute(
+            "graph:seat_dispatch_probe",
+            project.path().to_str().expect("utf-8 path"),
+            json!({}),
+        )
+        .await?;
+    let mut text = run.to_string();
+    if let Some(thread) = run.pointer("/thread/thread_id").and_then(Value::as_str) {
+        let (_, thread) = harness
+            .post_execute("service:threads/get", ".", json!({ "thread_id": thread }))
+            .await?;
+        text.push_str(&thread.to_string());
+    }
+    assert!(
+        text.contains("fresh_request_required"),
+        "the run's dispatch is refused for want of the person's own request: {status} {text}"
+    );
+    assert!(
+        !text.contains("not_found"),
+        "the refused dispatch resolved nothing: {text}"
+    );
+
+    // The seat's direct click, after the run, still reaches the resolver.
+    let (status, answer) = cookie_request(
+        &harness,
+        reqwest::Method::POST,
+        "/ui/api/invocations/dispatch",
+        &seat.session_id,
+        Some(body.clone()),
+    )
+    .await?;
+    assert!(
+        !answer.to_string().contains("fresh_request_required"),
+        "the seat's own click is the person's act: {status} {answer}"
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "decline: {answer}");
+
+    // A body naming another producer than the seat's is refused as it is.
+    let mut other = body;
+    other["producer"]["producer_incarnation"] = json!("not-this-seats-incarnation");
+    let (status, answer) = cookie_request(
+        &harness,
+        reqwest::Method::POST,
+        "/ui/api/invocations/dispatch",
+        &seat.session_id,
+        Some(other),
+    )
+    .await?;
+    assert!(
+        status.is_client_error() && status != StatusCode::NOT_FOUND,
+        "another producer is not the seat's producer: {status} {answer}"
+    );
+    assert!(
+        !answer.to_string().contains("not_found"),
+        "the other producer reached nothing: {answer}"
     );
     Ok(())
 }
