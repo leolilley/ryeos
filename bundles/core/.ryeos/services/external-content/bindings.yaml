@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:53Z:293dd66d66ba04643727f5938086ab552b0c5215212080fa3327ba8ad2a41717:ed25519.0JIOHx9hSDcnUD3Y2+Y20QyRx43F7HhM9+4M6vZjzTpL6WNxzw+KGWVgrNJ2ZgoSvHhoKtog0jJvr+xdTyXODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:40:45Z:95c90d24f51b2663d0ca8d7dce362b0bc1ce14ed268cff82473b49834620d778:ed25519.V1Drkn8kbiA79kdFem6tGPvhf9sN03A4YaYJ7CfxEH7K7BlhVveHCvhFHfXCD2D1q08++cQO9/sYAIpol9TcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bindings
 owner:
@@ -6,6 +6,7 @@ owner:
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/bindings"]
+exact_grant: true
 schema:
   consumer_ref: string
   consumer_kind: string
@@ -14,5 +15,5 @@ schema:
   product_selections: array?
   product_owner_principal: string?
 description: "List one consumer's content bindings, say whether each still authorizes the consumer resolved at the given generation, and name the prior binding for each declaration that has none; read only"
-# Operator-only: the handler requires the admitted (or local configured) operator.
+# Local only: an exact grant, held over the node's local socket.
 disclosure: {}
