@@ -13,9 +13,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::handler_error::HandlerError;
-use ryeos_api::handlers::offline_operations::{
-    OFFLINE_STOP_SCOPE, OFFLINE_STOP_SCOPE_REQUIRED, StopWhen, SubmitRequest, submit,
-};
+use ryeos_api::handlers::offline_operations::{StopWhen, SubmitRequest, submit};
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
@@ -28,6 +26,9 @@ use ryeos_node_runtime::identity::{
 };
 use serde_json::{Value, json};
 
+const OFFLINE_STOP_SCOPE: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
+/// The code the shipped submit item declares for a stop without its scope.
+const OFFLINE_STOP_SCOPE_REQUIRED: &str = "offline_stop_scope_required";
 const SITE: &str = "site:origin-a";
 const QUEUE_SCOPE: &str = "ryeos.execute.service.offline-operations/submit";
 const RESTART_SCOPE: &str = "ryeos.offline.node.allow-restart";
@@ -43,7 +44,7 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    let (dir, store_owner, state) = test_state::build_test_state();
+    let (dir, store_owner, state) = test_state::build_test_state_with_bundles();
     // The shared state has no init completion to record the offline limits.
     ryeos_node::offline_operation::limits::test_support::plant(
         &state.config.app_root,
@@ -232,7 +233,22 @@ fn assert_stop_scope_required(result: Result<Value, HandlerError>) {
             assert_eq!(code, OFFLINE_STOP_SCOPE_REQUIRED);
             assert_eq!(status, 403);
             assert_eq!(body["code"], OFFLINE_STOP_SCOPE_REQUIRED);
-            assert_eq!(body["required_scope"], OFFLINE_STOP_SCOPE);
+            // The body is the one the item's declaration builds, the same the
+            // gate answers.
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../bundles/core/.ryeos/services/offline-operations/submit.yaml");
+            let item: serde_yaml::Value =
+                serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let fields: std::collections::HashMap<String, Value> =
+                serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
+            let declared =
+                ryeos_app::service_capability_clause::extract_capability_by_value(&fields)
+                    .unwrap()
+                    .unwrap()
+                    .named()
+                    .remove(0)
+                    .refusal();
+            assert_eq!(body, declared.body);
         }
         other => panic!("expected offline_stop_scope_required, got {other:?}"),
     }
@@ -240,6 +256,7 @@ fn assert_stop_scope_required(result: Result<Value, HandlerError>) {
 
 #[tokio::test]
 async fn a_queue_only_key_cannot_stop_the_node_and_nothing_is_queued() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     let (context, request) = rig.principal_delivery(&[QUEUE_SCOPE]);
     assert_stop_scope_required(rig.submit(&context, &request, Some(StopWhen::Now)).await);
@@ -249,6 +266,7 @@ async fn a_queue_only_key_cannot_stop_the_node_and_nothing_is_queued() {
 
 #[tokio::test]
 async fn a_wildcard_grant_does_not_carry_the_stop_scope() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     for wildcard in ["ryeos.execute.service.*", "ryeos.execute.*", "ryeos.*", "*"] {
         let (context, request) = rig.principal_delivery(&[wildcard, QUEUE_SCOPE]);
@@ -260,6 +278,7 @@ async fn a_wildcard_grant_does_not_carry_the_stop_scope() {
 
 #[tokio::test]
 async fn the_exact_stop_scope_queues_the_request_and_stops_the_node() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     let (context, request) = rig.principal_delivery(&[QUEUE_SCOPE, OFFLINE_STOP_SCOPE]);
     let result = rig
@@ -273,6 +292,7 @@ async fn the_exact_stop_scope_queues_the_request_and_stops_the_node() {
 
 #[tokio::test]
 async fn a_queue_only_key_still_queues_without_a_stop() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     let (context, request) = rig.principal_delivery(&[QUEUE_SCOPE]);
     let result = rig.submit(&context, &request, None).await.unwrap();
@@ -283,6 +303,7 @@ async fn a_queue_only_key_still_queues_without_a_stop() {
 
 #[tokio::test]
 async fn the_local_configured_operator_holding_only_a_wildcard_does_not_stop_the_node() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     let (context, request) = rig.operator_delivery();
     assert_stop_scope_required(rig.submit(&context, &request, Some(StopWhen::Now)).await);
@@ -292,6 +313,7 @@ async fn the_local_configured_operator_holding_only_a_wildcard_does_not_stop_the
 
 #[tokio::test]
 async fn resubmitting_a_queued_request_with_a_stop_is_refused_for_a_queue_only_key() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     let (context, request) = rig.principal_delivery(&[QUEUE_SCOPE]);
     rig.submit(&context, &request, None).await.unwrap();
@@ -303,6 +325,7 @@ async fn resubmitting_a_queued_request_with_a_stop_is_refused_for_a_queue_only_k
 
 #[tokio::test]
 async fn a_forwarded_delivery_needs_the_stop_scope_in_both_grants() {
+    ryeos_engine::skip_without_live_bundles!();
     let rig = rig();
     // The delegated scopes lack the stop scope.
     let (context, request) = rig.principal_delivery(&[QUEUE_SCOPE]);

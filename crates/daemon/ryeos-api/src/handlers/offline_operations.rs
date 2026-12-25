@@ -25,34 +25,25 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-/// The scope that lets a delivery make the node stop. Queueing a request and
-/// stopping the node are separate scopes: this one is satisfied only by the
-/// exact string in the caller's grant, never by a wildcard.
-pub const OFFLINE_STOP_SCOPE: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
-
-/// Refusal code for a stop asked without the stop scope.
-pub const OFFLINE_STOP_SCOPE_REQUIRED: &str = "offline_stop_scope_required";
-
-/// Refuse a stop the caller holds no authority for. Every caller needs the
-/// exact stop scope in its grant. A delivery another node forwarded also needs
-/// the exact stop scope in that node's own grant.
-fn require_stop_authority(ctx: &HandlerContext) -> Result<(), HandlerError> {
-    let holds = ryeos_node_runtime::identity::holds_offline_stop_scope;
+/// Refuse a stop the caller holds no authority for. The capability, that a
+/// grant must name it, and the refusal code are what the signed submit item
+/// declares. Every caller needs the capability named in its grant; a delivery
+/// another node forwarded also needs it named in that node's own grant.
+fn require_stop_authority(ctx: &HandlerContext, state: &AppState) -> Result<(), HandlerError> {
+    let stop = super::offline_stop_declaration::stop_requirement(state)?;
+    let holds = |scopes: &[String]| {
+        ryeos_node_runtime::identity::holds_named_capability(scopes, &stop.capability)
+    };
     let forwarder_holds =
         ctx.delegated_via.is_none() || ctx.forwarding_scopes.as_deref().is_some_and(holds);
     if holds(&ctx.scopes) && forwarder_holds {
         return Ok(());
     }
-    let message = "queueing an offline operation and stopping the node are separate scopes; \
-                   a stop needs the exact offline-operations/stop scope";
+    let refusal = stop.refusal();
     Err(HandlerError::Structured {
-        code: OFFLINE_STOP_SCOPE_REQUIRED.to_owned(),
-        status: 403,
-        body: json!({
-            "code": OFFLINE_STOP_SCOPE_REQUIRED,
-            "message": message,
-            "required_scope": OFFLINE_STOP_SCOPE,
-        }),
+        code: refusal.code,
+        status: refusal.status,
+        body: refusal.body,
     })
 }
 
@@ -233,7 +224,7 @@ pub async fn submit(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     if req.stop == Some(StopWhen::Now) {
-        require_stop_authority(&ctx)?;
+        require_stop_authority(&ctx, &state)?;
     }
     // A stop that cannot be performed is refused before anything is queued:
     // the caller asked for both or neither.
