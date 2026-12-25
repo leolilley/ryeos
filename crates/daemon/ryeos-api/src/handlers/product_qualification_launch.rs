@@ -165,8 +165,7 @@ fn require_exact_admitted_fixed_pin(
 }
 
 /// The project identity a pinned qualification may state, and the only way
-/// it is ever stated. The caller must be the node's admitted operator
-/// (checked first), and the caller's own head for the name the snapshot
+/// it is ever stated. The caller's own head for the name the snapshot
 /// declares must be exactly `head_snapshot_hash`. A path the caller names is
 /// a label only and never participates. Every refusal is typed.
 pub fn state_pinned_qualification_logical_project(
@@ -174,11 +173,6 @@ pub fn state_pinned_qualification_logical_project(
     ctx: &HandlerContext,
     head_snapshot_hash: &str,
 ) -> Result<ryeos_state::project_identity::ProjectIdentity, HandlerError> {
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx).map_err(|error| {
-        HandlerError::Forbidden(format!(
-            "logical_project_requires_operator: a pinned qualification states a logical project only for the node's operator: {error:#}"
-        ))
-    })?;
     ryeos_executor::execution::project_source::current_head_logical_project(
         state,
         &ctx.fingerprint,
@@ -253,8 +247,6 @@ async fn handle_source(
     };
     req.validate()
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
-        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
     state
         .authorizer
         .authorize(&ctx.scopes, &AuthorizationPolicy::require(required_cap))
@@ -1028,23 +1020,6 @@ mod tests {
         assert_eq!(
             stated.to_string(),
             format!("{}/gate-project", solo_owner(&fixture.operator_principal))
-        );
-    }
-
-    #[test]
-    fn gate_refuses_a_non_operator_caller_even_with_a_matching_head() {
-        ryeos_engine::skip_without_live_bundles!();
-        let fixture = gate_fixture();
-        let stranger = format!("fp:{}", "b".repeat(64));
-        write_head(&fixture.state, &stranger, &fixture.name, &fixture.head);
-        let context = HandlerContext::new(stranger, Vec::new(), true);
-        let refused =
-            state_pinned_qualification_logical_project(&fixture.state, &context, &fixture.head)
-                .unwrap_err();
-        assert!(
-            matches!(&refused, HandlerError::Forbidden(message)
-                if message.starts_with("logical_project_requires_operator:")),
-            "{refused:?}"
         );
     }
 
