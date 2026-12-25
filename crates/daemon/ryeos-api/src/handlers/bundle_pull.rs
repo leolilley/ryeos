@@ -551,10 +551,6 @@ pub(crate) fn verify_publication_at(
     Ok(VerifiedPublication { served, manifest })
 }
 
-/// Step 4: the manifest's publisher is a signer this node already trusts and
-/// has not retired. Scope and the rest of admission are left to the install's
-/// own preflight.
-
 /// What this node's `publication_lane` policy admits for `bundle_name`.
 fn lane_grants_for(
     bundle_name: &str,
