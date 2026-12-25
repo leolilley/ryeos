@@ -360,6 +360,7 @@ async fn a_run_cannot_perform_any_fresh_act() {
                 "public_key": public_key,
                 "label": "issued by the operator's own request",
                 "scopes": ["ryeos.execute.service.threads/get"],
+                "custody": "file",
             }),
         ),
     )
