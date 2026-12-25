@@ -158,3 +158,88 @@ async fn a_role_without_the_read_shapes_refuses_each_path_alike_whether_or_not_i
     let (status, _) = get(&h, &format!("/published/{id}/blob")).await;
     assert_eq!(status, 404);
 }
+
+const LIVE_ROLE: &str = "no-key-published-live";
+
+/// The shipped core no-key role, as the node's own signed role item, with the
+/// read shapes named in `without` left out.
+fn live_role_body(without: &[&str]) -> String {
+    let shipped = std::fs::read_to_string(
+        common::workspace_root().join("bundles/core/.ryeos/node/roles/no-key.yaml"),
+    )
+    .expect("the shipped no-key role");
+    let lines: Vec<&str> = shipped
+        .lines()
+        .filter(|line| !line.starts_with("# ryeos:signed:"))
+        .collect();
+    let mut kept = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let drops = without
+            .iter()
+            .any(|shape| lines[at] == format!("  - name: ryeos.read.published.{shape}"));
+        if drops {
+            at += 2;
+        } else {
+            kept.push_str(lines[at]);
+            kept.push('\n');
+            at += 1;
+        }
+    }
+    kept
+}
+
+fn write_live_role(
+    state_path: &std::path::Path,
+    node: &lillux::crypto::Ed25519SigningKey,
+    without: &[&str],
+) -> anyhow::Result<()> {
+    let roles = state_path.join(".ryeos/node/roles");
+    std::fs::create_dir_all(&roles)?;
+    std::fs::write(
+        roles.join(format!("{LIVE_ROLE}.yaml")),
+        lillux::signature::sign_content(&live_role_body(without), node, "#", None),
+    )?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_read_shape_from_the_role_stops_it_on_the_next_request_with_no_restart() {
+    let (h, fixture): (DaemonHarness, FastFixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            write_live_role(state_path, &fixture.node, &[])?;
+            crate::public_page_e2e::name_no_key_role(state_path, &fixture.node, LIVE_ROLE)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a node whose no-key role is the node's own item");
+
+    // With nothing published the shapes serve and name no publication.
+    let (status, listed) = crate::publication_e2e::get(&h, "/published").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&listed));
+    let (status, _) = crate::publication_e2e::get(&h, "/published/index").await;
+    assert_eq!(status, 200);
+    let pid = h.child.id();
+
+    // The role item is signed again without the list shape while the node
+    // runs: the next list request is refused, the index still serves, and the
+    // daemon is the same process.
+    write_live_role(&h.state_path, &fixture.node, &["list"]).expect("sign the role again");
+    let (status, body) = crate::publication_e2e::get(&h, "/published").await;
+    let (status, body) = refusal(status, &body);
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (403, Some("capability_missing")),
+        "{body}"
+    );
+    assert_eq!(body["required"], json!(["ryeos.read.published.list"]));
+    let (status, _) = crate::publication_e2e::get(&h, "/published/index").await;
+    assert_eq!(status, 200);
+    assert_eq!(h.child.id(), pid, "the daemon was not restarted");
+
+    // And back: the next request serves again.
+    write_live_role(&h.state_path, &fixture.node, &[]).expect("sign the role again");
+    let (status, _) = crate::publication_e2e::get(&h, "/published").await;
+    assert_eq!(status, 200);
+}
