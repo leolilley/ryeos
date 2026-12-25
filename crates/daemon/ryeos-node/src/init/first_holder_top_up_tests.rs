@@ -426,3 +426,129 @@ fn an_init_over_a_running_node_is_refused_and_adds_nothing() {
     drop(running);
     assert_eq!(node.file_digest(&node.holder), file);
 }
+
+#[test]
+fn a_node_with_no_authority_log_is_topped_up_and_the_log_starts_with_that_entry() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+    let plan = node.plan().expect("the grant lacks one");
+    let lock = node.lock();
+    apply(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.node,
+        &node.holder_key,
+        &plan,
+        &plan.confirmation,
+    )
+    .expect("the top-up starts the log");
+    let log = AuthorityLog::open(
+        &node.root,
+        &lock,
+        &node.node_key,
+        ryeos_node_runtime::authority_log::FirstWindow(None),
+        lillux::time::unix_secs_now(),
+    )
+    .unwrap();
+    assert_eq!(log.entries().len(), 1);
+    assert_eq!(
+        log.entries()[0].envelope.kind,
+        ryeos_node_runtime::act_applier::TOP_UP_KIND
+    );
+    let window =
+        ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy::load_offline(
+            &node.root, &node.node,
+        )
+        .unwrap()
+        .retention()
+        .envelope_retention_secs;
+    assert_eq!(log.head().unwrap().body.envelope_window_secs, window);
+}
+
+#[test]
+fn a_node_with_no_log_and_no_loadable_policy_is_refused_with_the_cause_and_nothing_is_written() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+    let plan = node.plan().expect("the grant lacks one");
+    let file = node.file_digest(&node.holder);
+    std::fs::remove_dir_all(
+        ryeos_node_runtime::node_policy::generation::policy_directory(&node.root),
+    )
+    .unwrap();
+    let lock = node.lock();
+    let refused = apply(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.node,
+        &node.holder_key,
+        &plan,
+        &plan.confirmation,
+    )
+    .unwrap_err();
+    let message = format!("{refused:#}");
+    assert!(
+        message.contains("authority_log_window_unknown"),
+        "{message}"
+    );
+    assert!(
+        message.contains("authority log policy did not load"),
+        "{message}"
+    );
+    assert_eq!(node.file_digest(&node.holder), file);
+}
+
+#[test]
+fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
+    let node = set_up();
+    node.without(&a_table_scope(false));
+    let old = node.file_digest(&node.holder);
+    let plan = node.plan().expect("the grant lacks one");
+    let lock = node.lock();
+    apply(
+        &node.root,
+        &lock,
+        &node.node_key,
+        &node.node,
+        &node.holder_key,
+        &plan,
+        &plan.confirmation,
+    )
+    .unwrap();
+    let new = node.file_digest(&node.holder);
+    assert_ne!(old, new);
+    // Both windows pass: the top-up's body and envelope age out.
+    let retention = ryeos_node_runtime::authority_log::trim::Retention {
+        body_retention_secs: 1,
+        envelope_retention_secs: 1,
+        max_bytes: 1 << 30,
+    };
+    let later = lillux::time::unix_secs_now() + 10_000;
+    let mut log = AuthorityLog::open(
+        &node.root,
+        &lock,
+        &node.node_key,
+        ryeos_node_runtime::authority_log::FirstWindow(None),
+        later,
+    )
+    .unwrap();
+    let genesis = ryeos_node_runtime::grant_body::test_identity();
+    log.trim(&lock, &node.node_key, &genesis, retention, later)
+        .unwrap();
+    // What a bundle-set update's preparation looks up: the current grant.
+    let (seq, hash) = log
+        .grant_position(&new)
+        .unwrap()
+        .expect("the topped-up grant is found through the checkpoint");
+    log.position_holds(seq, &hash, &new).unwrap();
+    assert_eq!(log.grant_position(&old).unwrap(), None);
+}

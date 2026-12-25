@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use ryeos_runtime::{
     CommandDef, CommandDispatch, CommandRegistrationPolicy, CommandRegistry, CommandResolve,
+    NodeAvailability,
 };
 use serde_json::Value;
 
@@ -82,20 +83,132 @@ pub fn node_presence(app_root: &Path, reads: &dyn PackageReads) -> Result<NodePr
 
 /// A local handler that runs from the installed package: the handler name a
 /// command item names, and the function that runs it with the item, the
-/// command's remaining arguments and the console. A handler that awaits runs
+/// command's remaining arguments, the command's context and the console. A handler that awaits runs
 /// its future on the CLI's own runtime (see [`on_current_runtime`]).
 pub struct BootstrapHandler {
     pub name: &'static str,
-    pub run: fn(&CommandDef, &[String], &crate::tty::Console) -> Result<Value, CliError>,
+    pub run: fn(
+        &CommandDef,
+        &[String],
+        &CommandContext<'_>,
+        &crate::tty::Console,
+    ) -> Result<Value, CliError>,
     /// Whether the handler runs only for an item signed by the install's
     /// own publisher (the key of `<share>/.ryeos/PUBLISHER_TRUST.toml`): an
     /// item that verifies only under a bundle's own trust file and names the
     /// handler is refused.
     pub install_publisher_only: bool,
+    /// Check the item's settings, typed, with every required one present,
+    /// before anything of the command runs: an item missing a default its
+    /// handler needs is refused naming the item and the setting.
+    pub check_settings: fn(&CommandDef) -> Result<(), CliError>,
+}
+
+/// What a package handler may read beyond its item and its own arguments:
+/// the app root and the global `--project` as the command gave them, and the
+/// node's verified config and command-registration policy, loaded once, on
+/// first use, through the same path the rest of dispatch uses.
+pub struct CommandContext<'a> {
+    app_root: &'a Path,
+    project: Option<&'a Path>,
+    node: std::cell::OnceCell<NodeCommandConfig>,
+}
+
+impl<'a> CommandContext<'a> {
+    pub fn new(app_root: &'a Path, project: Option<&'a Path>) -> Self {
+        Self {
+            app_root,
+            project,
+            node: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub fn app_root(&self) -> &'a Path {
+        self.app_root
+    }
+
+    /// The global `--project`, written before the verb.
+    pub fn project(&self) -> Option<&'a Path> {
+        self.project
+    }
+
+    /// The node's verified config and command-registration policy, loaded on
+    /// first use and kept for the rest of the command.
+    pub fn node_config(&self) -> Result<&NodeCommandConfig, CliError> {
+        if let Some(loaded) = self.node.get() {
+            return Ok(loaded);
+        }
+        let loaded = NodeCommandConfig::load(
+            self.app_root,
+            crate::node_descriptors::load_verified_snapshot(self.app_root),
+        )?;
+        Ok(self.node.get_or_init(|| loaded))
+    }
+}
+
+/// The node's verified config snapshot and its command-registration policy:
+/// what a command that runs against the node reads before it runs.
+pub struct NodeCommandConfig {
+    pub snapshot: ryeos_app::node_config::NodeConfigSnapshot,
+    pub registration: CommandRegistrationPolicy,
+}
+
+impl NodeCommandConfig {
+    /// The policy for `snapshot` (already loaded, or its load error), with
+    /// the refusals every dispatch path gives.
+    pub(crate) fn load(
+        app_root: &Path,
+        snapshot: anyhow::Result<ryeos_app::node_config::NodeConfigSnapshot>,
+    ) -> Result<Self, CliError> {
+        let snapshot = snapshot.map_err(|error| {
+            CliError::from_local_chain(
+                Some("load verified node config"),
+                error.as_ref(),
+                format!("{error:#}"),
+                crate::error::fix::NODE,
+            )
+        })?;
+        let node_policy = crate::node_descriptors::load_verified_policy_snapshot(app_root)
+            .map_err(|error| {
+                CliError::from_local_chain(
+                    Some("load verified node policy"),
+                    error.as_ref(),
+                    format!("{error:#}"),
+                    crate::error::fix::NODE,
+                )
+            })?;
+        let registration = node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()
+            .map_err(|error| CliError::Local {
+                detail: format!("load command-registration policy: {error:#}"),
+                fix: crate::error::fix::NODE.into(),
+            })?
+            .runtime_policy();
+        Ok(Self {
+            snapshot,
+            registration,
+        })
+    }
 }
 
 /// The handlers that run from the installed package.
 pub const BOOTSTRAP_HANDLERS: &[BootstrapHandler] = crate::lifecycle_commands::PACKAGE_HANDLERS;
+
+/// Whether this binary can run `command`: an item that resolves from the
+/// package and names a handler this ryeos was built without is refused when
+/// run, and help leaves it out.
+pub(crate) fn handler_built(command: &CommandDef) -> bool {
+    match &command.dispatch {
+        CommandDispatch::LocalHandler {
+            handler,
+            resolve: ryeos_runtime::CommandResolve::Package,
+            ..
+        } => BOOTSTRAP_HANDLERS
+            .iter()
+            .any(|known| known.name == handler.as_str()),
+        _ => true,
+    }
+}
 
 /// Run `future` to completion on the runtime the CLI is already inside,
 /// without starting a second one: the worker thread is handed to blocking
@@ -106,7 +219,14 @@ pub fn on_current_runtime<F: std::future::Future>(future: F) -> F::Output {
 
 /// The refusal for a refused item a command names.
 pub(crate) fn refusal(item: &crate::help_source::RefusedCommand) -> CliError {
-    if item.duplicate_of.is_empty() {
+    if item
+        .reason
+        .starts_with(crate::help_source::AVAILABILITY_MISSING)
+    {
+        CliError::CommandItemAvailabilityMissing {
+            item: item.name.clone(),
+        }
+    } else if item.duplicate_of.is_empty() {
         CliError::CommandItemUnverified {
             item: item.name.clone(),
             reason: item.reason.clone(),
@@ -173,15 +293,30 @@ fn run_handler(
     command: &CommandDef,
     tail: &[String],
     package: &PackageCommands,
+    presence: NodePresence,
     handlers: &[BootstrapHandler],
+    context: &CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<Value, CliError> {
-    let CommandDispatch::LocalHandler { handler, .. } = &command.dispatch else {
+    let CommandDispatch::LocalHandler {
+        handler,
+        availability,
+        ..
+    } = &command.dispatch
+    else {
         unreachable!("only local-handler items resolve from the package");
     };
-    let Some(known) = handlers.iter().find(|known| known.name == handler.as_str()) else {
+    // A package item needs a node only when its availability says so; the
+    // registry refused at load any package item that declares none.
+    if *availability == Some(NodeAvailability::Node) && presence == NodePresence::Absent {
         return Err(CliError::CommandNeedsNode {
             item: command.name.clone(),
+        });
+    }
+    let Some(known) = handlers.iter().find(|known| known.name == handler.as_str()) else {
+        return Err(CliError::CommandHandlerNotBuilt {
+            item: command.name.clone(),
+            handler: handler.clone(),
         });
     };
     if known.install_publisher_only {
@@ -196,6 +331,7 @@ fn run_handler(
             });
         }
     }
+    (known.check_settings)(command)?;
     // Help for the command is its item's own, never the handler's parser's,
     // and reads no node file.
     if tail
@@ -206,7 +342,7 @@ fn run_handler(
         console.document(&crate::help::item_help(command))?;
         return Ok(Value::Null);
     }
-    (known.run)(command, tail, console)
+    (known.run)(command, tail, context, console)
 }
 
 pub(crate) fn resolves_from_package(command: &CommandDef) -> bool {
@@ -225,6 +361,7 @@ pub fn run_without_node(
     rest: &[String],
     package: &PackageCommands,
     handlers: &[BootstrapHandler],
+    context: &CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<Option<Value>, CliError> {
     let registry = package_registry(package, NodePresence::Absent)?;
@@ -245,7 +382,9 @@ pub fn run_without_node(
         &matched.command,
         &rest[matched.consumed..],
         package,
+        NodePresence::Absent,
         handlers,
+        context,
         console,
     )
     .map(Some)
@@ -261,6 +400,7 @@ pub fn run_package_resolved(
     package: &PackageCommands,
     presence: NodePresence,
     handlers: &[BootstrapHandler],
+    context: &CommandContext<'_>,
     console: &crate::tty::Console,
 ) -> Result<Option<Value>, CliError> {
     let registry = package_registry(package, presence)?;
@@ -281,7 +421,9 @@ pub fn run_package_resolved(
         &matched.command,
         &rest[matched.consumed..],
         package,
+        presence,
         handlers,
+        context,
         console,
     )
     .map(Some)
@@ -292,6 +434,7 @@ pub fn run_package_resolved(
 /// `rest`, with or without a node.
 pub fn dispatch_package_items(
     app_root: &Path,
+    project: Option<&Path>,
     rest: &[String],
     load_package: &dyn Fn() -> PackageCommands,
     reads: &dyn PackageReads,
@@ -299,7 +442,8 @@ pub fn dispatch_package_items(
     console: &crate::tty::Console,
 ) -> Result<Option<Value>, CliError> {
     let presence = node_presence(app_root, reads)?;
-    run_package_resolved(rest, &load_package(), presence, handlers, console)
+    let context = CommandContext::new(app_root, project);
+    run_package_resolved(rest, &load_package(), presence, handlers, &context, console)
 }
 
 /// The step after the CLI's built-ins, before any node config loads: with no
@@ -307,6 +451,7 @@ pub fn dispatch_package_items(
 /// `Ok(None)`: a node exists, or nothing in the package answers.
 pub fn dispatch_before_node(
     app_root: &Path,
+    project: Option<&Path>,
     rest: &[String],
     load_package: &dyn Fn() -> PackageCommands,
     reads: &dyn PackageReads,
@@ -315,7 +460,13 @@ pub fn dispatch_before_node(
 ) -> Result<Option<Value>, CliError> {
     match node_presence(app_root, reads)? {
         NodePresence::Present => Ok(None),
-        NodePresence::Absent => run_without_node(rest, &load_package(), handlers, console),
+        NodePresence::Absent => run_without_node(
+            rest,
+            &load_package(),
+            handlers,
+            &CommandContext::new(app_root, project),
+            console,
+        ),
     }
 }
 
@@ -327,8 +478,89 @@ pub const PACKAGE_NOT_FOUND: &str = "package_not_found";
 /// items. With no package the binary has no item for them, so it names them
 /// itself, to refuse them with the cause rather than pass them on to a node
 /// config load that would fail for another reason.
-pub const PACKAGE_ONLY_VERBS: &[&[&str]] =
-    &[&["init"], &["start"], &["stop"], &["node", "host", "setup"]];
+pub const PACKAGE_ONLY_VERBS: &[&[&str]] = &[
+    &["init"],
+    &["start"],
+    &["stop"],
+    &["node", "host", "setup"],
+    &["node", "status"],
+    &["node", "doctor"],
+    &["node", "backup", "create"],
+    &["node", "backup", "verify"],
+    &["node", "backup", "recovery-key", "create"],
+    &["node", "policy-apply"],
+    &["node", "reset", "execution-history"],
+    &["node", "reset", "execution-history-scratch"],
+    &["node", "reset", "authorization"],
+    &["node", "authorization", "revoke"],
+    &["node", "authorization", "export-revocations"],
+    &["node", "reset", "accounting-ledger"],
+    &["node", "reset", "replay-indexes"],
+    &["node", "reset", "external-content-bindings"],
+    &["node", "reset", "bundle-events"],
+    &["node", "large-objects", "purge-quarantine"],
+    &["node", "reset", "policy-generation"],
+    &["node", "capacity", "reissue"],
+    &["node", "capacity", "repair-account"],
+    &["node", "capacity", "reanchor"],
+    &["node", "offline-operation", "facts"],
+    &["node", "offline-operation", "sign"],
+    &["node", "offline-operation", "submit"],
+    &["node", "offline-operation", "list"],
+    &["node", "allow-restart"],
+    &["node", "substrate-digest"],
+    &["node", "authority-log", "check"],
+    &["node", "sign-edit"],
+    &["node", "rename"],
+    &["node", "bundle-state", "export"],
+    &["node", "bundle-state", "import"],
+    &["node", "bundle-state", "remove"],
+    &["node", "bundle-release", "abandon-record"],
+    &["node", "bundle-staging", "apply"],
+    &["node", "bundle-staging", "apply-plan"],
+    &["registry", "add"],
+    &["registry", "remove"],
+    &["trust", "principal", "pin"],
+    &["trust", "principal", "unpin"],
+    &["trust", "pin"],
+    &["trust", "scope"],
+    &["trust", "retire"],
+    &["trust", "revoke"],
+    &["trust", "succeed"],
+    &["trust", "succession-statement"],
+    &["project", "register"],
+    &["project", "unregister"],
+    &["project", "move"],
+    &["node", "host-access", "revoke"],
+    &["node", "host-access", "list"],
+    &["node", "bundle-set", "update"],
+    &["node", "host", "retire"],
+    &["node", "upgrade"],
+    &["node", "host-access", "grant"],
+    &["identity"],
+    &["setup"],
+    &["node", "operator", "rotate"],
+    &["node", "authoring", "rotate"],
+    &["bundle", "resign"],
+    &["bundle", "seal"],
+    &["node", "external-execution", "compose"],
+    &[
+        "node",
+        "external-execution",
+        "qualification-session-compose",
+    ],
+    &["node", "external-execution", "snapshot-compose"],
+    &[
+        "node",
+        "external-execution",
+        "snapshot-qualification-compose",
+    ],
+    &["node", "external-execution", "recompose"],
+    &["node", "external-execution", "retire"],
+    &["node", "external-execution", "provision-credential"],
+    &["external-content", "product", "publish"],
+    &["codex", "login", "device"],
+];
 
 /// With no installed package (`package` came from no install), refuse a
 /// package verb, naming `share`, the place looked at, and the install step.

@@ -29,10 +29,13 @@ impl CliError {
             CliError::ResultFetchLost { .. } => EX_PROTOCOL,
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
             CliError::CommandItemUnverified { .. } => EX_CONFIG,
-            CliError::CommandNeedsNode { .. } => EX_CONFIG,
+            CliError::CommandNeedsNode { .. } | CliError::CommandHandlerNotBuilt { .. } => {
+                EX_CONFIG
+            }
             CliError::CommandItemSettingMissing { .. }
             | CliError::CommandItemSettingInvalid { .. }
-            | CliError::CommandItemNameDuplicate { .. } => EX_CONFIG,
+            | CliError::CommandItemNameDuplicate { .. }
+            | CliError::CommandItemAvailabilityMissing { .. } => EX_CONFIG,
         }
     }
 }

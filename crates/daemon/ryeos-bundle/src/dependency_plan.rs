@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ryeos_engine::bundle_requirement::{BundleRequirement, ComparableVersion};
+use ryeos_engine::trust::IndexLane;
 
 use crate::requirements::{DEPENDENCY_UNSATISFIABLE, Installed, MISSING_DEPENDENCY};
 
@@ -26,17 +27,10 @@ pub const PUBLISHER_UNPINNED: &str = "publisher_unpinned";
 pub const LANE_MIXED_PLAN: &str = "lane_mixed_plan";
 pub const DEPENDENCY_PLAN_TOO_LARGE: &str = "dependency_plan_too_large";
 
-/// The lane an index entry is served in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanLane {
-    Publication,
-    Native,
-}
-
 /// One pullable bundle as the index lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanEntry {
-    pub lane: PlanLane,
+    pub lane: IndexLane,
     pub name: String,
     pub version: String,
     pub record_hash: String,
@@ -112,7 +106,7 @@ pub fn plan_pull(
     installed: &BTreeMap<String, Installed>,
     is_pinned: &dyn Fn(&str) -> bool,
 ) -> Result<Plan, PlanRefusal> {
-    if root.lane != PlanLane::Publication {
+    if root.lane != IndexLane::Publication {
         return Err(PlanRefusal::NativeEntry {
             name: root.name.clone(),
             version: root.version.clone(),
@@ -299,7 +293,7 @@ impl Walk<'_> {
                 available.join(", ")
             )));
         };
-        if best.lane != PlanLane::Publication {
+        if best.lane != IndexLane::Publication {
             return Err(PlanRefusal::NativeEntry {
                 name: best.name,
                 version: best.version,
@@ -325,7 +319,7 @@ mod tests {
 
     fn entry(name: &str, version: &str, requires: &[(&str, &str)]) -> PlanEntry {
         PlanEntry {
-            lane: PlanLane::Publication,
+            lane: IndexLane::Publication,
             name: name.to_owned(),
             version: version.to_owned(),
             record_hash: format!("{name}@{version}"),
@@ -483,7 +477,7 @@ mod tests {
     fn a_native_lane_entry_is_never_planned() {
         let root = entry("app", "1.0.0", &[("lib", "1")]);
         let mut native = entry("lib", "1.0.0", &[]);
-        native.lane = PlanLane::Native;
+        native.lane = IndexLane::Native;
         let refusal = plan_pull(&root, &[native], &installed(), &pinned).unwrap_err();
         assert_eq!(refusal.code(), LANE_MIXED_PLAN);
     }

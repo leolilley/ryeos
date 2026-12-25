@@ -171,23 +171,130 @@ pub fn keyless_grant_for_test(name: &str, role: &Role) -> CallerGrant {
 /// install, or one whose item does not read.
 pub const CALLER_ROLE_UNKNOWN: &str = "caller_role_unknown";
 
+/// The refusal for a role named under `caller_roles.unknown_key.open` that
+/// does not bound the grants the open path may make.
+pub const CALLER_ROLE_OPEN_LIMIT_MISSING: &str = "caller_role_open_limit_missing";
+/// The named limit of an open role: most grants the open path makes in one
+/// window.
+pub const OPEN_GRANTS_PER_WINDOW_LIMIT: &str = "open_grants_per_window";
+/// The named limit of an open role: the window, in seconds.
+pub const OPEN_GRANTS_WINDOW_SECS_LIMIT: &str = "open_grants_window_secs";
+
+/// How many grants the open path may make, and over what window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenGrantBound {
+    pub per_window: u64,
+    pub window_secs: u64,
+    /// How long an open grant lives.
+    pub lifetime_secs: u64,
+}
+
+/// The bound a role named under `unknown_key.open` states: both named limits,
+/// each above zero, and a lifetime in seconds, since a grant any key can get
+/// by asking must end. Otherwise `caller_role_open_limit_missing`, naming the
+/// field the role leaves out.
+pub fn open_grant_bound(role: &Role) -> anyhow::Result<OpenGrantBound> {
+    let missing = |field: &str| {
+        anyhow::anyhow!(
+            "{CALLER_ROLE_OPEN_LIMIT_MISSING}: role `{}`, named under \
+             caller_roles.unknown_key.open, does not state `{field}` above zero; a role a key \
+             gets by asking bounds how many such grants a window holds and how long each lives",
+            role.name
+        )
+    };
+    let limit = |name: &str| {
+        role.limits
+            .get(name)
+            .copied()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| missing(&format!("limits.{name}")))
+    };
+    let per_window = limit(OPEN_GRANTS_PER_WINDOW_LIMIT)?;
+    let window_secs = limit(OPEN_GRANTS_WINDOW_SECS_LIMIT)?;
+    let lifetime_secs = match role.lifetime {
+        Some(crate::role::RoleLifetime::Secs(secs)) => secs,
+        _ => return Err(missing("lifetime_secs")),
+    };
+    Ok(OpenGrantBound {
+        per_window,
+        window_secs,
+        lifetime_secs,
+    })
+}
+
+/// The refusal for a token whose role holds more than the role
+/// `caller_roles.unknown_key.token` names.
+pub const ADMISSION_TOKEN_ROLE_BEYOND_CEILING: &str = "admission_token_role_beyond_ceiling";
+/// The refusal for a token minted or claimed on a node whose
+/// `caller_roles.unknown_key.token` is `null`.
+pub const ADMISSION_TOKEN_PATH_CLOSED: &str = "admission_token_path_closed";
+
+/// The first entry of `role` that `ceiling` does not hold, compared entry to
+/// entry as a passed-on holding is: its name, scope, resources and
+/// conditions must be covered by one ceiling entry, and an entry that may be
+/// passed on needs a ceiling entry that may be too. `None`: `role` holds no
+/// more than `ceiling`.
+pub fn entry_beyond_ceiling<'r>(
+    ceiling: &Role,
+    role: &'r Role,
+) -> Option<&'r crate::role::RoleCapability> {
+    use crate::issuer_chain::{Holding, issuer_holds};
+    // The comparison judges a scope `own` against an issuer's identity; one
+    // identity stands for both sides, so `own` covers `own` and nothing else
+    // does.
+    let identity: PrincipalId = format!("pid:v1:{}", "0".repeat(64))
+        .parse()
+        .expect("a well-formed principal id");
+    let holding = |capability: &crate::role::RoleCapability, pass_on: bool| Holding {
+        capability: capability.name.clone(),
+        scope: capability.scope.for_check(),
+        resources: None,
+        conditions: capability.conditions.clone(),
+        pass_on,
+        max_hops: capability.max_hops,
+    };
+    let held: Vec<Holding> = ceiling
+        .capabilities
+        .iter()
+        .map(|capability| holding(capability, true))
+        .collect();
+    let passable: Vec<Holding> = ceiling
+        .capabilities
+        .iter()
+        .filter(|capability| capability.pass_on)
+        .map(|capability| holding(capability, true))
+        .collect();
+    role.capabilities.iter().find(|capability| {
+        let mut passed = holding(capability, true);
+        if passed.scope == Scope::Own {
+            passed.scope = Scope::NamedOwners(vec![identity.clone()]);
+        }
+        !issuer_holds(&identity, &held, &passed)
+            || (capability.pass_on && !issuer_holds(&identity, &passable, &passed))
+    })
+}
+
 /// Every role the node's `caller_roles` policy names, read now: a role a
 /// field names that the node does not install, or whose item does not read,
 /// is refused `caller_role_unknown`, naming the field and the role, so a node
-/// never runs with a caller role it cannot judge.
+/// never runs with a caller role it cannot judge. The role named under
+/// `unknown_key.open` must also state its [`OpenGrantBound`].
 pub fn require_caller_roles_installed(
     engine: &Engine,
     policy: &crate::node_policy::sections::caller_roles::CallerRolesPolicy,
     node_fingerprint: &str,
 ) -> anyhow::Result<()> {
     for (field, name) in policy.named_roles() {
-        Role::read_live(engine, name, node_fingerprint).map_err(|refusal| {
+        let role = Role::read_live(engine, name, node_fingerprint).map_err(|refusal| {
             anyhow::anyhow!(
                 "{CALLER_ROLE_UNKNOWN}: node caller_roles policy `{field}` names role \
                  `{name}`, which this node cannot read: {}: {refusal}",
                 refusal.code()
             )
         })?;
+        if field == "unknown_key.open" {
+            open_grant_bound(&role)?;
+        }
     }
     Ok(())
 }

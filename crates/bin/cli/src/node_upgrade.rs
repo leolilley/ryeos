@@ -3354,9 +3354,10 @@ pub(crate) fn report_refusal(console: &crate::tty::Console, refusal: &Refusal) -
     name = "ryeos node upgrade",
     about = "Plan the upgrade of an existing node to newly installed binaries and bundles.",
     long_about = "Observes a node with read-only detectors and prints the ordered commands that bring it onto the newly installed binaries and bundle tree, with a plan digest. Nothing is changed. Pass the digest back with --confirm to apply the plan: the steps a node user can run (init, execution-history reset, allow-restart, doctor) run in order through their own verbs, and the apply stops at the first step that needs administrator rights, printing it and every later step as exact commands to run; re-run the dry run afterwards, since nothing is remembered between runs. The apply refuses while a daemon is running and never stops or starts one. A policy replacement names each changed operator section that is wider than the shipped profile or has no judge in --keep-section or --reset-section; the apply refuses until each is named. A plan that resets execution history needs --reset-execution-history; one whose init replaces the policy generation or the substrate identity needs --replace-node-policy-generation or --replace-substrate-identity.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct NodeUpgradeArgs {
+pub(crate) struct NodeUpgradeArgs {
     /// Bundle tree to install from. Defaults to the bundle tree beside the
     /// running binary (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
     #[arg(long)]
@@ -3726,6 +3727,10 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
     let Some(verb_argv) = step.argv.get(1..).filter(|argv| !argv.is_empty()) else {
         anyhow::bail!("the step has no command line");
     };
+    // The step names its node with `--app-root`; the steps' own verbs read
+    // no more of the context than that.
+    let app_root = crate::help_source::explicit_app_root(verb_argv)
+        .unwrap_or_else(crate::lifecycle_commands::default_app_root);
     // A verb that is a package command item (init, start, stop, node host
     // setup) runs through its item, as the dispatcher would run it on a node.
     if crate::package_dispatch::run_package_resolved(
@@ -3733,6 +3738,7 @@ async fn run_step(step: &Step, console: &crate::tty::Console) -> Result<()> {
         &crate::help_source::load_installed_package_commands(),
         crate::package_dispatch::NodePresence::Present,
         crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        &crate::package_dispatch::CommandContext::new(&app_root, None),
         console,
     )
     .map_err(anyhow::Error::new)?

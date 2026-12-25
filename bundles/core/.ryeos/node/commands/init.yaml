@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-25T10:46:39Z:6cc7880506ccfb3031f86ed75bac2a9b94d518193e862b6dc9956dcec50994f2:ed25519.BxS9WlwxdOdNldJgODFau1YXT3BqzU2/QfN6J7WRqR+Ahyy/7nMSD4XDPuvnNjVEqjBbiMjVF/gOo1CjQARUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T22:42:08Z:45bc563061682cc2095139846cbff5470f34eec949fb225b858e025b181935c5:ed25519.Ihq0wCeS6I17nsx5nwOSDb3RMHwr5NWWn8SllZJX/giGjmO9v3HJVXFmWFR4CfG4ikgzJGxh8FYunFhYakqUBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [init]
 description: Initialize ryeos with an interactive first-contact ceremony
 help:
@@ -60,6 +60,7 @@ dispatch:
   kind: local_handler
   handler: lifecycle_init
   resolve: package
+  availability: any
   no_node_tokens:
     - []
   settings:

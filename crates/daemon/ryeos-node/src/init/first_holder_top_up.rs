@@ -157,11 +157,34 @@ pub fn apply(
         .map(|addition| addition.capability.clone())
         .collect();
     let signed = TopUpStatement::new(&holder, &plan.replaces, capabilities)?.sign(holder_key)?;
+    // An act carries the window the log's head states, so only a node whose
+    // log has no head yet needs the policy's: the top-up's entry then starts
+    // the log. When the policy does not load, the refusal names why.
+    let has_head = ryeos_node_runtime::authority_log::AuthorityLog::open_read(
+        app_root,
+        &node_key.public_key(),
+    )
+    .is_ok_and(|log| log.head().is_some());
+    let policy = if has_head {
+        None
+    } else {
+        Some(
+            ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy::load_offline(
+                app_root, node,
+            )
+            .map(|policy| policy.retention()),
+        )
+    };
+    let (retention, policy_error) = match policy {
+        Some(Ok(retention)) => (Some(retention), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
+    };
     Applier {
         app_root,
         held,
         node_key,
-        retention: None,
+        retention: retention.as_ref(),
         now: lillux::time::unix_secs_now(),
     }
     .extend_first_holder_grant(
@@ -169,7 +192,12 @@ pub fn apply(
         &crate::offline_operation::authorized_keys_dir(app_root),
         &signed,
     )
-    .map_err(|refusal| anyhow::anyhow!("{refusal}"))
+    .map_err(|refusal| match policy_error {
+        Some(cause) => {
+            anyhow::anyhow!("{refusal}; the node's authority log policy did not load: {cause:#}")
+        }
+        None => anyhow::anyhow!("{refusal}"),
+    })
     .context("add the first holder's capabilities")?;
     Ok(signed)
 }

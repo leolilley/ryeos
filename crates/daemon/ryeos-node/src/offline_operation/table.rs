@@ -819,11 +819,14 @@ static OPERATIONS: &[OperationSpec] = &[
         expected_result: &[],
         required_expected_result: &[],
         validate_request: arguments_of::<handlers::EmptyArguments>,
-        handler: Handler::EffectThenReceipt(handlers::reissue_registrations),
+        handler: Handler::ReceiptThenEffect {
+            prepare: crate::registrations_reissue::prepare,
+            effect: crate::registrations_reissue::effect,
+        },
         recovery: Recovery {
-            record: "the re-signed registration files themselves",
+            record: "the re-signed registration files and the completion successor naming their digests",
             rerun: Rerun::ConvergesOverEffect,
-            why: "a registration already under the new root is left alone, so a second run re-signs nothing",
+            why: "the same request plans the same bytes and the same successor: a registration already under the new root is left alone, a link staged by a killed run is finished, and a head that already is the successor changes nothing",
         },
     },
     OperationSpec {

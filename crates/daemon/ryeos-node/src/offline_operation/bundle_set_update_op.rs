@@ -219,6 +219,54 @@ fn grant_position(
         .map(|(seq, envelope_hash)| GrantPosition { seq, envelope_hash }))
 }
 
+/// The signer's key and where the authority log records their grant, for a
+/// proof the node writes into a successor completion. Plain errors: the
+/// request was already admitted by the one check.
+pub(crate) fn signer_proof(
+    ctx: &HandlerContext<'_>,
+) -> Result<crate::init::reissue_completion::SignerProof> {
+    let node_key = ctx.node.signing_key().public_key();
+    let body = ctx.request;
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &body.signer_fingerprint,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+    )?
+    .context("the signer holds no grant")?;
+    ctx.signed
+        .verify_signature(&grant.public_key)
+        .context("the request does not verify under the signer's grant key")?;
+    let grant_digest = body.signer_grant_digest.as_deref().ok_or_else(|| {
+        HandlerRefusal::error(
+            SIGNER_GRANT_DIGEST_MISSING,
+            "the request names no grant digest",
+        )
+    })?;
+    let Some(grant_position) = grant_position(ctx.app_root, &node_key, grant_digest)? else {
+        return Err(HandlerRefusal::error(
+            SIGNER_GRANT_UNRECORDED,
+            "the signer's grant digest is not in the authority log, so the completion the \
+             operation writes could not name where it stood. A grant issued while the node was \
+             running is not logged and cannot sign this yet; sign the request with a key whose \
+             grant `ryeos init` or an offline grant operation issued, or, for the first \
+             holder, add the missing capabilities first with `ryeos init \
+             --confirm-first-holder-scope-additions <digest>`, which writes the grant again \
+             and logs it",
+        ));
+    };
+    Ok(crate::init::reissue_completion::SignerProof {
+        public_key: grant.public_key.to_tagged_string(),
+        grant_position,
+    })
+}
+
+/// The stable code of an operation that writes a completion successor for a
+/// signer whose grant the authority log does not hold.
+pub const SIGNER_GRANT_UNRECORDED: &str = "completion_signer_grant_unrecorded";
+
+/// The stable code of such an operation whose request names no grant digest.
+pub const SIGNER_GRANT_DIGEST_MISSING: &str = "completion_signer_grant_digest_missing";
+
 fn require_grant_digest(body: &super::contract::RequestBody) -> Result<&str> {
     body.signer_grant_digest.as_deref().ok_or_else(|| {
         HandlerRefusal::error(
