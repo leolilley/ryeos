@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T05:16:30Z:ca57edb60a1c87e738cb1c96d3d302fd0201710decc8c13ccd4877abcc3ea072:ed25519.Pj9B4EwAXK2smDhK0u5Z+gyM8c0tvcn9PihhS3uvcgB46gyXbRG+2vXRzDaCzQNSxr1CIQL4oKwf3MKvt7JlAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T05:46:43Z:355394e16b5e0636b136cbb0538ae45a6d0800e7edcc649ff8b11895246deb8a:ed25519.VKcUBO7wtFhhO7dyzR54ynsv/EZl1sdx0Kd0Ha/CKksmjPt6NBqBpVDr8nXEiqRlYW9WJ7yY31Qr8BLHRSplCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -41,6 +41,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
+# shellcheck source=../lib/node-sign.sh
+. "$here/../lib/node-sign.sh"
 
 role="proof-member"
 leaver="proof-leaver"
@@ -86,53 +88,13 @@ print(f"{pid}@{started}" if pid is not None else "unknown")
 PY
 }
 
-# node_sign MODE PATH [BODY-FILE]: sign as the node signs a file: one leading
-# `#` line over the body's SHA-256 hex. MODE grant: add the role to the grant
-# at PATH and sign it again. MODE role: write BODY-FILE to PATH, signed.
+# node_sign role PATH BODY-FILE: write BODY-FILE to PATH signed as the node
+# signs an item (lib/node-sign.sh).
 node_sign() {
-    python3 -I - "$node_pem" "$work" "$role" "$@" 2>"$work/sign.err" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
-node_pem, work, role, mode, path = sys.argv[1:6]
-text = open(node_pem).read()
-der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
-at = der.find(bytes.fromhex("04220420"))
-if at < 0:
-    sys.exit("the node key is not an Ed25519 PKCS#8 key")
-# The node writes PKCS#8 v2, which this runner's OpenSSL does not read; the
-# same seed is rewritten as PKCS#8 v1.
-v1 = bytes.fromhex("302e020100300506032b657004220420") + der[at + 4:at + 36]
-pem = f"{work}/node.pem"
-with open(pem, "w") as out:
-    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
-public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
-                        capture_output=True, check=True).stdout[-32:]
-node_fp = hashlib.sha256(public).hexdigest()
-if mode == "grant":
-    signature_line, body = open(path).read().split("\n", 1)
-    if not signature_line.startswith("# ryeos:signed:") or not signature_line.endswith(node_fp):
-        sys.exit("the grant file is not signed by the node key")
-    if body.count("\nroles = []\n") != 1:
-        sys.exit("the grant does not name an empty role list")
-    body = body.replace("\nroles = []\n", f'\nroles = ["{role}"]\n')
-else:
-    body = open(sys.argv[6]).read()
-digest = hashlib.sha256(body.encode()).hexdigest()
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-# The signature covers the digest of the line's payload for the item domain
-# (lillux `signature::envelope`): domain, time, content hash, key and tag.
-payload = f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n"
-message_text = hashlib.sha256(payload.encode()).hexdigest()
-with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(message_text.encode())
-    message.flush()
-    signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
-                               capture_output=True, check=True).stdout
-line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
-with open(path, "w") as out:
-    out.write(line + "\n" + body)
-PY
+    node_sign_body "$node_pem" "$work" "$2" "$3" 2>"$work/sign.err"
 }
 
+# write_role NAME BODY: the role NAME in the node's own space.
 write_role() {
     mkdir -p "$role_dir"
     printf '%s' "$2" >"$work/role.yaml"

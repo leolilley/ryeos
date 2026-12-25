@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:211ca543fc729c95adf72f7b38eb938f439945035f0b347ceb14362458178890:ed25519./4BxCrO6fAUyFfsoM+Q7KmQaRi+m6wtGYbvWJvPofnSVbpPeEiIFFlwR41yxS2yIQ9I5r+8sa/dF2vlqdY7yDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T05:46:43Z:1635c39642559f6e7dc3a137b3985c17b7c351dd57f62b4122cf664eaca9a539:ed25519.g74iS7fM7OSf1wufgDJ2g71Poi93TCTaLg88yY6SXOXfrgOV1RzVFWOSQ2GWwykSU2tFGG0Afh1toeySovwhCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -35,6 +35,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
+# shellcheck source=../lib/node-sign.sh
+. "$here/../lib/node-sign.sh"
 
 service="trust/list"
 auth_dir="$app_root/.ryeos/node/auth/authorized_keys"
@@ -51,44 +53,17 @@ fingerprint_of() {
 }
 
 # node_sign grant PATH: require local_socket in the grant at PATH and sign it
-# again as the node signs a grant file.
+# again as the node signs a grant file (lib/node-sign.sh).
 node_sign() {
-    python3 -I - "$node_pem" "$work" "-" "$@" 2>"$work/sign.err" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
-node_pem, work, role, mode, path = sys.argv[1:6]
-text = open(node_pem).read()
-der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
-at = der.find(bytes.fromhex("04220420"))
-if at < 0:
-    sys.exit("the node key is not an Ed25519 PKCS#8 key")
-# The node writes PKCS#8 v2, which this runner's OpenSSL does not read; the
-# same seed is rewritten as PKCS#8 v1.
-v1 = bytes.fromhex("302e020100300506032b657004220420") + der[at + 4:at + 36]
-pem = f"{work}/node.pem"
-with open(pem, "w") as out:
-    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
-public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
-                        capture_output=True, check=True).stdout[-32:]
-node_fp = hashlib.sha256(public).hexdigest()
-if mode == "grant":
-    signature_line, body = open(path).read().split("\n", 1)
-    if not signature_line.startswith("# ryeos:signed:") or not signature_line.endswith(node_fp):
-        sys.exit("the grant file is not signed by the node key")
-    if body.count("\nconditions = []\n") != 1:
-        sys.exit("the grant does not name an empty condition list")
-    body = body.replace("\nconditions = []\n", '\nconditions = [{ fact = "local_socket" }]\n')
-else:
-    body = open(sys.argv[6]).read()
-digest = hashlib.sha256(body.encode()).hexdigest()
-with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
-    message.flush()
-    signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
-                               capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
-with open(path, "w") as out:
-    out.write(line + "\n" + body)
+    python3 -I - "$2" "$work/body.tmp" 2>"$work/sign.err" <<'PY' && node_sign_body "$node_pem" "$work" "$2" "$work/body.tmp" 2>>"$work/sign.err"
+import sys
+path, out = sys.argv[1:3]
+signature_line, body = open(path).read().split("\n", 1)
+if not signature_line.startswith("# ryeos:signed:"):
+    sys.exit("the grant file is signed by no one")
+if body.count("\nconditions = []\n") != 1:
+    sys.exit("the grant does not name an empty condition list")
+open(out, "w").write(body.replace("\nconditions = []\n", '\nconditions = [{ fact = "local_socket" }]\n'))
 PY
 }
 

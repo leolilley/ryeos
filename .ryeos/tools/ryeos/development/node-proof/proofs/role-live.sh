@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:20Z:852356c8db7f5ce1fec37b749f2767b7807077ae7bf709d02d6e13664c95708b:ed25519.Ammi+rlzf8XN5HhcrTE/m2syqGIGXXDsLKRoaPDRr5Ux2+fcngqZslld1RlJdYK4KU/JfTw7ahaumOeBqgShBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T05:46:43Z:b2b0f2a97a93949002b1ee2536535a326ad0a7e6e4aaaff7872a9ba5b85ac44a:ed25519.9bb2d4fbRBriFDxU2jq/TCWyUCcmApzlUX+DKxVKkquQtRxUmWiJItTaDx2s2B3rSHN0Agc6buFaRv8tSVWmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -40,6 +40,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 # shellcheck source=../lib/member.sh
 . "$here/../lib/member.sh"
+# shellcheck source=../lib/node-sign.sh
+. "$here/../lib/node-sign.sh"
 
 role="proof-reader"
 covered="trust/list"
@@ -85,47 +87,10 @@ print(f"{pid}@{started}" if pid is not None else "unknown")
 PY
 }
 
-# node_sign MODE PATH [BODY-FILE]: sign as the node signs a file: one leading
-# `#` line over the body's SHA-256 hex. MODE grant: add the role to the grant
-# at PATH and sign it again. MODE role: write BODY-FILE to PATH, signed.
+# node_sign role PATH BODY-FILE: write BODY-FILE to PATH signed as the node
+# signs an item (lib/node-sign.sh).
 node_sign() {
-    python3 -I - "$node_pem" "$work" "$role" "$@" 2>"$work/sign.err" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
-node_pem, work, role, mode, path = sys.argv[1:6]
-text = open(node_pem).read()
-der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
-at = der.find(bytes.fromhex("04220420"))
-if at < 0:
-    sys.exit("the node key is not an Ed25519 PKCS#8 key")
-# The node writes PKCS#8 v2, which this runner's OpenSSL does not read; the
-# same seed is rewritten as PKCS#8 v1.
-v1 = bytes.fromhex("302e020100300506032b657004220420") + der[at + 4:at + 36]
-pem = f"{work}/node.pem"
-with open(pem, "w") as out:
-    out.write("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(v1).decode() + "\n-----END PRIVATE KEY-----\n")
-public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"],
-                        capture_output=True, check=True).stdout[-32:]
-node_fp = hashlib.sha256(public).hexdigest()
-if mode == "grant":
-    signature_line, body = open(path).read().split("\n", 1)
-    if not signature_line.startswith("# ryeos:signed:") or not signature_line.endswith(node_fp):
-        sys.exit("the grant file is not signed by the node key")
-    if body.count("\nroles = []\n") != 1:
-        sys.exit("the grant does not name an empty role list")
-    body = body.replace("\nroles = []\n", f'\nroles = ["{role}"]\n')
-else:
-    body = open(sys.argv[6]).read()
-digest = hashlib.sha256(body.encode()).hexdigest()
-with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
-    message.flush()
-    signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
-                               capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
-with open(path, "w") as out:
-    out.write(line + "\n" + body)
-PY
+    node_sign_body "$node_pem" "$work" "$2" "$3" 2>"$work/sign.err"
 }
 
 write_role() {
@@ -155,29 +120,31 @@ expect() {
 
 make_key holder
 make_key plain
-op authorize-client --custody file --public-key "$(public_key_b64 holder)" \
-    --scopes "ryeos.execute.service.$direct" --label role-live-holder \
-    >"$work/holder.grant.json" 2>"$work/holder.grant.err" \
-    || { note "FAIL authorizing the holder: $(tail -c 400 "$work/holder.grant.err")"; exit 1; }
 op authorize-client --custody file --public-key "$(public_key_b64 plain)" \
     --scopes "ryeos.execute.service.$covered" --label role-live-plain \
     >"$work/plain.grant.json" 2>"$work/plain.grant.err" \
     || { note "FAIL authorizing the plain key: $(tail -c 400 "$work/plain.grant.err")"; exit 1; }
-holder_file="$auth_dir/$(fingerprint_of holder).toml"
-[[ -f "$holder_file" ]] || { note "FAIL no grant file for the holder at $holder_file"; exit 1; }
 
 write_role "capabilities:
   - name: ryeos.execute.service.$covered
     scope: any
 expiry_required: false
 "
-if stopped node_sign grant "$holder_file"; then
-    note "the holder's grant names role $role (rewritten on the stopped node)"
-else
-    note "FAIL naming the role in the holder's grant: $(tail -c 600 "$work/sign.err")"
-    exit 1
-fi
-grep -qx "roles = \[\"$role\"\]" "$holder_file" || { note "FAIL the grant names no role"; exit 1; }
+# The holder is admitted by a one-time token for the role and claims it with
+# its own key: a grant that names a role is issued naming it, never rewritten
+# to name one afterwards (a passed-on grant names no role).
+holder_file="$auth_dir/$(fingerprint_of holder).toml"
+op admission-token --class local_client --role "$role" \
+    --scopes "ryeos.execute.service.$direct" --label role-live-holder --ttl-secs 600 \
+    >"$work/holder.token.json" 2>"$work/holder.token.err" \
+    || { note "FAIL minting the holder's token: $(tail -c 400 "$work/holder.token.err")"; exit 1; }
+RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/holder.pem" timeout 120 \
+    "$ryeos" admission claim --token-file "$work/holder.token.json" --custody file \
+    >"$work/holder.claim.json" 2>"$work/holder.claim.err" </dev/null \
+    || { note "FAIL the holder claiming its token: $(tail -c 400 "$work/holder.claim.err")"; exit 1; }
+[[ -f "$holder_file" ]] || { note "FAIL no grant file for the holder at $holder_file"; exit 1; }
+note "the holder is admitted with role $role"
+grep -q "$role" "$holder_file" || { note "FAIL the grant names no role"; exit 1; }
 
 pid_before="$(daemon_pid)"
 expect "the role gives trust/list" holder "$covered" admit
