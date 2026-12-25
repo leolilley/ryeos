@@ -288,19 +288,8 @@ fn build_quick_help(help: &crate::help_source::HelpCommands) -> crate::tty::Docu
             .row("ryeos commands", "Print the exhaustive command reference"),
     );
     let mut lifecycle = crate::tty::Section::named("lifecycle");
-    lifecycle.rows = crate::lifecycle_commands::local_command_descriptors()
-        .iter()
-        .filter(|descriptor| {
-            !matches!(
-                descriptor.tokens,
-                ["help"] | ["help", "--all"] | ["commands"]
-            )
-        })
-        .map(|descriptor| {
-            crate::tty::Row::key_value(descriptor.tokens.join(" "), descriptor.summary)
-        })
-        .collect();
-    lifecycle.rows.splice(0..0, package_rows(help));
+    lifecycle.rows = package_rows(help);
+    lifecycle.rows.extend(built_in_lifecycle_rows());
     document.sections.push(lifecycle);
     if let Some(section) = refused_section(help) {
         document.sections.push(section);
@@ -343,6 +332,22 @@ pub(crate) fn names_package_command(
         .refused
         .iter()
         .any(|item| item.tokens.iter().any(|spelling| spelling == tokens))
+}
+
+/// The built-in lifecycle commands this binary runs itself, without the help
+/// verbs: both help screens list them, with or without an install.
+fn built_in_lifecycle_rows() -> impl Iterator<Item = crate::tty::Row> {
+    crate::lifecycle_commands::local_command_descriptors()
+        .iter()
+        .filter(|descriptor| {
+            !matches!(
+                descriptor.tokens,
+                ["help"] | ["help", "--all"] | ["commands"]
+            )
+        })
+        .map(|descriptor| {
+            crate::tty::Row::key_value(descriptor.tokens.join(" "), descriptor.summary)
+        })
 }
 
 fn package_rows(help: &crate::help_source::HelpCommands) -> Vec<crate::tty::Row> {
@@ -420,10 +425,11 @@ fn build_top_level_help(
     document.sections.push(usage);
     let mut lifecycle = crate::tty::Section::named("lifecycle");
     lifecycle.rows = package_rows(help);
-    lifecycle.rows.extend([crate::tty::Row::key_value(
+    lifecycle.rows.extend(built_in_lifecycle_rows());
+    lifecycle.rows.push(crate::tty::Row::key_value(
         "node host retire",
         "Retire a stopped node's host service, or every orphaned one",
-    )]);
+    ));
     document.sections.push(lifecycle);
     if let Some(section) = refused_section(help) {
         document.sections.push(section);

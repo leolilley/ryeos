@@ -45,7 +45,7 @@ pub struct HelpCommands {
 }
 
 impl HelpCommands {
-    fn builtin_only() -> Self {
+    pub(crate) fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
             refused: Vec::new(),
