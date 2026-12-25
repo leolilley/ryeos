@@ -50,9 +50,10 @@ struct Signing {
     name = "ryeos registry add",
     about = "Queue the signed request that pins a registry at the node's next start",
     long_about = "Signs a `node.registry.pin` request with this node's operator key and queues it. Nothing changes now. At its next start the node writes a node-signed pin record for the registry: its base URL and the fingerprint of the node key that signs its published index. `ryeos pull <bundle>@<version> --from <name>` then resolves names through that index. A pin grants nothing: the publisher pin and the node key still bind every pulled byte. Adding a name that is already pinned replaces its record.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct AddArgs {
+pub(crate) struct AddArgs {
     /// The registry's name on this node: 1 to 64 letters, digits, '-', '_' or
     /// '.', not starting with '.'.
     name: String,
@@ -73,9 +74,10 @@ struct AddArgs {
     name = "ryeos registry remove",
     about = "Queue the signed request that unpins a registry at the node's next start",
     long_about = "Signs a `node.registry.unpin` request with this node's operator key and queues it. Nothing changes now. At its next start the node removes the registry's pin record; removing a name that is not pinned converges. The index high-water the node kept for the registry stays, so pinning the same name again never accepts an older index.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RemoveArgs {
+pub(crate) struct RemoveArgs {
     /// The pinned registry's name.
     name: String,
 

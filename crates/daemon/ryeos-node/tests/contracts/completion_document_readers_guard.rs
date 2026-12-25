@@ -25,6 +25,12 @@ const READERS: &[(&str, &str)] = &[
         "crates/daemon/ryeos-node/src/init/completion_chain.rs",
         "typed chain",
     ),
+    // The re-issue's successor: built from the head's own typed link and
+    // written through the chain's staging, so it carries no field of its own.
+    (
+        "crates/daemon/ryeos-node/src/init/reissue_completion.rs",
+        "typed chain",
+    ),
     // A digest of the file's bytes for the precondition fact.
     (
         "crates/daemon/ryeos-node/src/offline_operation/facts.rs",

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-22T11:37:33Z:588abf85437673400c8b8a4138ae39def1621bdcf8d750b3a6e013ad27526e78:ed25519.jsBBzJBCRhSKg7DMr7zabdhRYd1dAApbUK2WbaRB4YyeJ4aPASbC8wSWHHdZT3IqZn8kId6eXZJ6VxFeZWHODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T23:40:58Z:64fbf619e8b179c9ab4102a7f3ba6188e00eb42317da73f1aa3b93ff57bf9cf7:ed25519.CLoTqp3UqhfCV+DAewE0Wsfl6+UVrKak08mMNH7lBEQmlrv8unubsRvR2eh8K/OYXdc6sdv6fcnLBUQYiGP7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [node, host, setup]
 description: Provision one administrator-owned local hosted-worker service
 help:
@@ -39,3 +39,4 @@ dispatch:
   kind: local_handler
   handler: lifecycle_node_host_setup
   resolve: package
+  availability: any

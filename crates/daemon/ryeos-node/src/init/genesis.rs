@@ -525,7 +525,7 @@ pub fn log_fixture_genesis(
     app_root: &Path,
     node_key: &Ed25519SigningKey,
     node: (&PrincipalId, &str),
-    holder: (&PrincipalId, &str),
+    holders: &[(&PrincipalId, &str)],
     retention: &ryeos_node_runtime::authority_log::trim::Retention,
 ) -> Result<()> {
     let genesis = NodeGenesis {
@@ -535,12 +535,15 @@ pub fn log_fixture_genesis(
             key: format!("fp:{}", node.1),
             role: "node".to_owned(),
         },
-        holders: vec![GenesisHolder {
-            identity: holder.0.clone(),
-            key: format!("fp:{}", holder.1),
-            role: "first-holder".to_owned(),
-            custody: KeyCustody::NodeVolumeFile,
-        }],
+        holders: holders
+            .iter()
+            .map(|holder| GenesisHolder {
+                identity: holder.0.clone(),
+                key: format!("fp:{}", holder.1),
+                role: "first-holder".to_owned(),
+                custody: KeyCustody::NodeVolumeFile,
+            })
+            .collect(),
     };
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(app_root),
@@ -752,12 +755,29 @@ pub(crate) fn require_caller_roles_body_installed(
     use ryeos_node_runtime::node_policy::sections::caller_roles;
     let policy = caller_roles::read(body)?;
     for (field, role) in policy.named_roles() {
-        if installed_role_path(app_root, role)?.is_none() {
+        let Some(path) = installed_role_path(app_root, role)? else {
             bail!(
                 "{}: node caller_roles policy `{field}` names role `{role}`, which no installed \
                  bundle provides",
                 ryeos_node_runtime::role_gate::CALLER_ROLE_UNKNOWN
             );
+        };
+        if field == "unknown_key.open" {
+            // A role a key gets by asking must bound those grants; the
+            // signature was judged when the bundle was installed.
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("read role item {}", path.display()))?;
+            let body: serde_yaml::Value = serde_yaml::from_str(
+                &text
+                    .lines()
+                    .filter(|line| !line.starts_with("# ryeos:signed:"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .with_context(|| format!("parse role item {}", path.display()))?;
+            let parsed = ryeos_node_runtime::role::Role::parse(role, &body)
+                .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?;
+            ryeos_node_runtime::role_gate::open_grant_bound(&parsed)?;
         }
     }
     Ok(())

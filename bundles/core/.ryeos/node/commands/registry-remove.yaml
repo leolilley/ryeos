@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:68837ef485e6605c07e89a3d3362e8c93977085e14a4ee58d6168dbd084eb285:ed25519.UrfUoVRbWcyuvinM9YYpgs9aUB5Dr1hQnGcP7m93w71bO8y2Ki9Lpy4sgltBQDwiWlTmrK2Wm7ypVrrFp9ZZCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [registry, remove]
+description: "Queue the signed request that unpins a registry at the node's next start"
+help:
+  usage: "ryeos registry remove [OPTIONS] <NAME>"
+  examples:
+    - "ryeos registry remove"
+  options:
+    - flag: --signing-key
+      summary: "The operator signing key (PKCS#8 PEM). Defaults to the operator key under the app root"
+    - flag: --lifetime-minutes
+      summary: "How long the request stays valid, in minutes. Defaults to the node's recorded default; at most its recorded maximum"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_registry_remove
+  resolve: package
+  availability: any

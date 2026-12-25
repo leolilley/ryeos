@@ -579,6 +579,10 @@ covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/native_capacity/account.rs", "crates/engine/ryeos-engine/src/authority/trust/acting_operator.rs"]
 authority = true
 
+[tests.reissue_registrations_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/registrations_reissue.rs", "crates/bin/cli/src/reissue_registrations_command.rs"]
+
 [tests.first_holder_top_up_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/first_holder_top_up.rs", "crates/engine/ryeos-node-runtime/src/act_applier/top_up.rs"]

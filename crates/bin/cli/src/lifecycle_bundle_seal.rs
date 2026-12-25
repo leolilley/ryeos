@@ -51,9 +51,10 @@ pub(crate) enum SealError {
     name = "ryeos bundle seal",
     about = "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document",
     long_about = "Generates a publisher key in memory, signs the bundle source tree at --source (and rebuilds its binary manifest) and the init profile at --profile with it, writes the matching PUBLISHER_TRUST.toml to --trust-out, and discards the key. The key is never written anywhere, so no one can sign for this publisher again: a changed byte in the sealed tree fails verification, and a rebuild seals under a new key. Put --trust-out inside the seed the node is born from; `ryeos init --trust-file` then pins it, and the seed's digest is what vouches for it. The verb reads no node: each --registry-root supplies kind schemas and parsers and its own PUBLISHER_TRUST.toml is the trust for them, and every root's publisher must be named with --registry-publisher fp:<hex> (the official publisher's needs no flag), exactly as for `ryeos bundle resign`. A source inside a node's state or installed bundles is refused.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SealArgs {
+pub(crate) struct SealArgs {
     /// The bundle source tree to seal.
     #[arg(long)]
     source: PathBuf,
@@ -67,8 +68,9 @@ struct SealArgs {
     #[arg(long)]
     trust_out: PathBuf,
 
-    /// The owner label written into the trust document.
-    #[arg(long, default_value = "sealed-seed")]
+    /// The owner label written into the trust document. Without it, the
+    /// seal item's `owner` setting.
+    #[arg(long)]
     owner: String,
 
     /// A dependency bundle root that supplies kind schemas and parsers, with
