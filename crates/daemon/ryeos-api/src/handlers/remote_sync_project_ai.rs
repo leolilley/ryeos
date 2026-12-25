@@ -52,6 +52,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         crate::remote::move_job::MoveKind::SyncAi,
         &req.remote,
         &binding.project_name,
+        crate::remote::move_job::checkout_identity(&state, &binding.local_project_path)?.as_ref(),
     )?;
     let outcome: Result<Value> = async {
         let client = RemoteClient::from_remote_cfg(&state, &remote_cfg)?;

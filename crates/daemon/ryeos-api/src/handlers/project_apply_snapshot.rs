@@ -1562,6 +1562,7 @@ fn create_apply_job(state: &AppState, operation: &ApplyOperation) -> Result<Sync
     }
     let job = state.state_store.with_state_db(|db| {
         db.create_sync_job(&NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(operation)?,
@@ -2982,6 +2983,7 @@ mod tests {
         let third_job_id = third_operation.job_id.clone();
         let insert_running_job = |operation: &ApplyOperation| {
             let job = ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: operation.job_id.clone(),
                 operation_type: APPLY_OPERATION_TYPE.to_owned(),
                 operation: serde_json::to_value(operation).unwrap(),
@@ -4453,6 +4455,7 @@ schedules:
             "00000000-0000-4000-8000-0000000000aa",
         );
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: operation.job_id.clone(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: serde_json::to_value(&operation).unwrap(),
@@ -4567,6 +4570,7 @@ schedules:
 
     fn insert_planned_job(state: &AppState, operation: &Value, job_id: &str, roots: Vec<String>) {
         let job = ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.to_owned(),
             operation_type: APPLY_OPERATION_TYPE.to_owned(),
             operation: operation.clone(),

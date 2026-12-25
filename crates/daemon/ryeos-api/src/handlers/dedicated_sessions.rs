@@ -3320,6 +3320,7 @@ async fn handoff_preflight(
                     job_id: Some(job_id.clone()),
                 },
                 &ryeos_state::NewSyncJob {
+                    project_identity: None,
                     job_id: job_id.clone(),
                     operation_type:
                         ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_PREFLIGHT_OPERATION
@@ -3415,6 +3416,7 @@ fn retain_preflight_read_grant(
     );
     state.state_store.with_state_db(|db| {
         db.create_sync_job(&ryeos_state::NewSyncJob {
+            project_identity: None,
             job_id: job_id.clone(),
             operation_type: PREFLIGHT_READ_GRANT_OPERATION.to_owned(),
             operation: json!({
@@ -3900,6 +3902,7 @@ async fn handoff(
         .create_worker_handoff_source_job(
             &prepared_transfer,
             &ryeos_state::NewSyncJob {
+                project_identity: None,
                 job_id: job_id.clone(),
                 operation_type: ryeos_app::worker_handoff::WORKER_SESSION_HANDOFF_OPERATION
                     .to_owned(),
@@ -13662,6 +13665,7 @@ mod tests {
             };
             let operation = status_handoff_operation(index, &chain_root_id);
             db.create_sync_job(&NewSyncJob {
+                project_identity: None,
                 job_id: format!("worker-handoff-target:{}", operation.operation_id),
                 operation_type: WORKER_SESSION_HANDOFF_OPERATION.to_owned(),
                 operation: operation.to_value().unwrap(),

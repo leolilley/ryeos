@@ -401,8 +401,13 @@ async fn execute_operation(
                 proposed.expected_local_head.clone(),
                 proposed.expected_remote_head.clone(),
             ]);
+            let project_identity = crate::remote::move_job::checkout_identity(
+                &state,
+                Path::new(&proposed.local_project_path),
+            )?;
             match state.state_store.with_state_db(|db| {
                 db.create_sync_job(&NewSyncJob {
+                    project_identity: project_identity.map(|identity| identity.to_string()),
                     job_id: job_id.clone(),
                     operation_type: OPERATION_TYPE.to_owned(),
                     operation: proposed.to_value()?,
