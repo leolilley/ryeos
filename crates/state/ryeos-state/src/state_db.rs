@@ -3577,6 +3577,7 @@ impl PinnedStateAuthority {
     /// Acquire the already-established shared CAS mutation guard relative to
     /// this exact pinned runtime authority. Ordinary publishers use this path
     /// so a renamed path cannot rebind their CAS/refs/recovery relationship.
+    #[track_caller]
     pub fn acquire_shared_guard(&self) -> anyhow::Result<crate::recovery::CasMutationGuard> {
         crate::recovery::CasMutationGuard::acquire_existing_shared_in_pinned_runtime(
             &self.runtime_directory,
@@ -3585,6 +3586,7 @@ impl PinnedStateAuthority {
 
     /// Acquire the SAME established pinned shared guard without renewing the
     /// caller's operation deadline. This bounds contention, not arbitrary I/O.
+    #[track_caller]
     pub fn acquire_shared_guard_until(
         &self,
         deadline: lillux::time::MonotonicDeadline,
@@ -3598,6 +3600,7 @@ impl PinnedStateAuthority {
     /// Acquire the exclusive CAS mutation guard relative to this exact runtime
     /// authority. Mutable maintenance may establish the lock anchor; strict
     /// read-only maintenance requires the anchor to already exist.
+    #[track_caller]
     pub fn acquire_exclusive_guard(
         &self,
         create_anchor: bool,
