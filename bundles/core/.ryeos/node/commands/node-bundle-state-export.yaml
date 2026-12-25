@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T01:39:48Z:b8f2b602c5d1e54bd01d5f10892d8c5ac6e6316e24b66655dae365678056b7f2:ed25519.LQoK5HW3+giIx59A4FLYh2j8lkgkFT3+I24I+UufxXVek3vRJkdZtIH/jw+woB3mW7SWTD1HYcHEu8Go7inWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-state, export]
+description: "Write a node-signed archive of a bundle's state home from a stopped node"
+help:
+  usage: "ryeos node bundle-state export [OPTIONS] --bundle <BUNDLE> --output <OUTPUT>"
+  examples:
+    - "ryeos node bundle-state export"
+  options:
+    - flag: --bundle
+      summary: "Bundle whose state to export"
+    - flag: --namespace
+      summary: "Export only this namespace"
+    - flag: --output
+      summary: "Absolute path of the archive to create"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_state_export
+  resolve: package
+  availability: any

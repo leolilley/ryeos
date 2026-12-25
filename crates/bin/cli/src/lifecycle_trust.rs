@@ -25,9 +25,10 @@ const DOCUMENT_MAX_BYTES: u64 = 16 * 1024;
     name = "ryeos trust pin",
     about = "Pin a signer key on a stopped node from a PUBLISHER_TRUST.toml",
     long_about = "Writes a node-signed signer record and a key event. The node must be stopped. A publisher defaults to bundle space for every kind; a project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct PinArgs {
+pub(crate) struct PinArgs {
     /// The signer's PUBLISHER_TRUST.toml.
     #[arg(long = "from")]
     from: PathBuf,
@@ -61,9 +62,10 @@ struct PinArgs {
     name = "ryeos trust scope",
     about = "Narrow or widen the scope of a pinned signer",
     long_about = "Replaces the spaces, kinds and projects a pinned signer may sign for. Flags left out keep the record's current values; give --project pid:v1:<owner>/<name> (or own:<name>) to replace the project list, or --any-project to clear it so the signer may sign for every project. A scope without project space carries no projects. An authoring key's scope does not decide trust (endorsements do), so for it the verb takes no scope flags and restores the authoring scope: project space, no kinds.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ScopeArgs {
+pub(crate) struct ScopeArgs {
     /// Fingerprint of the pinned signer.
     fingerprint: String,
 
@@ -103,9 +105,10 @@ fn scope_projects(args: &ScopeArgs, current: &[String]) -> Vec<String> {
 #[command(
     name = "ryeos trust retire",
     about = "Retire a pinned signer: it still verifies existing items",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RetireArgs {
+pub(crate) struct RetireArgs {
     fingerprint: String,
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -117,9 +120,10 @@ struct RetireArgs {
 #[command(
     name = "ryeos trust revoke",
     about = "Revoke a pinned signer: it verifies nothing, permanently",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct RevokeArgs {
+pub(crate) struct RevokeArgs {
     fingerprint: String,
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -132,9 +136,10 @@ struct RevokeArgs {
     name = "ryeos trust succeed",
     about = "Replace a pinned signer by the key named in a statement the old key signed",
     long_about = "The new key takes over the old record's role and scope and the old record is retired.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SucceedArgs {
+pub(crate) struct SucceedArgs {
     /// The signed succession statement.
     #[arg(long = "from")]
     from: PathBuf,
@@ -155,9 +160,10 @@ struct SucceedArgs {
     name = "ryeos trust succession-statement",
     about = "Write the statement that replaces a publisher key by a new one, signed by the old key",
     long_about = "Signs a ryeos/trust-succession/v1 statement naming the new public key with the old private key, and writes it to --out, which must not exist. The old key is taken from the file you name and must hash to --old-fingerprint; no node key or operator key is read, and no node is needed. A puller applies the statement with `ryeos trust succeed --from <file> --old <fingerprint>`.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SuccessionStatementArgs {
+pub(crate) struct SuccessionStatementArgs {
     /// The old publisher's private key file (PEM).
     #[arg(long = "old-key")]
     old_key: PathBuf,
@@ -259,9 +265,10 @@ const PRINCIPAL_RECORD_MAX_BYTES: u64 = 1024 * 1024;
     name = "ryeos trust principal pin",
     about = "Pin a principal record on a stopped node",
     long_about = "Verifies the record, shows the keys it names and the events the pin adds (revokes first), and writes a node-signed pin beside the record. --expect-head is the digest of the record's last event as the operator read it, written `sha256:<hex>` (a bare hex head is refused); a record with another head is refused. A pinned record may later be replaced only by one that extends it. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct PrincipalPinArgs {
+pub(crate) struct PrincipalPinArgs {
     /// The principal record file (JSON).
     #[arg(long = "record")]
     record: PathBuf,
@@ -282,9 +289,10 @@ struct PrincipalPinArgs {
     name = "ryeos trust principal unpin",
     about = "Withdraw the pinned record of a principal on a stopped node",
     long_about = "Writes a node-signed tombstone for the principal's pin. The pin cannot be put back. The node must be stopped.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct PrincipalUnpinArgs {
+pub(crate) struct PrincipalUnpinArgs {
     /// The principal, pid:v1:<hex>.
     principal: String,
 

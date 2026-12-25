@@ -45,7 +45,7 @@ pub struct HelpCommands {
 }
 
 impl HelpCommands {
-    fn builtin_only() -> Self {
+    pub(crate) fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
             refused: Vec::new(),
@@ -106,7 +106,8 @@ pub const NO_INSTALL_NOTE: &str = "Bundle commands, init, start, stop and node h
                                    CLI is installed.";
 
 /// The node help is explicitly pointed at, if any: the value of `--app-root`
-/// in `args`, else `RYEOS_APP_ROOT` when set and its directory is readable.
+/// in `args` before any `--`, else `RYEOS_APP_ROOT` when set and its
+/// directory is readable.
 /// Help never falls back to the default data directory, so with neither it
 /// has no node and node-backed features stay off.
 pub fn explicit_app_root(args: &[String]) -> Option<PathBuf> {
@@ -120,6 +121,10 @@ pub fn explicit_app_root_from(
 ) -> Option<PathBuf> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        // Past `--` every word is a value, as the verb's own parser reads it.
+        if arg == "--" {
+            break;
+        }
         if arg == "--app-root" {
             return iter.next().map(PathBuf::from);
         }
@@ -403,6 +408,10 @@ fn install_trust(share: &Path) -> Option<(ryeos_engine::trust::TrustStore, Optio
     ))
 }
 
+/// The reason, and the start of it, of a package item refused for declaring
+/// no availability.
+pub(crate) const AVAILABILITY_MISSING: &str = "command_item_availability_missing";
+
 fn verified_command(
     file: &lillux::PinnedRegularFile,
     section_dir: &Path,
@@ -419,6 +428,17 @@ fn verified_command(
         anyhow::bail!("command declares a path-owned `name` field");
     }
     let mut command: CommandDef = serde_json::from_value(verified.body().clone())?;
+    if let CommandDispatch::LocalHandler {
+        resolve: ryeos_runtime::CommandResolve::Package,
+        availability: None,
+        ..
+    } = &command.dispatch
+    {
+        anyhow::bail!(
+            "{AVAILABILITY_MISSING}: the item resolves from the package and declares no \
+             availability (node or any)"
+        );
+    }
     command.name = verified.context().id.clone();
     command.source_file = verified.path().to_path_buf();
     Ok((command, verified.signer_fingerprint().to_owned()))
@@ -497,6 +517,18 @@ mod tests {
             None
         );
         assert_eq!(explicit_app_root_from(&args(&["help"]), None), None);
+        assert_eq!(
+            explicit_app_root_from(&args(&["exec", "--", "--app-root", "/x"]), None),
+            None,
+            "a word past `--` is a value, not the flag"
+        );
+        assert_eq!(
+            explicit_app_root_from(
+                &args(&["x", "--app-root=/y", "--", "--app-root", "/x"]),
+                None
+            ),
+            Some(PathBuf::from("/y"))
+        );
         assert_eq!(
             without_app_root_flag(&args(&["help", "--app-root", "/x", "init"])),
             args(&["help", "init"])

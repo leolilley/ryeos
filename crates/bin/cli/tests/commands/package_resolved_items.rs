@@ -11,8 +11,8 @@ use lillux::crypto::Ed25519SigningKey;
 use ryeos_cli::error::CliError;
 use ryeos_cli::help_source::load_package_commands;
 use ryeos_cli::package_dispatch::{
-    BOOTSTRAP_HANDLERS, BootstrapHandler, NodePresence, PackageReads, dispatch_before_node,
-    dispatch_package_items, node_dir, run_package_resolved,
+    BOOTSTRAP_HANDLERS, BootstrapHandler, CommandContext, NodePresence, PackageReads,
+    dispatch_before_node, dispatch_package_items, node_dir, run_package_resolved,
 };
 use ryeos_cli::tty::Console;
 use ryeos_runtime::CommandDef;
@@ -61,12 +61,22 @@ fn install(share: &Path, items: &[(&str, String)]) {
 }
 
 fn item(tokens: &str, handler: &str, resolve: &str, extra: &str) -> String {
+    let availability = if resolve == "package" && !extra.contains("availability:") {
+        "  availability: any\n"
+    } else {
+        ""
+    };
     format!(
-        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: {handler}\n  resolve: {resolve}\n{extra}"
+        "tokens: [{tokens}]\ndescription: Demo\ndispatch:\n  kind: local_handler\n  handler: {handler}\n  resolve: {resolve}\n{availability}{extra}"
     )
 }
 
-fn probe(command: &CommandDef, tail: &[String], _: &Console) -> Result<Value, CliError> {
+fn probe(
+    command: &CommandDef,
+    tail: &[String],
+    _: &CommandContext<'_>,
+    _: &Console,
+) -> Result<Value, CliError> {
     Ok(json!({ "ran": command.name, "tail": tail }))
 }
 
@@ -74,7 +84,12 @@ const HANDLERS: &[BootstrapHandler] = &[BootstrapHandler {
     name: "probe",
     run: probe,
     install_publisher_only: false,
+    check_settings: |_| Ok(()),
 }];
+
+fn context() -> CommandContext<'static> {
+    CommandContext::new(Path::new("/nonexistent/app-root"), None)
+}
 
 fn console() -> Console {
     Console::detect(true)
@@ -135,6 +150,7 @@ fn with_a_node_whose_config_does_not_verify_the_package_item_runs_and_wins() {
     let app_root = damaged_node(home.path());
     let ran = dispatch_package_items(
         &app_root,
+        None,
         &args(&["demo", "boot", "--flag"]),
         &|| load_package_commands(share.path()),
         &FsOnly,
@@ -152,6 +168,7 @@ fn with_a_node_an_item_that_resolves_from_the_node_is_left_to_it() {
     let app_root = damaged_node(home.path());
     let ran = dispatch_package_items(
         &app_root,
+        None,
         &args(&["demo", "later"]),
         &|| load_package_commands(share.path()),
         &FsOnly,
@@ -166,22 +183,36 @@ fn with_a_node_an_item_that_resolves_from_the_node_is_left_to_it() {
 fn a_bare_command_names_the_first_run_item_only_with_no_node() {
     let share = package();
     let package = load_package_commands(share.path());
-    let with_none =
-        run_package_resolved(&[], &package, NodePresence::Absent, HANDLERS, &console()).unwrap();
+    let with_none = run_package_resolved(
+        &[],
+        &package,
+        NodePresence::Absent,
+        HANDLERS,
+        &context(),
+        &console(),
+    )
+    .unwrap();
     assert_eq!(with_none, Some(json!({ "ran": "demo-first", "tail": [] })));
     let alias = run_package_resolved(
         &args(&["hello", "x"]),
         &package,
         NodePresence::Absent,
         HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap();
     assert_eq!(alias, Some(json!({ "ran": "demo-first", "tail": ["x"] })));
     for rest in [Vec::new(), args(&["hello"])] {
-        let with_node =
-            run_package_resolved(&rest, &package, NodePresence::Present, HANDLERS, &console())
-                .unwrap();
+        let with_node = run_package_resolved(
+            &rest,
+            &package,
+            NodePresence::Present,
+            HANDLERS,
+            &context(),
+            &console(),
+        )
+        .unwrap();
         assert_eq!(
             with_node, None,
             "{rest:?} named an item with a node present"
@@ -193,6 +224,7 @@ fn a_bare_command_names_the_first_run_item_only_with_no_node() {
         &package,
         NodePresence::Present,
         HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap();
@@ -206,6 +238,7 @@ fn a_bare_command_with_no_node_goes_through_the_no_node_path_too() {
     let app_root = home.path().join("app");
     let ran = dispatch_before_node(
         &app_root,
+        None,
         &[],
         &|| load_package_commands(share.path()),
         &FsOnly,
@@ -240,6 +273,7 @@ fn a_tampered_package_item_is_refused_with_a_node_and_never_passed_on() {
         &package,
         NodePresence::Present,
         HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap_err();
@@ -251,6 +285,7 @@ fn a_tampered_package_item_is_refused_with_a_node_and_never_passed_on() {
         &package,
         NodePresence::Present,
         HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap();
@@ -284,6 +319,7 @@ fn the_stop_handler_refuses_an_item_without_its_wait_or_with_one_out_of_range() 
             &package,
             NodePresence::Present,
             BOOTSTRAP_HANDLERS,
+            &context(),
             &console(),
         )
         .unwrap_err();
@@ -329,6 +365,7 @@ fn the_init_handler_refuses_an_item_without_its_bundle_source_rule_or_with_an_un
             &package,
             NodePresence::Present,
             BOOTSTRAP_HANDLERS,
+            &context(),
             &console(),
         )
         .unwrap_err();
@@ -461,6 +498,7 @@ fn a_lifecycle_handler_runs_only_for_an_item_the_install_publisher_signed() {
         &package,
         NodePresence::Present,
         BOOTSTRAP_HANDLERS,
+        &context(),
         &console(),
     )
     .unwrap_err();
@@ -520,6 +558,7 @@ fn a_foreign_item_reusing_the_stop_items_name_is_refused_in_either_load_order() 
                 &package,
                 NodePresence::Present,
                 BOOTSTRAP_HANDLERS,
+                &context(),
                 &console(),
             )
             .unwrap_err();

@@ -1524,6 +1524,13 @@ enum PreflightCommandResolve {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PreflightNodeAvailability {
+    Node,
+    Any,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum PreflightCommandDispatch {
     Group,
@@ -1532,6 +1539,9 @@ enum PreflightCommandDispatch {
         #[serde(default)]
         #[serde(rename = "resolve")]
         _resolve: Option<PreflightCommandResolve>,
+        #[serde(default)]
+        #[serde(rename = "availability")]
+        _availability: Option<PreflightNodeAvailability>,
         #[serde(default)]
         #[serde(rename = "settings")]
         _settings: Option<serde_json::Value>,

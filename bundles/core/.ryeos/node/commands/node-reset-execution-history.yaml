@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-25T00:50:32Z:5f4c5be61dffbebbd2468f01c96dac9031f51fffee5383f5d93ac5f266a7adf6:ed25519.Fc+9jYRjNKniA8AQ3raJbznFAzCP6irO0lhA3SWmTmpAtRMbRYfgTETpGS3oPsWP6mL8kS5474r6m49heZslDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, execution-history]
+description: "Retire the local execution-history epoch"
+help:
+  usage: "ryeos node reset execution-history [--dry-run | --confirm] [--include-project-heads --confirm-project-heads] [--schema-cut-from <EPOCH> --schema-cut-to <EPOCH>] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset execution-history"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --include-project-heads
+      summary: "Also retire every principal and deployed project HEAD for an immutable object-schema cutover"
+    - flag: --confirm
+      summary: "Required acknowledgement for destructive execution-history retirement"
+    - flag: --confirm-project-heads
+      summary: "Required acknowledgement for destructive project-HEAD retirement"
+    - flag: --dry-run
+      summary: "Inspect and report without mutating any store"
+    - flag: --json
+      summary: "Emit structured JSON instead of human-readable text"
+    - flag: --schema-cut-from
+      summary: "Exact predecessor runtime schema epoch for an idempotent hosted cut"
+    - flag: --schema-cut-to
+      summary: "Exact current runtime schema epoch for an idempotent hosted cut"
+    - flag: --discard-unreadable-lifetime-fence-after-reboot
+      summary: "Attest that this host has rebooted since the Runtime store's process scope lifetime fence was written. A fence this binary cannot read is then discarded instead of refusing the reset; where its boot id is still readable it must differ from the current boot. Recorded in the report"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_execution_history
+  resolve: package
+  availability: any
