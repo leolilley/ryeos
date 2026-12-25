@@ -166,12 +166,25 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_reaches_the_on
     assert_eq!(nodes_started(&events), ["fetch", "recover"], "{events:#?}");
     let closing = closing_events(&events);
     assert!(
-        closing.contains("graph_completed") && closing.contains("caller_capability_not_covered"),
-        "the graph ends on `recover` with the refusal's code in its state: {closing}"
-    );
-    assert!(
         !closing.contains("thread_failed"),
         "the refusal no longer ends the parent's thread: {closing}"
+    );
+    let (graph_thread, completed) = events
+        .iter()
+        .find(|(_, kind, _)| kind == "graph_completed")
+        .map(|(thread, _, payload)| (thread.clone(), payload.clone()))
+        .unwrap_or_else(|| panic!("the graph never completed: {closing}"));
+    assert_eq!(completed["status"], "completed", "{closing}");
+    // The graph ended on `recover`, which returns the code it read from state.
+    let thread = rig
+        .h
+        .get_thread(&graph_thread)
+        .await
+        .expect("read the graph thread")
+        .expect("the graph thread exists");
+    assert!(
+        thread.to_string().contains("caller_capability_not_covered"),
+        "the graph's result carries the refusal's code: {thread:#}"
     );
     child_ran_nothing(&rig).await;
 }

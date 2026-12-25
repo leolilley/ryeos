@@ -270,6 +270,8 @@ impl Walker {
             };
             return StepOutcome::FollowSuspend(FollowSuspendOutcome {
                 item_id: dispatched_item_id.clone(),
+                next_on_error: resolve_next_on_error(node, cfg),
+                elapsed_ms: elapsed,
                 ref_bindings,
                 product_selections: match dispatch::product_selections_from_action(&rendered_action)
                 {

@@ -1053,7 +1053,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                 // did not (a launch it left `created` for recovery) stays an
                 // error here.
                 let _ = settled.await;
-                if child_settled_failed(&state, &expected_child_id) {
+                if child_settled_failed(state, &expected_child_id) {
                     tracing::info!(
                         child_thread_id = %expected_child_id,
                         code = %failure.code,
