@@ -1999,10 +1999,38 @@ fn run_init_under_lock_on_storage(
             command_registration.runtime_policy(),
         )
     };
-    let judge = if log_headed {
+    let judge = if log_headed && unreadable_roles.is_empty() {
         Some(make_judge()?)
     } else {
         None
+    };
+    // Every bundle is judged from its source in one pass, before the completion
+    // record is removed and before any copy, so a bundle the grant cannot
+    // admit leaves the node as it was. The tree each judgement read is
+    // remembered, and the copy refuses a source that changed after it.
+    let checked = match &judge {
+        Some(judge) => {
+            let mut checked = std::collections::BTreeMap::new();
+            for name in &plan.install_order {
+                let BundleSource::SourceDir(source_path) = &plan
+                    .bundles
+                    .get(name)
+                    .with_context(|| format!("planned bundle {name}"))?
+                    .source
+                else {
+                    bail!("init source-set plan unexpectedly included installed bundle {name}");
+                };
+                judge
+                    .judge_source(source_path)
+                    .with_context(|| format!("judge the commands of bundle `{name}`"))?;
+                checked.insert(
+                    name.clone(),
+                    ryeos_app::bundle_transaction::tree_digest(source_path)?,
+                );
+            }
+            Some(checked)
+        }
+        None => None,
     };
     // This file is the whole-node generation commit point. Remove its prior
     // occupant durably before the first bundle tree or registration changes;
@@ -2039,10 +2067,11 @@ fn run_init_under_lock_on_storage(
         .cloned()
         .partition(|name| first_phase.is_empty() || first_phase.contains(name));
     // Installs `$names`, the `$offset`th and later of the plan's order; each
-    // is judged from its source before its copy and admitted once in place
-    // when `$judge` is given.
+    // is judged from its source before its copy (unless `$checked` holds the
+    // digest of the tree a first pass judged, which the copy must still match)
+    // and admitted once in place when `$judge` is given.
     macro_rules! install_bundles {
-        ($names:expr, $offset:expr, $judge:expr) => {
+        ($names:expr, $offset:expr, $judge:expr, $checked:expr) => {
             for (position, name) in $names.iter().enumerate() {
         progress(
                 InitPhase::InstallingBundles,
@@ -2058,9 +2087,20 @@ fn run_init_under_lock_on_storage(
                 bail!("init source-set plan unexpectedly included installed bundle {name}");
             };
             if let Some(judge) = $judge {
-                judge
-                    .judge_source(source_path)
-                    .with_context(|| format!("judge the commands of bundle `{name}`"))?;
+                match $checked.and_then(|checked| checked.get(name)) {
+                    // Judged in the first pass: the copy is of the tree that was judged.
+                    Some(digest) => {
+                        if &ryeos_app::bundle_transaction::tree_digest(source_path)? != digest {
+                            bail!(
+                                "bundle_source_changed: bundle `{name}` changed after its \
+                                 commands were judged; rerun init"
+                            );
+                        }
+                    }
+                    None => judge
+                        .judge_source(source_path)
+                        .with_context(|| format!("judge the commands of bundle `{name}`"))?,
+                }
             }
             let target = opts
                 .app_root
@@ -2196,7 +2236,7 @@ fn run_init_under_lock_on_storage(
                 }
         };
     }
-    install_bundles!(first_names, 0, judge.as_ref());
+    install_bundles!(first_names, 0, judge.as_ref(), checked.as_ref());
     if selected_node_profile.is_some() {
         let desired = plan.bundles.keys().cloned().collect::<BTreeSet<_>>();
         for name in installed_bundle_names(&opts.app_root)? {
@@ -2397,7 +2437,12 @@ fn run_init_under_lock_on_storage(
     // phase's own commands are admitted by their record.
     if !first_phase.is_empty() {
         let later = make_judge()?;
-        install_bundles!(later_names, first_names.len(), Some(&later));
+        install_bundles!(
+            later_names,
+            first_names.len(),
+            Some(&later),
+            None::<&std::collections::BTreeMap<String, String>>
+        );
         // A repair names why it took the first phase in each admission.
         let repair =
             (!unreadable_roles.is_empty()).then(|| bundle_judge::repair_note(&unreadable_roles));
@@ -9833,6 +9878,9 @@ mod bundle_judge_tests;
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
+#[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
 #[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;

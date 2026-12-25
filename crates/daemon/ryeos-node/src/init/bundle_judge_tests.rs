@@ -200,3 +200,19 @@ fn a_source_that_brings_a_wider_role_cannot_widen_the_judgement_of_a_readable_in
         "a readable installed role never takes the first phase"
     );
 }
+
+#[test]
+fn a_repair_is_logged_whether_or_not_the_cores_record_survived_the_damage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let opts = make_opts(&state);
+    let report = run_init(&opts).expect("init");
+    damage_installed_core(&state);
+    fs::remove_file(core_record(&state)).unwrap();
+    run_init(&opts).expect("init repairs the damaged core");
+    assert!(unreadable_now(&state, &report.user_key_fingerprint).is_empty());
+    assert!(
+        log_text(&state).contains("installed_roles_unreadable"),
+        "the log records the repair when the record had to be admitted again"
+    );
+}
