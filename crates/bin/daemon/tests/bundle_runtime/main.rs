@@ -14,3 +14,7 @@ mod completion_chain_e2e;
 mod hello_world_python;
 mod python_runtime_contract;
 mod runtime_e2e;
+mod second_holder_update_e2e;
+mod stopped_update_judge_e2e;
+mod update_chain_e2e;
+mod update_completion_e2e;

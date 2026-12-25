@@ -46,6 +46,13 @@ pub enum Authority {
     },
     NodeUnderRequest {
         request_digest: String,
+        /// The digest of the update proof the document carries beside its
+        /// request, set only by a successor of a bundle-set update. It sits in
+        /// the body, so the node's signature covers the proof. Absent (not
+        /// null) on every other document, which keeps its bytes. `verify`
+        /// refuses a document that carries it; only the update check reads it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof_digest: Option<String>,
     },
     Node,
 }
@@ -63,6 +70,8 @@ impl<'de> Deserialize<'de> for Authority {
             },
             NodeUnderRequest {
                 request_digest: String,
+                #[serde(default)]
+                proof_digest: Option<String>,
             },
             Node,
             Operator,
@@ -75,9 +84,13 @@ impl<'de> Deserialize<'de> for Authority {
                 key_fingerprint,
                 grant_digest,
             }),
-            Wire::NodeUnderRequest { request_digest } => {
-                Ok(Self::NodeUnderRequest { request_digest })
-            }
+            Wire::NodeUnderRequest {
+                request_digest,
+                proof_digest,
+            } => Ok(Self::NodeUnderRequest {
+                request_digest,
+                proof_digest,
+            }),
             Wire::Node => Ok(Self::Node),
             Wire::Operator => Err(serde::de::Error::custom(old_signer_form())),
         }
@@ -121,6 +134,7 @@ impl DocumentSigner<'_> {
             },
             Self::Request { request, .. } => Authority::NodeUnderRequest {
                 request_digest: request.digest()?,
+                proof_digest: None,
             },
             Self::Node(_) => Authority::Node,
         })
@@ -199,6 +213,9 @@ pub fn require_node_seal(
 /// The code of the refusal of a key whose grant does not hold the scope of
 /// the operation a document records.
 pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
+
+/// The key signing is not a current recorded signer of this node.
+pub const SIGNER_UNKNOWN: &str = "apply_authority_signer_unknown";
 
 /// A key whose grant held an operation's scope when it was judged, with that
 /// grant's digest. Only [`judge_key`] makes one, so a key-signed document
@@ -285,11 +302,45 @@ pub fn judge_key<'a>(
             OfflineRefusal::Unavailable(cause) => format!("the grant cannot be judged: {cause}"),
         })
     })?;
+    require_active_signer(app_root, &fingerprint)?;
     Ok(JudgedKey {
         key,
         grant_digest: grant.source_file_hash,
         node_key: node.signing_key().clone(),
     })
+}
+
+/// The grant says what a key may do; the signer registry says whose
+/// signatures the node trusts. A document a key signs is read back through the
+/// registry by every later reader, so the key must be a current, recorded
+/// signer when it is judged: a key with no record, or one the registry has
+/// retired or revoked, is refused before anything is fetched or signed.
+pub(crate) fn require_active_signer(app_root: &Path, fingerprint: &str) -> Result<()> {
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .context("load the node key to read the signer registry")?;
+    let records = ryeos_engine::trust::load_signer_records(
+        &ryeos_engine::trust::signers_dir(app_root),
+        &node_key,
+    )
+    .context("read the node signer registry")?;
+    let status = records
+        .iter()
+        .find(|record| record.fingerprint == fingerprint)
+        .map(|record| record.status);
+    match status {
+        Some(ryeos_engine::trust::SignerStatus::Active) => Ok(()),
+        None => Err(anyhow!(
+            "{SIGNER_UNKNOWN}: key {fingerprint} holds the grant but is not recorded as a signer \
+             on this node; record it with `ryeos trust pin --role operator`, as someone who may \
+             change trust, and run the update again"
+        )),
+        Some(status) => Err(anyhow!(
+            "{SIGNER_UNKNOWN}: key {fingerprint} is recorded as a signer on this node but is {}, \
+             so it cannot sign this document; record a current key with `ryeos trust pin --role \
+             operator`",
+            status.as_str()
+        )),
+    }
 }
 
 /// Every key the node's signer registry records, whatever its status now:
@@ -415,7 +466,15 @@ pub fn verify(
                 operator_fingerprint: None,
             })
         }
-        Authority::NodeUnderRequest { request_digest } => {
+        Authority::NodeUnderRequest {
+            request_digest,
+            proof_digest,
+        } => {
+            ensure!(
+                proof_digest.is_none(),
+                "apply_authority_proof_unexpected: this document carries an update proof, which \
+                 only a bundle-set update successor may"
+            );
             let request = request.context(
                 "apply_authority_request_missing: the document names an authorizing request and \
                  carries none",
@@ -464,6 +523,37 @@ pub fn verify(
 #[cfg(test)]
 pub(crate) const TEST_GRANT_DIGEST: &str =
     "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+/// Verify a document the node signed under a request that another check has
+/// judged (the shared applied-update check): the node's signature over the
+/// document, the request it embeds being the one it names, and the request
+/// being for this node. It decides nothing about who signed the request, so
+/// it is never the whole judgement of a document.
+pub fn verify_node_signature_under_request(
+    canonical: &[u8],
+    signature: &str,
+    authority: &Authority,
+    request: &SignedRequest,
+    node_key: &PublicKey,
+) -> Result<()> {
+    let Authority::NodeUnderRequest { request_digest, .. } = authority else {
+        bail!("apply_authority_request_missing: the document does not name an authorizing request");
+    };
+    let signature = decode_signature(signature)
+        .context("apply_authority_signature_invalid: the document signature is not readable")?;
+    node_key
+        .verify(canonical, &signature)
+        .context("apply_authority_signature_invalid: the node signature does not verify")?;
+    ensure!(
+        request.digest()? == *request_digest,
+        "apply_authority_request_digest: the embedded request is not the one the document names"
+    );
+    ensure!(
+        request.body.node_fingerprint == ryeos_engine::trust::compute_fingerprint(node_key),
+        "apply_authority_request_node: the authorizing request is for another node"
+    );
+    Ok(())
+}
 
 /// A request for `node`, signed by `signer`, as unit controls need one.
 #[cfg(test)]
@@ -628,7 +718,8 @@ mod tests {
         assert_eq!(
             authority,
             Authority::NodeUnderRequest {
-                request_digest: request.digest().unwrap()
+                request_digest: request.digest().unwrap(),
+                proof_digest: None,
             }
         );
         let node_public = node.public_key();
@@ -763,5 +854,39 @@ mod tests {
                 .operator_fingerprint,
             None
         );
+    }
+
+    /// The bytes a root or an apply-staged link was always signed over: with
+    /// no proof the field is absent, not null, so an older reader and every
+    /// stored signature see the same text.
+    #[test]
+    fn an_authority_with_no_proof_keeps_its_old_bytes() {
+        let old = Authority::NodeUnderRequest {
+            request_digest: "d".repeat(64),
+            proof_digest: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            format!(
+                r#"{{"signed_by":"node_under_request","request_digest":"{}"}}"#,
+                "d".repeat(64)
+            )
+        );
+        let key = Authority::Key {
+            key_fingerprint: "k".repeat(64),
+            grant_digest: "g".repeat(64),
+        };
+        assert!(
+            !serde_json::to_string(&key)
+                .unwrap()
+                .contains("proof_digest")
+        );
+        let with = Authority::NodeUnderRequest {
+            request_digest: "d".repeat(64),
+            proof_digest: Some("p".repeat(64)),
+        };
+        let text = serde_json::to_string(&with).unwrap();
+        assert!(text.contains("proof_digest"));
+        assert_eq!(serde_json::from_str::<Authority>(&text).unwrap(), with);
     }
 }

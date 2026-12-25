@@ -29,6 +29,11 @@ pub mod release_records;
 pub mod standalone_publisher;
 pub mod tree;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_publication;
+#[cfg(test)]
+mod test_publication_tests;
+
 pub mod attestation;
 
 /// Minimal read authority needed by publication verification.

@@ -423,6 +423,14 @@ paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/graph/src/walker.rs"]
 
+[tests.second_holder_update_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-node"]
+paths = ["crates/daemon/ryeos-app/src/bundle_publication/consumer.rs", "crates/daemon/ryeos-api/src/remote/bundle_set_update*.rs"]
+
+[tests.stopped_update_judge_e2e]
+covers = ["ryeos-api", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/apply_authority.rs", "crates/daemon/ryeos-api/src/remote/bundle_set_update*.rs"]
+
 [tests.thread_title_e2e]
 covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["bundles/core/.ryeos/services/threads/get.yaml", "crates/daemon/ryeos-api/src/handlers/threads_set_facet.rs", "crates/daemon/ryeos-app/src/thread_lifecycle.rs", "crates/state/ryeos-state/src/queries.rs"]
@@ -937,6 +945,14 @@ paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto
 [tests.ui_operator_seat_e2e]
 covers = ["ryeos-ui", "ryeos-app"]
 paths = ["crates/daemon/ryeos-ui/src/browser_session.rs", "crates/daemon/ryeos-ui/src/seat_auth.rs", "crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs", "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", "crates/daemon/ryeos-app/src/operator_authority.rs"]
+
+[tests.update_chain_e2e]
+covers = ["ryeos-api", "ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-app/src/bundle_set_transaction.rs", "crates/daemon/ryeos-node/src/init/completion_chain.rs"]
+
+[tests.update_completion_e2e]
+covers = ["ryeos-node", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-node/src/init/**", "crates/engine/ryeos-node-runtime/src/authority_log/**"]
 
 [tests.vault_name_ceiling_e2e]
 covers = ["ryeos-vault"]
