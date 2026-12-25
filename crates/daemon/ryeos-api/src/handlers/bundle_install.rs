@@ -191,7 +191,14 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             generation_changed: &bump,
         },
     )?;
-    crate::bundle_admission::admit_installed(&state, &ctx, &req.name)?;
+    // The admission takes the node's authority-act lock, which blocks, so
+    // it runs on a blocking thread.
+    let name = req.name.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::bundle_admission::admit_installed(&state, &ctx, &name)
+    })
+    .await
+    .context("the bundle admission task panicked")??;
     Ok(installed)
 }
 

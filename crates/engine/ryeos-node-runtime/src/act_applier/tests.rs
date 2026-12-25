@@ -563,3 +563,169 @@ fn settle_finishes_a_two_file_act_whose_head_write_failed_and_writes_no_second_e
     assert_eq!(node.entries().len(), 2, "the settle writes no second entry");
     assert!(node.pending().is_empty());
 }
+
+/// Acts at once on one node, as two bundle installs admitting their
+/// commands at the same time: each takes its own log position and the log
+/// opens again, its chain verified.
+#[test]
+fn acts_at_once_take_one_log_position_each_and_the_log_verifies() {
+    let node = node();
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let node = &node;
+            scope.spawn(move || {
+                node.applier(10)
+                    .apply(
+                        Admission::Gated,
+                        file_act(&format!(".ryeos/node/roles/r{n}.yaml"), None, b"role"),
+                    )
+                    .unwrap();
+            });
+        }
+    });
+    let seqs: Vec<u64> = node
+        .entries()
+        .iter()
+        .map(|entry| entry.envelope.seq)
+        .collect();
+    assert_eq!(seqs, (1..=8).collect::<Vec<u64>>());
+}
+
+/// An open-role self-enrolment racing the gc's retention checkpoint, the
+/// live pair: the enrolment reads the log to count open grants, then
+/// writes; the checkpoint rewrites it. Both write one at a time, and the log
+/// still verifies.
+#[test]
+fn an_open_enrolment_and_the_retention_checkpoint_at_once_leave_a_log_that_verifies() {
+    let node = node();
+    node.applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/first.yaml", None, b"role"),
+        )
+        .unwrap();
+    std::thread::scope(|scope| {
+        let enrols = &node;
+        scope.spawn(move || {
+            for n in 0..20 {
+                let applier = enrols.applier(10);
+                applier.entries().unwrap();
+                applier
+                    .apply(
+                        Admission::OpenContact,
+                        file_act(&format!(".ryeos/node/roles/i{n}.yaml"), None, b"role"),
+                    )
+                    .unwrap();
+            }
+        });
+        let gc = &node;
+        scope.spawn(move || {
+            for _ in 0..20 {
+                gc.applier(10).checkpoint(&identity(7)).unwrap();
+            }
+        });
+    });
+    // The log opens to write again: its chain verifies end to end.
+    let applier = node.applier(10);
+    applier.open_settled().unwrap();
+    let seqs: Vec<u64> = node
+        .entries()
+        .iter()
+        .map(|entry| entry.envelope.seq)
+        .collect();
+    assert!(
+        seqs.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "{seqs:?}"
+    );
+}
+
+/// An act asked for on a thread that already holds the node's act lock is
+/// refused at once instead of waiting on itself, and writes nothing.
+#[test]
+fn an_act_inside_another_act_on_the_same_thread_is_refused_not_hung() {
+    let node = node();
+    let held = super::act_lock::take(&node.root).unwrap();
+    let refusal = node
+        .applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/inner.yaml", None, b"role"),
+        )
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("authority_act_lock_reentered"),
+        "{refusal}"
+    );
+    let checkpoint = node.applier(10).checkpoint(&identity(7)).unwrap_err();
+    assert!(
+        format!("{checkpoint:#}").contains("authority_act_lock_reentered"),
+        "{checkpoint:#}"
+    );
+    let settle = node.applier(10).settle().unwrap_err();
+    assert!(
+        format!("{settle:#}").contains("authority_act_lock_reentered"),
+        "{settle:#}"
+    );
+    drop(held);
+    assert!(node.entries().is_empty());
+    node.applier(10)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/after.yaml", None, b"role"),
+        )
+        .unwrap();
+    assert_eq!(node.entries().len(), 1);
+}
+
+/// An act asked for while a trim is between its read of the entries and
+/// its rewrite of the log waits for the trim and is then written after it:
+/// it is in the log, and the chain verifies. Without the act lock the act
+/// would append during the pause and the rewrite would drop it.
+#[test]
+fn an_act_asked_for_mid_trim_lands_after_the_trim_and_is_kept() {
+    let node = node();
+    for n in 0..4 {
+        node.applier(10)
+            .apply(
+                Admission::Gated,
+                file_act(&format!(".ryeos/node/roles/old{n}.yaml"), None, b"role"),
+            )
+            .unwrap();
+    }
+    let (go, asked) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let node = &node;
+        let act = scope.spawn(move || {
+            asked.recv().unwrap();
+            node.applier(5_000)
+                .apply(
+                    Admission::Gated,
+                    file_act(".ryeos/node/roles/mid.yaml", None, b"role"),
+                )
+                .unwrap();
+        });
+        crate::authority_log::trim::MID_TRIM.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                go.send(()).unwrap();
+                // Time for the act to write, had nothing held it back.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }));
+        });
+        let report = node.applier(5_000).checkpoint(&identity(7)).unwrap();
+        assert!(report.checkpoint.is_some());
+        act.join().unwrap();
+    });
+    node.applier(5_000).open_settled().unwrap();
+    let entries = node.entries();
+    let last = entries.last().unwrap();
+    assert_eq!(last.envelope.kind, "role_change");
+    assert_eq!(
+        last.body.as_ref().unwrap().act["files"][0]["file"],
+        ".ryeos/node/roles/mid.yaml"
+    );
+    assert_eq!(
+        entries[entries.len() - 2].envelope.kind,
+        crate::authority_log::CHECKPOINT_KIND
+    );
+    assert!(node.root.join(".ryeos/node/roles/mid.yaml").exists());
+}
