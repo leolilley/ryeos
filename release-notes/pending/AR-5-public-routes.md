@@ -4,6 +4,8 @@ A route with no key (`auth: none`) is now served only when the node's `public_ro
 
 Every shipped profile names the keyless routes of the bundles it installs, each with no byte limit and the concurrency its route file already stated (health and public key 256, admission claim 16, the external-execution channel stream 64, and with the UI, the UI page and files 256 and UI launch 64), so nothing a visitor sees changes.
 
+A keyless route is held to both its route file's own `limits.concurrent_max` and the policy's `concurrent_max`, and the lower applies: raising the policy's number above the route's own changes nothing. `service:system/routes` lists each keyless route where the two differ as `public_route_concurrency`, with the route's, the policy's and the effective number, and the doctor row shows them. A byte limit is charged on a body's exact length before it is sent, so a keyless route whose answer streams (the external-execution channel stream) takes `daily_bytes: null`; given a number, it is set aside when the route table is composed, listed with the code `public_route_byte_limit_on_stream` and named by the doctor row with the fix, instead of answering every request 500.
+
 Detector: D4
 Operator steps:
 - Reset the policy generation; the cut entry for the section gives the command.
