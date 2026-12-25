@@ -115,11 +115,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-node/src/key_rotation.rs",
-        "reissue_operator_grant",
-        "write_authorized_key_toml",
-    ),
-    (
-        "crates/daemon/ryeos-node/src/key_rotation.rs",
         "rotate",
         "Change::Succeed",
     ),

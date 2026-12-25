@@ -1605,8 +1605,13 @@ async fn a_claim_with_custody_records_it_and_the_role_capability_is_usable() {
 #[tokio::test]
 async fn a_minter_whose_entry_carries_a_condition_the_role_lacks_is_refused() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _state_owner, state) =
+    let (_tmp, _state_owner, mut state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
+    // The token ceiling is the role minted, so only the minter's own holding
+    // can refuse it.
+    state.node_policy = Arc::new((*state.node_policy).clone().with_test_record(
+        ryeos_node_runtime::node_policy::caller_roles_record_with_token_ceiling("node-own"),
+    ));
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();

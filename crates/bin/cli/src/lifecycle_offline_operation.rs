@@ -70,9 +70,10 @@ pub(crate) fn client_key_path(
     name = "ryeos node offline-operation sign",
     about = "Sign an offline-operation request against a node's facts, without the node",
     long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the grant the signing key holds on that node, read for that key: every request names that grant's current digest, and a grant bound to an origin site names the site too. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SignArgs {
+pub(crate) struct SignArgs {
     /// The operation id, for example `node.policy-apply`.
     #[arg(long)]
     operation: String,
@@ -437,9 +438,10 @@ pub async fn run_remote_facts(
     name = "ryeos node offline-operation submit",
     about = "Send a signed offline-operation request to a running node's route",
     long_about = "The node verifies the request exactly as it will at its next startup and queues it. It applies nothing while running. The node keeps running unless --stop is given; with --stop it makes a plain operator stop, and its supervisor (or the hosting platform) starts it again, which applies the request. The key that authenticates the delivery must be the key that signed the request. With --remote <name> the request and its input files go to this operator's own node, which forwards them to that remote under the operator's stored delegation (`ryeos remote delegate --remote <name> --scopes ryeos.execute.service.offline-operations/submit,...`; with --stop the delegation must also lend `ryeos.execute.service.offline-operations/stop`, and the remote's grant to you and to this node must hold it: a stop is a separate scope from queueing); the remote records the operator as the principal and this node's site as the forwarding node.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct SubmitArgs {
+pub(crate) struct SubmitArgs {
     /// The delivery document `sign` wrote.
     #[arg(long)]
     file: PathBuf,
@@ -557,9 +559,10 @@ pub async fn run_submit(argv: &[String], console: &crate::tty::Console) -> Resul
     name = "ryeos node offline-operation list",
     about = "Show what a node has queued, applied and refused",
     long_about = "The ledger tip, the requests waiting in the inbox, the newest receipts and the refusals on record. Without --url it reads the volume of the local node, running or not.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct ListArgs {
+pub(crate) struct ListArgs {
     /// The node's base URL. Defaults to the local node's volume.
     #[arg(long)]
     url: Option<String>,

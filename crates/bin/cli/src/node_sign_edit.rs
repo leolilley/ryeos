@@ -13,9 +13,10 @@ use serde_json::json;
     name = "ryeos node sign-edit",
     about = "Sign a node-space role or policy file edited by hand on a stopped node",
     long_about = "For a role file, puts an edit line on the file, signed with the operator key (or --key) against the head of the node's authority log. At its next start the node takes the edit as one logged act if the signer's grant holds ryeos.offline.node.role-change, and signs the file with its own key; otherwise it refuses to start, naming the file. Any act the node logs before then makes the edit stale: sign it again. For a policy member under `.ryeos/node/policies/`, queues a node.policy-apply request for the edited body, signed with the same key, and leaves the file in place: the node applies it at its next start if the signer may use ryeos.offline.node.policy-apply, and otherwise refuses to start, naming the file.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct Args {
+pub(crate) struct Args {
     /// The edited file: a role under `.ryeos/node/roles/`, or a policy member
     /// under `.ryeos/node/policies/`.
     file: PathBuf,

@@ -1,6 +1,7 @@
 //! The `authority` family of ryeos-api integration tests: one binary, one module per former file.
 
 mod admission;
+mod admission_ceiling;
 mod admission_minter_chain;
 mod command_admission;
 mod credential_profile_owner_identity;

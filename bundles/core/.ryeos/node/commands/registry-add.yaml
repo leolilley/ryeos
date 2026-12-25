@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T01:39:48Z:e1da754d63d07bfaa05eadde43f43b54fe283bfba324cc3c4995bd16d611db02:ed25519.GkTm8ag6y+yUu7L4cmcPqk+eHKGCbgpIJg1XbrOtu9xwIjqz7zBw1qCj4ZoROrDJi/lpaSd5XUKvo1tV/ibWCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [registry, add]
+description: "Queue the signed request that pins a registry at the node's next start"
+help:
+  usage: "ryeos registry add [OPTIONS] --node <NODE> <NAME> <URL>"
+  examples:
+    - "ryeos registry add"
+  options:
+    - flag: --node
+      summary: "The registry node's key fingerprint, `fp:<64 hex>`"
+    - flag: --signing-key
+      summary: "The operator signing key (PKCS#8 PEM). Defaults to the operator key under the app root"
+    - flag: --lifetime-minutes
+      summary: "How long the request stays valid, in minutes. Defaults to the node's recorded default; at most its recorded maximum"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_registry_add
+  resolve: package
+  availability: any

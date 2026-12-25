@@ -446,3 +446,133 @@ fn bundle_verify_is_met_on_the_local_socket_by_its_named_entry_and_by_no_other()
     wildcard.capabilities = vec![GrantCapability::any("*")];
     assert_eq!(check(&wildcard, true), Err("capability_missing"));
 }
+
+const OPEN_ROLE_TAIL: &str = "expiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+
+fn open_role(extra: &str) -> Role {
+    role(
+        "first-contact",
+        &format!("capabilities:\n  - name: {LIST}\n    scope: any\n{extra}{OPEN_ROLE_TAIL}"),
+    )
+}
+
+#[test]
+fn an_open_role_states_its_window_bound_and_lifetime() {
+    let bound = open_grant_bound(&open_role(
+        "limits:\n  open_grants_per_window: 3\n  open_grants_window_secs: 60\nlifetime_secs: 3600\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        bound,
+        OpenGrantBound {
+            per_window: 3,
+            window_secs: 60,
+            lifetime_secs: 3600,
+        }
+    );
+}
+
+#[test]
+fn an_open_role_without_its_bound_is_refused_naming_the_field() {
+    for (extra, field) in [
+        (
+            "limits:\n  open_grants_window_secs: 60\nlifetime_secs: 3600\n",
+            "limits.open_grants_per_window",
+        ),
+        (
+            "limits:\n  open_grants_per_window: 0\n  open_grants_window_secs: 60\nlifetime_secs: 3600\n",
+            "limits.open_grants_per_window",
+        ),
+        (
+            "limits:\n  open_grants_per_window: 3\nlifetime_secs: 3600\n",
+            "limits.open_grants_window_secs",
+        ),
+        (
+            "limits:\n  open_grants_per_window: 3\n  open_grants_window_secs: 60\n",
+            "lifetime_secs",
+        ),
+        (
+            "limits:\n  open_grants_per_window: 3\n  open_grants_window_secs: 60\nlifetime_secs: none\n",
+            "lifetime_secs",
+        ),
+    ] {
+        let error = open_grant_bound(&open_role(extra)).unwrap_err().to_string();
+        assert!(error.starts_with(CALLER_ROLE_OPEN_LIMIT_MISSING), "{error}");
+        assert!(error.contains(&format!("`{field}`")), "{error}");
+        assert!(error.contains("first-contact"), "{error}");
+    }
+}
+
+#[test]
+fn the_open_limits_are_declared_so_a_role_may_state_them() {
+    open_role(
+        "limits:\n  open_grants_per_window: 3\n  open_grants_window_secs: 60\nlifetime_secs: 3600\n",
+    )
+    .refuse_undeclared_limits()
+    .unwrap();
+}
+
+const CEILING_TAIL: &str = "expiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n";
+
+fn entries(name: &str, entries: &str) -> Role {
+    role(name, &format!("capabilities:\n{entries}{CEILING_TAIL}"))
+}
+
+/// The ceiling: `LIST` at scope any only on the local socket and passable,
+/// and `VAULT` at scope own, not passable.
+fn ceiling() -> Role {
+    entries(
+        "ceiling",
+        &format!(
+            "  - name: {LIST}\n    scope: any\n    conditions:\n      - fact: local_socket\n    pass_on: true\n  - name: {VAULT}\n    scope: own\n"
+        ),
+    )
+}
+
+#[test]
+fn a_role_the_ceiling_holds_entry_for_entry_is_within_it() {
+    assert!(entry_beyond_ceiling(&ceiling(), &ceiling()).is_none());
+    // Fewer entries, a passable entry not passed on, and an added condition
+    // are each narrower.
+    let narrower = entries(
+        "narrower",
+        &format!(
+            "  - name: {LIST}\n    scope: any\n    conditions:\n      - fact: local_socket\n      - fact: custody\n        accepted: [file]\n"
+        ),
+    );
+    assert!(entry_beyond_ceiling(&ceiling(), &narrower).is_none());
+    let own_only = entries("own-only", &format!("  - name: {VAULT}\n    scope: own\n"));
+    assert!(entry_beyond_ceiling(&ceiling(), &own_only).is_none());
+}
+
+#[test]
+fn a_dropped_condition_a_widened_scope_or_an_added_pass_on_is_beyond_the_ceiling() {
+    for (what, role, beyond) in [
+        (
+            "dropped condition",
+            entries("dropped", &format!("  - name: {LIST}\n    scope: any\n")),
+            LIST,
+        ),
+        (
+            "widened scope",
+            entries("widened", &format!("  - name: {VAULT}\n    scope: any\n")),
+            VAULT,
+        ),
+        (
+            "added pass-on",
+            entries(
+                "passing",
+                &format!("  - name: {VAULT}\n    scope: own\n    pass_on: true\n"),
+            ),
+            VAULT,
+        ),
+        (
+            "a capability the ceiling lacks",
+            entries("seat", &format!("  - name: {SEAT}\n    scope: any\n")),
+            SEAT,
+        ),
+    ] {
+        let entry = entry_beyond_ceiling(&ceiling(), &role).unwrap_or_else(|| panic!("{what}"));
+        assert_eq!(entry.name, beyond, "{what}");
+    }
+}
