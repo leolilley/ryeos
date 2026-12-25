@@ -9315,6 +9315,9 @@ typo_field: oops
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;
 #[cfg(test)]
+#[path = "init/genesis_admit_tests.rs"]
+mod genesis_admit_tests;
+#[cfg(test)]
 #[path = "init/genesis_init_tests.rs"]
 mod genesis_init_tests;
 #[cfg(test)]

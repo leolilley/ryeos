@@ -13,7 +13,13 @@
 //! * a principal record is pinned that does not hold the operator's key, or
 //!   any pin was ever withdrawn;
 //! * an authorized-key grant exists for a key other than the operator's, or
-//!   any grant for another key was ever withdrawn.
+//!   any grant for another key was ever withdrawn. The node's own grant is
+//!   the one exception, and only while it is exactly the file the node's
+//!   genesis entry in the authority log recorded: a node made by `ryeos init`
+//!   holds it from the start, and it is not another party. A grant for the
+//!   node's key that changed since (a re-issue, a wider role, a top-up) or a
+//!   node with no genesis entry for it (one set up before the authority log)
+//!   counts as another party, so the admission stays ended there.
 //!
 //! Every check reads node state on disk under the app root on each call and
 //! fails closed: anything that cannot be read, verified or recognised ends the
@@ -34,6 +40,7 @@ use crate::grant_revocation::{GrantTombstone, revocations_dir};
 use crate::operator_identity::OperatorPublicIdentity;
 
 const MAX_TOMBSTONE_BYTES: u64 = 64 * 1024;
+const MAX_GRANT_BYTES: u64 = 1024 * 1024;
 
 /// Why the `launch_trust` admission is no longer in force.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +121,44 @@ fn admit_end_for(
 ) -> Option<AdmitEnd> {
     settle(tokens_end(app_root))
         .or_else(|| settle(principals_end(app_root, operator_fingerprint, node_key)))
-        .or_else(|| settle(grants_end(authorized_keys_dir, operator_fingerprint)))
+        .or_else(|| {
+            settle(
+                genesis_node_grant(app_root, authorized_keys_dir, node_key).and_then(|own| {
+                    grants_end(authorized_keys_dir, operator_fingerprint, own.as_deref())
+                }),
+            )
+        })
+}
+
+/// The node's own fingerprint when its grant file is, byte for byte, the one
+/// its genesis entry in the authority log recorded; `None` when there is no
+/// such entry, no such file or the file changed. An unreadable log is an
+/// error, so the admission ends.
+fn genesis_node_grant(
+    app_root: &Path,
+    grants: &Path,
+    node_key: &lillux::crypto::PublicKey,
+) -> Result<Option<String>, String> {
+    let fingerprint = lillux::signature::compute_fingerprint(node_key);
+    let key = format!("fp:{fingerprint}");
+    let log = crate::authority_log::AuthorityLog::open_read(app_root, node_key)
+        .map_err(|error| format!("authority log: {error:#}"))?;
+    let recorded = log
+        .entries()
+        .iter()
+        .filter(|entry| entry.envelope.kind == crate::act_applier::GENESIS_GRANT_KIND)
+        .filter_map(|entry| entry.body.as_ref())
+        .find(|body| body.act.get("key").and_then(|value| value.as_str()) == Some(key.as_str()))
+        .and_then(|body| body.after.clone());
+    let Some(recorded) = recorded else {
+        return Ok(None);
+    };
+    let file = grants.join(format!("{fingerprint}.toml"));
+    let bytes = match lillux::read_regular_file_bounded_no_follow(&file, MAX_GRANT_BYTES) {
+        Ok(bytes) => bytes,
+        Err(_) => return Ok(None),
+    };
+    Ok((lillux::cas::sha256_hex(&bytes) == recorded).then_some(fingerprint))
 }
 
 fn unreadable(what: &str, error: impl fmt::Display) -> AdmitEnd {
@@ -193,7 +237,11 @@ fn principals_end(
     Ok(any_foreign_pin(&pins, operator_fingerprint).then_some(AdmitEnd::ForeignPrincipalRecord))
 }
 
-fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitEnd>, String> {
+fn grants_end(
+    grants: &Path,
+    operator_fingerprint: &str,
+    unchanged_node_grant: Option<&str>,
+) -> Result<Option<AdmitEnd>, String> {
     let operator_key = format!("fp:{operator_fingerprint}");
     let mut foreign = false;
     for (name, entry_type) in entries(grants)? {
@@ -204,7 +252,7 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
                 grants.display()
             ));
         }
-        foreign |= stem != Some(operator_fingerprint);
+        foreign |= stem != Some(operator_fingerprint) && stem != unchanged_node_grant;
     }
     let tombstones = revocations_dir(grants);
     for (name, entry_type) in entries(&tombstones)? {
@@ -298,6 +346,16 @@ mod tests {
         plant(&grants, &format!("{}.toml", fingerprint_of(&operator)), "");
         assert_eq!(check(root.path(), &operator), None);
         plant(&grants, &format!("{}.toml", hash(2)), "");
+        assert_eq!(check(root.path(), &operator), Some(AdmitEnd::ForeignGrant));
+    }
+
+    #[test]
+    fn a_grant_for_the_nodes_key_with_no_genesis_entry_ends_it() {
+        let root = tempfile::tempdir().unwrap();
+        let operator = key(1);
+        let grants = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
+        plant(&grants, &format!("{}.toml", fingerprint_of(&operator)), "");
+        plant(&grants, &format!("{}.toml", fingerprint_of(&key(9))), "");
         assert_eq!(check(root.path(), &operator), Some(AdmitEnd::ForeignGrant));
     }
 
