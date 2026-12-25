@@ -214,6 +214,33 @@ pub fn require_node_seal(
 /// the operation a document records.
 pub const CAPABILITY_MISSING: &str = "apply_authority_capability_missing";
 
+/// A refusal of [`CAPABILITY_MISSING`], carrying the scope the key's grant
+/// does not hold, so a caller that could add that scope can tell it from any
+/// other refusal without reading the message.
+#[derive(Debug)]
+pub struct CapabilityMissing {
+    pub scope: String,
+    message: String,
+}
+
+#[cfg(test)]
+impl CapabilityMissing {
+    pub(crate) fn for_tests(scope: &str) -> Self {
+        Self {
+            scope: scope.to_owned(),
+            message: format!("{CAPABILITY_MISSING}: for tests"),
+        }
+    }
+}
+
+impl std::fmt::Display for CapabilityMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CapabilityMissing {}
+
 /// The key signing is not a current recorded signer of this node.
 pub const SIGNER_UNKNOWN: &str = "apply_authority_signer_unknown";
 
@@ -270,10 +297,13 @@ pub fn judge_key<'a>(
     })?;
     let scope = spec.scope();
     let missing = |why: String| {
-        anyhow!(
-            "{CAPABILITY_MISSING}: key {fingerprint} does not hold `{scope}` (operation \
-             `{operation}`) on this node: {why}"
-        )
+        anyhow::Error::new(CapabilityMissing {
+            scope: scope.clone(),
+            message: format!(
+                "{CAPABILITY_MISSING}: key {fingerprint} does not hold `{scope}` (operation \
+                 `{operation}`) on this node: {why}"
+            ),
+        })
     };
     let node = crate::offline_operation::apply::node_identity(app_root)
         .map_err(|error| anyhow!("read the node identity to judge key {fingerprint}: {error}"))?

@@ -1842,17 +1842,74 @@ fn run_init_under_lock_on_storage(
     // read is carried into a completion that is judged afresh.
     let previous_offline_limits =
         sealed_limits(read_sealed_completion_judged(&opts.app_root, None, true)?)?;
+    // A run that ends on the first holder's top-up list changes nothing.
+    let list_only_report = |additions: Option<first_holder_top_up::ScopeAdditions>,
+                            needed_by_run: Option<String>|
+     -> Result<InitReport> {
+        let vault_public = lillux::vault::read_public_key(
+            &opts
+                .app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("node")
+                .join("vault")
+                .join("public_key.pem"),
+        )
+        .context("read the node's vault public key")?;
+        Ok(InitReport {
+            app_root: opts.app_root.clone(),
+            user_key_fingerprint: user_fp.clone(),
+            operator_key: if operator_key_supplied {
+                "supplied"
+            } else {
+                "created"
+            },
+            node_key_fingerprint: node_fp.clone(),
+            authoring_key_fingerprint: authoring_fp.clone(),
+            official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
+            vault_pubkey_fingerprint: vault_public.fingerprint(),
+            bundles_installed: Vec::new(),
+            node_profile: opts.node_profile.clone(),
+            host_class: opts.host_class.clone(),
+            substrate_identity: load_substrate_identity_record(&opts.app_root)?,
+            substrate_image_replacement: None,
+            offline_limits_replacement: None,
+            capacity_amendment: None,
+            invalidated_bindings: invalidated_bindings.clone(),
+            first_holder_scope_additions: additions.map(|mut shown| {
+                shown.needed_by_run = needed_by_run;
+                shown
+            }),
+            next_steps: Vec::new(),
+        })
+    };
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
     // run is judged after genesis writes the grant.
-    let early_judged =
-        match (&request_signer, &user_key) {
-            (None, Some(key)) if prior.completion_present => Some(
-                crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION)?,
-            ),
-            _ => None,
-        };
+    let early_judged = match (&request_signer, &user_key) {
+        (None, Some(key)) if prior.completion_present => {
+            match crate::apply_authority::judge_key(&opts.app_root, key, COMPLETION_OPERATION) {
+                Ok(judged) => Some(judged),
+                // The listed top-up would give the key what this run needs:
+                // the run ends on the list, with nothing changed, and the
+                // confirmed run applies it and carries on.
+                Err(refusal) => match first_holder_scope_additions
+                    .as_ref()
+                    .and_then(|list| list.adds_the_scope_refused(&refusal))
+                {
+                    Some(scope) => {
+                        let needed = format!(
+                            "this run needs `{scope}`, which the listed top-up adds; confirm \
+                             it to continue"
+                        );
+                        return list_only_report(first_holder_scope_additions, Some(needed));
+                    }
+                    None => return Err(refusal),
+                },
+            }
+        }
+        _ => None,
+    };
     // Bundles are judged before their copy once the authority log has a head.
     // A first run has none until genesis, which needs the bundles that provide
     // its roles: those install first, unjudged, and are admitted after
@@ -1874,38 +1931,7 @@ fn run_init_under_lock_on_storage(
                  restore the log from a backup or set the node up again from a fresh app root"
             );
         }
-        let vault_public = lillux::vault::read_public_key(
-            &opts
-                .app_root
-                .join(ryeos_engine::AI_DIR)
-                .join("node")
-                .join("vault")
-                .join("public_key.pem"),
-        )
-        .context("read the node's vault public key")?;
-        return Ok(InitReport {
-            app_root: opts.app_root.clone(),
-            user_key_fingerprint: user_fp,
-            operator_key: if operator_key_supplied {
-                "supplied"
-            } else {
-                "created"
-            },
-            node_key_fingerprint: node_fp,
-            authoring_key_fingerprint: authoring_fp,
-            official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
-            vault_pubkey_fingerprint: vault_public.fingerprint(),
-            bundles_installed: Vec::new(),
-            node_profile: opts.node_profile.clone(),
-            host_class: opts.host_class.clone(),
-            substrate_identity: load_substrate_identity_record(&opts.app_root)?,
-            substrate_image_replacement: None,
-            offline_limits_replacement: None,
-            capacity_amendment: None,
-            invalidated_bindings,
-            first_holder_scope_additions,
-            next_steps: Vec::new(),
-        });
+        return list_only_report(first_holder_scope_additions, None);
     }
     // On a node with a log, the first holder's installed roles judge every
     // bundle. A role the installed bundles cannot provide holds nothing, so

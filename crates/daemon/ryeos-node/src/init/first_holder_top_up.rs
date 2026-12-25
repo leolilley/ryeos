@@ -228,6 +228,26 @@ pub struct ScopeAdditions {
     pub confirmation: String,
     pub applied: bool,
     pub additions: Vec<ShownAddition>,
+    /// Set when the run ended on this list because it needed a capability
+    /// the list adds: what the confirmed run cures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needed_by_run: Option<String>,
+}
+
+impl ScopeAdditions {
+    /// The scope this unapplied list adds that `refusal` says a key lacks,
+    /// when the refusal is exactly that kind. Any other refusal, or a scope
+    /// the list does not add, is not one a confirmed run cures.
+    pub fn adds_the_scope_refused(&self, refusal: &anyhow::Error) -> Option<&str> {
+        let missing = refusal.downcast_ref::<crate::apply_authority::CapabilityMissing>()?;
+        if self.applied {
+            return None;
+        }
+        self.additions
+            .iter()
+            .find(|addition| addition.scope == missing.scope)
+            .map(|addition| addition.scope.as_str())
+    }
 }
 
 /// One capability of the list, as the person is shown it.
@@ -269,6 +289,7 @@ pub fn run(
         Err(error) => return Err(error),
     };
     let shown = |applied| ScopeAdditions {
+        needed_by_run: None,
         holder: plan.holder.clone(),
         confirmation: plan.confirmation.clone(),
         applied,

@@ -196,11 +196,14 @@ fn the_completion_scope() -> String {
         .scope()
 }
 
-#[test]
-fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after_the_confirmed_init()
- {
+/// A holder lacking the scope the run's own completion needs: a bare init ends
+/// on the list, changes nothing, and the confirmed init adds it and boots.
+fn lacking_the_completions_own_scope(pre_log: bool) {
     let node = set_up();
     node.without(&the_completion_scope());
+    if pre_log {
+        before_the_log(&node);
+    }
     let before = node.file_digest(&node.holder);
     let shown = rerun(&node, None)
         .first_holder_scope_additions
@@ -211,6 +214,10 @@ fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after
             .iter()
             .any(|addition| addition.scope == the_completion_scope())
     );
+    if !pre_log {
+        let needed = shown.needed_by_run.as_deref().expect("it names the cure");
+        assert!(needed.contains(&the_completion_scope()), "{needed}");
+    }
     assert_eq!(
         node.file_digest(&node.holder),
         before,
@@ -220,6 +227,65 @@ fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after
     super::super::verify_init_completion(&node.root)
         .expect("the node boots")
         .expect("a completion");
+}
+
+#[test]
+fn a_holder_lacking_the_completions_own_scope_is_shown_the_list_then_boots_after_the_confirmed_init()
+ {
+    lacking_the_completions_own_scope(false);
+}
+
+#[test]
+fn a_node_before_the_log_whose_holder_lacks_the_completions_own_scope_is_shown_the_list_then_boots()
+{
+    lacking_the_completions_own_scope(true);
+}
+
+#[test]
+fn a_holder_lacking_only_another_scope_is_shown_the_list_and_the_run_still_finishes() {
+    let node = set_up();
+    node.without(&a_table_scope_the_completion_does_not_need());
+    let shown = rerun(&node, None)
+        .first_holder_scope_additions
+        .expect("the list");
+    assert_eq!(shown.needed_by_run, None);
+    assert!(!shown.applied);
+    assert!(super::super::init_completion_path(&node.root).exists());
+}
+
+#[test]
+fn only_a_refusal_for_a_scope_the_pending_list_adds_ends_a_run_on_the_list() {
+    let list = |applied| ScopeAdditions {
+        holder: "holder".into(),
+        confirmation: "digest".into(),
+        applied,
+        needed_by_run: None,
+        additions: vec![ShownAddition {
+            scope: "ryeos.offline.listed".into(),
+            operation: "listed",
+            authority_bearing: false,
+            local_socket_only: false,
+        }],
+    };
+    let refused = |scope: &str| {
+        anyhow::Error::new(crate::apply_authority::CapabilityMissing::for_tests(scope))
+    };
+    assert_eq!(
+        list(false).adds_the_scope_refused(&refused("ryeos.offline.listed")),
+        Some("ryeos.offline.listed")
+    );
+    assert_eq!(
+        list(false).adds_the_scope_refused(&refused("ryeos.offline.unlisted")),
+        None
+    );
+    assert_eq!(
+        list(true).adds_the_scope_refused(&refused("ryeos.offline.listed")),
+        None
+    );
+    assert_eq!(
+        list(false).adds_the_scope_refused(&anyhow::anyhow!("another refusal")),
+        None
+    );
 }
 
 #[test]
