@@ -77,6 +77,7 @@ pub(super) fn set_up_naming(holders: Vec<super::super::genesis::GenesisHolderKey
                 entropy_contribution: None,
                 supplied_key: None,
                 holders,
+                node_name: None,
                 confirm_first_holder_scope_additions: None,
             },
             |_| Ok(()),

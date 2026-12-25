@@ -976,6 +976,8 @@ fn a_name_given_to_an_already_initialized_node_is_refused_naming_the_rename() {
         "{error:#}"
     );
     assert_eq!(public_identity(&state).node_name, None);
+}
+
 #[test]
 fn an_init_admits_the_commands_of_every_installed_bundle_and_an_upgrade_restores_lost_records() {
     let tmp = tempfile::tempdir().unwrap();
