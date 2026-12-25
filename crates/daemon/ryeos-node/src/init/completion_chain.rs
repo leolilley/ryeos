@@ -37,15 +37,15 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::apply_authority::{self, Acceptance, Authority};
+use crate::init::reissue_completion::REISSUE_OPERATION;
 use crate::init::update_proof::{
-    GrantPosition, ProofRefusal, UpdateProof, VerifiedUpdateProof, verify_update_proof,
+    GrantPosition, ProofRefusal, SetRule, UpdateProof, VerifiedUpdateProof, verify_proof,
 };
 use crate::offline_operation::applied_update;
 use crate::offline_operation::bundle_apply::{
     ApplyMode, BundleApplyStagedArguments, bundle_set_after,
 };
 use crate::offline_operation::contract::SignedRequest;
-use crate::init::reissue_completion::REISSUE_OPERATION;
 use crate::offline_operation::facts::FACT_INIT_COMPLETION;
 use ryeos_node_runtime::authority_log::position::PositionRefusal;
 
@@ -313,14 +313,14 @@ fn judge_link(
             ),
         ));
     };
-    match (&entry.check, link.selection.is_some()) {
-        (SuccessorCheck::KeySigned(_), _) if link.selection != pred.selection => {
+    match (entry.changes_selection, link.selection.is_some()) {
+        (false, _) if link.selection != pred.selection => {
             return Err(ChainRefusal::new(
                 "completion_successor_changed_field",
                 "only a bundle-set update changes the active-selection digest the completion pins",
             ));
         }
-        (SuccessorCheck::Receipted(_), false) => {
+        (true, false) => {
             return Err(ChainRefusal::new(
                 "completion_successor_selection_unpinned",
                 "a bundle-set update's successor pins the active selection it activates",
@@ -334,7 +334,7 @@ fn judge_link(
             check(pred, link, request, verifier)
         }
         SuccessorCheck::Receipted(check) => {
-            let proof = verified_proof(link, request, verifier)?;
+            let proof = verified_proof(entry.operation, link, request, verifier)?;
             check(pred, link, request, &proof, verifier)
         }
     }
@@ -350,7 +350,7 @@ fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
     if link.update_proof.is_some() || digest {
         return Err(ChainRefusal::new(
             "completion_successor_proof_unexpected",
-            "the completion document carries `update_proof` or `authority.proof_digest`, which only a bundle-set update successor may",
+            "the completion document carries `update_proof` or `authority.proof_digest`, which only a successor that stands on a proof may",
         ));
     }
     Ok(())
@@ -358,6 +358,7 @@ fn refuse_proof_fields(link: &Link) -> std::result::Result<(), ChainRefusal> {
 
 /// The proof an update successor carries, checked with no ledger.
 fn verified_proof(
+    operation: &str,
     link: &Link,
     request: &SignedRequest,
     verifier: &Verifier<'_>,
@@ -381,7 +382,14 @@ fn verified_proof(
             "`authority.proof_digest` is not the digest of the canonical `update_proof`",
         ));
     }
-    verify_update_proof(
+    let set_rule = if operation == applied_update::UPDATE_OPERATION {
+        SetRule::SignedArgument
+    } else {
+        SetRule::Unnamed
+    };
+    verify_proof(
+        operation,
+        set_rule,
         request,
         proof,
         verifier.node_key,
@@ -433,6 +441,17 @@ enum SuccessorCheck {
 struct Successor {
     operation: &'static str,
     check: SuccessorCheck,
+    /// Whether the successor pins an active selection of its own. Only a
+    /// bundle-set update does; every other successor holds its predecessor's.
+    changes_selection: bool,
+}
+
+/// Whether the successor for `operation` stands on its own proof, so boot
+/// reads no ledger for it and a rotated receipt cannot stop the node.
+fn stands_on_proof(operation: &str) -> bool {
+    SUCCESSORS.iter().any(|entry| {
+        entry.operation == operation && matches!(entry.check, SuccessorCheck::Receipted(_))
+    })
 }
 
 /// The one list of operations whose request may authorize a successor
@@ -441,23 +460,22 @@ const SUCCESSORS: &[Successor] = &[
     Successor {
         operation: SUCCESSOR_OPERATION,
         check: SuccessorCheck::KeySigned(judge_apply_staged),
+        changes_selection: false,
     },
     Successor {
         operation: applied_update::UPDATE_OPERATION,
         check: SuccessorCheck::Receipted(judge_bundle_set_update),
+        changes_selection: true,
     },
     Successor {
         operation: REISSUE_OPERATION,
-        check: SuccessorCheck::KeySigned(judge_registrations_reissue),
+        check: SuccessorCheck::Receipted(judge_registrations_reissue),
+        changes_selection: false,
     },
 ];
 
-/// A successor a `node.bundle-set.update` request stands behind. The proof
-/// already tied the signer's key, the request, the prepared record and the
-/// registrations together; what is left is the node's signature on the
-/// successor under that request, and that the proof is for this request.
-fn judge_bundle_set_update(
-    _pred: &Link,
+/// The node signed the successor under the request the proof is for.
+fn verify_under_proof(
     link: &Link,
     request: &SignedRequest,
     proof: &VerifiedUpdateProof,
@@ -483,6 +501,20 @@ fn judge_bundle_set_update(
         ));
     }
     Ok(())
+}
+
+/// A successor a `node.bundle-set.update` request stands behind. The proof
+/// already tied the signer's key, the request, the prepared record and the
+/// registrations together; what is left is the node's signature on the
+/// successor under that request, and that the proof is for this request.
+fn judge_bundle_set_update(
+    _pred: &Link,
+    link: &Link,
+    request: &SignedRequest,
+    proof: &VerifiedUpdateProof,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    verify_under_proof(link, request, proof, verifier)
 }
 
 /// The request behind a successor verifies under the key it names, for the
@@ -528,16 +560,18 @@ fn require_judged_against(
     Ok(())
 }
 
-/// A successor an operator-signed `node.registrations.reissue` request stands
-/// behind. It changes the digest of registrations the completion already
-/// names, and nothing else: no registration is added or dropped.
+/// A successor a `node.registrations.reissue` request stands behind. The
+/// signer is whoever the one check admitted and holds a grant the log
+/// records; no operator lineage is read. It changes the digest of
+/// registrations the completion already names, and nothing else.
 fn judge_registrations_reissue(
     pred: &Link,
     link: &Link,
     request: &SignedRequest,
+    proof: &VerifiedUpdateProof,
     verifier: &Verifier<'_>,
 ) -> std::result::Result<(), ChainRefusal> {
-    verify_request_authority(link, request, verifier, REISSUE_OPERATION)?;
+    verify_under_proof(link, request, proof, verifier)?;
     require_judged_against(pred, request)?;
     for name in pred.registrations.keys() {
         if !link.registrations.contains_key(name) {
@@ -825,7 +859,7 @@ pub(super) fn read_chain(
             .expect("judged links carry a request");
         // An update successor stands on its own proof; boot never reads the
         // ledger for it, so a rotated receipt cannot stop the node.
-        if request.body.operation == applied_update::UPDATE_OPERATION {
+        if stands_on_proof(&request.body.operation) {
             continue;
         }
         let request_digest = request

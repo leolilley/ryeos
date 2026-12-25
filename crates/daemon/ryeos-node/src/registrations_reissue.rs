@@ -242,11 +242,13 @@ fn successor_of(
     planned: &[Planned],
 ) -> Result<Option<crate::init::ProspectiveInitCompletion>> {
     let digests = digests_after(ctx.app_root, planned)?;
+    let signer = crate::offline_operation::bundle_set_update_op::signer_proof(ctx)?;
     crate::init::reissue_completion::prepare_reissue_completion(
         ctx.app_root,
         ctx.node.signing_key(),
         ctx.signed,
         digests,
+        signer,
     )
 }
 
@@ -254,13 +256,20 @@ fn successor_of(
 /// completion the re-issue leaves, and name its digest in the receipt.
 pub(crate) fn prepare(ctx: &HandlerContext<'_>) -> Result<Prepared> {
     let planned = plan_for(ctx)?;
-    let receipt_result = successor_of(ctx, &planned)?.map(|successor| {
-        serde_json::json!({ RECEIPT_SUCCESSOR_KEY: successor.document_hash })
-    });
+    let receipt_result = successor_of(ctx, &planned)?
+        .map(|successor| serde_json::json!({ RECEIPT_SUCCESSOR_KEY: successor.document_hash }));
+    // A receipt that names a successor records the signer's key, so a reader
+    // verifies the request without the signer's grant.
+    let signer_public_key = match receipt_result {
+        Some(_) => {
+            Some(crate::offline_operation::bundle_set_update_op::signer_proof(ctx)?.public_key)
+        }
+        None => None,
+    };
     Ok(Prepared {
         discarded_grant_digests: Vec::new(),
         receipt_result,
-        signer_public_key: None,
+        signer_public_key,
     })
 }
 

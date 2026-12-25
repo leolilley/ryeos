@@ -16,6 +16,9 @@ use anyhow::{Context, Result, bail};
 use lillux::crypto::Ed25519SigningKey;
 
 use super::completion_chain::{self, Link, tagged};
+use super::update_proof::{
+    GrantPosition, PREPARED_SCHEMA, PreparedAttestationBody, UpdateProof, sign_prepared,
+};
 use super::{
     INIT_COMPLETION_MAX_BYTES, InitCompletionDocument, ProspectiveInitCompletion,
     init_completion_path, read_sealed_completion,
@@ -28,14 +31,26 @@ pub(crate) use completion_chain::RECEIPT_SUCCESSOR_KEY;
 /// The operation whose request authorizes this successor.
 pub const REISSUE_OPERATION: &str = "node.registrations.reissue";
 
+/// What the signer's own key and grant contribute to the proof the successor
+/// carries, so boot verifies it from the document alone.
+pub struct SignerProof {
+    /// The signer's public key, tagged `<algorithm>:<base64>`.
+    pub public_key: String,
+    pub grant_position: GrantPosition,
+}
+
 /// Build, but do not write, the successor completion for `digests`. `None`
 /// when the node has no completion, or when `digests` are what the head
-/// already pins and no successor is needed.
+/// already pins and no successor is needed. The successor carries the
+/// signer's key, the grant's authority-log position and a record the node
+/// signs of the registrations it prepared, so no ledger and no operator
+/// lineage is read to accept it.
 pub fn prepare_reissue_completion(
     app_root: &Path,
     node: &Ed25519SigningKey,
     request: &SignedRequest,
     digests: BTreeMap<String, String>,
+    signer: SignerProof,
 ) -> Result<Option<ProspectiveInitCompletion>> {
     let Some(sealed) = read_sealed_completion(app_root)? else {
         return Ok(None);
@@ -43,11 +58,28 @@ pub fn prepare_reissue_completion(
     if sealed.document.body.registration_digests == digests {
         return Ok(None);
     }
+    let request_digest = request.digest()?;
+    let prepared = sign_prepared(
+        node,
+        PreparedAttestationBody {
+            schema: PREPARED_SCHEMA.to_owned(),
+            node_fingerprint: sealed.document.body.node_fingerprint.clone(),
+            request_digest: request_digest.clone(),
+            // A re-issue names no bundle set.
+            expected_bundle_set: String::new(),
+            registration_digests: digests.clone(),
+        },
+    )?;
+    let proof = UpdateProof {
+        signer_public_key: signer.public_key,
+        grant_position: signer.grant_position,
+        prepared,
+    };
     let mut body = sealed.document.body.clone();
     body.registration_digests = digests;
     body.authority = Authority::NodeUnderRequest {
-        request_digest: request.digest()?,
-        proof_digest: None,
+        request_digest,
+        proof_digest: Some(proof.digest()?),
     };
     body.previous_completion_digest = Some(tagged(&lillux::sha256_hex(&sealed.bytes)));
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -57,7 +89,7 @@ pub fn prepare_reissue_completion(
         ),
         body,
         request: Some(request.clone()),
-        update_proof: None,
+        update_proof: Some(proof),
         node_seal: None,
     };
     let bytes = serde_json::to_vec_pretty(&document)?;

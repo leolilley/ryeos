@@ -376,6 +376,8 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         moved.iter().all(|path| path.contains("/.ryeos/")),
         "{moved:?}"
     );
+    // The request was signed by the harness user key, a holder the node's
+    // init operator never was, and the node boots on the successor anyway.
     // The root completion was not rewritten: the chain holds it and one
     // successor, made under the re-issue request.
     let head: Value = serde_json::from_slice(&completion_bytes(&app_root)).unwrap();

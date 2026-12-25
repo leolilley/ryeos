@@ -2,16 +2,34 @@
 //! digests of registrations the completion already names and nothing else.
 
 use super::*;
+use crate::init::update_proof::{
+    GrantPosition, PREPARED_SCHEMA, PreparedAttestationBody, UpdateProof, sign_prepared,
+};
 
+/// A successor a `node.registrations.reissue` request stands behind: signed
+/// under a request `person` signed, carrying its own proof. `proof_for` names
+/// another request in the prepared record.
 fn reissue_link(
     k: &Keys,
     pred: &Link,
     regs: &BTreeMap<String, String>,
     issued_at: &str,
     judged_against: Option<String>,
-    signer: Option<&Ed25519SigningKey>,
+    person: Option<&Ed25519SigningKey>,
 ) -> Link {
-    let signer = signer.unwrap_or(&k.operator);
+    reissue_link_with(k, pred, regs, issued_at, judged_against, person, None)
+}
+
+fn reissue_link_with(
+    k: &Keys,
+    pred: &Link,
+    regs: &BTreeMap<String, String>,
+    issued_at: &str,
+    judged_against: Option<String>,
+    person: Option<&Ed25519SigningKey>,
+    proof_for: Option<String>,
+) -> Link {
+    let person = person.unwrap_or(&k.operator);
     let mut precondition = BTreeMap::new();
     precondition.insert(
         FACT_INIT_COMPLETION.to_owned(),
@@ -22,8 +40,8 @@ fn reissue_link(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: fingerprint(&k.node),
-            signer_fingerprint: fingerprint(signer),
-            signer_grant_digest: None,
+            signer_fingerprint: fingerprint(person),
+            signer_grant_digest: Some(hex('g')),
             signer_origin_site_id: None,
             operation: REISSUE_OPERATION.to_owned(),
             arguments: json!({}),
@@ -33,19 +51,45 @@ fn reissue_link(
             issued_at: issued_at.to_owned(),
             not_after: "2026-12-04T01:00:00Z".to_owned(),
         },
-        signer,
+        person,
     )
     .unwrap();
+    let prepared = sign_prepared(
+        &k.node,
+        PreparedAttestationBody {
+            schema: PREPARED_SCHEMA.to_owned(),
+            node_fingerprint: fingerprint(&k.node),
+            request_digest: proof_for.unwrap_or_else(|| request.digest().unwrap()),
+            expected_bundle_set: String::new(),
+            registration_digests: regs.clone(),
+        },
+    )
+    .unwrap();
+    let proof = UpdateProof {
+        signer_public_key: person.public_key().to_tagged_string(),
+        grant_position: GrantPosition {
+            seq: 3,
+            envelope_hash: hex('h'),
+        },
+        prepared,
+    };
     let body = body(
         regs,
         Some(&tagged(&pred.digest)),
-        json!({ "signed_by": "node_under_request", "request_digest": request.digest().unwrap() }),
+        json!({
+            "signed_by": "node_under_request",
+            "request_digest": request.digest().unwrap(),
+            "proof_digest": proof.digest().unwrap(),
+        }),
         &hex('p'),
     );
     let signature = encode_signature(&k.node, &canonical(&body));
-    Link::parse(encode(
-        &json!({ "body": body, "request": request, "signature": signature }),
-    ))
+    Link::parse(encode(&json!({
+        "body": body,
+        "request": request,
+        "update_proof": proof,
+        "signature": signature,
+    })))
     .unwrap()
 }
 
@@ -98,7 +142,7 @@ fn a_re_issue_that_adds_drops_or_leaves_a_registration_alone_is_refused_by_code(
 }
 
 #[test]
-fn a_re_issue_judged_against_another_completion_or_signed_by_a_stranger_is_refused() {
+fn a_re_issue_judged_against_another_completion_or_proved_for_another_request_is_refused() {
     let (k, pred, moved) = case();
     let at = "2026-12-04T00:00:00Z";
     let link = reissue_link(&k, &pred, &moved, at, Some(hex('z')), None);
@@ -106,12 +150,48 @@ fn a_re_issue_judged_against_another_completion_or_signed_by_a_stranger_is_refus
         refused(&k, &pred, &link),
         "completion_successor_judged_against"
     );
-    let stranger = key(9);
-    let link = reissue_link(&k, &pred, &moved, at, None, Some(&stranger));
+    let link = reissue_link_with(&k, &pred, &moved, at, None, None, Some(hex('q')));
     assert_eq!(
         refused(&k, &pred, &link),
-        "completion_successor_request_invalid"
+        "completion_successor_prepared_invalid"
     );
+}
+
+#[test]
+fn a_holder_outside_the_operator_lineage_re_issues_and_the_chain_still_reads_back() {
+    // The signer is a holder the one check admitted: not the init operator
+    // and not any key the operator lookup knows. Nothing here resolves it.
+    let (k, pred, moved) = case();
+    let outsider = key(9);
+    assert!(k.operator_key()(&fingerprint(&outsider)).is_err());
+    let link = reissue_link(
+        &k,
+        &pred,
+        &moved,
+        "2026-12-04T00:00:00Z",
+        None,
+        Some(&outsider),
+    );
+    judged_with(&k, &pred, &link, &position_holds).unwrap();
+
+    // At boot the chain is read with a lookup that knows only the init
+    // operator (for the root) and a ledger that holds no receipt: the
+    // successor stands on its own proof, so neither the outsider's key nor a
+    // rotated receipt is asked for.
+    let disk = Disk::new();
+    disk.publish_root(&pred);
+    write_successor(disk.onboarding(), &disk.head(), &pred, &link).unwrap();
+    let node = k.node.public_key();
+    let operator = k.operator_key();
+    let chain = read_chain(
+        disk.onboarding(),
+        &disk.head_bytes(),
+        &verifier(&k, &node, &operator),
+        &|_| Ok(Receipt::Absent),
+    )
+    .unwrap();
+    assert_eq!(chain.links.len(), 2);
+    assert_eq!(chain.head().digest, link.digest);
 }
 
 #[test]
