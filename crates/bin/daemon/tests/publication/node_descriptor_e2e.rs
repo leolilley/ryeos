@@ -236,8 +236,9 @@ async fn another_node_fetches_the_descriptor_and_checks_the_pinned_fingerprint_a
 
     // Nothing was kept on B: it serves no descriptor of its own, and the
     // fetches above stored no pin.
+    // Its no-key role does not hold the node shape, so the route is refused.
     let (status, _) = get(&b, "/published/node").await;
-    assert_eq!(status, 404);
+    assert_eq!(status, 403);
     assert_eq!(remotes(&b).await, json!([]));
 
     // Pinning the fetched text is the operator's separate act. The pin names
@@ -302,7 +303,8 @@ async fn the_route_serves_only_where_the_no_key_role_holds_the_node_shape() {
     let (off_status, off_body) = get(&h, "/published/node").await;
     let (none_status, _) = get(&h, "/published/node/extra").await;
     assert_eq!(off_status, 403);
-    let refusal: Value = serde_json::from_slice(&off_body).expect("a JSON refusal");
+    let refusal: Value =
+        serde_json::from_slice::<Value>(&off_body).expect("a JSON refusal")["error"].clone();
     assert_eq!(refusal["code"], "missing_required_capability", "{refusal}");
     assert_eq!(
         refusal["required"],
