@@ -45,6 +45,10 @@ pub struct EnrolmentFacts {
     pub via: String,
     /// Digest of the node-policy generation that is in force.
     pub policy_generation: String,
+    /// The digest of the profile file initialization wrote the generation
+    /// from, when the node pinned one: what opened the door for a generation
+    /// no log entry wrote.
+    pub profile_digest: Option<String>,
     /// The scopes the policy lists for self-enrolment.
     pub enrollable: Vec<String>,
     /// The lifetime the policy gives an enrolled grant.
@@ -246,10 +250,14 @@ pub(super) fn judge(
         "policy".to_owned(),
         json!({
             "generation": facts.policy_generation,
+            // A generation no entry wrote (or whose body was trimmed) has no
+            // position; the profile digest initialization pinned then names
+            // what opened the door.
             "position": match log.policy_position(&facts.policy_generation) {
                 Some((seq, hash)) => json!({ "seq": seq, "envelope_hash": hash }),
                 None => Value::Null,
             },
+            "profile_digest": facts.profile_digest,
         }),
     );
     map.insert(
