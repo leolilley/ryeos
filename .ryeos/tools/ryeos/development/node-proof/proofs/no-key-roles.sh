@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T10:47:28Z:bc7829da56b00070255486222a7a26273e75f7fe8fa3099f2327fa2aab760f22:ed25519.oijpbNi9u5YzJD+pCNdilA9g5TjsHmdKtQhlZIHVIW2xm7mnsn81Aglwud8971aKkrjlngcz0Bi68AFo6JHvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T11:57:48Z:399b85ef77bc041affbfbac5a07f9124adf74e590152fb2055e6dbbcda6d921a:ed25519.iCNlQzsPQ78ns57C0jEgVH7IUec8ZvUxKciR9IIF4ytVscqjFkVtkKUkELDKbG9B1bixPhXSbbzyg2YI7eUqBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -98,7 +98,10 @@ request() {
     [[ -n "$body" ]] && args+=(-H 'content-type: application/json' --data "$body")
     local status
     status="$(curl "${args[@]}" "http://$bind$path" || printf '000')"
-    note "  $method $path -> $status $(head -c 300 "$out" | tr '\n' ' ')"
+    # The record goes to the transcript and stderr; stdout carries only the
+    # status line and the body, which the caller reads.
+    printf '  %s %s -> %s %s\n' "$method" "$path" "$status" "$(head -c 300 "$out" | tr '\n' ' ')" \
+        | tee -a "$transcript" >&2
     printf '%s\n' "$status"
     cat "$out"
 }
