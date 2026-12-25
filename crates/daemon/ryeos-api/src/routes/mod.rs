@@ -112,6 +112,7 @@ pub fn route_diagnostic_entries(
             source_file: r.source_file.display().to_string(),
             response_mode: r.raw_response.response.mode.clone(),
             response_source: r.raw_response.response.source.clone(),
+            concurrent_max: r.limits.concurrent_max,
         })
         .collect()
 }

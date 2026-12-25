@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::Path;
 
-use ryeos_engine::trust::{SignerStandingRefusal, TrustStore};
+use ryeos_engine::trust::{PublicationManifest, SignerStandingRefusal, SignerStatus, TrustStore};
 
 /// How many leading bytes of a file are searched for its signature line.
 const HEAD_BYTES: usize = 4096;
@@ -156,6 +156,152 @@ pub fn audit_tree_signers(root: &Path, trust: &TrustStore) -> Result<(), BundleS
                 content_hash: stated.content_hash.clone(),
                 refusal,
             })?;
+    }
+    Ok(())
+}
+
+/// The one code every refusal of a signer's standing carries, wherever the
+/// check ran (a pull, a stage apply, an install). The check's own stable code
+/// is [`StandingRefusal::reason`].
+pub const STANDING_REFUSED_CODE: &str = "publisher_standing_refused";
+
+/// A signer has no standing now: the publisher is not a key this node pins,
+/// or is retired or revoked, or a signer in the tree is revoked for what it
+/// signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandingRefusal {
+    reason: &'static str,
+    message: String,
+}
+
+impl StandingRefusal {
+    /// The shared code, [`STANDING_REFUSED_CODE`].
+    pub fn code(&self) -> &'static str {
+        STANDING_REFUSED_CODE
+    }
+
+    /// The failed check's own stable code, for example `trust_signer_retired`.
+    pub fn reason(&self) -> &'static str {
+        self.reason
+    }
+
+    /// What was refused and what to do, without the codes.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for StandingRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{STANDING_REFUSED_CODE}: {} ({})",
+            self.message, self.reason
+        )
+    }
+}
+
+impl std::error::Error for StandingRefusal {}
+
+/// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
+pub fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
+    manifest
+        .publisher_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&manifest.publisher_fingerprint)
+}
+
+/// Whether this node would admit a bundle manifest `fingerprint` signed as a
+/// new registration: a signer the node trusts for bundle manifests, and not a
+/// retired one, whose key verifies only what the node already held. The
+/// plan, the pull and an update's apply all ask this, so none of them picks a
+/// bundle that a new registration then refuses.
+pub fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
+    !trust.is_retired(fingerprint) && trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+}
+
+/// The publisher's key is one this node pins and has not revoked. A key the
+/// registry revoked is refused first, as revoked: its record is kept but it
+/// is no longer a signer, so the unpinned refusal (which names a pin command)
+/// would send the person the wrong way. A retired key verifies what the node
+/// already holds, but nothing it signs is admitted afresh.
+pub fn check_publisher_pinned(
+    trust: &TrustStore,
+    fingerprint: &str,
+) -> Result<(), StandingRefusal> {
+    if trust
+        .signer(fingerprint)
+        .is_some_and(|record| record.status == SignerStatus::Revoked)
+    {
+        return Err(StandingRefusal {
+            reason: "publication_publisher_revoked",
+            message: format!(
+                "the bundle is signed by publisher fp:{fingerprint}, which this node revoked. A \
+                 revoked key verifies nothing, so nothing it signed is admitted"
+            ),
+        });
+    }
+    if trust.is_retired(fingerprint) {
+        return Err(StandingRefusal {
+            reason: "trust_signer_retired",
+            message: format!(
+                "the bundle is signed by publisher fp:{fingerprint}, which this node has \
+                 retired. A retired signer still verifies what this node already holds but \
+                 admits nothing new. Ask the publisher for a publication signed by its active \
+                 key, or pin that key with `ryeos trust pin --role publisher`"
+            ),
+        });
+    }
+    if publisher_admitted(trust, fingerprint) {
+        return Ok(());
+    }
+    Err(StandingRefusal {
+        reason: "publication_publisher_unpinned",
+        message: format!(
+            "the bundle is signed by publisher fp:{fingerprint}, which this node does not \
+             trust. Nothing adds trust on its own. Obtain the publisher's PUBLISHER_TRUST.toml \
+             from a source you trust, check it names fp:{fingerprint}, stop the node and run \
+             `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher`, then try again"
+        ),
+    })
+}
+
+/// The one check of every signer's standing now. Whatever the entry (a pull
+/// before any blob moves, a stage apply, an install of any source), it asks
+/// the same questions of the same trust store:
+///
+/// - with a publication `manifest`: the publisher is pinned, neither retired
+///   nor revoked, and may stand behind the bundle manifest's exact content;
+/// - with a `tree`: every signer in it may stand behind each file it signed,
+///   judged by that file's own content hash, so a vouch for one covers no
+///   other. A tree with no manifest (a local source) is judged the same way.
+///
+/// The first refusal is returned, with the shared code.
+pub fn check_signer_standing(
+    trust: &TrustStore,
+    manifest: Option<&PublicationManifest>,
+    tree: Option<&Path>,
+) -> Result<(), StandingRefusal> {
+    if let Some(manifest) = manifest {
+        let fingerprint = publisher_fingerprint(manifest);
+        check_publisher_pinned(trust, fingerprint)?;
+        trust
+            .signer_standing(fingerprint, &manifest.bundle_manifest_digest)
+            .map_err(|refusal| StandingRefusal {
+                reason: refusal.code(),
+                message: format!(
+                    "the publisher has no standing now: {refusal} (signed the bundle manifest)"
+                ),
+            })?;
+    }
+    if let Some(tree) = tree {
+        audit_tree_signers(tree, trust).map_err(|refusal| StandingRefusal {
+            reason: refusal.refusal.code(),
+            message: format!(
+                "a signer has no standing now: {} (signed {} with content hash {})",
+                refusal.refusal, refusal.path, refusal.content_hash
+            ),
+        })?;
     }
     Ok(())
 }
