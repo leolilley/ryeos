@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T05:46:43Z:b2b0f2a97a93949002b1ee2536535a326ad0a7e6e4aaaff7872a9ba5b85ac44a:ed25519.9bb2d4fbRBriFDxU2jq/TCWyUCcmApzlUX+DKxVKkquQtRxUmWiJItTaDx2s2B3rSHN0Agc6buFaRv8tSVWmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T06:16:36Z:c69b9891e008b7d3556cf2484d8ee1f51d1a3cc498c1f0d68d076beea4b582f9:ed25519.V4RbxJCxSQ0NDyahSpaJ1LLQRn2EECN5jbFvzEPZ78dbbRc7Z0C+N2mu9lYndvTINgvxByWHFiN4iDxGgGV2Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -128,7 +128,15 @@ op authorize-client --custody file --public-key "$(public_key_b64 plain)" \
 write_role "capabilities:
   - name: ryeos.execute.service.$covered
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none
 "
 # The holder is admitted by a one-time token for the role and claims it with
 # its own key: a grant that names a role is issued naming it, never rewritten
@@ -172,7 +180,15 @@ PY
 write_role "capabilities:
   - name: ryeos.execute.service.vault/list
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none
 "
 note "role $role signed again without trust/list, node running"
 expect "the changed role no longer gives trust/list" holder "$covered" refuse

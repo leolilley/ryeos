@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-25T05:46:43Z:355394e16b5e0636b136cbb0538ae45a6d0800e7edcc649ff8b11895246deb8a:ed25519.VKcUBO7wtFhhO7dyzR54ynsv/EZl1sdx0Kd0Ha/CKksmjPt6NBqBpVDr8nXEiqRlYW9WJ7yY31Qr8BLHRSplCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T06:16:36Z:c3e059153d1d199612590836724c809a08b592c33a8bfd79144d553f05a6dfda:ed25519.lhSk/J5/4R5xcvXDa6oNdiEvIluF7RxUeNAjuvNZuQ91kCrT5dCoSNHudushkgIrjU7ej3MwCqvJP30P/PK2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -122,6 +122,10 @@ expect() {
 write_role "$leaver" "capabilities:
   - name: ryeos.execute.service.$kept
     scope: own
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 1
@@ -131,8 +135,16 @@ leaver_role: none
 write_role "$role" "capabilities:
   - name: ryeos.execute.service.$cleared
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
   - name: ryeos.execute.service.$kept
     scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: false
 expiry_required: false
 notice_before_end_days: 0
 data_period_days: 1
