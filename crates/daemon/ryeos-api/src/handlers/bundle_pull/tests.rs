@@ -1362,6 +1362,15 @@ fn marker(version: &str, record: char, sequence: Option<u64>) -> ryeos_engine::t
     }
 }
 
+fn registration(lane: Option<ryeos_engine::trust::BundleLane>) -> Option<BundleRecord> {
+    Some(BundleRecord {
+        name: "demo".to_owned(),
+        lane,
+        path: "/bundles/demo".into(),
+        source_file: "/nodes/bundles/demo.yaml".into(),
+    })
+}
+
 fn target(version: &str, record: char, sequence: Option<u64>) -> LaneCoordinate {
     lane_update::coordinate(&marker(version, record, sequence))
 }
@@ -1391,7 +1400,7 @@ fn refused_code(result: HandlerResult<PullUpdate>) -> String {
 #[test]
 fn a_newer_version_from_the_same_publisher_and_node_is_staged_as_a_replacement() {
     let verdict = judge_update_held(
-        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        registration(Some(marker("1.0.0", 'd', Some(3)))),
         "demo",
         &target("1.1.0", 'e', Some(4)),
         &Dependents::new(),
@@ -1408,7 +1417,7 @@ fn a_newer_version_from_the_same_publisher_and_node_is_staged_as_a_replacement()
 
 #[test]
 fn a_version_not_above_the_installed_one_is_refused_unless_rolled_back() {
-    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.1.0", 'd', Some(3))));
     let older = target("1.0.0", 'e', Some(3));
     assert_eq!(
         refused_code(judge_update_held(
@@ -1430,7 +1439,7 @@ fn a_version_not_above_the_installed_one_is_refused_unless_rolled_back() {
 
 #[test]
 fn allow_rollback_lifts_only_the_version_order() {
-    let held = || Held::Laned(marker("1.1.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.1.0", 'd', Some(3))));
     let judged = |target: LaneCoordinate| {
         refused_code(judge_update_held(
             held(),
@@ -1463,7 +1472,7 @@ fn allow_rollback_lifts_only_the_version_order() {
 
 #[test]
 fn an_update_changing_publisher_or_node_is_refused_without_a_rollback_too() {
-    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.0.0", 'd', Some(3))));
     let mut other_publisher = target("1.1.0", 'e', Some(4));
     other_publisher.publisher_fingerprint = "e".repeat(64);
     assert_eq!(
@@ -1493,7 +1502,7 @@ fn an_update_changing_publisher_or_node_is_refused_without_a_rollback_too() {
 #[test]
 fn the_installed_record_again_answers_already_current() {
     let verdict = judge_update_held(
-        Held::Laned(marker("1.0.0", 'd', Some(3))),
+        registration(Some(marker("1.0.0", 'd', Some(3)))),
         "demo",
         &target("1.0.0", 'd', Some(5)),
         &Dependents::new(),
@@ -1513,7 +1522,7 @@ fn the_installed_record_again_answers_already_current() {
 
 #[test]
 fn an_update_of_a_native_or_absent_name_is_refused() {
-    let judged = |held: Held| match judge_update_held(
+    let judged = |held: Option<BundleRecord>| match judge_update_held(
         held,
         "demo",
         &target("1.1.0", 'e', Some(4)),
@@ -1525,8 +1534,11 @@ fn an_update_of_a_native_or_absent_name_is_refused() {
         HandlerError::Structured { code, .. } => code,
         other => panic!("not a typed refusal: {other:?}"),
     };
-    assert_eq!(judged(Held::Native), "bundle_name_held_by_native_lane");
-    assert_eq!(judged(Held::Absent), "bundle_not_installed");
+    assert_eq!(
+        judged(registration(None)),
+        "bundle_name_held_by_native_lane"
+    );
+    assert_eq!(judged(None), "bundle_not_installed");
 }
 
 #[test]
@@ -1541,7 +1553,7 @@ fn an_update_that_strands_a_dependent_is_refused_naming_it() {
         ("site".to_owned(), requires("demo", "^1.0")),
         ("unrelated".to_owned(), requires("other", "^9.0")),
     ];
-    let held = || Held::Laned(marker("1.0.0", 'd', Some(3)));
+    let held = || registration(Some(marker("1.0.0", 'd', Some(3))));
     let error = judge_update_held(
         held(),
         "demo",

@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use ryeos_bundle::update::LaneCoordinate;
 use ryeos_engine::trust::IndexEntry;
+use ryeos_node_runtime::node_config_source::BundleRecord;
 use serde_json::{Value, json};
 
 use super::index_fetch::fetch_verified_index;
-use super::lane_update::{self, Held};
+use super::lane_update;
 use super::{
     PullRefusal, PullUpdate, Update, installed_bundles, judge_update_held, plan_entry,
     publisher_admitted, registry_refusal,
@@ -41,14 +42,18 @@ pub struct Request {
 }
 
 /// What this node holds under an entry's name.
-fn held_answer(held: &Held, entry: &IndexEntry) -> Value {
-    match held {
-        Held::Absent => json!({ "state": "none" }),
-        Held::Native => json!({ "state": "native" }),
-        Held::Laned(marker) if marker.record_hash == entry.record_hash => {
+fn held_answer(registration: Option<&BundleRecord>, entry: &IndexEntry) -> Value {
+    match registration {
+        None => json!({ "state": "none" }),
+        Some(BundleRecord { lane: None, .. }) => json!({ "state": "native" }),
+        Some(BundleRecord {
+            lane: Some(marker), ..
+        }) if marker.record_hash == entry.record_hash => {
             json!({ "state": "this_record", "version": marker.bundle_version })
         }
-        Held::Laned(marker) => {
+        Some(BundleRecord {
+            lane: Some(marker), ..
+        }) => {
             json!({ "state": "other_version", "version": marker.bundle_version })
         }
     }
@@ -83,7 +88,7 @@ pub(super) struct Judged<'a> {
 pub(super) fn pull_would(
     judged: &Judged<'_>,
     entry: &IndexEntry,
-    held: Held,
+    registration: Option<BundleRecord>,
     dependents: &[(
         String,
         Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
@@ -100,7 +105,7 @@ pub(super) fn pull_would(
             .into_handler_error(),
         );
     }
-    if !matches!(held, Held::Absent) {
+    if registration.is_some() {
         let target = LaneCoordinate {
             publisher_fingerprint: entry.publisher.clone(),
             node_fingerprint: judged.node_fingerprint.to_owned(),
@@ -109,7 +114,7 @@ pub(super) fn pull_would(
             record_hash: entry.record_hash.clone(),
         };
         return match judge_update_held(
-            held,
+            registration,
             &entry.name,
             &target,
             dependents,
@@ -160,14 +165,14 @@ pub(super) fn pull_would(
 pub(super) fn entry_view(
     judged: &Judged<'_>,
     entry: &IndexEntry,
-    held: Held,
+    registration: Option<BundleRecord>,
     dependents: &[(
         String,
         Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
     )],
 ) -> HandlerResult<Value> {
-    let held_view = held_answer(&held, entry);
-    let would = pull_would(judged, entry, held, dependents)?;
+    let held_view = held_answer(registration.as_ref(), entry);
+    let would = pull_would(judged, entry, registration, dependents)?;
     Ok(json!({
         "name": entry.name,
         "version": entry.version,
@@ -238,15 +243,15 @@ pub async fn handle(
     };
     let mut listed = Vec::with_capacity(entries.len());
     for entry in entries {
-        let held = lane_update::held_registration(&state.config.app_root, trust, &entry.name)
+        let registration = lane_update::registration_of(&state.config.app_root, trust, &entry.name)
             .map_err(super::classify)?;
-        let dependents = if matches!(held, Held::Absent) {
+        let dependents = if registration.is_none() {
             Vec::new()
         } else {
             lane_update::installed_dependents(&state.config.app_root, trust, &entry.name)
                 .map_err(super::classify)?
         };
-        listed.push(entry_view(&judged, entry, held, &dependents)?);
+        listed.push(entry_view(&judged, entry, registration, &dependents)?);
     }
     Ok(json!({
         "registry": registry,
