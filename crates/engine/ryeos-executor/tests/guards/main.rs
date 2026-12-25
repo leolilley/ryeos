@@ -8,5 +8,6 @@
 
 mod callback_socket_sites;
 mod caller_error_text_guard;
+mod inline_kinds_declare_no_caps_guard;
 mod launch_gate_guard;
 mod recording_depth_gate_guard;
