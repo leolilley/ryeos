@@ -7,6 +7,7 @@ pub mod custody;
 pub mod descriptor_budget;
 pub mod descriptor_seals;
 pub mod digest;
+pub mod elf_linkage;
 pub mod environment;
 pub mod exec;
 pub mod executable_checks;
