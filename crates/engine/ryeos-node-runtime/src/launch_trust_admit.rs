@@ -15,10 +15,11 @@
 //! * an authorized-key grant exists for a key other than the operator's, or
 //!   any grant for another key was ever withdrawn. The node's own grant is
 //!   the one exception, and only while it is exactly the file the node's
-//!   genesis entry in the authority log recorded: a node made by `ryeos init`
-//!   holds it from the start, and it is not another party. A grant for the
+//!   genesis wrote, as the authority log's first entries place it: a node
+//!   made by `ryeos init` holds it from the start, and it is not another
+//!   party. A grant for the
 //!   node's key that changed since (a re-issue, a wider role, a top-up) or a
-//!   node with no genesis entry for it (one set up before the authority log)
+//!   node with no genesis record (one set up before the authority log)
 //!   counts as another party, so the admission stays ended there.
 //!
 //! Every check reads node state on disk under the app root on each call and
@@ -130,35 +131,40 @@ fn admit_end_for(
         })
 }
 
-/// The node's own fingerprint when its grant file is, byte for byte, the one
-/// its genesis entry in the authority log recorded; `None` when there is no
-/// such entry, no such file or the file changed. An unreadable log is an
-/// error, so the admission ends.
+/// The node's own fingerprint when its grant file is, byte for byte, the grant
+/// the node's genesis wrote; `None` when the node has no genesis record, the
+/// file is missing, or the log does not place that file's digest among its
+/// genesis entries. The genesis entries are the log's first
+/// `1 + holders` entries (the node's own first), a count the signed genesis
+/// record gives and retention never removes; the digest is found by the log's
+/// grant position, which reads the live entry or the checkpoint's retained
+/// item, so the answer holds after the body window and the envelope window
+/// have both passed. An unreadable log or record is an error, so the
+/// admission ends.
 fn genesis_node_grant(
     app_root: &Path,
     grants: &Path,
     node_key: &lillux::crypto::PublicKey,
 ) -> Result<Option<String>, String> {
     let fingerprint = lillux::signature::compute_fingerprint(node_key);
-    let key = format!("fp:{fingerprint}");
-    let log = crate::authority_log::AuthorityLog::open_read(app_root, node_key)
-        .map_err(|error| format!("authority log: {error:#}"))?;
-    let recorded = log
-        .entries()
-        .iter()
-        .filter(|entry| entry.envelope.kind == crate::act_applier::GENESIS_GRANT_KIND)
-        .filter_map(|entry| entry.body.as_ref())
-        .find(|body| body.act.get("key").and_then(|value| value.as_str()) == Some(key.as_str()))
-        .and_then(|body| body.after.clone());
-    let Some(recorded) = recorded else {
+    let genesis = crate::node_genesis::read_node_genesis(app_root, node_key)
+        .map_err(|error| format!("node genesis record: {error:#}"))?;
+    let Some(genesis) = genesis else {
         return Ok(None);
     };
     let file = grants.join(format!("{fingerprint}.toml"));
-    let bytes = match lillux::read_regular_file_bounded_no_follow(&file, MAX_GRANT_BYTES) {
-        Ok(bytes) => bytes,
-        Err(_) => return Ok(None),
+    let Ok(bytes) = lillux::read_regular_file_bounded_no_follow(&file, MAX_GRANT_BYTES) else {
+        return Ok(None);
     };
-    Ok((lillux::cas::sha256_hex(&bytes) == recorded).then_some(fingerprint))
+    let log = crate::authority_log::AuthorityLog::open_read(app_root, node_key)
+        .map_err(|error| format!("authority log: {error:#}"))?;
+    let placed = log
+        .grant_position(&lillux::cas::sha256_hex(&bytes))
+        .map_err(|error| format!("authority log: {error:#}"))?;
+    let genesis_entries = 1 + genesis.holders.len() as u64;
+    Ok(placed
+        .is_some_and(|(seq, _)| seq <= genesis_entries)
+        .then_some(fingerprint))
 }
 
 fn unreadable(what: &str, error: impl fmt::Display) -> AdmitEnd {
@@ -350,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grant_for_the_nodes_key_with_no_genesis_entry_ends_it() {
+    fn a_grant_for_the_nodes_key_with_no_genesis_record_ends_it() {
         let root = tempfile::tempdir().unwrap();
         let operator = key(1);
         let grants = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
