@@ -153,6 +153,10 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
         "the sign-edit command; the edit line it writes is trusted only once the start takes it as an act",
     ),
     (
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "its tests plant a node-signed role; no product write",
+    ),
+    (
         "crates/daemon/ryeos-bundle/src/preflight.rs",
         "checks the namespaces a bundle may ship; writes nothing in the node's space",
     ),
@@ -285,4 +289,58 @@ fn only_the_route_code_sets_the_no_key_mark() {
         1,
         "the route code sets the mark at one site"
     );
+}
+
+/// `Admission::Gated` and `Admission::OpenContact` make the applier judge
+/// nothing, because the caller has judged the act already. Every product file
+/// that builds one is listed with the judgement it made; a new file that
+/// builds one fails here, so a caller can't skip judging silently.
+const UNJUDGED_ADMISSIONS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Admission::Gated",
+        &[
+            (
+                "crates/daemon/ryeos-api/src/bundle_admission.rs",
+                "a live install the service gate admitted",
+            ),
+            (
+                "crates/daemon/ryeos-node/src/init/bundle_admit.rs",
+                "first-run install, judged against the installer's grant",
+            ),
+        ],
+    ),
+    (
+        "Admission::OpenContact",
+        &[(
+            "crates/daemon/ryeos-api/src/handlers/self_enrol_open.rs",
+            "a key's first contact, judged against the open role and its bound",
+        )],
+    ),
+];
+
+#[test]
+fn only_the_named_files_build_an_admission_the_applier_does_not_judge() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    for (variant, named) in UNJUDGED_ADMISSIONS {
+        let mut found: Vec<String> = files
+            .iter()
+            .map(|path| {
+                path.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .filter(|path| path != "crates/engine/ryeos-node-runtime/src/act_applier/mod.rs")
+            .filter(|path| {
+                std::fs::read_to_string(root.join(path))
+                    .unwrap_or_default()
+                    .contains(variant)
+            })
+            .collect();
+        found.sort();
+        let named: Vec<&str> = named.iter().map(|(file, _)| *file).collect();
+        assert_eq!(found, named, "a new file builds {variant}");
+    }
 }

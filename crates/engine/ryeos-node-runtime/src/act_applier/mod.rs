@@ -248,6 +248,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            // The one service gate judged the caller's grant before the handler ran.
             Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
@@ -276,6 +277,7 @@ impl Applier<'_> {
                     ActRefusal::Failed(anyhow!("the signer cannot be judged now: {detail}"))
                 }
             }),
+            // The caller judged the open role against the live policy and the log.
             Admission::OpenContact => Ok(()),
         }
     }
