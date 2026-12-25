@@ -149,7 +149,7 @@ impl SetUp {
         .unwrap();
     }
 
-    fn lock(&self) -> StateLock {
+    pub(super) fn lock(&self) -> StateLock {
         StateLock::acquire(&default_lock_path(&self.root)).unwrap()
     }
 

@@ -2,7 +2,7 @@
 //! own grant: its key signs the statement and is never taken for the node's
 //! operator key.
 
-use super::tests::{a_table_scope, set_up_naming, set_up_options};
+use super::tests::{SetUp, a_table_scope, set_up_naming, set_up_options};
 use super::*;
 use ryeos_engine::trust::compute_fingerprint;
 use std::collections::BTreeMap;
@@ -25,6 +25,29 @@ fn named(dir: &Path, root: &Path) -> super::super::genesis::GenesisHolderKey {
         root,
     )
     .unwrap()
+}
+
+/// The operator pins the second holder's key as an operator signer, as
+/// `ryeos trust pin --role operator` does; the node's act applier checks a
+/// top-up statement against that record.
+fn pin_as_operator(node: &SetUp, key: &Ed25519SigningKey) {
+    let lock = node.lock();
+    crate::trust_registry::record_init_signers(
+        &node.root,
+        &lock,
+        &crate::trust_registry::Actor {
+            node_key: &node.node_key,
+            operator: &node.holder,
+            request_digest: &lillux::sha256_hex(b"second holder pin"),
+        },
+        &[(
+            key.public_key(),
+            "second".to_owned(),
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::operator_default(),
+        )],
+    )
+    .unwrap();
 }
 
 /// Every file under `root` and its hash.
@@ -82,13 +105,14 @@ fn ceremony(
 #[test]
 fn a_second_holders_confirmed_init_changes_its_grant_and_the_log_and_nothing_else() {
     let keys = tempfile::tempdir().unwrap();
-    let (private, _key, second) = second_holder(keys.path());
+    let (private, key, second) = second_holder(keys.path());
     // The holder's file is read once the root is known; the root is made by
     // the node, so name the holder against the path it will have.
     let probe_root = keys.path().join("probe");
     let node = set_up_naming(vec![named(keys.path(), &probe_root)]);
     let scope = a_table_scope(false);
     node.without_for(&second, &scope);
+    pin_as_operator(&node, &key);
     let opts = set_up_options(&node.root);
     let again = |confirm: Option<&str>, supplied: bool| {
         super::super::run_init_with_operator_ceremony(
