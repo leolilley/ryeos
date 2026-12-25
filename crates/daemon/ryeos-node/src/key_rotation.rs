@@ -484,6 +484,9 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
 
     // 2. What the operator key carries beyond the registry record.
     if let Some(operator_genesis) = operator_genesis {
+        // Read before the old grant goes: a read of the completion in force
+        // verifies the grant that signed it.
+        let carried = crate::init::RotationSeal::carried(app_root)?;
         let grants = reissue_operator_grant(
             app_root,
             state_lock,
@@ -500,8 +503,13 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
             &node_key.public_key(),
             request_digest,
         )?;
-        crate::init::seal_rotation_completion(app_root, signer, &named.new_fingerprint, record)
-            .context("reseal the init completion naming the new operator")?;
+        crate::init::seal_rotation_completion(
+            app_root,
+            signer,
+            &named.new_fingerprint,
+            crate::init::RotationSeal::new(carried, record),
+        )
+        .context("reseal the init completion naming the new operator")?;
         // The genesis names the operator the node now serves; installing it
         // is the commit point and the node's last effect.
         crate::init::install_rotated_operator_genesis(

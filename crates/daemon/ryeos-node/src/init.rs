@@ -2531,7 +2531,7 @@ fn write_init_completion(
     policy_generation_digest: &str,
     expected_capacity_account: &crate::native_capacity::NativeCapacityAccountBinding,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
-    rotation: Option<root_judgement::RotationRecord>,
+    rotation: Option<RotationSeal>,
 ) -> Result<()> {
     if let Some(limits) = &offline_limits {
         limits.validate()?;
@@ -2564,9 +2564,12 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         offline_limits,
-        active_selection_digest: carried_active_selection_digest(app_root)?,
+        active_selection_digest: match &rotation {
+            Some(seal) => seal.active_selection.clone(),
+            None => carried_active_selection_digest(app_root)?,
+        },
         authority: signer.authority()?,
-        rotation,
+        rotation: rotation.map(|seal| seal.record),
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2795,9 +2798,9 @@ pub(crate) fn seal_rotation_completion(
     app_root: &Path,
     signer: crate::apply_authority::DocumentSigner<'_>,
     new_operator: &str,
-    rotation: root_judgement::RotationRecord,
+    rotation: RotationSeal,
 ) -> Result<()> {
-    let limits = sealed_offline_limits(app_root)?;
+    let limits = rotation.limits;
     seal_completion(
         app_root,
         None,
@@ -2808,13 +2811,52 @@ pub(crate) fn seal_rotation_completion(
     )
 }
 
+/// What a rotation's reseal records beside the new operator: where the log
+/// holds the rotation, and what the completion in force carried. The
+/// completion in force is read before the rotation moves the grant that signed
+/// it, since a read verifies the signer's grant.
+pub(crate) struct RotationSeal {
+    record: root_judgement::RotationRecord,
+    limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    active_selection: Option<String>,
+}
+
+impl RotationSeal {
+    /// The facts the completion in force carries.
+    pub(crate) fn carried(
+        app_root: &Path,
+    ) -> Result<(
+        Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+        Option<String>,
+    )> {
+        Ok((
+            sealed_offline_limits(app_root)?,
+            carried_active_selection_digest(app_root)?,
+        ))
+    }
+
+    pub(crate) fn new(
+        carried: (
+            Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+            Option<String>,
+        ),
+        record: root_judgement::RotationRecord,
+    ) -> Self {
+        Self {
+            record,
+            limits: carried.0,
+            active_selection: carried.1,
+        }
+    }
+}
+
 fn seal_completion(
     app_root: &Path,
     expected_policy_generation_digest: Option<&str>,
     signer: crate::apply_authority::DocumentSigner<'_>,
     operator: Option<&str>,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
-    rotation: Option<root_judgement::RotationRecord>,
+    rotation: Option<RotationSeal>,
 ) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
