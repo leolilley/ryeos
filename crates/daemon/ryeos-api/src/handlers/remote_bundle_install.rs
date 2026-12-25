@@ -302,8 +302,16 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     // A publication's signers are judged before anything else reads the tree:
     // the manifest and every item, each by its own content hash.
     if origin.source.kind == staging::SOURCE_PUBLICATION {
-        super::bundle_pull::check_tree_standing(&tree, &state.engine.node_trust_store)
-            .map_err(|refusal| anyhow::Error::new(refusal.into_handler_error()))?;
+        super::bundle_pull::check_signer_standing(
+            &state.engine.node_trust_store,
+            None,
+            Some(&tree),
+        )
+        .map_err(|refusal| {
+            anyhow::Error::new(
+                super::bundle_pull::PullRefusal::Standing(refusal).into_handler_error(),
+            )
+        })?;
     }
 
     // The signed manifest inside the verified tree states what the bundle
