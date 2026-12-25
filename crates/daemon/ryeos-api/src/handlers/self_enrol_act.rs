@@ -74,6 +74,10 @@ impl EnrolmentJudge for NodeJudge<'_> {
             owner: owner.principal,
             via: serde_json::to_string(&owner.via).unwrap_or_else(|_| "unrepresentable".to_owned()),
             policy_generation: state.node_policy.generation_digest().to_owned(),
+            profile_digest: ryeos_node::load_policy_profile_identity(&state.config.app_root)
+                .ok()
+                .flatten()
+                .map(|identity| identity.profile_digest),
             role: admitted.role().role().to_owned(),
             enrollable: admitted.role().capabilities().to_vec(),
             holdings,

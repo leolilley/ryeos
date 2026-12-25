@@ -20,6 +20,7 @@ mod doctor_public_routes;
 mod doctor_record_keys;
 mod doctor_recording_depths;
 mod doctor_restart_skipped;
+mod doctor_revoked_dependents;
 #[cfg(feature = "model-provider-setup")]
 mod doctor_spend_route;
 pub mod effective_metadata;

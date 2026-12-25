@@ -5847,6 +5847,9 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
+    rows.push(crate::doctor_revoked_dependents::revoked_key_dependents_live(
+        app_root,
+    ));
     rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
