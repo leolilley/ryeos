@@ -246,7 +246,8 @@ pub(crate) fn signer_proof(
         return Err(HandlerRefusal::error(
             SIGNER_GRANT_UNRECORDED,
             "the signer's grant digest is not in the authority log, so the completion the \
-             operation writes could not name where it stood; sign the request with a key whose \
+             operation writes could not name where it stood. A grant issued while the node was \
+             running is not logged and cannot sign this yet; sign the request with a key whose \
              grant `ryeos init` or an offline grant operation issued, or, for the first \
              holder, add the missing capabilities first with `ryeos init \
              --confirm-first-holder-scope-additions <digest>`, which writes the grant again \

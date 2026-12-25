@@ -323,6 +323,9 @@ struct OldNode {
     b: common::DaemonHarness,
     root_completion: Vec<u8>,
     second_key: std::path::PathBuf,
+    /// A holder whose grant was written while the node ran, as the online
+    /// authorize-key does: the grant file is there and the log does not hold it.
+    online_key: std::path::PathBuf,
     _keys: tempfile::TempDir,
 }
 
@@ -330,13 +333,22 @@ async fn node_before_the_rename() -> OldNode {
     let keys = tempfile::tempdir().expect("key directory");
     let second_key = keys.path().join("second-holder.pem");
     let second = lillux::crypto::create_signing_key(&second_key).expect("second holder key");
-    let (mut b, _fixture) = common::DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+    let online_key = keys.path().join("online-holder.pem");
+    let online = lillux::crypto::create_signing_key(&online_key).expect("online holder key");
+    let (mut b, fixture) = common::DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
         common::fast_fixture::log_genesis_for_holders(state_path, &[&second])
     })
     .await
     .expect("start the node");
     b.stop_gracefully().await.expect("stop to plant");
     let app_root = b.state_path.clone();
+    common::fast_fixture::write_authorized_key_with_scopes(
+        &app_root,
+        &online,
+        &fixture.node,
+        &["*", SCOPE],
+    )
+    .expect("the online holder's grant, written without a log entry");
     plant_old_registrations(&app_root);
     common::fast_fixture::seal_initialized_state(&app_root)
         .expect("the completion pins the registrations as planted");
@@ -351,6 +363,7 @@ async fn node_before_the_rename() -> OldNode {
         b,
         root_completion,
         second_key,
+        online_key,
         _keys: keys,
     }
 }
@@ -434,6 +447,39 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .expect("the node boots after the re-issue");
     assert_eq!(fingerprint_of_key(&app_root), node_fingerprint);
     b.stop_gracefully().await.expect("stop");
+}
+
+/// A holder whose grant was issued while the node was running is not in the
+/// authority log, so the re-issue refuses it by code before it writes
+/// anything: the registrations, the completion and the chain stay as they were.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_granted_online_is_refused_before_anything_is_written() {
+    let OldNode {
+        b,
+        root_completion,
+        online_key,
+        ..
+    } = node_before_the_rename().await;
+    let app_root = b.state_path.clone();
+    let registrations = registration_bytes(&app_root);
+    let refused = stopped_node_command(
+        &b,
+        &online_key,
+        &["node", "reissue-registrations", "--confirm"],
+    );
+    assert!(!refused.status.success(), "{}", printed(&refused));
+    let text = printed(&refused);
+    assert!(
+        text.contains("completion_signer_grant_unrecorded"),
+        "{text}"
+    );
+    assert!(
+        text.contains("while the node was running"),
+        "the refusal says an online grant cannot sign yet: {text}"
+    );
+    assert_eq!(registration_bytes(&app_root), registrations);
+    assert_eq!(completion_bytes(&app_root), root_completion);
+    assert!(chain_links(&app_root).is_empty());
 }
 
 /// The operator key rotates after the re-issue: the rotation reseals the
