@@ -135,6 +135,14 @@ pub(super) struct InitArgs {
     #[arg(long = "holder", action = clap::ArgAction::Append)]
     pub(super) holders: Vec<String>,
 
+    /// A name for the node, signed into its public identity: 1 to 32
+    /// lowercase letters, digits or hyphens, starting with a letter. Public
+    /// to anyone who can reach the node, and only a label. Read only by a
+    /// first initialization (a later change is `ryeos node rename`); naming
+    /// the node here skips the interactive prompts.
+    #[arg(long)]
+    pub(super) node_name: Option<String>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     pub(super) json: bool,
@@ -239,6 +247,7 @@ pub(super) async fn run_init_command_planned(
         .collect::<anyhow::Result<Vec<_>>>()?;
     let interactive = supplied_key.is_none()
         && holders.is_empty()
+        && args.node_name.is_none()
         && !args.json
         && !args.non_interactive
         && console.capabilities().interactive();
@@ -270,12 +279,13 @@ pub(super) async fn run_init_command_planned(
             "initializing node state",
         )?
     };
-    let ceremony =
-        (supplied_key.is_some() || !holders.is_empty()).then(|| ryeos_node::InitOperatorCeremony {
+    let ceremony = (supplied_key.is_some() || !holders.is_empty() || args.node_name.is_some())
+        .then(|| ryeos_node::InitOperatorCeremony {
             profile: ryeos_node::InitOperatorProfile::default(),
             entropy_contribution: None,
             supplied_key,
             holders,
+            node_name: args.node_name.clone(),
         });
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
         Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),

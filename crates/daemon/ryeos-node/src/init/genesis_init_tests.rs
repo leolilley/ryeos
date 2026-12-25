@@ -57,6 +57,7 @@ fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
         entropy_contribution: None,
         supplied_key: Some(supplied),
         holders: Vec::new(),
+        node_name: None,
     }
 }
 
@@ -704,6 +705,7 @@ fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCere
         entropy_contribution: None,
         supplied_key: None,
         holders,
+        node_name: None,
     }
 }
 
@@ -877,4 +879,81 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
             "{field}: {error:#}"
         );
     }
+}
+
+fn named_ceremony(name: &str) -> InitOperatorCeremony {
+    InitOperatorCeremony {
+        profile: InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: None,
+        holders: Vec::new(),
+        node_name: Some(name.to_owned()),
+    }
+}
+
+fn public_identity(state: &Path) -> ryeos_node_runtime::identity::PublicIdentityDoc {
+    ryeos_node_runtime::identity::NodeIdentity::load_public_identity(
+        &state.join(".ryeos/node/identity/public-identity.json"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_first_init_with_a_name_signs_it_into_the_public_identity_and_a_rerun_keeps_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init_with_operator_ceremony(&make_opts(&state), named_ceremony("kitchen"), |_| Ok(()))
+        .expect("init");
+    let doc = public_identity(&state);
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+    doc.verified_fingerprint().unwrap();
+
+    run_init(&make_opts(&state)).expect("a rerun");
+    let doc = public_identity(&state);
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+    doc.verified_fingerprint().unwrap();
+}
+
+#[test]
+fn a_first_init_without_a_name_records_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    assert_eq!(public_identity(&state).node_name, None);
+}
+
+#[test]
+fn an_invalid_name_is_refused_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let error = run_init_with_operator_ceremony(
+        &make_opts(&state),
+        named_ceremony("Not Valid"),
+        |_| Ok(()),
+    )
+    .expect_err("a name outside the format rule");
+    assert!(
+        format!("{error:#}").contains("node_name_invalid"),
+        "{error:#}"
+    );
+    assert!(
+        !state
+            .join(".ryeos/node/identity/public-identity.json")
+            .exists()
+    );
+}
+
+#[test]
+fn a_name_given_to_an_already_initialized_node_is_refused_naming_the_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), named_ceremony("kitchen"), |_| Ok(()))
+            .expect_err("a name on a rerun");
+    assert!(
+        format!("{error:#}").contains("node_name_after_first_run"),
+        "{error:#}"
+    );
+    assert_eq!(public_identity(&state).node_name, None);
 }

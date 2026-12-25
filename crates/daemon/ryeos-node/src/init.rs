@@ -193,6 +193,12 @@ pub struct InitOperatorCeremony {
     /// More identities the genesis names as holders, each by a public key
     /// and the custody stated for it (`ryeos init --holder`).
     pub holders: Vec<genesis::GenesisHolderKey>,
+    /// The name the node takes in its signed public identity
+    /// (`ryeos init --node-name`), chosen by the person who runs it. Read
+    /// only by a first initialization: a node that has a public identity
+    /// already is renamed with `ryeos node rename`. Public to anyone who can
+    /// reach the node, and never a default taken from the host or the user.
+    pub node_name: Option<String>,
 }
 
 /// An operator key read from a path outside the app root. The key material
@@ -269,6 +275,7 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .field("entropy_contribution", &"[REDACTED]")
             .field("supplied_key", &self.supplied_key)
             .field("holders", &self.holders)
+            .field("node_name", &self.node_name)
             .finish()
     }
 }
@@ -1287,6 +1294,9 @@ fn run_init_under_lock_on_storage(
         .as_mut()
         .map(|ceremony| std::mem::take(&mut ceremony.holders))
         .unwrap_or_default();
+    let node_name = ceremony
+        .as_mut()
+        .and_then(|ceremony| ceremony.node_name.take());
     // The custody genesis states for the operator's key: the init-made key
     // is a file on the node's volume; a supplied key's custody is what the
     // operator states for it, and stating none is refused.
@@ -1356,17 +1366,32 @@ fn run_init_under_lock_on_storage(
         "operator_key_is_node_key: the operator key and the node key are the same key; they \
          must be distinct"
     );
-    ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
-        .with_context(|| format!("load node identity {}", node_key_path.display()))?
-        .write_public_identity_keeping_name(&node_key_path.with_file_name("public-identity.json"))
-        .with_context(|| {
-            format!(
-                "write node public identity {}",
-                node_key_path
-                    .with_file_name("public-identity.json")
-                    .display()
+    let public_identity_path = node_key_path.with_file_name("public-identity.json");
+    let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
+        .with_context(|| format!("load node identity {}", node_key_path.display()))?;
+    match &node_name {
+        Some(name) => {
+            ensure!(
+                !public_identity_path.exists(),
+                "node_name_after_first_run: this node already has a public identity; \
+                 give it a new name with `ryeos node rename`"
+            );
+            node_identity.write_named_public_identity_at(
+                &public_identity_path,
+                &lillux::time::iso8601_now(),
+                Some(name),
             )
-        })?;
+        }
+        None => node_identity.write_public_identity_keeping_name(&public_identity_path),
+    }
+    .with_context(|| {
+        format!(
+            "write node public identity {}",
+            node_key_path
+                .with_file_name("public-identity.json")
+                .display()
+        )
+    })?;
 
     // ── 5a. Authoring key ──
     // The daemon signs runtime-authored items with this key, never with the
@@ -4280,6 +4305,10 @@ fn validate_operator_ceremony(ceremony: &InitOperatorCeremony) -> Result<()> {
         .is_some_and(|value| value.chars().count() > 280 || value.chars().any(char::is_control))
     {
         bail!("operator identity statement exceeds 280 characters or contains control characters");
+    }
+    if let Some(name) = &ceremony.node_name {
+        ryeos_node_runtime::node_name::validate_node_name(name)
+            .context("node_name_invalid: --node-name")?;
     }
     if ceremony
         .entropy_contribution
