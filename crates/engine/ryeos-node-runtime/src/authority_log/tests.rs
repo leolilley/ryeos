@@ -802,3 +802,12 @@ fn a_topped_up_grant_stays_findable_through_both_trims() {
     assert_eq!(found(&log, 1), None);
     assert!(found(&log, 2).is_some());
 }
+
+#[test]
+fn the_grants_directory_is_the_one_the_layout_builds_relative_to_an_app_root() {
+    let root = std::path::Path::new("/n");
+    let built = ryeos_engine::roots::RuntimeRoot::new(root.to_path_buf()).authorized_keys_dir();
+    let relative = super::grant_keep::grants_dir();
+    assert_eq!(root.join(&relative), built);
+    assert!(relative.is_relative());
+}

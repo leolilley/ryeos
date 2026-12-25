@@ -12,8 +12,11 @@ use std::path::Path;
 use super::{Entry, Retained};
 use crate::act_applier::{GENESIS_GRANT_KIND, GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND};
 
-/// Where a node keeps its grant files, relative to the app root.
-const GRANTS_DIR: &str = ".ryeos/node/auth/authorized_keys";
+/// Where a node keeps its grant files, relative to the app root: the path
+/// the node's own layout builds, so the writers and this reader cannot drift.
+pub(super) fn grants_dir() -> std::path::PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(std::path::PathBuf::new()).authorized_keys_dir()
+}
 
 /// What an entry did to one grant: the key, and the digest of the grant file
 /// it put, or none when it removed the file.
@@ -28,11 +31,12 @@ fn grant_changes(entry: &Entry) -> Vec<Change<'_>> {
         return Vec::new();
     };
     if let Some(files) = body.act.get("files").and_then(|files| files.as_array()) {
+        let directory = grants_dir();
         let changes: Vec<Change<'_>> = files
             .iter()
             .filter_map(|file| {
                 let path = Path::new(file.get("file")?.as_str()?);
-                if path.parent() != Some(Path::new(GRANTS_DIR)) {
+                if path.parent() != Some(directory.as_path()) {
                     return None;
                 }
                 let key = format!("fp:{}", path.file_stem()?.to_str()?);
