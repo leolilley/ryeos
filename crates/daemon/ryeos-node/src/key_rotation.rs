@@ -79,7 +79,7 @@ impl RotatedKey {
         }
     }
 
-    fn key_path(self, root: &RuntimeRoot) -> PathBuf {
+    pub(crate) fn key_path(self, root: &RuntimeRoot) -> PathBuf {
         match self {
             RotatedKey::Operator => root.operator_signing_key_path(),
             RotatedKey::Authoring => root.authoring_signing_key_path(),
@@ -484,6 +484,10 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
 
     // 2. What the operator key carries beyond the registry record.
     if let Some(operator_genesis) = operator_genesis {
+        // Read before the old grant goes: a read of the completion in force
+        // verifies the grant that signed it. A rerun after the grant moved
+        // reads it by this request's own rotation entry.
+        let carried = crate::init::RotationSeal::carried(app_root, request_digest)?;
         let grants = reissue_operator_grant(
             app_root,
             state_lock,
@@ -493,11 +497,18 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
             request_digest,
             named.custody,
         )?;
-        crate::init::seal_current_init_completion(
+        // The completion records where the log holds this rotation, so boot
+        // reads nothing the log's retention could drop.
+        let record = crate::init::root_judgement::rotation_record(
             app_root,
-            None,
+            &node_key.public_key(),
+            request_digest,
+        )?;
+        crate::init::seal_rotation_completion(
+            app_root,
             signer,
-            Some(&named.new_fingerprint),
+            &named.new_fingerprint,
+            crate::init::RotationSeal::new(carried, record),
         )
         .context("reseal the init completion naming the new operator")?;
         // The genesis names the operator the node now serves; installing it
@@ -599,7 +610,7 @@ fn require_active_or_succeeded(
 /// Issue the new operator's grant, held by the same identity and issued as
 /// the old key's grant was (`authorized_by` naming the request that asked for
 /// the rotation), and remove the old key's.
-fn reissue_operator_grant(
+pub(crate) fn reissue_operator_grant(
     app_root: &Path,
     held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
     node_key: &Ed25519SigningKey,
