@@ -434,6 +434,7 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         .expect_err("the node booted on registrations naming the old directory");
 
     // The command, run with the node stopped, moves them; the node boots.
+    let before_tree = file_digests(&app_root);
     // by the second holder, a key the node's init completion never named as
     // its operator.
     let done = stopped_node_command(
@@ -468,6 +469,27 @@ async fn a_renamed_node_boots_after_the_re_issue_and_not_before() {
         format!("sha256:{}", lillux::sha256_hex(&root_completion))
     );
     assert_eq!(chain_links(&app_root).len(), 2);
+    // Nothing else moved: no object, projection, history or key file differs
+    // from before the command. What changed is the registrations and the
+    // completion's own files.
+    let changed = changed_files(&before_tree, &file_digests(&app_root));
+    let outside: Vec<&String> = changed
+        .iter()
+        .filter(|path| {
+            !path.starts_with(".ryeos/node/bundles/")
+                && !path.starts_with(".ryeos/config/onboarding/")
+        })
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "the re-issue changed files beyond the registrations and the completion: {outside:?}"
+    );
+    assert!(
+        changed
+            .iter()
+            .any(|path| path.starts_with(".ryeos/node/bundles/")),
+        "the registrations changed: {changed:?}"
+    );
     b.respawn_with(|_| {})
         .await
         .expect("the node boots after the re-issue");
@@ -548,6 +570,45 @@ async fn a_re_issued_node_boots_after_the_operator_key_rotates() {
         .await
         .expect("the node boots after the re-issue and the operator rotation");
     b.stop_gracefully().await.expect("stop");
+}
+
+/// The digest of every regular file under `app_root`, by its path relative to
+/// the root.
+fn file_digests(app_root: &Path) -> std::collections::BTreeMap<String, String> {
+    fn walk(root: &Path, dir: &Path, found: &mut std::collections::BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).expect("read a directory of the app root") {
+            let entry = entry.expect("entry");
+            let kind = entry.file_type().expect("file type");
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(root, &path, found);
+            } else if kind.is_file() {
+                let relative = path.strip_prefix(root).expect("under the root");
+                found.insert(
+                    relative.to_string_lossy().into_owned(),
+                    lillux::sha256_hex(&std::fs::read(&path).expect("read a file")),
+                );
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    walk(app_root, app_root, &mut found);
+    found
+}
+
+/// The paths added, removed or changed between two snapshots.
+fn changed_files(
+    before: &std::collections::BTreeMap<String, String>,
+    after: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn completion_bytes(app_root: &Path) -> Vec<u8> {
