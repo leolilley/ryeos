@@ -18,6 +18,7 @@ mod keyless_answers;
 mod keyless_claim;
 mod local_grant_reconciliation;
 mod local_only_services;
+mod node_name_disclosure;
 mod node_secret_recipients;
 mod offline_stop_scope;
 mod operator_key_standing;
