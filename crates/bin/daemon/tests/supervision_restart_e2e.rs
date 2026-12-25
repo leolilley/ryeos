@@ -467,6 +467,9 @@ async fn a_held_run_survives_the_documented_stop_and_start() -> Result<()> {
         .post_json(
             "/execute/launch",
             json!({
+                "launch_id": format!("L-{:032x}", std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_nanos()),
                 "item_ref": "graph:held",
                 "ref_bindings": {},
                 "project_path": project.path(),
