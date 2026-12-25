@@ -505,3 +505,42 @@ fn a_node_with_no_log_and_no_loadable_policy_is_refused_with_the_cause_and_nothi
     );
     assert_eq!(node.file_digest(&node.holder), file);
 }
+
+#[test]
+fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundle() {
+    let node = set_up();
+    let scope = a_table_scope(false);
+    node.without(&scope);
+    let confirmation = node.plan().expect("the grant lacks one").confirmation;
+    let opts = set_up_options(&node.root);
+    let held_before_the_first_bundle = std::cell::Cell::new(None);
+    let stopped = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(confirmation),
+        },
+        |progress| {
+            if progress.phase == super::super::InitPhase::InstallingBundles {
+                held_before_the_first_bundle.set(Some(
+                    node.grant(&node.holder)
+                        .content
+                        .capabilities
+                        .iter()
+                        .any(|held| held.name == scope),
+                ));
+                anyhow::bail!("stopped at the first bundle");
+            }
+            Ok(())
+        },
+    );
+    assert!(stopped.is_err());
+    assert_eq!(
+        held_before_the_first_bundle.get(),
+        Some(true),
+        "the grant held the capability when the first bundle was about to be judged"
+    );
+}

@@ -63,9 +63,8 @@ use zeroize::Zeroizing;
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
-mod bundle_admit;
-pub use bundle_admit::BundleNotAdmitted;
 mod bundle_install;
+mod bundle_judge;
 mod completion_chain;
 mod derived_views;
 pub mod first_holder_top_up;
@@ -303,11 +302,6 @@ pub struct InitReport {
     pub vault_pubkey_fingerprint: String,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
-    /// Installed bundles whose commands init could not admit, each with its
-    /// typed code and the step that repairs it; their commands do not
-    /// register until then.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub bundles_not_admitted: Vec<BundleNotAdmitted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1822,6 +1816,66 @@ fn run_init_under_lock_on_storage(
             ),
             _ => None,
         };
+    // On an initialized node the first holder's grant is topped up before any
+    // bundle is judged, so a capability the shipped table added since is held
+    // when the bundles' commands are judged against it.
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
+    // Bundles are judged before their copy once the authority log has a head.
+    // A first run has none until genesis, which needs the bundles that provide
+    // its roles: those install first, unjudged, and are admitted after
+    // genesis by their record.
+    let log_headed = bundle_judge::log_has_head(&opts.app_root, state_lock, &node_key)?;
+    if start == StartKind::Existing && !log_headed {
+        bail!(
+            "authority_log_missing: this node is initialized but its authority log holds no \
+             entry, so no bundle can be judged; set the node up again from a fresh app root"
+        );
+    }
+    let first_phase: BTreeSet<String> = match (
+        log_headed,
+        selected_node_profile
+            .as_ref()
+            .and_then(|profile| profile.genesis_roles.as_ref().map(|roles| (profile, roles))),
+    ) {
+        (false, Some((profile, roles))) if start != StartKind::Existing => {
+            bundle_judge::first_phase_bundles(
+                &plan,
+                &genesis::roles_needed_before_genesis(roles, &profile.policies)?,
+            )
+        }
+        _ => BTreeSet::new(),
+    };
+    let make_judge = || {
+        bundle_judge::Judge::new(
+            &opts.app_root,
+            state_lock,
+            &node_key,
+            ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
+                .context("load the node identity to judge bundles")?,
+            &user_fp,
+            command_registration.runtime_policy(),
+        )
+    };
+    let judge = if log_headed {
+        Some(make_judge()?)
+    } else {
+        None
+    };
     // This file is the whole-node generation commit point. Remove its prior
     // occupant durably before the first bundle tree or registration changes;
     // a crash anywhere below must leave startup refusing the incomplete
@@ -1851,149 +1905,170 @@ fn run_init_under_lock_on_storage(
         None => None,
     };
     let mut bundles_installed = Vec::new();
-    for (index, name) in plan.install_order.iter().enumerate() {
+    let (first_names, later_names): (Vec<String>, Vec<String>) = plan
+        .install_order
+        .iter()
+        .cloned()
+        .partition(|name| first_phase.is_empty() || first_phase.contains(name));
+    // Installs `$names`, the `$offset`th and later of the plan's order; each
+    // is judged from its source before its copy and admitted once in place
+    // when `$judge` is given.
+    macro_rules! install_bundles {
+        ($names:expr, $offset:expr, $judge:expr) => {
+            for (position, name) in $names.iter().enumerate() {
         progress(
-            InitPhase::InstallingBundles,
-            Some(index),
-            Some(plan.install_order.len()),
-            Some(name.clone()),
-        )?;
-        let planned = plan
-            .bundles
-            .get(name)
-            .with_context(|| format!("planned bundle {}", name))?;
-        let BundleSource::SourceDir(source_path) = &planned.source else {
-            bail!("init source-set plan unexpectedly included installed bundle {name}");
-        };
-        let target = opts
-            .app_root
-            .join(ryeos_engine::AI_DIR)
-            .join("bundles")
-            .join(name);
-        let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
-            &bundle_registry_lock,
-            name,
-        )?;
-        transaction.reconcile(&node_key)?;
-        let registration = bundle_registration_value(&target);
-        // Source-set preflight above validates the complete graph before init
-        // mutates any installed bundle. Re-verify each completed staging tree
-        // against the dependency generations already installed in plan order,
-        // so a source mutation racing the copy cannot reach activation.
-        let installed_dependency_roots: Vec<PathBuf> = plan
-            .install_order
-            .iter()
-            .filter(|dependency_name| {
-                planned
-                    .dependency_closure
-                    .contains(dependency_name.as_str())
-            })
-            .map(|dependency_name| {
-                opts.app_root
-                    .join(ryeos_engine::AI_DIR)
-                    .join("bundles")
-                    .join(dependency_name)
-            })
-            .collect();
-
-        if target.exists() {
-            // Bundle already installed. Registration continues to name the
-            // same canonical path, so publish it before the atomic tree
-            // exchange; every observable generation remains registered.
-            verify_bundle_structure(&target)?;
-            crate::bundle_install::replace::replace_dir_atomic(
-                source_path,
-                &target,
-                false,
-                &transaction,
-                registration.clone(),
-                |staging| {
-                    validate_prospective_staging(
-                        &opts.app_root,
-                        name,
-                        staging,
-                        &plan,
-                        &seed_trust_store,
-                        &config_table,
-                        &policy_table,
-                        &prospective_policy,
-                    )?;
-                    if opts.skip_preflight {
-                        return Ok(());
-                    }
-                    ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
-                        staging,
-                        name,
-                        &installed_dependency_roots,
-                        &opts.app_root,
-                        Arc::clone(&isolation),
-                        &parse_results,
-                    )
-                    .with_context(|| {
-                        format!(
-                            "preflight verification refused completed {} replacement staging tree",
-                            name
-                        )
-                    })
-                },
-                |_| Ok(()),
-            )
-            .with_context(|| {
-                format!(
-                    "atomic replace {}: {} -> {}",
-                    name,
-                    source_path.display(),
-                    target.display()
-                )
-            })?;
-        } else {
-            std::fs::create_dir_all(
-                target
-                    .parent()
-                    .context("bundle install target has no parent")?,
-            )
-            .with_context(|| format!("create bundles parent for {}", target.display()))?;
-            crate::bundle_install::atomic::install_dir_atomic(
-                source_path,
-                &target,
-                &transaction,
-                registration.clone(),
-                |staging| {
-                    validate_prospective_staging(
-                        &opts.app_root,
-                        name,
-                        staging,
-                        &plan,
-                        &seed_trust_store,
-                        &config_table,
-                        &policy_table,
-                        &prospective_policy,
-                    )?;
-                    if opts.skip_preflight {
-                        return Ok(());
-                    }
-                    ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
-                        staging,
-                        name,
-                        &installed_dependency_roots,
-                        &opts.app_root,
-                        Arc::clone(&isolation),
-                        &parse_results,
-                    )
-                    .with_context(|| {
-                        format!(
-                            "preflight verification refused completed {} install staging tree",
-                            name
-                        )
-                    })
-                },
-                |_| Ok(()),
+                InitPhase::InstallingBundles,
+                Some($offset + position),
+                Some(plan.install_order.len()),
+                Some(name.clone()),
             )?;
-        }
-        transaction.commit_present(&node_key)?;
+            let planned = plan
+                .bundles
+                .get(name)
+                .with_context(|| format!("planned bundle {}", name))?;
+            let BundleSource::SourceDir(source_path) = &planned.source else {
+                bail!("init source-set plan unexpectedly included installed bundle {name}");
+            };
+            if let Some(judge) = $judge {
+                judge
+                    .judge_source(source_path)
+                    .with_context(|| format!("judge the commands of bundle `{name}`"))?;
+            }
+            let target = opts
+                .app_root
+                .join(ryeos_engine::AI_DIR)
+                .join("bundles")
+                .join(name);
+            let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
+                &bundle_registry_lock,
+                name,
+            )?;
+            transaction.reconcile(&node_key)?;
+            let registration = bundle_registration_value(&target);
+            // Source-set preflight above validates the complete graph before init
+            // mutates any installed bundle. Re-verify each completed staging tree
+            // against the dependency generations already installed in plan order,
+            // so a source mutation racing the copy cannot reach activation.
+            let installed_dependency_roots: Vec<PathBuf> = plan
+                .install_order
+                .iter()
+                .filter(|dependency_name| {
+                    planned
+                        .dependency_closure
+                        .contains(dependency_name.as_str())
+                })
+                .map(|dependency_name| {
+                    opts.app_root
+                        .join(ryeos_engine::AI_DIR)
+                        .join("bundles")
+                        .join(dependency_name)
+                })
+                .collect();
 
-        bundles_installed.push(name.clone());
+            if target.exists() {
+                // Bundle already installed. Registration continues to name the
+                // same canonical path, so publish it before the atomic tree
+                // exchange; every observable generation remains registered.
+                verify_bundle_structure(&target)?;
+                crate::bundle_install::replace::replace_dir_atomic(
+                    source_path,
+                    &target,
+                    false,
+                    &transaction,
+                    registration.clone(),
+                    |staging| {
+                        validate_prospective_staging(
+                            &opts.app_root,
+                            name,
+                            staging,
+                            &plan,
+                            &seed_trust_store,
+                            &config_table,
+                            &policy_table,
+                            &prospective_policy,
+                        )?;
+                        if opts.skip_preflight {
+                            return Ok(());
+                        }
+                        ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
+                            staging,
+                            name,
+                            &installed_dependency_roots,
+                            &opts.app_root,
+                            Arc::clone(&isolation),
+                            &parse_results,
+                        )
+                        .with_context(|| {
+                            format!(
+                                "preflight verification refused completed {} replacement staging tree",
+                                name
+                            )
+                        })
+                    },
+                    |_| Ok(()),
+                )
+                .with_context(|| {
+                    format!(
+                        "atomic replace {}: {} -> {}",
+                        name,
+                        source_path.display(),
+                        target.display()
+                    )
+                })?;
+            } else {
+                std::fs::create_dir_all(
+                    target
+                        .parent()
+                        .context("bundle install target has no parent")?,
+                )
+                .with_context(|| format!("create bundles parent for {}", target.display()))?;
+                crate::bundle_install::atomic::install_dir_atomic(
+                    source_path,
+                    &target,
+                    &transaction,
+                    registration.clone(),
+                    |staging| {
+                        validate_prospective_staging(
+                            &opts.app_root,
+                            name,
+                            staging,
+                            &plan,
+                            &seed_trust_store,
+                            &config_table,
+                            &policy_table,
+                            &prospective_policy,
+                        )?;
+                        if opts.skip_preflight {
+                            return Ok(());
+                        }
+                        ryeos_bundle::preflight::preflight_verify_bundle_staging_in_context_with_parse_results(
+                            staging,
+                            name,
+                            &installed_dependency_roots,
+                            &opts.app_root,
+                            Arc::clone(&isolation),
+                            &parse_results,
+                        )
+                        .with_context(|| {
+                            format!(
+                                "preflight verification refused completed {} install staging tree",
+                                name
+                            )
+                        })
+                    },
+                    |_| Ok(()),
+                )?;
+            }
+            transaction.commit_present(&node_key)?;
+            if let Some(judge) = $judge {
+                judge.admit(&BTreeSet::from([name.clone()]))?;
+            }
+
+            bundles_installed.push(name.clone());
+                }
+        };
     }
+    install_bundles!(first_names, 0, judge.as_ref());
     if selected_node_profile.is_some() {
         let desired = plan.bundles.keys().cloned().collect::<BTreeSet<_>>();
         for name in installed_bundle_names(&opts.app_root)? {
@@ -2009,7 +2084,6 @@ fn run_init_under_lock_on_storage(
             transaction.commit_absent()?;
         }
     }
-    drop(bundle_registry_lock);
 
     // ── 8. Vault X25519 keypair ──
     progress(InitPhase::InitializingVault, None, None, None)?;
@@ -2190,6 +2264,16 @@ fn run_init_under_lock_on_storage(
         })?;
     }
 
+    // The bundles after the first phase are judged by the grant genesis just
+    // wrote, each before its copy and admitted once in place; then the first
+    // phase's own commands are admitted by their record.
+    if !first_phase.is_empty() {
+        let later = make_judge()?;
+        install_bundles!(later_names, first_names.len(), Some(&later));
+        later.admit(&first_phase)?;
+    }
+    drop(bundle_registry_lock);
+
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
     let capacity_issuance = crate::native_capacity::prepare_initial_capacity_binding(
         &opts.app_root,
@@ -2254,29 +2338,6 @@ fn run_init_under_lock_on_storage(
         init_limits,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
-    // The first run is complete, so the log no longer resumes genesis: the
-    // commands of every installed bundle are admitted now.
-    let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
-        .context("load the node identity to admit installed bundles")?;
-    let unadmitted = bundle_admit::admit_installed_bundles(
-        &opts.app_root,
-        state_lock,
-        &node_key,
-        &node_identity,
-        &user_fp,
-        &ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
-            &opts.app_root,
-            &node_identity,
-        )?,
-    )?;
-    for left in &unadmitted {
-        tracing::warn!(
-            bundle = %left.bundle,
-            code = %left.code,
-            reason = %left.reason,
-            "init left a bundle's commands unadmitted"
-        );
-    }
     // The node is initialized; the journal records from which profile. A
     // journal that cannot be written is reported, never a failed init.
     let journaled = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
@@ -2289,22 +2350,6 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
-    let first_holder_scope_additions = match (
-        start,
-        authority,
-        top_up_signer.as_ref().or(user_key.as_ref()),
-    ) {
-        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
-            first_holder_top_up::run(
-                &opts.app_root,
-                state_lock,
-                &node_key,
-                key,
-                confirm_scope_additions.as_deref(),
-            )?
-        }
-        _ => None,
-    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -2320,7 +2365,6 @@ fn run_init_under_lock_on_storage(
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
         bundles_installed,
-        bundles_not_admitted: unadmitted,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,
@@ -9317,6 +9361,9 @@ typo_field: oops
     }
 }
 
+#[cfg(test)]
+#[path = "init/bundle_judge_tests.rs"]
+mod bundle_judge_tests;
 #[cfg(test)]
 #[path = "init/completion_seal_tests.rs"]
 mod completion_seal_tests;

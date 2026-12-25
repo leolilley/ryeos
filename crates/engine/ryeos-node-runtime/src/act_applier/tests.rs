@@ -172,6 +172,31 @@ fn genesis_is_admitted_into_an_empty_log_and_resumes_its_own_start() {
 }
 
 #[test]
+fn genesis_resumes_over_a_log_that_holds_it_whole_and_the_acts_after_it() {
+    let node = node();
+    node.applier(10)
+        .genesis(vec![genesis_body(1), genesis_body(2)])
+        .expect("an empty log takes genesis");
+    node.applier(11)
+        .apply(
+            Admission::Gated,
+            file_act(".ryeos/node/roles/member.yaml", None, b"x"),
+        )
+        .expect("an act after genesis applies");
+    assert_eq!(node.entries().len(), 3);
+    node.applier(12)
+        .genesis(vec![genesis_body(1), genesis_body(2)])
+        .expect("a crashed first run resumes over the acts it applied after genesis");
+    assert_eq!(node.entries().len(), 3, "nothing is appended");
+    let refused = node
+        .applier(13)
+        .genesis(vec![genesis_body(1), genesis_body(3)])
+        .unwrap_err();
+    assert!(matches!(refused, ActRefusal::Genesis(_)), "{refused}");
+    assert_eq!(node.entries().len(), 3, "a refused genesis writes nothing");
+}
+
+#[test]
 fn genesis_is_refused_once_the_first_run_has_completed() {
     let node = node();
     let completion = init_completion_path(&node.root);
