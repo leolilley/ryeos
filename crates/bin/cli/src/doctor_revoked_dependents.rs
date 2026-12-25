@@ -125,21 +125,25 @@ mod tests {
     use super::*;
 
     /// A grant as the test names it: its key and the key it depends on.
-    struct Grant(&'static str, &'static str);
+    struct Grant(String, &'static str);
 
     fn found(grants: &[Grant], revoked: &[&str]) -> (Vec<LeftLive>, usize) {
         let revoked: Vec<String> = revoked.iter().map(|key| (*key).to_owned()).collect();
         left_live(
             grants,
             &revoked,
-            |grant| grant.0,
+            |grant| grant.0.as_str(),
             |grant, key| grant.1 == key,
         )
     }
 
     #[test]
     fn a_live_grant_under_a_revoked_key_is_listed_and_the_rest_are_not() {
-        let grants = [Grant("a", ""), Grant("b", "k"), Grant("c", "other")];
+        let grants = [
+            Grant("a".to_owned(), ""),
+            Grant("b".to_owned(), "k"),
+            Grant("c".to_owned(), "other"),
+        ];
         let (listed, total) = found(&grants, &["k"]);
         assert_eq!(total, 1);
         assert_eq!(
@@ -157,10 +161,7 @@ mod tests {
 
     #[test]
     fn the_list_is_bounded_and_the_total_is_not() {
-        let names: Vec<&'static str> = (0..70)
-            .map(|n| &*Box::leak(format!("g{n:03}").into_boxed_str()))
-            .collect();
-        let grants: Vec<Grant> = names.iter().map(|name| Grant(name, "k")).collect();
+        let grants: Vec<Grant> = (0..70).map(|n| Grant(format!("g{n:03}"), "k")).collect();
         let (listed, total) = found(&grants, &["k"]);
         assert_eq!((listed.len(), total), (MAX_LISTED, 70));
     }
