@@ -2085,7 +2085,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's placeholder request names no job or activation id, so every shape that passes the gate stops `method_invalid_arg`; the answer for a holder and an unknown id, `external_content_activation_unknown`, is tested in tests/external_content/external_content_activation_read.rs
+  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's placeholder request names no job or activation id, so every shape that passes the gate stops `method_invalid_arg`; the answer for a holder and an unknown id, `external_content_activation_unknown`, is tested in tests/external_content/external_content_activation_read.rs"
 - kind: service
   id: external-content/bind-installed
   gap: none
@@ -2250,7 +2250,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no materialized bundle source, so every shape that passes the gate stops typed `internal`
+  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no materialized bundle source, so every shape that passes the gate stops typed `internal`"
 - kind: service
   id: external-content/bootstrap-runtime-source-operation
   gap: none
@@ -2793,7 +2793,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no bootstrap operation to produce from, so every shape that passes the gate stops typed `internal`
+  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node has no bootstrap operation to produce from, so every shape that passes the gate stops typed `internal`"
 - kind: service
   id: external-content/product
   gap: none
@@ -3503,7 +3503,7 @@ rows:
     g08_class: stopped:status_409
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node holds no unknown allocation, so every shape that passes the gate stops `status_409`
+  not_reached: "no caller check in the handler past the generic capability gate (its answer shows in g03 and g09): the table's node holds no unknown allocation, so every shape that passes the gate stops `status_409`"
 - kind: service
   id: external-execution/status
   gap: none
