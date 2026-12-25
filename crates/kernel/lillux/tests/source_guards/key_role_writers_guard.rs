@@ -8,7 +8,8 @@
 //
 // The writers are found by this search, which the list mirrors:
 //   git grep -n -E '\b(write_authorized_key_toml\w*|create_authorized_key_toml\w*|
-//     reconcile_authorized_key_toml_scopes_for_subject|write_principal_pin|
+//     reconcile_authorized_key_toml_scopes_for_subject|
+//     render_authorized_key_toml_for_subject|write_principal_pin|
 //     write_remote_pin|pin_remote|write_public_identity\w*|
 //     write_operator_records\w*|record_init_signers|Change::Pin|Change::Succeed|
 //     SignerRecord::new)\b' -- crates
@@ -25,6 +26,7 @@ const WRITERS: &[&str] = &[
     "write_authorized_key_toml",
     "create_authorized_key_toml",
     "reconcile_authorized_key_toml_scopes_for_subject",
+    "render_authorized_key_toml_for_subject",
     "write_principal_pin",
     "write_remote_pin",
     "pin_remote",
@@ -168,6 +170,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Change::Pin",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/act_applier/top_up.rs",
+        "extend_first_holder_grant",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
+        "plan_authorized_key_reconcile_locked",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "reconcile_authorized_key_toml_scopes",
         "reconcile_authorized_key_toml_scopes_for_subject",
@@ -186,6 +198,21 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_remote_node_key_toml",
         "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml_for_subject",
+        "render_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "write_authorized_key_toml_for_subject",
+        "render_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
