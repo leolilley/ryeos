@@ -556,12 +556,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/external_execution_status.rs
-  function: status
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/grant_schedules.rs
   function: plan_renewal
   term: .authorize(
