@@ -707,18 +707,21 @@ impl PreparedItemPlan {
     /// its eventual born-thread program or granting contact. The exact retained
     /// capsule, current launch claim and guest-native readiness must still be
     /// joined by the placement owner before execution can be released.
+    /// The start check of an external direct endpoint, run before the launch
+    /// takes its admission CAS guard. Its binding goes to
+    /// `confirm_external_preflight_guarded` inside that guard.
     pub fn preflight_external_execution(
         &self,
         state: &crate::state::AppState,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
         project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
-    ) -> Result<()> {
+    ) -> Result<Option<crate::external_placement::PreflightedExternalEndpoint>> {
         self.plan.validate_endpoint_for_sealing()?;
         if matches!(
             self.plan.endpoint_requirement,
             ryeos_engine::contracts::ExecutionEndpointRequirement::Local {}
         ) {
-            return Ok(());
+            return Ok(None);
         }
         external_projection::validate_external_direct_project_authority(project_authority)?;
         external_projection::validate_external_direct_plan(&self.plan, &protocol.descriptor)?;
@@ -729,14 +732,40 @@ impl PreparedItemPlan {
             .ok_or_else(|| anyhow!("external direct endpoint has not been sealed"))?;
         let spec = external_projection::ordinary_direct_subprocess(&self.plan)?;
         let required_features = external_projection::required_direct_feature_claims(&self.plan)?;
-        crate::external_placement::preflight_external_direct_endpoint(
+        let binding = crate::external_placement::preflight_external_direct_endpoint(
             state,
             &self.plan.endpoint_requirement,
             endpoint,
             spec.timeout_secs,
             &required_features,
         )?;
-        Ok(())
+        Ok(Some(
+            crate::external_placement::PreflightedExternalEndpoint::new(binding),
+        ))
+    }
+
+    /// Inside the admission guard: confirm what `preflight_external_execution`
+    /// admitted has not moved. Starts no process.
+    pub fn confirm_external_preflight_guarded(
+        &self,
+        state: &crate::state::AppState,
+        authority: &ryeos_state::PinnedStateAuthority,
+        guard: &ryeos_state::CasMutationGuard,
+        preflighted: Option<&crate::external_placement::PreflightedExternalEndpoint>,
+    ) -> Result<()> {
+        match (&self.plan.endpoint_requirement, preflighted) {
+            (ryeos_engine::contracts::ExecutionEndpointRequirement::Local {}, None) => Ok(()),
+            (
+                ryeos_engine::contracts::ExecutionEndpointRequirement::External { .. },
+                Some(seen),
+            ) => crate::external_placement::start_confirm::confirm_preflighted_binding_unmoved(
+                state,
+                authority,
+                guard,
+                seen.binding(),
+            ),
+            _ => bail!("external direct start check does not match the launch endpoint"),
+        }
     }
 
     pub fn consumes_source_members(&self) -> bool {
