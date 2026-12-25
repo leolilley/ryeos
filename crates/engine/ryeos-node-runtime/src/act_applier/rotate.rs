@@ -12,7 +12,8 @@ use super::{Act, ActRefusal, Applier, FileWrite};
 use crate::authority_log::Envelope;
 use crate::grant_body::GrantContent;
 use crate::identity::{
-    AuthorizedKeySubject, GrantTerms, PrincipalId, VerifiedAuthorizedKeyGrant, WildcardPolicy,
+    AuthorizedKeyPrincipalClass, AuthorizedKeySubject, GrantTerms, PrincipalId,
+    VerifiedAuthorizedKeyGrant, WildcardPolicy,
 };
 
 /// Kind of the log entry a rotation writes.
@@ -41,6 +42,23 @@ impl Applier<'_> {
         authorized_keys_dir: &std::path::Path,
         rotation: &GrantRotation<'_>,
     ) -> Result<Envelope, ActRefusal> {
+        // The rotation keeps what the grant was, as it keeps its content.
+        let site = rotation.old.configured_origin_site_id.as_deref();
+        let subject = match (rotation.old.principal_class, site) {
+            (AuthorizedKeyPrincipalClass::LocalClient, _) => AuthorizedKeySubject::LocalClient,
+            (AuthorizedKeyPrincipalClass::RemoteNode, Some(origin_site_id)) => {
+                AuthorizedKeySubject::RemoteNode { origin_site_id }
+            }
+            (AuthorizedKeyPrincipalClass::RemotePrincipal, Some(origin_site_id)) => {
+                AuthorizedKeySubject::RemotePrincipal { origin_site_id }
+            }
+            (class, None) => {
+                return Err(ActRefusal::Failed(anyhow::anyhow!(
+                    "the retiring {} grant names no site",
+                    class.as_str()
+                )));
+            }
+        };
         let public_key =
             base64::engine::general_purpose::STANDARD.encode(rotation.new_public_key.raw_bytes());
         let bytes = crate::grant_file::render_authorized_key_toml_for_subject(
@@ -51,7 +69,7 @@ impl Applier<'_> {
             rotation.terms,
             self.node_key,
             WildcardPolicy::AllowBootstrap,
-            AuthorizedKeySubject::LocalClient,
+            subject,
         )?;
         let under_root = std::path::PathBuf::from(
             authorized_keys_dir

@@ -211,6 +211,12 @@ impl Applier<'_> {
         Ok(log)
     }
 
+    /// Finish what a crash left staged, under the held lock, before anything
+    /// reads the files an act changes.
+    pub fn settle(&self) -> Result<()> {
+        self.open_settled().map(|_| ())
+    }
+
     /// The log's head, verified under the node key and against the stored
     /// chain, read under the held lock after settling what a crash left
     /// staged.
