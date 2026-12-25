@@ -1049,7 +1049,17 @@ impl HandlerContext {
         actual_scopes.sort();
         actual_scopes.dedup();
         if actual_scopes != expected_scopes {
-            anyhow::bail!("handler scopes differ from sealed execution scopes");
+            let only = |from: &[String], other: &[String]| {
+                from.iter()
+                    .filter(|scope| !other.contains(scope))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            anyhow::bail!(
+                "handler scopes differ from sealed execution scopes (only in the handler: {:?}; only in the sealed set: {:?})",
+                only(&actual_scopes, &expected_scopes),
+                only(&expected_scopes, &actual_scopes),
+            );
         }
         if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
@@ -1919,6 +1929,28 @@ mod tests {
             narrowed.recorded_service_root_id(),
             None,
             "the service's own root never crosses, its origin does"
+        );
+    }
+
+    #[test]
+    fn a_scope_mismatch_names_the_entries_that_differ() {
+        let context = HandlerContext::new("fp:caller".into(), vec!["*".into(), "a".into()], true);
+        let refusal = context
+            .validate_execution_authority(
+                "fp:caller",
+                &["a".into(), "b".into()],
+                "site:a",
+                "site:a",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("only in the handler: [\"*\"]"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the sealed set: [\"b\"]"),
+            "{refusal}"
         );
     }
 

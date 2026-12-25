@@ -242,7 +242,7 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
 #[cfg(all(unix, feature = "handoff-test-support"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn detached_external_tool_reaches_its_start_and_completes() -> anyhow::Result<()> {
-    let fixture = prepare_public_ordinary_fixture(false).await?;
+    let fixture = prepare_public_ordinary_fixture(true).await?;
     let mut request = ordinary_direct::request(
         fixture.project.path(),
         &fixture.snapshot_hash,
@@ -301,7 +301,7 @@ async fn detached_external_tool_reaches_its_start_and_completes() -> anyhow::Res
 #[cfg(all(unix, feature = "handoff-test-support"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn waited_external_tool_control_completes() -> anyhow::Result<()> {
-    let fixture = prepare_public_ordinary_fixture(false).await?;
+    let fixture = prepare_public_ordinary_fixture(true).await?;
     let request = ordinary_direct::request(
         fixture.project.path(),
         &fixture.snapshot_hash,
@@ -319,5 +319,47 @@ async fn waited_external_tool_control_completes() -> anyhow::Result<()> {
         anyhow::bail!("{failure}{report}");
     }
     assert_eq!(response["thread"]["status"], "completed");
+    Ok(())
+}
+
+/// The same waited launch against a binding that selects no guest runtime
+/// qualification is still refused, with the reason in the thread's
+/// diagnostics: the rule the other cases' fixture satisfies.
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waited_external_tool_without_a_selected_qualification_is_refused() -> anyhow::Result<()>
+{
+    let fixture = prepare_public_ordinary_fixture(false).await?;
+    let request = ordinary_direct::request(
+        fixture.project.path(),
+        &fixture.snapshot_hash,
+        ExecutionResponse::Wait,
+    )?;
+    let (status, response) = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        fixture.harness.post_json("/execute", request),
+    )
+    .await
+    .context("waited external tool uncertain; never relaunch")??;
+    anyhow::ensure!(
+        !status.is_success(),
+        "a launch with no selected qualification was accepted: {response}"
+    );
+    let thread_id = response
+        .pointer("/details/thread_id")
+        .and_then(Value::as_str)
+        .context("refused launch names its thread")?;
+    let diagnostics = production_service(
+        &fixture.harness,
+        "service:threads/diagnostics",
+        json!({"thread_id": thread_id}),
+    )
+    .await?;
+    assert_eq!(
+        diagnostics.pointer("/diagnostics/reason"),
+        Some(&json!(
+            "ordinary external execution requires a selected guest runtime qualification"
+        ))
+    );
     Ok(())
 }
