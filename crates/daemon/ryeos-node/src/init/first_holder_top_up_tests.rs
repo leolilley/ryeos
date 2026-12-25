@@ -169,6 +169,16 @@ impl SetUp {
     }
 }
 
+/// The scope of an operation init itself never judges, so a grant without it
+/// still lets init run.
+pub(super) fn an_operation_init_never_judges() -> String {
+    table::operations()
+        .iter()
+        .find(|spec| spec.id == "node.credentials.backup")
+        .expect("the operation table lists credentials backup")
+        .scope()
+}
+
 pub(super) fn a_table_scope(local_only: bool) -> String {
     table::operations()
         .iter()
@@ -743,7 +753,7 @@ fn a_recording_of_a_grant_is_one_entry_that_changes_no_capability() {
 #[test]
 fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundle() {
     let node = set_up();
-    let scope = a_table_scope(false);
+    let scope = an_operation_init_never_judges();
     node.without(&scope);
     let confirmation = node.plan().expect("the grant lacks one").confirmation;
     let opts = set_up_options(&node.root);
@@ -867,7 +877,7 @@ fn a_node_born_with_a_log_that_lost_its_log_is_refused_at_its_first_read() {
 fn a_bare_init_over_a_node_with_no_log_shows_the_list_and_changes_nothing_then_a_confirmed_one_succeeds()
  {
     let node = set_up();
-    node.without(&a_table_scope(false));
+    node.without(&an_operation_init_never_judges());
     let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
     before_the_log(&node);
     let completion = super::super::init_completion_path(&node.root);

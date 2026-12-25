@@ -34,6 +34,14 @@ pub struct TrimReport {
     pub over_size: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's pause in a trim on this thread, run once between the trim's
+    /// read of the entries and its rewrite of the log.
+    pub(crate) static MID_TRIM: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl AuthorityLog {
     /// Apply `retention` at `now`. `node` is the node's identity, the actor
     /// of a checkpoint.
@@ -113,6 +121,12 @@ impl AuthorityLog {
             entries.push(entry);
             checkpoint = Some(act);
         }
+        #[cfg(test)]
+        MID_TRIM.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
         if bodies_removed > 0 || checkpoint.is_some() {
             self.rewrite(node_key, entries, retention.envelope_retention_secs, now)?;
         }

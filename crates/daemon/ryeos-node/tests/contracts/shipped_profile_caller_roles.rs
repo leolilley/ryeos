@@ -50,6 +50,15 @@ const KEYLESS_SERVICES: [&str; 5] = [
     "ryeos.execute.service.external-execution/channel-exchange",
 ];
 
+/// The `/published` read shapes a keyless caller reaches on every shipped
+/// profile today; the node descriptor shape is not among them.
+const KEYLESS_PUBLISHED: [&str; 4] = [
+    "ryeos.read.published.list",
+    "ryeos.read.published.index",
+    "ryeos.read.published.describe",
+    "ryeos.read.published.blob",
+];
+
 const KEYLESS_UI: [&str; 3] = [
     "ryeos.execute.service.ui/launch",
     "ryeos.serve.route.ui/index",
@@ -58,10 +67,15 @@ const KEYLESS_UI: [&str; 3] = [
 
 #[test]
 fn the_no_key_roles_hold_exactly_what_the_keyless_routes_reach() {
-    let core: BTreeSet<String> = KEYLESS_SERVICES.map(str::to_owned).into();
+    let core: BTreeSet<String> = KEYLESS_SERVICES
+        .into_iter()
+        .chain(KEYLESS_PUBLISHED)
+        .map(str::to_owned)
+        .collect();
     assert_eq!(names(&core_role("no-key")), core);
     let ui: BTreeSet<String> = KEYLESS_SERVICES
         .into_iter()
+        .chain(KEYLESS_PUBLISHED)
         .chain(KEYLESS_UI)
         .map(str::to_owned)
         .collect();

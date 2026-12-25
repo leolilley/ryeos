@@ -677,7 +677,7 @@ authority = true
 
 [tests.node_descriptor_e2e]
 covers = ["ryeos-api"]
-paths = ["crates/daemon/ryeos-api/src/published/node.rs", "crates/daemon/ryeos-api/src/remote/descriptor.rs", "crates/daemon/ryeos-api/src/remote/descriptor_fetch.rs", "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs"]
+paths = ["crates/daemon/ryeos-api/src/published/gate.rs", "crates/daemon/ryeos-api/src/published/node.rs", "crates/daemon/ryeos-api/src/remote/descriptor.rs", "crates/daemon/ryeos-api/src/remote/descriptor_fetch.rs", "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs"]
 
 [tests.operator_service_graph_caller_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
@@ -751,11 +751,15 @@ paths = ["crates/daemon/ryeos-api/src/handlers/bundle_install.rs", "crates/daemo
 
 [tests.publication_e2e]
 covers = ["ryeos-api", "ryeos-app", "ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
+paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/published/gate.rs", "crates/daemon/ryeos-api/src/handlers/publication.rs", "crates/daemon/ryeos-api/src/handlers/bundle_release.rs", "crates/daemon/ryeos-app/src/bundle_publication/producer.rs", "crates/daemon/ryeos-app/src/bundle_publication/release_records.rs", "crates/engine/ryeos-engine/src/authority/trust/publication.rs"]
 
 [tests.publication_pull_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs", "crates/daemon/ryeos-api/src/published.rs"]
+
+[tests.published_role_e2e]
+covers = ["ryeos-api", "ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/published/gate.rs", "crates/daemon/ryeos-api/src/routes/invokers/none_invocation.rs", "bundles/core/.ryeos/node/roles/no-key.yaml"]
 
 [tests.publication_pull_cli_e2e]
 covers = ["ryeos-api", "ryeos-bundle", "ryeos-cli", "ryeos-client-transport", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]

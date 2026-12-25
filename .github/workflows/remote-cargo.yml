@@ -285,7 +285,7 @@ jobs:
           { comm -12 "$work/touched" "$work/differs"; grep '^bundles/' "$work/differs" || true; } | sort -u > "$work/conflicts"
           conflicts="$(cat "$work/conflicts")"
           if [[ -n "$conflicts" ]]; then
-              echo "::error::Refusing to restore next's bundle state: this branch differs from next $sha on paths the state would overwrite or delete, or on bundle sources the state was built from, so the run would test next's version, not the branch's. Merge origin/next into the branch, or keep branch edits out of these paths."
+              echo "::error::Refusing to restore next's bundle state: this branch differs from next $sha on paths the state would overwrite or delete, or on bundle sources the state was built from, so the run would test next's version, not the branch's. Merge origin/next into the branch, or keep branch edits out of these paths, or run again with bundles=branch (about 45 min more), which refreshes the bundles from this branch's own sources."
               while IFS= read -r path; do echo "  conflict: $path"; done <<<"$conflicts"
               exit 1
           fi

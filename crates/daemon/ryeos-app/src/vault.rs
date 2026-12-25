@@ -1709,6 +1709,8 @@ pub(crate) fn vault_only_sources(vault: &dyn NodeVault) -> SecretSources<'_> {
 mod tests {
     use super::*;
 
+    mod child_secret_sources;
+
     const OP: SecretRecipient<'static> = SecretRecipient {
         principal: "op",
         lineage: RecipientLineage::RootExecution,

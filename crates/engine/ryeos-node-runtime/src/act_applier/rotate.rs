@@ -42,6 +42,9 @@ impl Applier<'_> {
         authorized_keys_dir: &std::path::Path,
         rotation: &GrantRotation<'_>,
     ) -> Result<Envelope, ActRefusal> {
+        // One take for the whole act: the log is opened and written below
+        // without taking it again.
+        let _held = super::act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         // The rotation keeps what the grant was, as it keeps its content.
         let site = rotation.old.configured_origin_site_id.as_deref();
         let subject = match (rotation.old.principal_class, site) {
