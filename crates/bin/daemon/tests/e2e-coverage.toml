@@ -340,11 +340,11 @@ paths = ["crates/daemon/ryeos-app/src/execution_history_reset.rs", "crates/daemo
 
 [tests.external_adapter_restart_e2e]
 covers = ["lillux", "ryeos-codex-external-configuration", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector", "ryeos-external-candidate-launcher", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-state", "ryeos-synthetic-external-lifecycle-adapter"]
-paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/operator_external_content/**", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/operator_external_content/**", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**", "tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
 
 [tests.external_guest_qualification_e2e]
 covers = ["lillux", "ryeos-external-execution-contract", "ryeos-state"]
-paths = ["crates/daemon/ryeos-app/src/external_placement.rs", "crates/daemon/ryeos-app/src/external_placement/**", "crates/daemon/ryeos-app/src/operator_external_content/**"]
+paths = ["crates/daemon/ryeos-app/src/external_placement.rs", "crates/daemon/ryeos-app/src/external_placement/**", "crates/daemon/ryeos-app/src/operator_external_content/**", "tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
 isolation = "process_scope"
 synthetic_bins = true
 
@@ -568,7 +568,7 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs"]
 
 [tests.leased_session_startup_e2e]
 covers = ["lillux", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-node-runtime", "ryeos-state"]
-paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**"]
+paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*", "crates/daemon/ryeos-app/src/persistent_session/**", "crates/daemon/ryeos-app/src/persistent_session_admission/**", "tests/e2e/external-execution/support/signed_bundle.rs"]
 
 [tests.node_start_failure_e2e]
 covers = ["ryeos-node"]
@@ -845,7 +845,7 @@ paths = ["crates/daemon/ryeos-app/src/run_deadline.rs"]
 
 [tests.runtime_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-knowledge-runtime", "ryeos-runtime"]
-paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**", "tests/support/rust_source_text.rs"]
 
 [tests.scheduler_authority_e2e]
 covers = ["ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]

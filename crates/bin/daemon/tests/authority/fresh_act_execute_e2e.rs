@@ -163,6 +163,7 @@ pub(super) async fn start_node() -> (DaemonHarness, FastFixture) {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         register_workflow_bundles(state_path, fixture)?;
         plant_alias_bundle(state_path, fixture)?;
+        common::fast_fixture::register_scheduling_bundle(state_path, fixture)?;
         write_authorized_key_with_scopes(state_path, &holder_key(), &fixture.node, &[SERVICE_CAP])?;
         for key in [revoked_by_request(), revoked_by_graph(), revoked_by_alias()] {
             write_authorized_key_with_scopes(
