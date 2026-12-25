@@ -54,7 +54,7 @@ use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::lane_update::{self, Held};
+use super::lane_update;
 use super::remote_bundle_install::{
     BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, StageOrigin,
     precheck_install, stage_entries, validate_export_response,
@@ -63,6 +63,7 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
+use ryeos_node_runtime::node_config_source::BundleRecord;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -885,7 +886,7 @@ enum PullUpdate {
 /// same before any blob is fetched. A native or absent name is refused; the
 /// update rules' own refusals keep their codes.
 fn judge_update_held(
-    held: Held,
+    registration: Option<BundleRecord>,
     name: &str,
     target: &LaneCoordinate,
     dependents: &[(
@@ -894,15 +895,15 @@ fn judge_update_held(
     )],
     update: Update,
 ) -> HandlerResult<PullUpdate> {
-    let installed = match held {
-        Held::Absent => {
+    let installed = match registration {
+        None => {
             return Err(ryeos_app::handler_error::typed_refusal(
                 "bundle_not_installed",
                 409,
                 format!("`{name}` is not installed on this node, so there is nothing to update"),
             ));
         }
-        Held::Native => {
+        Some(BundleRecord { lane: None, .. }) => {
             return Err(ryeos_app::handler_error::typed_refusal(
                 "bundle_name_held_by_native_lane",
                 409,
@@ -912,7 +913,9 @@ fn judge_update_held(
                 ),
             ));
         }
-        Held::Laned(marker) => marker,
+        Some(BundleRecord {
+            lane: Some(marker), ..
+        }) => marker,
     };
     let refused = |refusal: ryeos_bundle::update::UpdateRefusal| {
         ryeos_app::handler_error::typed_refusal(refusal.code(), 409, refusal.to_string())
@@ -954,9 +957,9 @@ fn judge_update_on_node(
     let trust = &state.engine.node_trust_store;
     let app_root = &state.config.app_root;
     refuse_core_name(name)?;
-    let held = lane_update::held_registration(app_root, trust, name).map_err(classify)?;
+    let registration = lane_update::registration_of(app_root, trust, name).map_err(classify)?;
     let dependents = lane_update::installed_dependents(app_root, trust, name).map_err(classify)?;
-    judge_update_held(held, name, target, &dependents, update)
+    judge_update_held(registration, name, target, &dependents, update)
 }
 
 /// Refuse an update whose version, read from the target's own manifest, would
@@ -1724,12 +1727,9 @@ struct RegistryResolved {
 
 /// An index entry as the planner reads it.
 fn plan_entry(entry: &IndexEntry) -> ryeos_bundle::dependency_plan::PlanEntry {
-    use ryeos_bundle::dependency_plan::{PlanEntry, PlanLane};
+    use ryeos_bundle::dependency_plan::PlanEntry;
     PlanEntry {
-        lane: match entry.lane {
-            IndexLane::Publication => PlanLane::Publication,
-            IndexLane::Native => PlanLane::Native,
-        },
+        lane: entry.lane,
         name: entry.name.clone(),
         version: entry.version.clone(),
         record_hash: entry.record_hash.clone(),
