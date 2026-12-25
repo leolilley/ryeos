@@ -379,9 +379,7 @@ fn terminal_events(events: &[String]) -> Vec<&str> {
 /// the turn was abandoned and the run ended cancelled after the start (the
 /// node was down in between, so only the new incarnation could write it), and
 /// that no second turn was run.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented_stop_and_start()
--> Result<()> {
+pub async fn case() -> Result<()> {
     let (mut daemon, fixture) = start_node().await?;
     let project = common::process_scopes::tempdir()?;
     plant_turn_graph(

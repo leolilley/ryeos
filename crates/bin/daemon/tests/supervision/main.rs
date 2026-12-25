@@ -7,4 +7,5 @@
 
 mod cli;
 mod cut_turn;
+mod repeat;
 mod waiting_run;
