@@ -493,13 +493,15 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
             request_digest,
             named.custody,
         )?;
-        crate::init::seal_current_init_completion(
+        // The completion records where the log holds this rotation, so boot
+        // reads nothing the log's retention could drop.
+        let record = crate::init::root_judgement::rotation_record(
             app_root,
-            None,
-            signer,
-            Some(&named.new_fingerprint),
-        )
-        .context("reseal the init completion naming the new operator")?;
+            &node_key.public_key(),
+            request_digest,
+        )?;
+        crate::init::seal_rotation_completion(app_root, signer, &named.new_fingerprint, record)
+            .context("reseal the init completion naming the new operator")?;
         // The genesis names the operator the node now serves; installing it
         // is the commit point and the node's last effect.
         crate::init::install_rotated_operator_genesis(

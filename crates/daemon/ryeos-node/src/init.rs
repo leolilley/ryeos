@@ -404,6 +404,11 @@ struct InitCompletionBody {
     active_selection_digest: Option<String>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
+    /// Set only on the root a key rotation reseals: the retired key and the
+    /// position of the rotation's entry in the authority log, which boot
+    /// checks without reading any log body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rotation: Option<root_judgement::RotationRecord>,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
     /// `null` on a root completion. Present on the wire either way: the
     /// signature covers it, so a document that omits it does not verify.
@@ -2266,6 +2271,7 @@ fn run_init_under_lock_on_storage(
         prospective_policy.generation_digest(),
         capacity_issuance.binding(),
         init_limits,
+        None,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
     // The first run is complete, so the log no longer resumes genesis: the
@@ -2525,6 +2531,7 @@ fn write_init_completion(
     policy_generation_digest: &str,
     expected_capacity_account: &crate::native_capacity::NativeCapacityAccountBinding,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    rotation: Option<root_judgement::RotationRecord>,
 ) -> Result<()> {
     if let Some(limits) = &offline_limits {
         limits.validate()?;
@@ -2559,6 +2566,7 @@ fn write_init_completion(
         offline_limits,
         active_selection_digest: carried_active_selection_digest(app_root)?,
         authority: signer.authority()?,
+        rotation,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2633,6 +2641,7 @@ pub fn prepare_prospective_init_completion(
             grant_digest: input.grant_digest,
         },
         active_selection_digest: input.active_selection_digest,
+        rotation: None,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
@@ -2770,6 +2779,43 @@ pub(crate) fn seal_current_init_completion_with_limits(
     operator: Option<&str>,
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
+    seal_completion(
+        app_root,
+        expected_policy_generation_digest,
+        signer,
+        operator,
+        offline_limits,
+        None,
+    )
+}
+
+/// The completion a key rotation reseals, naming the new operator and
+/// recording the rotation's position in the authority log.
+pub(crate) fn seal_rotation_completion(
+    app_root: &Path,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    new_operator: &str,
+    rotation: root_judgement::RotationRecord,
+) -> Result<()> {
+    let limits = sealed_offline_limits(app_root)?;
+    seal_completion(
+        app_root,
+        None,
+        signer,
+        Some(new_operator),
+        limits,
+        Some(rotation),
+    )
+}
+
+fn seal_completion(
+    app_root: &Path,
+    expected_policy_generation_digest: Option<&str>,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    operator: Option<&str>,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    rotation: Option<root_judgement::RotationRecord>,
+) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
         (None, crate::apply_authority::DocumentSigner::Key(judged)) => {
@@ -2822,6 +2868,7 @@ pub(crate) fn seal_current_init_completion_with_limits(
         generation.digest(),
         &capacity_account,
         offline_limits,
+        rotation,
     )
 }
 
@@ -3052,6 +3099,7 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             &node_key,
             &document.body.authority,
             document.request.as_ref(),
+            document.body.rotation.as_ref(),
         )?;
         let signer_lookup = |_: &str| signer.clone().context("the node alone signed this root");
         crate::apply_authority::verify(

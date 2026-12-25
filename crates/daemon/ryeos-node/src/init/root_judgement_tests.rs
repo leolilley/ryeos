@@ -8,6 +8,8 @@ use ryeos_node_runtime::identity::{
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 use serde_json::json;
 
+use ryeos_node_runtime::authority_log::AuthorityLog;
+
 use super::*;
 use crate::apply_authority::{Authority, test_request};
 
@@ -127,7 +129,57 @@ impl Node {
         authority: &Authority,
         request: Option<&SignedRequest>,
     ) -> Result<Option<PublicKey>> {
-        root_signer(self.path(), &self.key.public_key(), authority, request)
+        root_signer(
+            self.path(),
+            &self.key.public_key(),
+            authority,
+            request,
+            None,
+        )
+    }
+
+    fn judge_rotation(
+        &self,
+        request: &SignedRequest,
+        record: &RotationRecord,
+    ) -> Result<Option<PublicKey>> {
+        root_signer(
+            self.path(),
+            &self.key.public_key(),
+            &rotation_root(request),
+            Some(request),
+            Some(record),
+        )
+    }
+
+    fn record(&self, request: &SignedRequest) -> RotationRecord {
+        rotation_record(
+            self.path(),
+            &self.key.public_key(),
+            &request.digest().unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Trim the log as its policy does at `now`: bodies older than
+    /// `body_secs` go, then envelopes older than `envelope_secs` behind a
+    /// checkpoint.
+    fn trim(&self, now: u64, body_secs: u64, envelope_secs: u64) {
+        let lock = StateLock::acquire(&default_lock_path(self.path())).unwrap();
+        let retention = ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: body_secs,
+            envelope_retention_secs: envelope_secs,
+            max_bytes: 1 << 30,
+        };
+        Applier {
+            app_root: self.path(),
+            held: &lock,
+            node_key: &self.key,
+            retention: Some(&retention),
+            now,
+        }
+        .checkpoint(&ryeos_node_runtime::grant_body::test_identity())
+        .unwrap();
     }
 }
 
@@ -236,52 +288,6 @@ fn rotation_root(request: &SignedRequest) -> Authority {
 }
 
 #[test]
-fn a_rotation_root_stands_on_the_log_entry_that_rotated_the_grant() {
-    let node = Node::new();
-    let old = Ed25519SigningKey::from_seed(&[3; 32]);
-    let new = Ed25519SigningKey::from_seed(&[4; 32]);
-    node.grant(&old, &["*"]);
-    node.log(&old);
-    let request = test_request(&node.key, &old, "node.operator.rotate");
-    rotate(&node, &old, &new, &request);
-    // The old key has no grant file any more; the log names its key.
-    assert!(!node.directory().join(format!("{}.toml", fp(&old))).exists());
-    let found = node
-        .judge(&rotation_root(&request), Some(&request))
-        .unwrap();
-    assert_eq!(found, Some(old.public_key()));
-}
-
-#[test]
-fn a_rotation_root_still_stands_after_the_new_grant_is_topped_up() {
-    let node = Node::new();
-    let old = Ed25519SigningKey::from_seed(&[3; 32]);
-    let new = Ed25519SigningKey::from_seed(&[4; 32]);
-    node.grant(&old, &["*"]);
-    node.log(&old);
-    let request = test_request(&node.key, &old, "node.operator.rotate");
-    rotate(&node, &old, &new, &request);
-    node.grant(&new, &["*", "ryeos.execute.service.node/extra"]);
-    node.log(&new);
-    node.judge(&rotation_root(&request), Some(&request))
-        .unwrap();
-}
-
-#[test]
-fn a_rotation_root_whose_new_grant_changed_outside_the_log_is_refused() {
-    let node = Node::new();
-    let old = Ed25519SigningKey::from_seed(&[3; 32]);
-    let new = Ed25519SigningKey::from_seed(&[4; 32]);
-    node.grant(&old, &["*"]);
-    node.log(&old);
-    let request = test_request(&node.key, &old, "node.operator.rotate");
-    rotate(&node, &old, &new, &request);
-    node.grant(&new, &["*", "ryeos.execute.service.node/extra"]);
-    let text = refused(node.judge(&rotation_root(&request), Some(&request)));
-    assert!(text.contains(GRANT_UNRECORDED), "{text}");
-}
-
-#[test]
 fn a_rotation_root_naming_another_request_than_the_logged_one_is_refused() {
     let node = Node::new();
     let old = Ed25519SigningKey::from_seed(&[3; 32]);
@@ -300,31 +306,165 @@ fn a_rotation_root_naming_another_request_than_the_logged_one_is_refused() {
 }
 
 #[test]
-fn a_rotation_root_with_no_entry_in_the_log_is_refused() {
+fn a_root_the_node_signed_alone_has_no_key_to_find() {
     let node = Node::new();
-    let old = Ed25519SigningKey::from_seed(&[3; 32]);
-    let request = test_request(&node.key, &old, "node.operator.rotate");
-    let text = refused(node.judge(&rotation_root(&request), Some(&request)));
-    assert!(
-        text.contains(GRANT_UNRECORDED) || text.contains(SIGNER_UNRECORDED),
-        "{text}"
-    );
+    assert_eq!(node.judge(&Authority::Node, None).unwrap(), None);
 }
 
 #[test]
-fn a_rotation_whose_retired_grant_was_never_logged_is_refused() {
+fn a_rotation_root_stands_on_the_position_it_records() {
     let node = Node::new();
     let old = Ed25519SigningKey::from_seed(&[3; 32]);
     let new = Ed25519SigningKey::from_seed(&[4; 32]);
     node.grant(&old, &["*"]);
+    node.log(&old);
     let request = test_request(&node.key, &old, "node.operator.rotate");
     rotate(&node, &old, &new, &request);
-    let text = refused(node.judge(&rotation_root(&request), Some(&request)));
+    // The old key has no grant file any more; the root records its key.
+    assert!(!node.directory().join(format!("{}.toml", fp(&old))).exists());
+    let record = node.record(&request);
+    assert_eq!(
+        node.judge_rotation(&request, &record).unwrap(),
+        Some(old.public_key())
+    );
+}
+
+#[test]
+fn a_rotation_root_whose_recorded_entry_hash_differs_is_refused_typed() {
+    let node = Node::new();
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let request = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &request);
+    let mut record = node.record(&request);
+    record.entry_envelope_hash = "0".repeat(64);
+    let text = refused(node.judge_rotation(&request, &record));
     assert!(text.contains(ROTATION_UNRECORDED), "{text}");
 }
 
 #[test]
-fn a_root_the_node_signed_alone_has_no_key_to_find() {
+fn a_rotation_root_naming_another_grant_digest_or_another_key_is_refused_typed() {
     let node = Node::new();
-    assert_eq!(node.judge(&Authority::Node, None).unwrap(), None);
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let request = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &request);
+    let mut other_grant = node.record(&request);
+    other_grant.issued_grant_digest = "1".repeat(64);
+    assert!(refused(node.judge_rotation(&request, &other_grant)).contains(ROTATION_UNRECORDED));
+    let mut other_key = node.record(&request);
+    other_key.retired_public_key = new.public_key().to_tagged_string();
+    assert!(refused(node.judge_rotation(&request, &other_key)).contains(ROTATION_UNRECORDED));
+}
+
+#[test]
+fn a_rotation_root_whose_record_is_for_another_request_is_refused_typed() {
+    let node = Node::new();
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let logged = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &logged);
+    let record = node.record(&logged);
+    // The position holds while its body is held, but it is not the rotation
+    // this request authorized.
+    let other = test_request(&node.key, &old, "node.limits.set");
+    let text = refused(node.judge_rotation(&other, &record));
+    assert!(text.contains(ROTATION_UNRECORDED), "{text}");
+}
+
+#[test]
+fn a_rotation_root_without_a_record_has_no_grant_to_stand_on() {
+    let node = Node::new();
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let request = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &request);
+    let text = refused(node.judge(&rotation_root(&request), Some(&request)));
+    assert!(text.contains(SIGNER_UNRECORDED), "{text}");
+}
+
+#[test]
+fn a_rotation_root_boots_after_the_log_trims_the_rotations_body() {
+    let node = Node::new();
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let request = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &request);
+    let record = node.record(&request);
+    // The new key's grant moves on, so the rotation's entry is no longer the
+    // newest of a grant in force and retention may drop it.
+    node.grant(&new, &["*", "ryeos.execute.service.node/extra"]);
+    node.log(&new);
+    node.trim(later(5_000), 100, 1 << 40);
+    let log = AuthorityLog::open_read(node.path(), &node.key.public_key()).unwrap();
+    assert!(
+        log.entries()
+            .iter()
+            .any(|entry| entry.envelope.seq == record.entry_seq && entry.body.is_none()),
+        "the rotation's body was trimmed"
+    );
+    assert_eq!(
+        node.judge_rotation(&request, &record).unwrap(),
+        Some(old.public_key())
+    );
+}
+
+#[test]
+fn a_rotation_root_boots_after_the_log_trims_the_rotations_envelope_behind_a_checkpoint() {
+    let node = Node::new();
+    let old = Ed25519SigningKey::from_seed(&[3; 32]);
+    let new = Ed25519SigningKey::from_seed(&[4; 32]);
+    node.grant(&old, &["*"]);
+    node.log(&old);
+    let request = test_request(&node.key, &old, "node.operator.rotate");
+    rotate(&node, &old, &new, &request);
+    let record = node.record(&request);
+    // The new key's grant moves on, so the rotation's entry is no longer the
+    // newest of a grant in force and retention may drop it.
+    node.grant(&new, &["*", "ryeos.execute.service.node/extra"]);
+    node.log(&new);
+    node.trim(later(5_000), 100, 100);
+    let log = AuthorityLog::open_read(node.path(), &node.key.public_key()).unwrap();
+    assert!(
+        log.entries()
+            .iter()
+            .all(|entry| entry.envelope.seq != record.entry_seq),
+        "the rotation's envelope was trimmed"
+    );
+    assert_eq!(
+        node.judge_rotation(&request, &record).unwrap(),
+        Some(old.public_key())
+    );
+}
+
+#[test]
+fn a_key_signed_root_boots_after_a_top_up_and_the_log_trims_the_old_grants_body() {
+    let node = Node::new();
+    let holder = Ed25519SigningKey::from_seed(&[3; 32]);
+    let at_signing = node.grant(&holder, &["*"]);
+    node.log(&holder);
+    node.grant(&holder, &["*", "ryeos.execute.service.node/extra"]);
+    node.log(&holder);
+    node.trim(later(5_000), 100, 1 << 40);
+    let found = node.judge(&key_root(&holder, &at_signing), None).unwrap();
+    assert_eq!(found, Some(holder.public_key()));
+    // And past the envelopes too: the checkpoint keeps the grant in force.
+    node.trim(later(9_000), 100, 100);
+    let found = node.judge(&key_root(&holder, &at_signing), None).unwrap();
+    assert_eq!(found, Some(holder.public_key()));
+}
+
+/// A time `secs` after every entry the test wrote, whatever its clock.
+fn later(secs: u64) -> u64 {
+    lillux::time::unix_secs_now() + secs
 }

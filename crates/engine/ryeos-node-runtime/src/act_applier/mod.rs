@@ -40,8 +40,6 @@ mod recover;
 mod rotate;
 mod top_up;
 
-#[cfg(feature = "test-support")]
-pub use fixture::FIXTURE_RECORD_KIND;
 pub use recover::RecoverReport;
 pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};

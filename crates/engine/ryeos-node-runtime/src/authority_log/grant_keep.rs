@@ -8,18 +8,25 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 
 use super::{Entry, Retained};
-use crate::act_applier::{GENESIS_GRANT_KIND, GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND};
+use crate::act_applier::{
+    GENESIS_GRANT_KIND, GRANT_ISSUE_KIND, GRANT_WITHDRAW_KIND, ROTATE_KIND, TOP_UP_KIND,
+};
 
-/// The grant key an entry's act names, when the entry issues or ends a grant.
-fn grant_key(entry: &Entry) -> Option<&str> {
-    let grant_kind = matches!(
-        entry.envelope.kind.as_str(),
-        GENESIS_GRANT_KIND | GRANT_ISSUE_KIND | GRANT_WITHDRAW_KIND
-    );
-    if !grant_kind {
-        return None;
+/// What an entry does to the grants in force: the keys whose grant it ends,
+/// then the key whose grant it issues (the entry's `after` is that grant's
+/// digest). A top-up replaces its key's grant; a rotation ends the retired
+/// key's and issues the new key's.
+fn grant_effects(entry: &Entry) -> (Vec<&str>, Option<&str>) {
+    let Some(body) = entry.body.as_ref() else {
+        return (Vec::new(), None);
+    };
+    let named = |field: &str| body.act.get(field).and_then(|value| value.as_str());
+    match entry.envelope.kind.as_str() {
+        GENESIS_GRANT_KIND | GRANT_ISSUE_KIND | TOP_UP_KIND => (Vec::new(), named("key")),
+        GRANT_WITHDRAW_KIND => (named("key").into_iter().collect(), None),
+        ROTATE_KIND => (named("retired").into_iter().collect(), named("issued")),
+        _ => (Vec::new(), None),
     }
-    entry.body.as_ref()?.act.get("key")?.as_str()
 }
 
 /// The newest entry of each grant in force: the `carried` ones from the last
@@ -34,15 +41,18 @@ pub(super) fn grants_in_force(
         .map(|item| (item.key.clone(), item.clone()))
         .collect();
     for entry in entries {
-        let Some(key) = grant_key(entry) else {
+        let (ended, issued) = grant_effects(entry);
+        for key in ended {
+            kept.remove(key);
+        }
+        let Some(key) = issued else {
             continue;
         };
-        let after = entry.body.as_ref().and_then(|body| body.after.clone());
-        match (entry.envelope.kind.as_str(), after) {
-            (GRANT_WITHDRAW_KIND, _) | (_, None) => {
+        match entry.body.as_ref().and_then(|body| body.after.clone()) {
+            None => {
                 kept.remove(key);
             }
-            (_, Some(after)) => {
+            Some(after) => {
                 kept.insert(
                     key.to_owned(),
                     Retained {

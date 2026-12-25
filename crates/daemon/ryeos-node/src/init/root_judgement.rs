@@ -3,18 +3,17 @@
 //!
 //! A root completion is signed by a key, or by the node under that key's
 //! signed request. Boot asks which key that was and trusts it only when the
-//! node's own records say the key held a logged grant:
+//! node's own records say the key held a logged grant. It reads nothing the
+//! log's retention drops: a trimmed log never stops a node from starting.
 //!
-//! - a key-signed root names the grant it was signed under. The key comes
-//!   from the signer's current grant file, must be the key the root names,
-//!   and both the grant the root names and the file now in force must have a
-//!   position in the log. A top-up or a renewal moves the file but leaves the
-//!   root's grant in the log, so both are looked up and neither has to be
-//!   the other;
+//! - a key-signed root: the key comes from the signer's current grant file,
+//!   must be the key the root names, and the file now in force must have a
+//!   position in the log (a checkpoint keeps the position of every grant in
+//!   force);
 //! - a root the node signed under a key rotation's request has no grant file
-//!   for its signer any more. The rotation's own log entry names the retired
-//!   key, the retired grant and the request, and the new grant's file is
-//!   checked against what the entry issued.
+//!   for its signer any more. The root itself records the retired key and
+//!   where the log's rotation entry stands, and the position is judged as
+//!   every recorded position is, by what the log still holds of it.
 //!
 //! No signer registry is read: a key the registry once held says nothing here.
 
@@ -25,6 +24,7 @@ use lillux::crypto::PublicKey;
 use ryeos_node_runtime::act_applier::ROTATE_KIND;
 use ryeos_node_runtime::authority_log::{AuthorityLog, Entry};
 use ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::apply_authority::Authority;
@@ -42,6 +42,50 @@ pub(crate) const SIGNER_UNRECORDED: &str = "completion_root_signer_unrecorded";
 /// form that does not match.
 pub(crate) const ROTATION_UNRECORDED: &str = "completion_root_rotation_unrecorded";
 
+/// What a rotation's root records so that boot reads no log body: the
+/// retired key, and where in the log the rotation's entry stands with the
+/// digest of the grant it issued.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RotationRecord {
+    /// The retired key, `<algorithm>:<base64>`.
+    pub retired_public_key: String,
+    pub entry_seq: u64,
+    pub entry_envelope_hash: String,
+    /// The digest of the grant file the rotation's entry issued.
+    pub issued_grant_digest: String,
+}
+
+/// The record of the rotation the request authorized, read from the log's
+/// entry as it was just written.
+pub(crate) fn rotation_record(
+    app_root: &Path,
+    node_key: &PublicKey,
+    request_digest: &str,
+) -> Result<RotationRecord> {
+    let log = AuthorityLog::open_read(app_root, node_key).map_err(|error| {
+        anyhow!("{ROTATION_UNRECORDED}: the authority log does not read: {error:#}")
+    })?;
+    let entry = rotation_entry(&log, request_digest)?.ok_or_else(|| {
+        anyhow!("{ROTATION_UNRECORDED}: the log holds no rotation for request {request_digest}")
+    })?;
+    let body = entry
+        .body
+        .as_ref()
+        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation's entry is no longer held"))?;
+    Ok(RotationRecord {
+        retired_public_key: text(&body.act, "retired_public_key")
+            .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation holds no retired key"))?
+            .to_owned(),
+        entry_seq: entry.envelope.seq,
+        entry_envelope_hash: entry.envelope.hash()?,
+        issued_grant_digest: body
+            .after
+            .clone()
+            .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation issued no grant"))?,
+    })
+}
+
 /// The key that verifies a root completion's signature, or none for a root
 /// the node signed alone, which no key stands behind.
 pub(crate) fn root_signer(
@@ -49,10 +93,11 @@ pub(crate) fn root_signer(
     node_key: &PublicKey,
     authority: &Authority,
     request: Option<&SignedRequest>,
+    rotation: Option<&RotationRecord>,
 ) -> Result<Option<PublicKey>> {
     match authority {
         Authority::Node => Ok(None),
-        _ => root_signer_key(app_root, node_key, authority, request).map(Some),
+        _ => root_signer_key(app_root, node_key, authority, request, rotation).map(Some),
     }
 }
 
@@ -63,39 +108,29 @@ fn root_signer_key(
     node_key: &PublicKey,
     authority: &Authority,
     request: Option<&SignedRequest>,
+    rotation: Option<&RotationRecord>,
 ) -> Result<PublicKey> {
     let log = AuthorityLog::open_read(app_root, node_key).map_err(|error| {
         anyhow!("{GRANT_UNRECORDED}: the authority log does not read: {error:#}")
     })?;
-    match authority {
-        Authority::Key {
-            key_fingerprint,
-            grant_digest,
-        } => held_key(app_root, &log, key_fingerprint, grant_digest),
-        Authority::NodeUnderRequest { request_digest, .. } => {
+    match (authority, rotation) {
+        (
+            Authority::Key {
+                key_fingerprint, ..
+            },
+            _,
+        ) => held_key(app_root, &log, key_fingerprint),
+        (Authority::NodeUnderRequest { request_digest, .. }, rotation) => {
             let request = request.context(
                 "apply_authority_request_missing: the document names an authorizing request and \
                  carries none",
             )?;
-            match rotation_entry(&log, request_digest)? {
-                Some(entry) => rotated_key(app_root, &log, &entry, request),
-                None => {
-                    let grant_digest =
-                        request.body.signer_grant_digest.as_deref().ok_or_else(|| {
-                            anyhow!(
-                                "{GRANT_UNRECORDED}: the authorizing request names no grant digest"
-                            )
-                        })?;
-                    held_key(
-                        app_root,
-                        &log,
-                        &request.body.signer_fingerprint,
-                        grant_digest,
-                    )
-                }
+            match rotation {
+                Some(record) => rotated_key(&log, record, request, request_digest),
+                None => held_key(app_root, &log, &request.body.signer_fingerprint),
             }
         }
-        Authority::Node => bail!("the node alone holds no key to verify a root with"),
+        (Authority::Node, _) => bail!("the node alone holds no key to verify a root with"),
     }
 }
 
@@ -111,14 +146,8 @@ fn load_grant(app_root: &Path, fingerprint: &str) -> Result<Option<VerifiedAutho
     .map_err(|error| anyhow!("{SIGNER_UNRECORDED}: the grant of key {fingerprint}: {error:#}"))
 }
 
-/// A signer's key from its current grant, with the root's grant and the
-/// current one both in the log.
-fn held_key(
-    app_root: &Path,
-    log: &AuthorityLog,
-    fingerprint: &str,
-    grant_digest: &str,
-) -> Result<PublicKey> {
+/// A signer's key from its current grant, which the log holds.
+fn held_key(app_root: &Path, log: &AuthorityLog, fingerprint: &str) -> Result<PublicKey> {
     let grant = load_grant(app_root, fingerprint)?.ok_or_else(|| {
         anyhow!(
             "{SIGNER_UNRECORDED}: the key {fingerprint} that signed this node's completion holds \
@@ -129,13 +158,12 @@ fn held_key(
     if ryeos_engine::trust::compute_fingerprint(&grant.public_key) != fingerprint {
         bail!("{SIGNER_UNRECORDED}: the grant at {fingerprint} holds another key");
     }
-    for digest in [grant_digest, grant.source_file_hash.as_str()] {
-        if log.grant_position(digest)?.is_none() {
-            bail!(
-                "{GRANT_UNRECORDED}: the grant {digest} of key {fingerprint} is not in the node's \
-                 authority log; re-run `ryeos init` and confirm the digest it shows"
-            );
-        }
+    let digest = grant.source_file_hash.as_str();
+    if log.grant_position(digest)?.is_none() {
+        bail!(
+            "{GRANT_UNRECORDED}: the grant {digest} of key {fingerprint} is not in the node's \
+             authority log; re-run `ryeos init` and confirm the digest it shows"
+        );
     }
     Ok(grant.public_key)
 }
@@ -160,55 +188,42 @@ fn rotation_entry(log: &AuthorityLog, request_digest: &str) -> Result<Option<Ent
     Ok(first)
 }
 
-/// The retired key of a rotation, once the log's entry and the grants agree
-/// with the request.
+/// The retired key of a rotation, once the position the root records holds
+/// in the log. While the entry's body is held it must also be the rotation
+/// the request authorized.
 fn rotated_key(
-    app_root: &Path,
     log: &AuthorityLog,
-    entry: &Entry,
+    record: &RotationRecord,
     request: &SignedRequest,
+    request_digest: &str,
 ) -> Result<PublicKey> {
-    let body = entry
-        .body
-        .as_ref()
-        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation's entry is no longer held"))?;
-    let retired = text(&body.act, "retired")
-        .and_then(|value| value.strip_prefix("fp:"))
-        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation names no retired key"))?;
-    let key = text(&body.act, "retired_public_key")
-        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation holds no retired key"))
-        .and_then(|value| {
-            PublicKey::parse(value).map_err(|error| {
-                anyhow!("{ROTATION_UNRECORDED}: the retired key does not read: {error}")
-            })
-        })?;
-    if ryeos_engine::trust::compute_fingerprint(&key) != retired
-        || request.body.signer_fingerprint != retired
-    {
+    let key = PublicKey::parse(&record.retired_public_key).map_err(|error| {
+        anyhow!("{ROTATION_UNRECORDED}: the retired key does not read: {error}")
+    })?;
+    if ryeos_engine::trust::compute_fingerprint(&key) != request.body.signer_fingerprint {
         bail!("{ROTATION_UNRECORDED}: the retired key is not the one that signed the request");
     }
-    let retired_digest = text(&body.act, "retired_grant_digest")
-        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation names no retired grant"))?;
-    match log.grant_position(retired_digest)? {
-        Some((seq, _)) if seq < entry.envelope.seq => {}
-        _ => bail!(
-            "{ROTATION_UNRECORDED}: the retired grant was not a logged holder before the rotation"
-        ),
-    }
-    let issued = text(&body.act, "issued")
-        .and_then(|value| value.strip_prefix("fp:"))
-        .ok_or_else(|| anyhow!("{ROTATION_UNRECORDED}: the rotation names no issued key"))?;
-    let current = load_grant(app_root, issued)?.ok_or_else(|| {
-        anyhow!("{SIGNER_UNRECORDED}: the grant the rotation issued to {issued} is gone")
+    log.position_holds(
+        record.entry_seq,
+        &record.entry_envelope_hash,
+        &record.issued_grant_digest,
+    )
+    .map_err(|refusal| {
+        anyhow!(
+            "{ROTATION_UNRECORDED}: the rotation's entry is not where the root records it: \
+             {refusal}"
+        )
     })?;
-    let after = body.after.as_deref();
-    if after != Some(current.source_file_hash.as_str()) {
-        match log.grant_position(&current.source_file_hash)? {
-            Some((seq, _)) if seq >= entry.envelope.seq => {}
-            _ => bail!(
-                "{GRANT_UNRECORDED}: the grant now held by {issued} is not one the log holds \
-                 after the rotation"
-            ),
+    let held = log
+        .entries()
+        .iter()
+        .find(|entry| entry.envelope.seq == record.entry_seq);
+    if let Some(body) = held.and_then(|entry| entry.body.as_ref()) {
+        let entry = held.expect("the body belongs to an entry");
+        if entry.envelope.kind != ROTATE_KIND
+            || text(&body.act, "authorized_by") != Some(request_digest)
+        {
+            bail!("{ROTATION_UNRECORDED}: the entry is not the rotation the request authorized");
         }
     }
     Ok(key)

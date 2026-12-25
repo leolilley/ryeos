@@ -36,8 +36,13 @@ impl Keys {
     /// request signed by that key.
     fn root_signer(
         &self,
-    ) -> impl Fn(&Authority, Option<&SignedRequest>) -> Result<Option<PublicKey>> + '_ {
-        move |authority, request| {
+    ) -> impl Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>
+    + '_ {
+        move |authority, request, _| {
             let signer = match (authority, request) {
                 (
                     Authority::Key {
@@ -220,7 +225,11 @@ fn successor(k: &Keys, pred: &Link, regs: &BTreeMap<String, String>, shape: Shap
 fn verifier<'a>(
     k: &'a Keys,
     node: &'a PublicKey,
-    operator: &'a dyn Fn(&Authority, Option<&SignedRequest>) -> Result<Option<PublicKey>>,
+    operator: &'a dyn Fn(
+        &Authority,
+        Option<&SignedRequest>,
+        Option<&super::super::root_judgement::RotationRecord>,
+    ) -> Result<Option<PublicKey>>,
 ) -> Verifier<'a> {
     let _ = k;
     Verifier {

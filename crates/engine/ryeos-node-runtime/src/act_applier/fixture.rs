@@ -7,11 +7,8 @@
 use anyhow::{Context as _, Result};
 use serde_json::json;
 
-use super::{Act, ActRefusal, Applier, FileWrite};
+use super::{Act, ActRefusal, Applier, FileWrite, GRANT_ISSUE_KIND};
 use crate::identity::PrincipalId;
-
-/// Kind of the entry that records a fixture grant as it stands.
-pub const FIXTURE_RECORD_KIND: &str = "fixture_grant_record";
 
 impl Applier<'_> {
     /// Log the file `authorized_keys_dir/<fingerprint>.toml` as it stands,
@@ -36,7 +33,7 @@ impl Applier<'_> {
             .to_path_buf();
         let mut log = log;
         let act = Act {
-            kind: FIXTURE_RECORD_KIND.to_owned(),
+            kind: GRANT_ISSUE_KIND.to_owned(),
             actor: actor.clone(),
             subject: Some(actor.clone()),
             act: json!({ "key": format!("fp:{fingerprint}") }),
