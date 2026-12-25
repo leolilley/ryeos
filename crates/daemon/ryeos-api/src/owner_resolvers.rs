@@ -259,6 +259,21 @@ fn project(state: &AppState, path: &str) -> Result<RecordOwner, String> {
     )
 }
 
+/// A project named by its whole identity (`pid:v1:<owner>/<name>`): the
+/// owner the identity itself carries. This says only whose project the request
+/// claims to ask about; the gate then requires the caller to be that owner at
+/// scope own, and a read returns only what the node recorded under exactly
+/// that identity. A value that is not a well-formed identity names no record,
+/// so only a caller at scope any reaches the handler, which refuses it.
+fn sync_project(_state: &AppState, identity: &str) -> Result<RecordOwner, String> {
+    Ok(
+        match identity.parse::<ryeos_state::project_identity::ProjectIdentity>() {
+            Ok(identity) => RecordOwner::Owned(identity.owner().clone()),
+            Err(_) => RecordOwner::Absent,
+        },
+    )
+}
+
 /// A staged bundle, named by its tree digest: the identity sealed into its
 /// record when it was staged. A stage made before that field existed is owned
 /// by the identity its staging key acts for now, read once here; a key that
@@ -360,6 +375,7 @@ pub fn registry() -> OwnerResolvers {
             crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
         ),
         ("snapshot_operation", snapshot_operation as ResolveOwner),
+        ("sync_project", sync_project as ResolveOwner),
         ("thread", thread as ResolveOwner),
         ("upload_stage", upload_stage as ResolveOwner),
     ];
@@ -421,6 +437,7 @@ mod tests {
             "remote_worker_workflow",
             "retained_binding",
             "snapshot_operation",
+            "sync_project",
             "testimony_issuer",
             "thread",
             "upload_stage",

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T09:49:21Z:5f2209f72e02e8b14b65a8957d4ac97f14a48024046b08628ff4a573fca4736a:ed25519.N9NeQ89T0LTDPbbHWZcVsm4H1j2ubo5RpzHb71+Sq5vgPBgMCJ+fmNyklNBVWyOO2qZBGwoG1DbgxSfTDabhBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T03:57:14Z:512163a2060c8b0ec17c20c3ad84722d2342b64b0211c574245df40b7ba19c97:ed25519.018CN1vGJFqqIERURzzvX9cNFxDJrPcTiBzDmxqCSqtzvtYRT1sPXsFqyXaV+zwlRiMk/4yuvg+bLESXCii5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -91,7 +91,7 @@ policies:
     schema: 2
     issue_acceptance_window_ms: 60000
   command_registration:
-    schema: 1
+    schema: 2
     claim_rules:
       - claim:
           kind: command.root
@@ -154,18 +154,6 @@ policies:
       - ryeos.register.command.root.start
       - ryeos.register.command.root.stop
       - ryeos.register.command.root.system
-    bundle_source_caps:
-      core:
-        - ryeos.register.command.dispatch.direct_execute_item_ref
-        - ryeos.register.command.dispatch.local_handler
-        - ryeos.register.command.root.execute
-        - ryeos.register.command.root.help
-        - ryeos.register.command.root.identity
-        - ryeos.register.command.root.init
-        - ryeos.register.command.root.node
-        - ryeos.register.command.root.start
-        - ryeos.register.command.root.stop
-        - ryeos.register.command.root.system
   execution:
     schema: 4
     max_live_fanout: 8
@@ -223,12 +211,24 @@ policies:
       listed: null
       open: null
   public_routes:
-    schema: 1
-    # The keyless routes of the public page this node serves, by route id,
-    # with the bytes each may send in a day and the requests it may work on
-    # at once. A route not named here is not served. Empty on every node but
-    # the public node.
-    routes: {}
+    schema: 2
+    # Every keyless route this node serves, by route id, with the bytes each
+    # may send in a rolling 24 hours (null: no limit) and the requests it may
+    # work on at once. A keyless route not named here is not served. These
+    # are the keyless routes of the bundles this profile installs.
+    routes:
+      admission/claim:
+        daily_bytes: null
+        concurrent_max: 16
+      external-execution/channel-stream:
+        daily_bytes: null
+        concurrent_max: 64
+      health/status:
+        daily_bytes: null
+        concurrent_max: 256
+      identity/public-key:
+        daily_bytes: null
+        concurrent_max: 256
   publication:
     schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -603,7 +603,7 @@ policies:
     schema: 1
     rotate_bytes: 33554432
   ui_browser_sessions:
-    schema: 7
+    schema: 8
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -654,6 +654,8 @@ policies:
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
     frame_ancestors: []
+    page_origins: []
+    preflight_max_age_secs: 600
   ui_inspection:
     schema: 1
     max_event_limit: 500

@@ -112,6 +112,7 @@ pub fn route_diagnostic_entries(
             source_file: r.source_file.display().to_string(),
             response_mode: r.raw_response.response.mode.clone(),
             response_source: r.raw_response.response.source.clone(),
+            concurrent_max: r.limits.concurrent_max,
         })
         .collect()
 }
@@ -315,7 +316,6 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
-            public: false,
             required_caps: if mode == "static" {
                 vec![format!("ryeos.serve.route.{id}")]
             } else {

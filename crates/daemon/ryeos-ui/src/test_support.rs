@@ -708,11 +708,27 @@ fn test_node_policy(
     public_origin: Option<String>,
     seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
 ) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
+    test_node_policy_with_pages(public_origin, seat_reads, &[])
+}
+
+fn test_node_policy_with_pages(
+    public_origin: Option<String>,
+    seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
+    page_origins: &[&str],
+) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
     Arc::new(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
                 ryeos_node_runtime::node_policy::shipped_client_address_record(),
-                ryeos_node_runtime::node_policy::shipped_caller_roles_record(),
+                Arc::new(ryeos_node_runtime::node_policy::sections::caller_roles::CallerRolesPolicy {
+                    schema: ryeos_node_runtime::node_policy::sections::caller_roles::CURRENT_SCHEMA,
+                    no_key: "no-key-ui".to_owned(),
+                    unknown_key: ryeos_node_runtime::node_policy::sections::caller_roles::UnknownKeyRoles {
+                        token: None,
+                        listed: None,
+                        open: None,
+                    },
+                }),
                 ryeos_node_runtime::node_policy::default_authorization_record(),
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 Arc::new(
@@ -720,7 +736,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 7,
+                        schema: 8,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -744,6 +760,8 @@ fn test_node_policy(
                         },
                         public_origin,
                         frame_ancestors: Vec::new(),
+                        page_origins: page_origins.iter().map(|o| (*o).to_owned()).collect(),
+                        preflight_max_age_secs: 600,
                     },
                 ),
                 seat_reads,
@@ -820,6 +838,16 @@ pub fn build_test_state_with_public_origin(
     state.node_policy =
         test_node_policy(Some(public_origin.to_owned()), shipped_seat_reads_record());
     (tmp, store, state)
+}
+
+/// Give `state` a signed browser-session policy with a public origin and the
+/// page origins it lists.
+pub fn set_page_origins(state: &mut AppState, public_origin: &str, page_origins: &[&str]) {
+    state.node_policy = test_node_policy_with_pages(
+        Some(public_origin.to_owned()),
+        shipped_seat_reads_record(),
+        page_origins,
+    );
 }
 
 /// Build a minimal AppState with an empty engine.
@@ -1059,6 +1087,7 @@ fn build_app_state(
     let service_descriptors = service_descriptors();
     let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
         stale_bindings: Vec::new(),
+        unadmitted_commands: Vec::new(),
         external_execution: Vec::new(),
         runtime_snapshot_production: Vec::new(),
         runtime_snapshot_qualification: Vec::new(),
@@ -1195,7 +1224,6 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
         },
         source_file: "/test/route.yaml".into(),
         authority: None,
-        public: false,
         required_caps: Vec::new(),
     };
     vec![

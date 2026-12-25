@@ -124,8 +124,10 @@ pub struct CurrentConsumerPublicationPolicy {
     set_claim: String,
     catalog_claim: String,
     publication_policy: String,
-    operator_fingerprint: String,
-    operator_key: lillux::crypto::PublicKey,
+    deployment_judge: DeploymentJudge,
+    /// Set by a caller that has the node's ledger; without it only the
+    /// operator's signature stands, as before.
+    node_signed: Option<NodeSignedSelections>,
     release_proof_policy: super::standalone_publisher::StandalonePublisherPolicy,
 }
 
@@ -224,10 +226,25 @@ impl CurrentConsumerPublicationPolicy {
             set_claim: catalog.set_claim.clone(),
             catalog_claim: catalog.catalog_publication_claim.clone(),
             publication_policy: catalog.policy.clone(),
-            operator_fingerprint: operator_fingerprint.to_owned(),
-            operator_key: operator.verifying_key.clone(),
+            deployment_judge: DeploymentJudge::from_key(operator.verifying_key.clone()),
+            node_signed: None,
             release_proof_policy,
         })
+    }
+
+    /// Judge deployment selections against `key`, the one key whose grant was
+    /// judged for this update, in place of the signer the node's previous
+    /// completion names.
+    pub fn with_deployment_signer(mut self, key: lillux::crypto::PublicKey) -> Self {
+        self.deployment_judge = DeploymentJudge::from_key(key);
+        self
+    }
+
+    /// Let a selection the node itself signed stand when `selections` proves
+    /// the request it names was applied.
+    pub fn with_node_signed_selections(mut self, selections: NodeSignedSelections) -> Self {
+        self.node_signed = Some(selections);
+        self
     }
 
     pub fn namespace(&self) -> &str {
@@ -289,17 +306,100 @@ impl ConsumerPublicationPolicy for CurrentConsumerPublicationPolicy {
     }
 
     fn verify_deployment_attestation(&self, attestation: &Attestation) -> anyhow::Result<()> {
-        if attestation.claim != DEPLOYMENT_SELECTION_CLAIM
-            || attestation.policy != BUNDLE_DEPLOYMENT_POLICY
-            || attestation.expires_at.is_some()
-            || attestation.issuer_fingerprint()? != self.operator_fingerprint
-        {
-            bail!("deployment attestation violates explicit operator authorization");
-        }
-        attestation
-            .verify_with_key(&self.operator_key)
-            .context("verify explicit deployment operator signature")
+        self.deployment_judge
+            .verify(attestation, self.node_signed.as_ref())
     }
+}
+
+/// The one key whose signature a deployment selection must carry.
+#[derive(Clone)]
+pub struct DeploymentJudge {
+    fingerprint: String,
+    key: lillux::crypto::PublicKey,
+}
+
+impl DeploymentJudge {
+    pub fn from_key(key: lillux::crypto::PublicKey) -> Self {
+        Self {
+            fingerprint: lillux::crypto::fingerprint(&key),
+            key,
+        }
+    }
+
+    pub fn verify(
+        &self,
+        attestation: &Attestation,
+        node_signed: Option<&NodeSignedSelections>,
+    ) -> anyhow::Result<()> {
+        verify_deployment_signature(attestation, &self.fingerprint, &self.key, node_signed)
+    }
+}
+
+/// The deployment selection's evidence key that names the applied update a
+/// node-signed selection stands behind.
+pub const APPLIED_UPDATE_EVIDENCE_KEY: &str = "applied_update";
+
+/// Whether an applied request exists for a request digest and a signer. The
+/// lookup is the node's own ledger; this crate names no caller kind and reads
+/// no key list.
+pub trait AppliedUpdateLookup: Send + Sync {
+    fn proves(&self, request_digest: &str, signer_fingerprint: &str) -> anyhow::Result<()>;
+}
+
+/// The node's own key and the lookup that lets a selection it signed stand.
+#[derive(Clone)]
+pub struct NodeSignedSelections {
+    pub fingerprint: String,
+    pub key: lillux::crypto::PublicKey,
+    pub lookup: std::sync::Arc<dyn AppliedUpdateLookup>,
+}
+
+/// Judge who signed a deployment selection. The operator's signature stands
+/// as it always did. A selection the node signed stands only when its
+/// evidence names a request digest and that request's signer and the node's
+/// ledger holds an applied update for exactly that pair.
+pub fn verify_deployment_signature(
+    attestation: &Attestation,
+    operator_fingerprint: &str,
+    operator_key: &lillux::crypto::PublicKey,
+    node_signed: Option<&NodeSignedSelections>,
+) -> anyhow::Result<()> {
+    let issuer = attestation.issuer_fingerprint()?;
+    let shape_ok = attestation.claim == DEPLOYMENT_SELECTION_CLAIM
+        && attestation.policy == BUNDLE_DEPLOYMENT_POLICY
+        && attestation.expires_at.is_none();
+    if shape_ok && issuer == operator_fingerprint {
+        return attestation
+            .verify_with_key(operator_key)
+            .context("verify explicit deployment operator signature");
+    }
+    if let Some(node) = node_signed
+        && shape_ok
+        && issuer == node.fingerprint
+    {
+        let named = attestation
+            .evidence
+            .get(APPLIED_UPDATE_EVIDENCE_KEY)
+            .context("node-signed deployment selection names no applied update")?;
+        let text = |key: &str| {
+            named
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .with_context(|| {
+                    format!("node-signed deployment selection's applied update names no `{key}`")
+                })
+        };
+        let request_digest = text("request_digest")?;
+        let signer = text("signer_fingerprint")?;
+        attestation
+            .verify_with_key(&node.key)
+            .context("verify the node's signature on the deployment selection")?;
+        return node
+            .lookup
+            .proves(request_digest, signer)
+            .context("node-signed deployment selection has no applied update behind it");
+    }
+    bail!("deployment attestation violates explicit operator authorization");
 }
 
 /// The CAS identity of a publication attestation: the SHA-256 of its
@@ -1045,6 +1145,58 @@ mod tests {
     use super::*;
     use ryeos_bundle_publication_contract::{BUNDLE_SET_KIND, BUNDLE_SET_SCHEMA, BundleSetEntry};
 
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
+
+    impl ryeos_state::signer::Signer for KeySigner {
+        fn sign(&self, data: &[u8]) -> Vec<u8> {
+            self.0.sign(data).as_bytes().to_vec()
+        }
+
+        fn fingerprint(&self) -> &str {
+            &self.1
+        }
+
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
+        }
+    }
+
+    fn deployment_selection_signed_by(seed: u8) -> Attestation {
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let fingerprint = lillux::crypto::fingerprint(&key.public_key());
+        Attestation::unsigned(
+            hash('d'),
+            DEPLOYMENT_SELECTION_CLAIM.to_owned(),
+            BUNDLE_DEPLOYMENT_POLICY.to_owned(),
+            "2026-12-01T00:00:00Z".to_owned(),
+            None,
+            serde_json::json!({}),
+        )
+        .sign(&KeySigner(key, fingerprint))
+        .expect("sign")
+    }
+
+    #[test]
+    fn a_deployment_judge_accepts_its_own_key_and_no_other() {
+        let first = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]).public_key();
+        let second = lillux::crypto::Ed25519SigningKey::from_seed(&[62; 32]).public_key();
+        let signed_by_first = deployment_selection_signed_by(61);
+        let signed_by_second = deployment_selection_signed_by(62);
+        let judge = DeploymentJudge::from_key(first);
+        judge.verify(&signed_by_first, None).expect("its own key");
+        judge
+            .verify(&signed_by_second, None)
+            .expect_err("another key");
+        // Narrowed to the judged key, as an update by a second holder does.
+        let judge = DeploymentJudge::from_key(second);
+        judge
+            .verify(&signed_by_second, None)
+            .expect("the judged key");
+        judge
+            .verify(&signed_by_first, None)
+            .expect_err("the previous signer no longer stands");
+    }
+
     /// A catalog-publication attestation issued by `issuer` over `subject`.
     fn catalog_attestation(issuer: &str, subject: char) -> Attestation {
         let mut attestation = Attestation::unsigned(
@@ -1341,3 +1493,7 @@ mod tests {
         assert!(verify_substrate_release_binding(&set.set, &wrong_target).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "consumer_signature_tests.rs"]
+mod signature_tests;

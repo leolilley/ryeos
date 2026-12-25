@@ -2133,6 +2133,15 @@ fn require_current_runtime_content_qualification(
         .runtime_content_qualification
         .as_ref()
         .context("external structured session has no qualified runtime content selection")?;
+    // A remote testimony's attester is judged first, as an acceptance and the
+    // launch emitter judge it; the owner step below is what this node's
+    // external-content checks still require of a named owner, and only narrows.
+    if selected.remote_testimony.is_some() {
+        crate::operator_external_content::qualification_testimony::current_attester_grant(
+            state,
+            &selected.owner_principal,
+        )?;
+    }
     let operator = crate::operator_authority::admitted_operator_authority_for_principal(
         state,
         &selected.owner_principal,
@@ -9476,6 +9485,9 @@ pub(crate) fn require_guest_package_artifact_floor_bytes(
 }
 
 #[cfg(test)]
+mod guest_selection_tests;
+
+#[cfg(test)]
 mod session_lease_tests;
 
 #[cfg(test)]
@@ -10168,6 +10180,7 @@ pub mod test_support {
         )?;
         state.node_config = Arc::new(crate::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
+            unadmitted_commands: Vec::new(),
             external_execution: vec![binding],
             runtime_snapshot_production: state.node_config.runtime_snapshot_production.clone(),
             guest_runtime_materialization: state.node_config.guest_runtime_materialization.clone(),

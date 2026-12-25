@@ -35,11 +35,19 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod recover;
+mod top_up;
 
 pub use recover::RecoverReport;
+pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
 
 /// The kind of a node's genesis grant entry.
 pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
+
+/// The kind of a log entry that issues a grant.
+pub const GRANT_ISSUE_KIND: &str = "grant_issue";
+
+/// The kind of a log entry that ends a grant.
+pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
 
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
@@ -60,6 +68,10 @@ pub enum Admission<'a> {
         scope: &'a str,
         local_socket: bool,
     },
+    /// An act of an operation the one service gate already judged: the gate
+    /// admitted the caller's grant for the operation's capability before the
+    /// handler ran, so the applier judges nothing more.
+    Gated,
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -232,6 +244,7 @@ impl Applier<'_> {
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
         match admission {
+            Admission::Gated => Ok(()),
             Admission::Offline {
                 authorized_keys_dir,
                 node,

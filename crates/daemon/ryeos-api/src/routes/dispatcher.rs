@@ -12,6 +12,7 @@ use crate::routes::invocation::{
     InvocationCheck, RouteInvocationContext, RouteInvocationOutput, RouteInvocationResult,
 };
 use crate::routes::limits::RouteLimiter;
+use crate::routes::response_modes;
 use ryeos_node_runtime::node_policy::sections::client_address::{
     ClientAddressPolicy, ClientAddressUnresolved,
 };
@@ -81,6 +82,18 @@ pub async fn route_dispatcher(State(api_state): State<ApiState>, request: Reques
 /// state remains lazy until the compiled route contract is known.
 pub async fn route_dispatcher_from_ingress(
     State(api_state): State<ApiState>,
+    request: Request,
+    ingress_started_at: Instant,
+) -> Response {
+    let origin = response_modes::cors_policy::request_origin(request.headers());
+    let app = api_state.app.clone();
+    let mut response = dispatch_route(State(api_state), request, ingress_started_at).await;
+    response_modes::cors_policy::finish(&app, origin.as_deref(), &mut response);
+    response
+}
+
+async fn dispatch_route(
+    State(api_state): State<ApiState>,
     mut request: Request,
     ingress_started_at: Instant,
 ) -> Response {
@@ -117,6 +130,14 @@ pub async fn route_dispatcher_from_ingress(
             // path: a route may carry a one-time secret in a path segment, and
             // an unmatched request has no template to redact it by.
             let allowed = table.allowed_methods_for_path(&path);
+            if let Some(answer) = response_modes::cors_policy::preflight(
+                &app_state,
+                &method,
+                request.headers(),
+                &allowed,
+            ) {
+                return answer;
+            }
             if !allowed.is_empty() {
                 let allow = allowed
                     .iter()
@@ -172,9 +193,9 @@ pub async fn route_dispatcher_from_ingress(
             })
     });
 
-    // A public route takes its own permit first, held until its response
+    // A keyless route takes its own permit first, held until its response
     // body has been sent or dropped (released by `charge` below).
-    let public_permit = if route.raw_response.public {
+    let public_permit = if route.raw_response.auth == "none" {
         match api_state.public_routes.admit(&route.id) {
             Ok(permit) => Some(permit),
             Err(refused) => return refused,

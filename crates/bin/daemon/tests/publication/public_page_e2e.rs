@@ -61,16 +61,10 @@ fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Resul
 }
 
 fn name_front_route(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
-    let body = serde_yaml::to_string(&json!({
-        "schema": 1,
-        "routes": { FRONT: { "daily_bytes": 1_048_576, "concurrent_max": 8 } },
-    }))?;
-    std::fs::write(
-        state_path.join(".ryeos/node/policies/public_routes.yaml"),
-        lillux::signature::sign_content(&body, node, "#", None),
-    )?;
-    Ok(())
+    edit_public_routes(state_path, node, &[(FRONT, Some(1_048_576), 8)], &[])
 }
+
+pub(crate) use common::public_routes::edit_public_routes;
 
 /// The role a keyless caller holds on a node that serves a public page: the
 /// UI node's no-key role and the capability to read `route_id`'s route. The
@@ -185,6 +179,7 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
             "content-type",
             "etag",
             "referrer-policy",
+            "vary",
             "x-content-type-options",
         ],
         "{headers:?}"
@@ -196,6 +191,8 @@ async fn the_public_page_serves_at_the_root_with_exactly_its_headers() {
             .map(|(_, v)| v.as_str())
             .unwrap()
     };
+    // Every route answer varies by the request's origin.
+    assert_eq!(value("vary").to_ascii_lowercase(), "origin");
     assert_eq!(value("content-type"), "text/html; charset=utf-8");
     assert_eq!(value("cache-control"), "no-cache");
     assert_eq!(value("x-content-type-options"), "nosniff");

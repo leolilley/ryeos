@@ -63,7 +63,7 @@ pub use command::{
     CommandRegistrationClaimPattern, CommandRegistrationPolicy, CommandRegistrationRule,
     CommandRegistry, CommandRegistryError, CommandResolve, ControlFlagBinding,
     FlagKeyNormalization, InvocationInputContract, InvocationInputField, InvocationInputType,
-    MatchedCommand,
+    MatchedCommand, required_registration_caps,
 };
 pub use compiled_template::{CompiledActionTemplate, CompiledJsonTemplate, CompiledTemplateError};
 pub use daemon_rpc::{DaemonRpcClient, RpcError, resolve_daemon_socket_path};

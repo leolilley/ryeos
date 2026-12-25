@@ -7,6 +7,9 @@ pub mod accounting_reset;
 pub mod apply_authority;
 pub mod bundle_set_apply;
 pub mod bundle_set_update;
+pub mod bundle_set_update_outcome;
+pub mod bundle_set_update_prepared;
+pub mod bundle_set_update_stage;
 pub mod bundle_staging;
 pub mod capability_report;
 pub mod capability_report_depths;
@@ -49,6 +52,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use bundle_set_update::load_current_consumer_publication_policy;
+pub use init::first_holder_top_up::{ScopeAdditions, ShownAddition};
 pub use init::{
     InitAuthority, InitCompletionReport, InitOperatorCeremony, InitOperatorProfile, InitOptions,
     InitPhase, InitProgress, InitReport, OfflineInitCompletionSigner,

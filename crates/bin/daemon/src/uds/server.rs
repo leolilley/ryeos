@@ -2880,6 +2880,7 @@ mod tests {
             service_descriptors: ryeos_api::handlers::ALL,
             node_config: Arc::new(ryeos_app::node_config::NodeConfigSnapshot {
                 stale_bindings: Vec::new(),
+                unadmitted_commands: Vec::new(),
                 external_execution: Vec::new(),
                 runtime_snapshot_production: Vec::new(),
                 runtime_snapshot_qualification: Vec::new(),

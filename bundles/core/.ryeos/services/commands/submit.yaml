@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T00:01:55Z:db68257f10225c97ab59f47861f5f0138ce4d1d0bb1006ab343e5f260cb45ac6:ed25519.uIl2OD3aW6mxArJw2H5U+9bYmBjwVWak3IzOh/jFwBqjL2LlH8geIPvEOfCBPQIaMORILdJa4o/LelkFgivRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-24T10:27:52Z:ea783a159e7b0b4c056b331cdde2eb4ef40f5106bb29c8187bfdf76af770b6e4:ed25519.Mi8puHiTjdbkiQkAHh4yGuZ3OVM+sNub66cHHec44gt8mXPlchKvySOifSD5ghvHrLPj4ksTbO6kc9YbpDrvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "submit"
 kind: service
@@ -17,8 +17,8 @@ capability_by_value:
   request_field: command_type
   applies: always
   cases:
-    - {value: interrupt, adds: ryeos.act.thread.interrupt}
-    - {value: continue, adds: ryeos.act.thread.followup}
+    - {value: interrupt, adds: ryeos.act.thread.interrupt, must_be_named: false}
+    - {value: continue, adds: ryeos.act.thread.followup, must_be_named: false}
     - {value: cancel, adds: nothing}
     - {value: kill, adds: nothing}
   other_value: refused

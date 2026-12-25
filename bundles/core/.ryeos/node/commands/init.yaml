@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-25T02:46:52Z:73b8349b0c277f57065038d30c0d5e9ab10ef199c10d470165bff3ab2174007e:ed25519.Erhp1b/3rLHpny5o5G8D6CJBmvQ9o2DQ5t8I79ANPBwuvW8tUasHCr2oGOJ3hRX2JluV0DdfRD+YuJF8AjC4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T10:46:39Z:6cc7880506ccfb3031f86ed75bac2a9b94d518193e862b6dc9956dcec50994f2:ed25519.BxS9WlwxdOdNldJgODFau1YXT3BqzU2/QfN6J7WRqR+Ahyy/7nMSD4XDPuvnNjVEqjBbiMjVF/gOo1CjQARUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [init]
 description: Initialize ryeos with an interactive first-contact ceremony
 help:
@@ -12,6 +12,8 @@ help:
       summary: "Run without onboarding prompts; installers and automation pass this or --json"
     - flag: --confirm-plan
       summary: "Confirm a first initialization's plan without being asked; with no terminal, a first initialization is refused init_plan_unconfirmed without it"
+    - flag: --confirm-first-holder-scope-additions
+      summary: "Add the capabilities a bare init listed to the first holder's grant; the value is the digest of exactly that list"
     - flag: --json
       summary: "Emit the structured initialization report, with no prompts"
     - flag: --app-root

@@ -63,16 +63,25 @@ use zeroize::Zeroizing;
 use ryeos_engine::contracts::{SignatureEnvelope, TrustClass};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 
+mod bundle_admit;
+pub use bundle_admit::BundleNotAdmitted;
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
+pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
 mod rollback;
+pub mod update_completion;
+pub mod update_proof;
 
+pub use completion_chain::ChainCompletionPublisher;
 #[cfg(feature = "test-support")]
-pub use completion_chain::write_test_fixture_successor;
+pub use completion_chain::{
+    write_test_fixture_aged_out_receipts, write_test_fixture_apply_receipt,
+    write_test_fixture_successor, write_test_fixture_update_successor,
+};
 pub use profile_defaults::{
     ProfilePlanFacts, profile_host_class, profile_host_setup_rules, profile_plan_facts,
 };
@@ -199,6 +208,11 @@ pub struct InitOperatorCeremony {
     /// already is renamed with `ryeos node rename`. Public to anyone who can
     /// reach the node, and never a default taken from the host or the user.
     pub node_name: Option<String>,
+    /// The digest of the list of capabilities an init over a set-up node
+    /// would add to the first holder's grant, as an earlier init showed it
+    /// (`--confirm-first-holder-scope-additions`). Nothing is added without
+    /// it.
+    pub confirm_first_holder_scope_additions: Option<String>,
 }
 
 /// An operator key read from a path outside the app root. The key material
@@ -298,6 +312,11 @@ pub struct InitReport {
     pub vault_pubkey_fingerprint: String,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
+    /// Installed bundles whose commands init could not admit, each with its
+    /// typed code and the step that repairs it; their commands do not
+    /// register until then.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundles_not_admitted: Vec<BundleNotAdmitted>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -319,6 +338,11 @@ pub struct InitReport {
     /// pinning artifacts it removed, as the operator named them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidated_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
+    /// The capabilities of the operation table the first holder's grant
+    /// lacks, with the digest that confirms the list; present only when the
+    /// grant lacks some. `applied` says whether this run added them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_holder_scope_additions: Option<first_holder_top_up::ScopeAdditions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
 }
@@ -356,7 +380,7 @@ pub(crate) const AMENDMENT_OPERATION: &str = "node.policy-apply";
 /// The offline operation whose scope a key must hold to sign the completion
 /// a stopped bundle-set update installs: the update replaces installed
 /// bundles, the act `node.bundle.replace` performs when queued.
-pub(crate) const BUNDLE_SET_COMPLETION_OPERATION: &str = "node.bundle.replace";
+pub const BUNDLE_SET_COMPLETION_OPERATION: &str = "node.bundle.replace";
 const SUBSTRATE_IDENTITY_SCHEMA: &str = "ryeos/substrate-identity/v2";
 const INIT_COMPLETION_MAX_BYTES: u64 = 384 * 1024;
 const INIT_SEED_MAX_BYTES: u64 = ryeos_node_runtime::node_document::MAX_ITEM_BYTES;
@@ -378,6 +402,12 @@ struct InitCompletionBody {
     /// every offline request, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record this node's files
+    /// must hold (`ActiveBundleSelection::digest`), or absent while no
+    /// selection is active. A bundle-set update sets it; every other reseal
+    /// carries it. The record is read only if it matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_selection_digest: Option<String>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
@@ -652,6 +682,11 @@ struct InitCompletionDocument {
     /// The operator-signed request the node applied, when the node signed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     request: Option<crate::offline_operation::contract::SignedRequest>,
+    /// The proof a bundle-set update's successor carries (the signer's key,
+    /// the grant's log position, the node's prepared record). Absent, not
+    /// null, on every other completion, so their bytes do not change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_proof: Option<update_proof::UpdateProof>,
     signature: String,
     /// On a completion a holder's key signed: the node key's signature over
     /// the same body, which the node writes only when it installs the
@@ -706,6 +741,9 @@ pub struct ProspectiveInitCompletionInput {
     /// The digest of the signer's grant, judged for the operation the
     /// completion records (see [`crate::apply_authority::judge_key`]).
     pub grant_digest: String,
+    /// The active-selection digest the completion pins, or the previous
+    /// completion's when `None`.
+    pub active_selection_digest: Option<String>,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -745,6 +783,8 @@ pub struct InitCompletionReport {
     pub bundles_verified: usize,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
     pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    /// The digest of the active bundle-selection record the completion pins.
+    pub active_selection_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -792,11 +832,7 @@ pub fn run_init(opts: &InitOptions) -> Result<InitReport> {
 /// the registered policy table. An explicitly selected schema cut instead
 /// proves only the complete node-signed predecessor occupant, because decoding
 /// retired section schemas is precisely what the cut must not require.
-pub fn preflight_existing_policy_generation(
-    app_root: &Path,
-    schema_cut: bool,
-    active_bundles: &[String],
-) -> Result<()> {
+pub fn preflight_existing_policy_generation(app_root: &Path, schema_cut: bool) -> Result<()> {
     let trust = TrustStore::load_node_registry(app_root)
         .context("load node trust for policy-generation preflight")?;
     if schema_cut {
@@ -805,16 +841,13 @@ pub fn preflight_existing_policy_generation(
         )
         .context("prove complete signed predecessor policy generation")
     } else {
-        let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
+        ryeos_node_runtime::node_policy::load_snapshot(
             app_root,
             &trust,
             &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
         )
-        .context("compile current signed node policy generation")?;
-        snapshot
-            .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
-            .require_bundle_sources(active_bundles.iter().map(String::as_str))
-            .context("check command authority for selected install bundles")
+        .map(|_| ())
+        .context("compile current signed node policy generation")
     }
 }
 
@@ -912,7 +945,10 @@ fn run_init_on_storage(
     let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&opts.app_root),
     )
-    .context("acquire stopped-node authority for initialization")?;
+    .context(
+        "node_running_trust_change: the node is running and holds its state lock, so an \
+         initialization cannot change it; stop the node first",
+    )?;
     run_init_journaled(
         opts,
         InitAuthority::OperatorProcess,
@@ -1054,20 +1090,29 @@ fn classify_start(opts: &InitOptions, authority: InitAuthority<'_>) -> Result<St
     }
     let key_path =
         ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).operator_signing_key_path();
-    match fs::symlink_metadata(&key_path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(StartKind::First),
+    let key_on_volume = match fs::symlink_metadata(&key_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
             return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
         }
-    }
+    };
     let prior = PriorNodeState::observe(&opts.app_root)?;
+    // A finished node, or one with its own transaction open, is an existing
+    // node whether or not its operator key is on this volume: a key the
+    // operator supplied is never written there.
     if prior.completion_present
         || init_transaction_marker_path(&opts.app_root)
             .try_exists()
             .context("inspect the init transaction record")?
     {
         return Ok(StartKind::Existing);
+    }
+    // Without the key on the volume, what the root holds decides: nothing of
+    // a node's identity is a first run, and what a failed first run left is
+    // handled as it is for a root that holds the key.
+    if !key_on_volume && !prior.identity_state_present {
+        return Ok(StartKind::First);
     }
     let held = root_holds_resume_blockers(&opts.app_root, &prior)?;
     if held.is_empty() {
@@ -1283,6 +1328,11 @@ fn run_init_under_lock_on_storage(
     let supplied = ceremony
         .as_mut()
         .and_then(|ceremony| ceremony.supplied_key.take());
+    // A key that is neither this node's operator key nor its genesis one, and
+    // holds a first holder's grant, only signs that holder's top-up: it is
+    // never bound as the node's operator key.
+    let (supplied, top_up_signer) =
+        split_second_holder_key(&opts.app_root, start, authority, supplied, &user_key_path)?;
     let node_key_path = opts
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -1290,6 +1340,9 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let confirm_scope_additions = ceremony
+        .as_ref()
+        .and_then(|ceremony| ceremony.confirm_first_holder_scope_additions.clone());
     let extra_holders = ceremony
         .as_mut()
         .map(|ceremony| std::mem::take(&mut ceremony.holders))
@@ -1316,11 +1369,15 @@ fn run_init_under_lock_on_storage(
                         "operator_key_supplied_with_entropy: an entropy contribution seeds a key \
                          this init creates; a supplied operator key is used as it is"
                     );
+                    refuse_stray_volume_operator_key(&opts.app_root, &user_key_path)?;
                     require_no_other_volume_operator_key(&user_key_path, &supplied)?;
                     (supplied.key, false, None)
                 }
-                None => load_or_create_operator_key(&user_key_path, contribution)
-                    .with_context(|| format!("user key at {}", user_key_path.display()))?,
+                None => {
+                    require_operator_key_a_keyless_init_may_use(&opts.app_root, &user_key_path)?;
+                    load_or_create_operator_key(&user_key_path, contribution)
+                        .with_context(|| format!("user key at {}", user_key_path.display()))?
+                }
             };
             let user_fp = compute_fingerprint(&user_key.public_key());
             refuse_operator_key_equal_to_existing_node_key(&node_key_path, &user_fp)?;
@@ -2216,6 +2273,29 @@ fn run_init_under_lock_on_storage(
         init_limits,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
+    // The first run is complete, so the log no longer resumes genesis: the
+    // commands of every installed bundle are admitted now.
+    let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
+        .context("load the node identity to admit installed bundles")?;
+    let unadmitted = bundle_admit::admit_installed_bundles(
+        &opts.app_root,
+        state_lock,
+        &node_key,
+        &node_identity,
+        &user_fp,
+        &ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority::load_offline(
+            &opts.app_root,
+            &node_identity,
+        )?,
+    )?;
+    for left in &unadmitted {
+        tracing::warn!(
+            bundle = %left.bundle,
+            code = %left.code,
+            reason = %left.reason,
+            "init left a bundle's commands unadmitted"
+        );
+    }
     // The node is initialized; the journal records from which profile. A
     // journal that cannot be written is reported, never a failed init.
     let journaled = ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
@@ -2228,6 +2308,22 @@ fn run_init_under_lock_on_storage(
     if let Err(error) = journaled {
         tracing::warn!(error = %error, "the node journal did not record this initialization");
     }
+    let first_holder_scope_additions = match (
+        start,
+        authority,
+        top_up_signer.as_ref().or(user_key.as_ref()),
+    ) {
+        (StartKind::Existing, InitAuthority::OperatorProcess, Some(key)) => {
+            first_holder_top_up::run(
+                &opts.app_root,
+                state_lock,
+                &node_key,
+                key,
+                confirm_scope_additions.as_deref(),
+            )?
+        }
+        _ => None,
+    };
     let next_steps = Vec::new();
 
     Ok(InitReport {
@@ -2243,6 +2339,7 @@ fn run_init_under_lock_on_storage(
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
         bundles_installed,
+        bundles_not_admitted: unadmitted,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,
@@ -2250,6 +2347,7 @@ fn run_init_under_lock_on_storage(
         offline_limits_replacement,
         capacity_amendment,
         invalidated_bindings,
+        first_holder_scope_additions,
         next_steps,
     })
 }
@@ -2480,6 +2578,7 @@ fn write_init_completion(
         registration_digests: registration_digests(app_root)?,
         capacity_account,
         offline_limits,
+        active_selection_digest: carried_active_selection_digest(app_root)?,
         authority: signer.authority()?,
         previous_completion_digest: None,
     };
@@ -2487,6 +2586,7 @@ fn write_init_completion(
     // A key-signed completion is sealed by the node installing it.
     let node_seal = signer.node_seal(canonical.as_bytes());
     let document = InitCompletionDocument {
+        update_proof: None,
         request: signer.request(),
         signature: signer.sign(canonical.as_bytes()),
         node_seal,
@@ -2553,12 +2653,14 @@ pub fn prepare_prospective_init_completion(
             key_fingerprint: signer.fingerprint(),
             grant_digest: input.grant_digest,
         },
+        active_selection_digest: input.active_selection_digest,
         previous_completion_digest: None,
     };
     let canonical = lillux::canonical_json(&serde_json::to_value(&body)?)?;
     let signature = signer.signing_key.sign(canonical.as_bytes());
     let node_seal = node_seal_for(&body.authority, node_key, canonical.as_bytes());
     let document = InitCompletionDocument {
+        update_proof: None,
         body,
         request: None,
         signature: format!(
@@ -2587,14 +2689,17 @@ fn load_substrate_identity_record_from_input(
 }
 
 /// Derive the future whole-registry digest map from the exact action manifest
-/// and then sign it with explicit offline operator authority.
+/// and sign it with `judged`, the key whose grant was judged for
+/// [`BUNDLE_SET_COMPLETION_OPERATION`] once, before the update signed its
+/// selection. Nothing is judged again here.
 pub fn prepare_bundle_set_init_completion(
     app_root: &Path,
-    signer: &OfflineInitCompletionSigner,
+    judged: &crate::apply_authority::JudgedKey<'_>,
     node_fingerprint: String,
     vault_fingerprint: String,
     policy_generation_digest: String,
     actions: &[ryeos_app::bundle_set_transaction::PreparedBundleSetAction],
+    active_selection_digest: String,
 ) -> Result<ProspectiveInitCompletion> {
     if actions.is_empty() || actions.len() > 256 {
         bail!("prospective init completion requires a bounded nonempty action set");
@@ -2624,15 +2729,12 @@ pub fn prepare_bundle_set_init_completion(
     }
     let verified = verify_init_completion(app_root)?
         .context("prospective bundle completion requires original verified capacity issuance")?;
-    let grant_digest = crate::apply_authority::judge_key(
-        app_root,
-        &signer.signing_key,
-        BUNDLE_SET_COMPLETION_OPERATION,
-    )?
-    .grant_digest()
-    .to_owned();
+    let grant_digest = judged.grant_digest().to_owned();
+    let signer = OfflineInitCompletionSigner {
+        signing_key: judged.key().clone(),
+    };
     prepare_prospective_init_completion(
-        signer,
+        &signer,
         &load_node_signing_key(app_root)?,
         ProspectiveInitCompletionInput {
             node_fingerprint,
@@ -2643,6 +2745,7 @@ pub fn prepare_bundle_set_init_completion(
             capacity_account: verified.capacity_account,
             offline_limits: verified.offline_limits,
             grant_digest,
+            active_selection_digest: Some(active_selection_digest),
         },
     )
 }
@@ -2885,6 +2988,19 @@ pub fn seal_test_fixture_init_completion(
     .map_err(|error| issuance.retain_error(error))
 }
 
+/// The active-selection digest the completion on disk records, read without
+/// judging the completion, as a reseal carries it forward.
+fn carried_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(read_sealed_completion(app_root)?
+        .and_then(|sealed| sealed.document.body.active_selection_digest))
+}
+
+/// The active-selection digest the node's verified completion pins; `None`
+/// when the node has no completion or pins none.
+pub fn pinned_active_selection_digest(app_root: &Path) -> Result<Option<String>> {
+    Ok(verify_init_completion(app_root)?.and_then(|report| report.active_selection_digest))
+}
+
 pub fn verify_init_completion(app_root: &Path) -> Result<Option<InitCompletionReport>> {
     verify_init_completion_checking_capacity(app_root, true)
 }
@@ -2950,6 +3066,10 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
             &node_key,
             canonical.as_bytes(),
         )?;
+        ensure!(
+            document.update_proof.is_none(),
+            "a root completion cannot carry an update proof"
+        );
         crate::apply_authority::verify(
             canonical.as_bytes(),
             &document.signature,
@@ -3090,6 +3210,7 @@ fn verify_init_completion_checking_capacity(
         bundles_verified: registrations.len(),
         capacity_account: document.body.capacity_account,
         offline_limits: document.body.offline_limits,
+        active_selection_digest: document.body.active_selection_digest,
     }))
 }
 
@@ -3417,7 +3538,7 @@ fn require_profile_storage(
 /// lane cannot do without: an unprivileged user namespace. A host that
 /// refuses it fails here, naming the cause and the cure, instead of at the
 /// late admission after keys exist.
-fn require_profile_host_check(
+pub fn require_profile_host_check(
     name: &str,
     profile: &ryeos_node_runtime::node_policy::generation::NodeInitProfile,
 ) -> Result<()> {
@@ -3887,6 +4008,129 @@ fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     }
     let signing_key = lillux::crypto::create_signing_key(path)?;
     Ok((signing_key, true))
+}
+
+/// Split a supplied key that is a second first holder's from the node's
+/// operator key. On a node that is set up, a key that is neither the key on
+/// the node's volume nor the one its operator-genesis record names, and holds
+/// a first holder's grant (the top-up's own lookup), is returned as the
+/// signer of that holder's top-up and not as a supplied operator key, so the
+/// rest of the run is the run of an init without a supplied key. A key with
+/// no such grant is refused here, before anything is written.
+fn split_second_holder_key(
+    app_root: &Path,
+    start: StartKind,
+    authority: InitAuthority<'_>,
+    supplied: Option<SuppliedOperatorKey>,
+    volume_key_path: &Path,
+) -> Result<(Option<SuppliedOperatorKey>, Option<Ed25519SigningKey>)> {
+    let Some(candidate) = supplied else {
+        return Ok((None, None));
+    };
+    if start != StartKind::Existing || !matches!(authority, InitAuthority::OperatorProcess) {
+        return Ok((Some(candidate), None));
+    }
+    let fingerprint = candidate.fingerprint();
+    let on_volume = match fs::symlink_metadata(volume_key_path) {
+        Ok(_) => Some(compute_fingerprint(
+            &lillux::crypto::load_signing_key(volume_key_path)?.public_key(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("inspect key {}", volume_key_path.display()));
+        }
+    };
+    let named = recorded_operator_fingerprint(app_root)?;
+    if on_volume.as_deref() == Some(fingerprint.as_str())
+        || named.as_deref() == Some(fingerprint.as_str())
+        || (on_volume.is_none() && named.is_none())
+    {
+        return Ok((Some(candidate), None));
+    }
+    let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(
+        load_node_signing_key(app_root)?,
+    )?;
+    first_holder_top_up::plan(app_root, &node, &fingerprint, lillux::time::unix_secs_now())?;
+    Ok((None, Some(candidate.key)))
+}
+
+/// The fingerprint the node's operator genesis records, or `None` for a root
+/// that has no genesis file yet. A file that cannot be read, parsed or that
+/// names no operator is `operator_genesis_unreadable`, never "no genesis".
+fn recorded_operator_fingerprint(app_root: &Path) -> Result<Option<String>> {
+    let path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
+    let Some(bytes) = lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
+        .with_context(|| format!("operator_genesis_unreadable: read {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| {
+        format!(
+            "operator_genesis_unreadable: parse operator genesis {}",
+            path.display()
+        )
+    })?;
+    let named = value
+        .get("operator_fingerprint")
+        .and_then(serde_json::Value::as_str)
+        .with_context(|| {
+            format!(
+                "operator_genesis_unreadable: the operator genesis {} names no operator",
+                path.display()
+            )
+        })?;
+    Ok(Some(named.to_owned()))
+}
+
+/// Refuses a key on the node's volume that is not the operator genesis's: a
+/// run without `--operator-key` over a node whose key was supplied makes one
+/// there, and it would be read as the node's own. The refusal names both
+/// fingerprints and the file, and writes nothing.
+fn refuse_stray_volume_operator_key(app_root: &Path, key_path: &Path) -> Result<()> {
+    let Some(recorded) = recorded_operator_fingerprint(app_root)? else {
+        return Ok(());
+    };
+    match fs::symlink_metadata(key_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("inspect key {}", key_path.display())),
+        Ok(_) => {
+            let volume = lillux::crypto::load_signing_key(key_path)?;
+            let volume = compute_fingerprint(&volume.public_key());
+            ensure!(
+                volume == recorded,
+                "operator_key_stray_on_volume: the key at {} has fingerprint {volume}, but this \
+                 node's operator genesis names {recorded}; an init run without --operator-key \
+                 made it. After checking that its fingerprint is not the genesis's, remove that \
+                 file, then run init with --operator-key and --operator-custody",
+                key_path.display()
+            );
+            Ok(())
+        }
+    }
+}
+
+/// An init without `--operator-key` over a node that has an operator genesis
+/// may only use the key on the node's volume: one whose key was supplied at
+/// its first run has none there, and the run is refused before it writes
+/// anything.
+fn require_operator_key_a_keyless_init_may_use(app_root: &Path, key_path: &Path) -> Result<()> {
+    refuse_stray_volume_operator_key(app_root, key_path)?;
+    if recorded_operator_fingerprint(app_root)?.is_some() {
+        match fs::symlink_metadata(key_path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
+                "operator_key_required: this node's operator key was supplied at its first run \
+                 and is not on its volume; run init with --operator-key <path> --operator-custody \
+                 <file|hardware_store>"
+            ),
+            Err(error) => {
+                return Err(error).with_context(|| format!("inspect key {}", key_path.display()));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// A supplied operator key may stand beside no other operator key on the
@@ -5428,6 +5672,14 @@ mod tests {
                 "{name} does not state ui_browser_sessions.frame_ancestors"
             );
             assert!(
+                section["page_origins"].is_array(),
+                "{name} does not state ui_browser_sessions.page_origins"
+            );
+            assert!(
+                section["preflight_max_age_secs"].is_u64(),
+                "{name} does not state ui_browser_sessions.preflight_max_age_secs"
+            );
+            assert!(
                 ryeos_node_runtime::node_policy::sections::ui_browser_sessions::parses(section),
                 "{name}: ui_browser_sessions does not read at the current schema"
             );
@@ -5888,9 +6140,9 @@ mod tests {
         let refused = run_init(&make_opts(&state, &user)).expect_err("the retired key");
         std::fs::write(&key_path, &new_pem).unwrap();
         // The rotated operator genesis names the new key, so the retired key
-        // is refused before its grant is asked.
+        // standing on the volume is refused before its grant is asked.
         assert!(
-            format!("{refused:#}").contains("does not match operator key"),
+            format!("{refused:#}").contains("operator_key_stray_on_volume"),
             "{refused:#}"
         );
         assert_eq!(std::fs::read(init_completion_path(&state)).unwrap(), before);
@@ -6241,7 +6493,7 @@ mod tests {
             ) && rendered.contains("--confirm")
                 && rendered.contains("`ui_browser_sessions`")
                 && rendered.contains("schema 5")
-                && rendered.contains("schema 7"),
+                && rendered.contains("schema 8"),
             "{rendered}"
         );
 
@@ -9097,3 +9349,6 @@ mod genesis_init_tests;
 #[cfg(test)]
 #[path = "init/profile_missing_tests.rs"]
 mod profile_missing_tests;
+#[cfg(test)]
+#[path = "init/start_kind_tests.rs"]
+mod start_kind_tests;

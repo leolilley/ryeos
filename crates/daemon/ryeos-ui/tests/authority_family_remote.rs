@@ -72,6 +72,7 @@ const OWNER_DECLARED: &[&str] = &[
     "federation/heads/list",
     "remote-worker-workflows/query",
     "remote-worker-workflows/resume",
+    "sync/jobs/list",
 ];
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {

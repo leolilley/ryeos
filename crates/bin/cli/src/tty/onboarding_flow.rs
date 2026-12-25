@@ -329,6 +329,7 @@ async fn run_core_initialization(
         supplied_key: None,
         holders: Vec::new(),
         node_name: profile.node_name,
+        confirm_first_holder_scope_additions: None,
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {

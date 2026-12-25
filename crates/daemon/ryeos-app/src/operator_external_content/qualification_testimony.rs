@@ -1363,14 +1363,17 @@ pub(crate) fn verify_retained_remote_content_testimony_guarded(
     Ok(())
 }
 
-struct AttesterGrant {
+pub(crate) struct AttesterGrant {
     key: lillux::crypto::PublicKey,
     origin_site_id: String,
 }
 
 /// The attester must hold a current node-signed `remote_principal` grant. Its
 /// key and configured origin site come from that grant alone.
-fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<AttesterGrant> {
+pub(crate) fn current_attester_grant(
+    state: &AppState,
+    principal: &str,
+) -> anyhow::Result<AttesterGrant> {
     let fingerprint = principal
         .strip_prefix("fp:")
         .context("remote qualification attester is not a fingerprint principal")?;
