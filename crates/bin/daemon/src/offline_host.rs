@@ -112,7 +112,7 @@ impl OfflineHost for DaemonOfflineHost<'_> {
             request.name,
             request.archive,
             request.preserve_runtime_artifacts,
-            &composed.authority(request.app_root, request.node, &lease),
+            &composed.authority(request.app_root, request.node, &lease, request.admission),
         )
     }
 
@@ -126,7 +126,7 @@ impl OfflineHost for DaemonOfflineHost<'_> {
             request.staged,
             request.evidence,
             request.replace,
-            &composed.authority(request.app_root, request.node, &lease),
+            &composed.authority(request.app_root, request.node, &lease, request.admission),
         )
     }
 }
@@ -145,6 +145,7 @@ impl ComposedForInstall {
         app_root: &'b Path,
         node: &'b ryeos_node_runtime::identity::NodeIdentity,
         lease: &'b ryeos_node_runtime::state_lock::StateLockLease,
+        admission: ryeos_node::bundle_install::InstallAdmission<'b>,
     ) -> ryeos_node::bundle_install::InstallAuthority<'b> {
         ryeos_node::bundle_install::InstallAuthority {
             app_root,
@@ -156,6 +157,7 @@ impl ComposedForInstall {
             state_lock: lease,
             // Nothing caches engines yet: the daemon has not started.
             generation_changed: &no_generation_change,
+            admission,
         }
     }
 }

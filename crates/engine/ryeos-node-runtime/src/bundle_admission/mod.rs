@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::act_applier::{Act, ActRefusal, Admission, Applier, FileWrite};
 use crate::authority_log::Envelope;
 use crate::grant_body::PrincipalId;
-use ryeos_runtime::CommandRegistrationPolicy;
+pub use ryeos_runtime::CommandRegistrationPolicy;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
 use ryeos_runtime::grant_check::{CallerGrant, Scope, Target};
 

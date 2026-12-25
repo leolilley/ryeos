@@ -18,6 +18,6 @@ pub mod test_support;
 
 pub use install::{install, install_with_checks};
 pub use request::{
-    BundleAlreadyInstalledError, InstallAuthority, InstallChecks, LaneInstall, LaneUpdate, Request,
-    validate_name,
+    AdmissionMode, BundleAlreadyInstalledError, InstallAdmission, InstallAuthority, InstallChecks,
+    LaneInstall, LaneUpdate, Request, validate_name,
 };

@@ -29,6 +29,20 @@ pub fn install_with_checks(
     authority: &InstallAuthority<'_>,
     checks: &InstallChecks<'_>,
 ) -> Result<Value> {
+    // The installer is judged from the source tree before any byte is
+    // copied: a command whose claims need a capability its grant lacks refuses
+    // the install, naming the capability, and nothing is laid down.
+    validate_name(&req.name)?;
+    let admission = &authority.admission;
+    ryeos_node_runtime::bundle_admission::judge_installer(
+        admission.policy,
+        admission.installer,
+        &req.source_path,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
+        other => anyhow::anyhow!("{other}"),
+    })?;
     // Every install judges every signer in its own copy as the trust store
     // stands now, whatever the source: a key revoked since a stage, or one
     // that signed a local tree, refuses the manifest and each item by its own
@@ -118,7 +132,7 @@ pub fn install_with_checks(
         )
         .context("commit bundle registration into initialized state")
     };
-    install_core(
+    let installed = install_core(
         req,
         &InstallEnv {
             app_root: authority.app_root,
@@ -131,7 +145,33 @@ pub fn install_with_checks(
             seal: &seal,
         },
         checks,
+    )?;
+    // The install is registered: write the node's admission record for the
+    // bundle's commands as the installer's own act.
+    let applier = ryeos_node_runtime::act_applier::Applier {
+        app_root: authority.app_root,
+        held: authority.state_lock,
+        node_key: authority.node_signing_key,
+        retention: admission.retention,
+        now: lillux::time::unix_secs_now(),
+    };
+    ryeos_node_runtime::bundle_admission::admit_installed_bundle(
+        &applier,
+        admission.admission.to_admission(),
+        admission.installer,
+        admission.policy,
+        &req.name,
+        &authority
+            .app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles")
+            .join(&req.name),
     )
+    .map_err(|refusal| match refusal {
+        ryeos_node_runtime::act_applier::ActRefusal::Failed(error) => error,
+        other => anyhow::anyhow!("{other}"),
+    })?;
+    Ok(installed)
 }
 
 pub fn install_core(

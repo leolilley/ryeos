@@ -65,6 +65,56 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Who installs, and how the install's own act is admitted. The installer is
+/// judged from the source tree before any byte is copied, and the node's
+/// admission record for the bundle is written as that installer's act once the
+/// install is registered, so no entry admits a bundle on its own.
+pub struct InstallAdmission<'a> {
+    pub installer: &'a ryeos_node_runtime::bundle_admission::Installer,
+    pub policy: &'a ryeos_node_runtime::bundle_admission::CommandRegistrationPolicy,
+    /// The log's retention, when the node's policy declares one.
+    pub retention: Option<&'a ryeos_node_runtime::authority_log::trim::Retention>,
+    /// How the act is admitted: by the service gate already, or by the
+    /// grant of the signer of a stopped-node operation.
+    pub admission: AdmissionMode<'a>,
+}
+
+/// How the installer's act is admitted by the act applier.
+pub enum AdmissionMode<'a> {
+    /// The one service gate judged the caller before the handler ran.
+    Gated,
+    /// The signer of a stopped-node operation, judged by the one check on its
+    /// grant for the operation's exact scope.
+    Offline {
+        authorized_keys_dir: &'a Path,
+        node: &'a ryeos_node_runtime::identity::NodeIdentity,
+        grant: &'a ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
+        scope: &'a str,
+        local_socket: bool,
+    },
+}
+
+impl AdmissionMode<'_> {
+    pub fn to_admission(&self) -> ryeos_node_runtime::act_applier::Admission<'_> {
+        match self {
+            Self::Gated => ryeos_node_runtime::act_applier::Admission::Gated,
+            Self::Offline {
+                authorized_keys_dir,
+                node,
+                grant,
+                scope,
+                local_socket,
+            } => ryeos_node_runtime::act_applier::Admission::Offline {
+                authorized_keys_dir,
+                node,
+                grant,
+                scope,
+                local_socket: *local_socket,
+            },
+        }
+    }
+}
+
 /// What a bundle install acts under. The live or standalone service takes it
 /// from its state; the daemon's startup, applying a signed
 /// `node.bundle.replace`, composes it from the stopped node's configuration.
@@ -82,6 +132,7 @@ pub struct InstallAuthority<'a> {
     /// Called whenever a new bundle generation may be visible, so a process
     /// that caches engines drops them.
     pub generation_changed: &'a dyn Fn(&str),
+    pub admission: InstallAdmission<'a>,
 }
 
 /// The bundle is installed and the request did not say to replace it. Typed

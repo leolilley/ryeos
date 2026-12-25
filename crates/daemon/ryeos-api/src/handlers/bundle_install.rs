@@ -39,7 +39,22 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             "bumped engine cache generation"
         );
     };
-    let installed = install(
+    let grant = ctx.grant_at_gate();
+    let identity = grant
+        .identity
+        .clone()
+        .context("bundle_install_no_installer: the call carries no identity to admit the bundle's commands as")?;
+    let installer = ryeos_node_runtime::bundle_admission::Installer { identity, grant };
+    let retention = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy>()?
+        .retention();
+    let command_policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
+        .runtime_policy();
+    // The service gate already judged the caller for this operation.
+    install(
         &req,
         &InstallAuthority {
             app_root: &state.config.app_root,
@@ -50,10 +65,14 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             isolation: Arc::clone(&state.isolation),
             state_lock: &state.controller_lifetime,
             generation_changed: &bump,
+            admission: ryeos_node::bundle_install::InstallAdmission {
+                installer: &installer,
+                policy: &command_policy,
+                retention: Some(&retention),
+                admission: ryeos_node::bundle_install::AdmissionMode::Gated,
+            },
         },
-    )?;
-    crate::bundle_admission::admit_installed(&state, &ctx, &req.name)?;
-    Ok(installed)
+    )
 }
 
 /// Install a verified stage under the name and tree digest its signed record
