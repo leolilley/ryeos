@@ -38,6 +38,8 @@ mod runtime_qualification;
 #[path = "../../../../tests/e2e/external-execution/support/signed_bundle.rs"]
 mod signed_bundle;
 
+#[path = "external_recorded_graph/failure_report.rs"]
+mod failure_report;
 use ordinary_fixture::*;
 use public_qualification::production_service;
 
@@ -65,7 +67,14 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     }
     let mut fixture = prepare_public_ordinary_fixture(true).await?;
     let (first, executed, first_chain, first_root) =
-        ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444501").await?;
+        match ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444501").await {
+            Ok(pass) => pass,
+            Err(error) => {
+                let failure = format!("{error:#}");
+                let report = failure_report::failure_report(&fixture.harness, &failure).await;
+                anyhow::bail!("{failure}{report}");
+            }
+        };
     assert_eq!(executed.source, RuntimeDispatchSource::Executed);
     assert_eq!(executed.effect_class, RuntimeDispatchEffectClass::Recorded);
     assert_eq!(executed.publication, RuntimeDispatchPublication::Inserted);
@@ -246,10 +255,11 @@ async fn detached_external_tool_reaches_its_start_and_completes() -> anyhow::Res
     )
     .await
     .context("detached external acceptance uncertain; retain launch ID, never relaunch")??;
-    anyhow::ensure!(
-        status == reqwest::StatusCode::ACCEPTED,
-        "detached external tool refused: {status}: {accepted}"
-    );
+    if status != reqwest::StatusCode::ACCEPTED {
+        let failure = format!("detached external tool refused: {status}: {accepted}");
+        let report = failure_report::failure_report(&fixture.harness, &failure).await;
+        anyhow::bail!("{failure}{report}");
+    }
     let root = accepted["thread_id"]
         .as_str()
         .context("accepted detached external tool")?
@@ -283,5 +293,31 @@ async fn detached_external_tool_reaches_its_start_and_completes() -> anyhow::Res
         "detached external tool did not complete: {detail}"
     );
     assert_eq!(detail["thread"]["item_ref"], ordinary_direct::TOOL_REF);
+    Ok(())
+}
+
+/// The same external Tool launched the ordinary waited way, as the control
+/// for the detached case: if this fails too, the cause is not the detached path.
+#[cfg(all(unix, feature = "handoff-test-support"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn waited_external_tool_control_completes() -> anyhow::Result<()> {
+    let fixture = prepare_public_ordinary_fixture(false).await?;
+    let request = ordinary_direct::request(
+        fixture.project.path(),
+        &fixture.snapshot_hash,
+        ExecutionResponse::Wait,
+    )?;
+    let (status, response) = tokio::time::timeout(
+        std::time::Duration::from_secs(180),
+        fixture.harness.post_json("/execute", request),
+    )
+    .await
+    .context("waited external tool uncertain; never relaunch")??;
+    if !status.is_success() {
+        let failure = format!("waited external tool refused: {status}: {response}");
+        let report = failure_report::failure_report(&fixture.harness, &failure).await;
+        anyhow::bail!("{failure}{report}");
+    }
+    assert_eq!(response["thread"]["status"], "completed");
     Ok(())
 }
