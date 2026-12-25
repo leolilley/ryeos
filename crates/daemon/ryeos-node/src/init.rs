@@ -1188,12 +1188,6 @@ fn run_init_under_lock_on_storage(
             detail,
         })
     };
-    // What the node recorded before this init changed anything: step 7 removes
-    // the completion on every init, so the record can only be read here.
-    // A record that fails its integrity check is an error here, never "no
-    // limits": sealing nothing would drop every limit offline requests are
-    // judged by.
-    let previous_offline_limits = sealed_offline_limits(&opts.app_root)?;
     progress(InitPhase::PreparingLayout, None, None, None)?;
     // ── 0. Source exists? ──
     require_source_dir(opts)?;
@@ -1838,6 +1832,14 @@ fn run_init_under_lock_on_storage(
         }
         _ => None,
     };
+    // What the node recorded before this init changed anything: the removal
+    // below takes the completion on every init, so the record can only be
+    // read before it. It is read after the holder's grant is recorded in the
+    // authority log, because a node from before the log holds a completion
+    // whose root names a grant the log does not yet hold. A record that fails
+    // its integrity check is an error here, never "no limits": sealing
+    // nothing would drop every limit offline requests are judged by.
+    let previous_offline_limits = sealed_offline_limits(&opts.app_root)?;
     // A run over an initialized node signs a new completion with a key its
     // grant already decides: judge it now, before anything is removed or
     // changed, so a key that holds nothing leaves the node as it was. A first
@@ -8376,6 +8378,13 @@ mod tests {
                 crate::apply_authority::test_request(&node_key, &operator, operation).body;
             body.node_fingerprint = compute_fingerprint(&node_key.public_key());
             body.signer_grant_digest = Some(grant_digest.clone());
+            // Judged against the completion in force, as every request is.
+            body.precondition.insert(
+                crate::offline_operation::facts::FACT_INIT_COMPLETION.to_owned(),
+                crate::init::reissue_completion::head_digest(&state)
+                    .unwrap()
+                    .expect("the node has a completion"),
+            );
             SignedRequest::sign(body, &operator).unwrap()
         };
         match latest {
