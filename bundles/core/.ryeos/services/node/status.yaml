@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:56Z:1a239246667fd691cd3cefc70bc5ee4d711b0d17f7ba3ede43f2839f65e01fdd:ed25519.PwfQVbQ9mo+/FUdqrFped+MzpAlPQZ1GzHMZ3PdqBfvGtao1zYeRg9ccAQlKUFJPbiXG6I50tQ/JSD1PSi6PCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T01:53:15Z:a10ceb93c97ac84944f62088a8455864a588cb78bac8ba2f139cef886d13ab17:ed25519.Cdcb0sBW10zH4z60nGYfzK/MFe/7Al6sRRMyKqZAL/uxVcHrxzzi02SBqF4DDC3M/8ZzCRKtbr7FITkuxH2eAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.status
 owner:
@@ -13,6 +13,7 @@ description: "Daemon status: version, uptime, bind address, active threads"
 disclosure:
   principal:
     - "/node_id"
+    - "/node_name"
     - "/version"
     - "/revision"
     - "/build_date"

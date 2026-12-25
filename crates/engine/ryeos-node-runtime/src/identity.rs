@@ -189,8 +189,48 @@ impl NodeIdentity {
         now: &str,
         node_name: Option<&str>,
     ) -> Result<()> {
-        let doc = self.build_public_identity_at(now, node_name)?;
-        let json = serde_json::to_vec_pretty(&doc)?;
+        let doc = self.build_public_identity_at(now, now, node_name)?;
+        self.publish_public_identity(path, &doc)
+    }
+
+    /// Write the document at `path` afresh, carrying over the name the
+    /// document already there has, so signing a node's identity again (a
+    /// repeated first run) never drops the name its owner chose. A missing
+    /// or unreadable document carries no name.
+    pub fn write_public_identity_keeping_name(&self, path: &Path) -> Result<()> {
+        let name = Self::load_public_identity(path)
+            .ok()
+            .and_then(|doc| doc.node_name);
+        self.write_named_public_identity_at(path, &lillux::time::iso8601_now(), name.as_deref())
+    }
+
+    /// Re-sign the document at `path` with `node_name`, keeping its
+    /// `created_at`. The document there must already verify against this
+    /// identity's own key, so a rename never adopts another node's document.
+    /// Returns the name it carried before.
+    pub fn write_renamed_public_identity(
+        &self,
+        path: &Path,
+        node_name: &str,
+    ) -> Result<Option<String>> {
+        let current = Self::load_public_identity(path)?;
+        let fingerprint = current.verified_fingerprint()?;
+        anyhow::ensure!(
+            fingerprint == self.fingerprint,
+            "the public identity document at {} belongs to another key",
+            path.display()
+        );
+        let doc = self.build_public_identity_at(
+            &current.created_at,
+            &lillux::time::iso8601_now(),
+            Some(node_name),
+        )?;
+        self.publish_public_identity(path, &doc)?;
+        Ok(current.node_name)
+    }
+
+    fn publish_public_identity(&self, path: &Path, doc: &PublicIdentityDoc) -> Result<()> {
+        let json = serde_json::to_vec_pretty(doc)?;
         let parent_path = path
             .parent()
             .context("public identity path has no parent")?;
@@ -250,7 +290,8 @@ impl NodeIdentity {
 
     fn build_public_identity_at(
         &self,
-        now: &str,
+        created_at: &str,
+        signed_at: &str,
         node_name: Option<&str>,
     ) -> Result<PublicIdentityDoc> {
         if let Some(name) = node_name {
@@ -265,7 +306,7 @@ impl NodeIdentity {
             "identity/v1",
             &principal_id,
             &signing_key_str,
-            now,
+            created_at,
             node_name,
         )?;
         let signature = self.signing_key.sign(&payload);
@@ -273,12 +314,12 @@ impl NodeIdentity {
             kind: "identity/v1".to_string(),
             principal_id,
             signing_key: signing_key_str,
-            created_at: now.to_string(),
+            created_at: created_at.to_string(),
             node_name: node_name.map(str::to_owned),
             signature: SignatureDoc {
                 signer: format!("fp:{}", self.fingerprint),
                 sig: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
-                signed_at: now.to_string(),
+                signed_at: signed_at.to_string(),
             },
         })
     }
@@ -596,7 +637,7 @@ mod tests {
         let key = Ed25519SigningKey::from_seed(&[27; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
         let mut document = node
-            .build_public_identity_at("2026-09-10T00:00:00Z", None)
+            .build_public_identity_at("2026-09-10T00:00:00Z", "2026-09-10T00:00:00Z", None)
             .unwrap();
         assert_eq!(document.verified_fingerprint().unwrap(), node.fingerprint());
         document.principal_id = format!("fp:{}", "b".repeat(64));

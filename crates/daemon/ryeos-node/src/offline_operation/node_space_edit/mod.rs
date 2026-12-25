@@ -18,7 +18,7 @@ mod host_resources_tests;
 pub mod line;
 pub mod policy;
 #[cfg(test)]
-mod policy_tests;
+pub(in crate::offline_operation) mod policy_tests;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

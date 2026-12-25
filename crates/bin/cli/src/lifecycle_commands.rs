@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node rename` — give a stopped node a new name in its signed public identity
 //!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
@@ -272,6 +273,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["node", "reset", "replay-indexes"],
         summary: "Discard predecessor graph/provider replay indexes",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["node", "rename"],
+        summary: "Give a stopped node a new name",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -654,6 +660,10 @@ pub async fn try_dispatch(
             if argv.get(2).map(String::as_str) == Some("external-content-bindings") =>
         {
             run_node_external_content_reset_command(&argv[3..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("rename")) => {
+            crate::node_rename_command::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("reissue-registrations")) => {

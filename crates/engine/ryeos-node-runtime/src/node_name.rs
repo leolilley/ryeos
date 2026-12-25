@@ -39,3 +39,13 @@ where
     validate_node_name(&name).map_err(serde::de::Error::custom)?;
     Ok(Some(name))
 }
+
+/// The name in the public identity document at `path`: only a document that
+/// verifies against its own key gives one. `None` when the document is
+/// missing, unreadable or unverified, or carries no name; a reader that can
+/// show no name shows the node's fingerprint.
+pub fn read_node_name(path: &std::path::Path) -> Option<String> {
+    let doc = crate::identity::NodeIdentity::load_public_identity(path).ok()?;
+    doc.verified_fingerprint().ok()?;
+    doc.node_name
+}

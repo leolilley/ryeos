@@ -923,6 +923,10 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",
             "--confirm         confirm replay-index retirement\n--app-root <DIR>  application root",
         ),
+        "node rename" => (
+            "ryeos node rename <NAME> [--app-root <DIR>]",
+            "<NAME>            the new name: 1 to 32 lowercase letters, digits or hyphens, starting with a letter; public to anyone who can reach the node\n--app-root <DIR>  application root",
+        ),
         "node reissue-registrations" => (
             "ryeos node reissue-registrations [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without writing\n--confirm         confirm the registrations are re-signed\n--app-root <DIR>  application root",

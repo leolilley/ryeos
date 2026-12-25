@@ -31,14 +31,14 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-pub(super) struct Node {
+pub(in crate::offline_operation) struct Node {
     _tmp: tempfile::TempDir,
-    pub(super) root: PathBuf,
+    pub(in crate::offline_operation) root: PathBuf,
     node: NodeIdentity,
     pub(super) operator: Ed25519SigningKey,
 }
 
-pub(super) fn initialized() -> Node {
+pub(in crate::offline_operation) fn initialized() -> Node {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("state");
     crate::init::run_init(&crate::InitOptions {
@@ -102,7 +102,9 @@ impl Node {
         crate::offline_operation::settle_authority_acts(&self.root, &lock)
     }
 
-    fn apply_report(&self) -> crate::offline_operation::apply::ApplyReport {
+    pub(in crate::offline_operation) fn apply_report(
+        &self,
+    ) -> crate::offline_operation::apply::ApplyReport {
         crate::offline_operation::apply_pending_offline_operations(&self.root, &BareHost).unwrap()
     }
 
@@ -137,7 +139,7 @@ impl Node {
 
     /// Queue a request the node's operator signs, against the facts the node
     /// stands at.
-    fn operator_request(
+    pub(in crate::offline_operation) fn operator_request(
         &self,
         operation: &str,
         arguments: Value,

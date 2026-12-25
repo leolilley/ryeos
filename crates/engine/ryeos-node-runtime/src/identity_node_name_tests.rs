@@ -115,3 +115,72 @@ fn an_invalid_name_is_refused_before_anything_is_written() {
     );
     assert!(!path.exists());
 }
+
+#[test]
+fn signing_the_identity_again_keeps_the_name_it_carries() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = identity(dir.path());
+    let path = dir.path().join("public-identity.json");
+    identity
+        .write_named_public_identity_at(&path, NOW, Some("kitchen"))
+        .unwrap();
+    identity.write_public_identity_keeping_name(&path).unwrap();
+    let doc = NodeIdentity::load_public_identity(&path).unwrap();
+    assert_eq!(doc.node_name.as_deref(), Some("kitchen"));
+    doc.verified_fingerprint().unwrap();
+}
+
+#[test]
+fn a_rename_keeps_created_at_and_reports_the_previous_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = identity(dir.path());
+    let path = dir.path().join("public-identity.json");
+    identity
+        .write_named_public_identity_at(&path, NOW, None)
+        .unwrap();
+    assert_eq!(
+        identity
+            .write_renamed_public_identity(&path, "kitchen")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        identity
+            .write_renamed_public_identity(&path, "garage")
+            .unwrap(),
+        Some("kitchen".to_owned())
+    );
+    let doc = NodeIdentity::load_public_identity(&path).unwrap();
+    assert_eq!(doc.created_at, NOW);
+    assert_eq!(doc.node_name.as_deref(), Some("garage"));
+    doc.verified_fingerprint().unwrap();
+    assert!(
+        identity
+            .write_renamed_public_identity(&path, "Bad Name")
+            .is_err()
+    );
+    assert_eq!(
+        NodeIdentity::load_public_identity(&path)
+            .unwrap()
+            .node_name
+            .as_deref(),
+        Some("garage")
+    );
+}
+
+#[test]
+fn a_rename_refuses_another_nodes_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let identity = identity(dir.path());
+    let other = NodeIdentity::create(&other_dir.path().join("node-key.pem")).unwrap();
+    let path = dir.path().join("public-identity.json");
+    other
+        .write_named_public_identity_at(&path, NOW, None)
+        .unwrap();
+    assert!(
+        identity
+            .write_renamed_public_identity(&path, "kitchen")
+            .is_err()
+    );
+}

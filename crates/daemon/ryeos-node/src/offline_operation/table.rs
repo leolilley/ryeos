@@ -730,6 +730,30 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.rename",
+        // A name is a label on the node's public identity document: nothing
+        // the node trusts, loads or runs changes with it, so it does not bear
+        // authority, and a request from another machine may ask for it when
+        // the signer holds the scope. The node key re-signs the document, so
+        // the node must be stopped under the state lock like every act here.
+        authority_bearing: false,
+        local_socket_only: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::node_rename::validate_rename_request,
+        handler: Handler::EffectThenReceipt(super::node_rename::rename_node),
+        recovery: Recovery {
+            record: "the node's public identity document, which carries the new name under the node key's signature",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a document already carrying the requested name is signed again with the same name, so a second run changes only the signing time",
+        },
+    },
+    OperationSpec {
         id: "node.registrations.reissue",
         // It re-signs the records that say which code roots the node loads, so
         // it bears authority; and it applies only from a request that arrived
@@ -1477,6 +1501,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_rename_is_a_label_change_and_flags_say_so() {
+        let spec = lookup("node.rename").expect("registered");
+        assert!(
+            !spec.authority_bearing,
+            "a name changes nothing the node trusts"
+        );
+        assert!(!spec.local_socket_only);
+        assert!(!spec.alone && !spec.daemon_start_only && !spec.clears_start_gate);
+        assert_eq!(spec.scope(), "ryeos.offline.node.rename");
+        let body = |arguments: serde_json::Value| RequestBody {
+            schema: String::new(),
+            node_fingerprint: String::new(),
+            signer_fingerprint: String::new(),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: spec.id.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::new(),
+            issued_at: String::new(),
+            not_after: String::new(),
+        };
+        (spec.validate_request)(&body(serde_json::json!({ "node_name": "kitchen" }))).unwrap();
+        for bad in [
+            serde_json::json!({ "node_name": "Kitchen" }),
+            serde_json::json!({ "node_name": "" }),
+            serde_json::json!({ "node_name": null }),
+            serde_json::json!({}),
+            serde_json::json!({ "node_name": "kitchen", "extra": 1 }),
+        ] {
+            assert!(
+                (spec.validate_request)(&body(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn the_table_is_well_formed() {
         validate_table().unwrap();
     }
@@ -1503,6 +1566,7 @@ mod tests {
             "node.reset.accounting-ledger",
             "node.reset.replay-indexes",
             "node.reset.external-content-bindings",
+            "node.rename",
             "node.registrations.reissue",
             "node.reset.bundle-events",
             "node.large-objects.purge-quarantine",
@@ -1535,7 +1599,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 48);
+        assert_eq!(operations().len(), 49);
     }
 
     #[test]

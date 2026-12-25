@@ -1358,7 +1358,7 @@ fn run_init_under_lock_on_storage(
     );
     ryeos_node_runtime::identity::NodeIdentity::load(&node_key_path)
         .with_context(|| format!("load node identity {}", node_key_path.display()))?
-        .write_public_identity(&node_key_path.with_file_name("public-identity.json"))
+        .write_public_identity_keeping_name(&node_key_path.with_file_name("public-identity.json"))
         .with_context(|| {
             format!(
                 "write node public identity {}",

@@ -202,6 +202,9 @@ pub struct IsolationStatus {
 pub struct StatusResponse {
     /// Identity of the node serving this response, not a selected remote node.
     pub node_id: String,
+    /// The node's name, when it has one: a label from its signed public
+    /// identity, never an identity itself. `null` when unset.
+    pub node_name: Option<String>,
     pub version: String,
     /// Git revision the binary was built from. Injected at build time
     /// (`RYEOS_VCS_REF`) or derived from the local git short SHA; `"unknown"`
@@ -314,6 +317,9 @@ impl AppState {
             .observe_pending_transitions(pending_head_transitions.pending);
         Ok(StatusResponse {
             node_id: self.identity.fingerprint().to_owned(),
+            node_name: ryeos_node_runtime::node_name::read_node_name(
+                &ryeos_engine::trust::node_public_identity_path(&self.config.app_root),
+            ),
             version: self.daemon_build.version.to_string(),
             revision: self.daemon_build.revision.to_string(),
             build_date: self.daemon_build.build_date.to_string(),

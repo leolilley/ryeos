@@ -336,6 +336,22 @@ fn the_registration_reissue_scope_is_kept_by_the_first_holder_and_never_passed_o
 }
 
 #[test]
+fn the_rename_scope_is_held_by_the_first_holder_and_may_be_passed_on() {
+    let entry = super::first_holder_offline_capabilities()
+        .into_iter()
+        .find(|capability| capability.name == "ryeos.offline.node.rename")
+        .expect("a first holder holds the node rename");
+    assert!(
+        entry.pass_on,
+        "a name changes nothing the node trusts, so the entry is not kept"
+    );
+    assert!(
+        entry.conditions.is_empty(),
+        "the rename is not local-socket-only, so its entry carries no condition"
+    );
+}
+
+#[test]
 fn a_fresh_first_holder_holds_the_bundle_event_reset_scope_without_a_condition() {
     let entry = super::first_holder_offline_capabilities()
         .into_iter()
