@@ -70,6 +70,7 @@ mod completion_chain;
 mod derived_views;
 pub mod first_holder_top_up;
 pub mod genesis;
+mod policy_conflict;
 mod policy_profile_identity;
 mod profile_defaults;
 mod rollback;
@@ -1602,8 +1603,13 @@ fn run_init_under_lock_on_storage(
         {
             None
         }
-        (Some(_), Some(_)) => bail!(
-            "selected node profile conflicts with the existing node policy generation; use explicit stopped-node policy changes"
+        (Some(current), Some(selected)) => bail!(
+            "selected node profile conflicts with the existing node policy generation in the sections {}; use explicit stopped-node policy changes",
+            policy_conflict::differing_sections(
+                &selected.with_operator_sections_of(current),
+                current.policies()
+            )
+            .join(", ")
         ),
     };
 
