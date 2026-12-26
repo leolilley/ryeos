@@ -13,6 +13,15 @@ Operator steps:
 - A node that self-enrols keys: remove `scopes` from the `self_enrolment` section, add a role to the node's space that holds those capabilities, and name it as `caller_roles.unknown_key.listed`, with `ryeos node policy-apply`.
 - A node that admits keys by token on a profile whose `token` is `null`: name the ceiling role as `caller_roles.unknown_key.token` with `ryeos node policy-apply`; tokens minted before keep working once their role is within it.
 
+## A release-authority node admits no key by a one-time pass
+
+The shipped `release-authority` profile now sets `caller_roles.unknown_key.token: null` and `hosted.admission_enabled: false`. Before, it admitted a key by token with the `full` role. That node's key signs releases for everyone, and a pass can be forwarded, so a person is added there by a holder's signed grant naming their key. Minting or claiming a pass on a node set up from this profile is refused `403 admission_token_path_closed`. A node set up before keeps the policy generation it has until its holder changes it.
+
+Detector: `ryeos admission-token` on a new release-authority node answers `admission_token_path_closed`.
+Operator steps:
+- Add a person to a release-authority node with a signed grant naming their key.
+- A holder who wants passes there names the token ceiling as `caller_roles.unknown_key.token` and sets `hosted.admission_enabled: true`, with `ryeos node policy-apply`.
+
 ## Cuts
 
 ### node-policy section self_enrolment.rs scopes retired

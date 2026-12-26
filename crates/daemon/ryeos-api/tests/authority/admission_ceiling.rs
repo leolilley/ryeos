@@ -152,3 +152,35 @@ async fn the_ceiling_is_judged_again_at_claim_and_a_refused_claim_keeps_the_toke
         );
     }
 }
+
+/// The shipped release-authority profile admits no key by token: minting a
+/// pass there is refused as on every profile with admission off.
+#[tokio::test]
+async fn the_release_authority_profile_mints_no_one_time_pass() {
+    ryeos_engine::skip_without_live_bundles!();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/.ryeos/node/init/profiles/release-authority.yaml");
+    let profile: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let policies = &profile["policies"];
+    assert_eq!(
+        policies["hosted"]["admission_enabled"],
+        serde_yaml::Value::Bool(false)
+    );
+    let ceiling = policies["caller_roles"]["unknown_key"]["token"].as_str();
+    assert_eq!(ceiling, None);
+    let (_tmp, _owner, state) = node_with_ceiling(ceiling);
+    test_state::operator_passes_on(&state);
+    let context = operator_context(&state);
+    let state = Arc::new(state);
+    let error =
+        ryeos_api::handlers::admission_token::handle(mint_request("full"), context, state.clone())
+            .await
+            .expect_err("the release node mints no pass");
+    let (code, status, _) = structured_of(&error);
+    assert_eq!(
+        (code.as_str(), status),
+        ("admission_token_path_closed", 403)
+    );
+    assert_eq!(minted_tokens(&state), 0);
+}

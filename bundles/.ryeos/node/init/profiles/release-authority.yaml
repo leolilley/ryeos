@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-25T03:57:14Z:b6ed5470038e3ab10402f02bf55290c1bd72bdbe1652c5f6f3288de6aa09e301:ed25519.zsXJPVYiHBAc8wSO/5EzPIOitj5dKSU4YdADUZcnRxYwr7vVb64eW4MN9gq8bavUBnbBJocqui07mHQa8nPiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T09:00:34Z:eb5163d16d177be05f14633bf6a12b19eeebcee547f2e1f524a5f6d4f4431359:ed25519.PZoa8nfSFjKewcE3Irn2yNddVsk3tvXnXRypZBhR4TDV88A1HFg4pD6aPV6sgZ2u0oQ0SntDQzvf85E21h6rBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -238,8 +238,12 @@ policies:
     # reach. An unknown key's role per path: an admission token's ceiling,
     # a listed self-enrolment and an open first contact (null: none).
     no_key: no-key
+    # No token admits a key here: this node's key signs releases for
+    # everyone and a one-time pass can be forwarded, so a person is added by
+    # a holder's signed grant naming their key. A holder who wants passes
+    # turns them on in policy.
     unknown_key:
-      token: full
+      token: null
       listed: null
       open: null
   public_routes:
@@ -378,7 +382,7 @@ policies:
     schedules: []
   hosted:
     schema: 1
-    admission_enabled: true
+    admission_enabled: false
     admission_token_ttl_secs: 600
     allow_loopback_http: true
   client_address:
