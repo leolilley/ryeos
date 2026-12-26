@@ -35,8 +35,9 @@ fn form_of_handler(handler: &str) -> Option<Form> {
 }
 
 /// The screen `rest` asks for: the longest item of the package that names
-/// one of the two help handlers and whose tokens begin `rest`. With no such
-/// item in the package at all, the words of the unreadable-package answer.
+/// one of the two help handlers and whose tokens begin `rest`. With no readable
+/// package (none installed, or one that cannot be read), the words of the
+/// fallback answer.
 pub(crate) fn form_for(rest: &[String], help: &HelpCommands) -> Option<Form> {
     let mut found_any = false;
     let mut best: Option<(usize, Form)> = None;
@@ -54,7 +55,9 @@ pub(crate) fn form_for(rest: &[String], help: &HelpCommands) -> Option<Form> {
             best = Some((command.tokens.len(), form));
         }
     }
-    if found_any {
+    // A package that is installed and readable decides: with no help item in
+    // it, help is refused like any verb the package lacks.
+    if found_any || matches!(help.source, crate::help_source::HelpSource::Installed(_)) {
         return best.map(|(_, form)| form);
     }
     match rest.first().map(String::as_str) {

@@ -119,6 +119,10 @@ fn helps_own_words_are_shipped_items() {
                 .eq(words.iter().copied())),
             "no shipped item answers to {words:?}"
         );
+        if words == ["help"] {
+            let all = ["help".to_owned(), "--all".to_owned()];
+            assert_eq!(form_for(&all, &help), Some(Form::Help));
+        }
         let rest: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
         assert_eq!(form_for(&rest, &help), Some(form), "{words:?}");
     }
@@ -150,6 +154,22 @@ fn help_answers_when_the_package_cannot_be_read() {
         "{:?}",
         document.hints
     );
+}
+
+/// An installed, readable package with no help item gives help no words: the
+/// verb is refused like any the package lacks, and no built-in list answers.
+#[test]
+fn an_installed_package_without_a_help_item_leaves_help_unanswered() {
+    use crate::help_screens::form_for;
+    let help = crate::help_source::HelpCommands {
+        commands: Vec::new(),
+        refused: Vec::new(),
+        source: crate::help_source::HelpSource::Installed(std::path::PathBuf::from("share/ryeos")),
+    };
+    for words in [&["help"][..], &["help", "--all"], &["commands"]] {
+        let rest: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+        assert_eq!(form_for(&rest, &help), None, "{words:?}");
+    }
 }
 
 /// With no install, both help screens list every lifecycle command this
