@@ -257,6 +257,63 @@ async fn a_second_route_with_another_model_and_worker_records_and_replays_its_ow
     h.stop_gracefully().await.expect("stop the node");
 }
 
+/// A worker item whose program is gone from the bundle is refused at
+/// admission with a typed code naming the item and the path, not answered
+/// with a 500 when it launches. The same item with its program present is the
+/// one every test above runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_item_whose_program_is_missing_is_refused_typed_at_admission() {
+    let (mut h, _fixture, project) = start_with_route().await;
+    let bin_root = h
+        .state_path
+        .join(".ryeos/bundles")
+        .join(local_worker_route::BUNDLE)
+        .join(".ryeos/bin");
+    let mut removed = Vec::new();
+    for triple in std::fs::read_dir(&bin_root).expect("the bundle's bin directory") {
+        let program = triple
+            .expect("a bin entry")
+            .path()
+            .join("local-route-worker");
+        if program.is_file() {
+            std::fs::remove_file(&program).expect("remove the worker's program");
+            removed.push(program);
+        }
+    }
+    assert_eq!(removed.len(), 1, "one program removed: {removed:?}");
+
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        h.post_execute(
+            ROUTE_A,
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("the refusal answers within 60s")
+    .expect("post /execute");
+    let text = body.to_string();
+    assert_ne!(
+        status,
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+        "a missing program is not a 500: {body:#}"
+    );
+    assert!(
+        text.contains("worker_program_missing"),
+        "the refusal carries the typed code: {status} {body:#}"
+    );
+    assert!(
+        text.contains(&format!("worker:{}/route", local_worker_route::BUNDLE)),
+        "the refusal names the worker item: {body:#}"
+    );
+    assert!(
+        text.contains(&removed[0].display().to_string()),
+        "the refusal names the missing path: {body:#}"
+    );
+    h.stop_gracefully().await.expect("stop the node");
+}
+
 /// The failed run's answer only points at its thread's diagnostics, and the
 /// runtime's own warnings (a refused settlement names its reason there) never
 /// reach the daemon's stderr, so read them through the public services.
