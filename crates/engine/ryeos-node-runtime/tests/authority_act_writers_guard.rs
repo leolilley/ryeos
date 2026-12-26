@@ -292,12 +292,12 @@ const UNJUDGED_ADMISSIONS: &[(&str, &[(&str, &str)])] = &[
         "Admission::Gated",
         &[
             (
-                "crates/daemon/ryeos-api/src/bundle_admission.rs",
-                "a live install the service gate admitted",
+                "crates/daemon/ryeos-node/src/bundle_install/request.rs",
+                "a live install the service gate admitted, judged against the installer's grant",
             ),
             (
-                "crates/daemon/ryeos-node/src/init/bundle_admit.rs",
-                "first-run install, judged against the installer's grant",
+                "crates/daemon/ryeos-node/src/init/bundle_judge.rs",
+                "init's install, judged against the first holder's grant",
             ),
         ],
     ),
