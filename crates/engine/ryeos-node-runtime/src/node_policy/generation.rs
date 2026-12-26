@@ -2448,6 +2448,28 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_section_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+        let error = NodePolicySectionSchemaStale {
+            directory: std::path::PathBuf::from("generation"),
+            section: "section".to_owned(),
+            stored: 1,
+            required: 2,
+            reset_section_needed: false,
+            profile: None,
+            host_class: None,
+            after_reset: None,
+        }
+        .into_start_refusal()
+        .context("settle authority acts")
+        .context("start");
+        let shown = crate::startup_refusal::StartupRefused::shown(&error);
+        assert!(
+            shown.starts_with(NodePolicySectionSchemaStale::CODE),
+            "{shown}"
+        );
+    }
+
+    #[test]
     fn a_stale_section_schema_refuses_with_the_exact_cure() {
         let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
         let fixture = CarryFixture::new();

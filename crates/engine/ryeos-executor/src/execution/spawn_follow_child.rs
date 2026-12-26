@@ -1018,6 +1018,19 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         // it; its claim-and-run state machine is boxed so that build costs a
         // pointer here rather than the whole follow-child launch.
         reservation.spawn(async move {
+            // Feature-only qualification boundary: a selected stop parks this
+            // admitted launch until shutdown's join begins, then it ends
+            // without launching and drops what it owned.
+            #[cfg(feature = "crash-qualification-test-support")]
+            if ryeos_app::app_state_tasks::phase_hold::reach(
+                ryeos_app::app_state_tasks::phase_hold::FOLLOW_CHILD_LAUNCH_PHASE,
+                &launch_state.state_tasks,
+            )
+            .await
+            .is_err()
+            {
+                return;
+            }
             if let Err(e) = Box::pin(crate::execution::launch::launch_prepared_follow_child(
                 launch_state,
                 &launch_child_id,

@@ -658,6 +658,25 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.authority-log.repair",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: super::log_repair::validate,
+        handler: Handler::EffectThenReceipt(super::log_repair::repair_authority_log),
+        recovery: Recovery {
+            record: "the repair entry in the authority log, whose act carries the request digest",
+            rerun: Rerun::RecognisesRecordedDigest,
+            why: "a rerun finds the repair entry naming this request and returns its result without truncating again",
+        },
+    },
+    OperationSpec {
         id: "node.limits.set",
         authority_bearing: true,
         local_socket_only: true,
@@ -1590,10 +1609,11 @@ mod tests {
             "node.principal.pin",
             "node.principal.unpin",
             "node.bundle-release.abandon-record",
+            "node.authority-log.repair",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 48);
+        assert_eq!(operations().len(), 49);
     }
 
     #[test]
@@ -1635,6 +1655,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.authority-log.repair",
                 "node.limits.set",
                 "node.reset.accounting-ledger",
                 "node.authorize-client",
@@ -1748,7 +1769,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 29);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 30);
     }
 
     #[test]

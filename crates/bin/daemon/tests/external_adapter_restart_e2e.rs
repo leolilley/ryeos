@@ -3263,31 +3263,31 @@ async fn recorded_managed_realization_replays_after_daemon_restart() -> anyhow::
     );
     for (relative, source) in [
         (
-            "graphs/test/two-products.yaml",
+            ".ryeos/graphs/test/two-products.yaml",
             include_str!(
                 "../../../../tests/e2e/environment-products/project/.ryeos/graphs/test/two-products.yaml"
             ),
         ),
         (
-            "graphs/test/recorded-producer.yaml",
+            ".ryeos/graphs/test/recorded-producer.yaml",
             include_str!(
                 "../../../../tests/e2e/environment-products/project/.ryeos/graphs/test/recorded-producer.yaml"
             ),
         ),
         (
-            "config/test/two-products.yaml",
+            ".ryeos/config/test/two-products.yaml",
             include_str!(
                 "../../../../tests/e2e/environment-products/project/.ryeos/config/test/two-products.yaml"
             ),
         ),
         (
-            "tools/test/produce.yaml",
+            ".ryeos/tools/test/produce.yaml",
             include_str!(
                 "../../../../tests/e2e/environment-products/project/.ryeos/tools/test/produce.yaml"
             ),
         ),
     ] {
-        let path = project.path().join(".ryeos").join(relative);
+        let path = project.path().join(relative);
         std::fs::create_dir_all(path.parent().context("fixture definition parent")?)?;
         std::fs::write(
             path,

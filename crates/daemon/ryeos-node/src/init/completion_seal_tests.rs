@@ -136,3 +136,25 @@ fn an_old_form_completion_is_a_start_refusal_and_an_unreadable_one_is_not() {
     let error = verify_init_completion(root.path()).expect_err("no readable completion");
     assert!(StartupRefused::find(&error).is_none(), "{error:#}");
 }
+
+#[test]
+fn every_completion_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+    use ryeos_node_runtime::startup_refusal::StartupRefused;
+    let shown = |error: anyhow::Error| {
+        StartupRefused::shown(&error.context("settle authority acts").context("start"))
+    };
+    let old_shape = refuse_old_completion(br#"{"body":{"schema":"old"}}"#).unwrap_err();
+    assert!(shown(old_shape).starts_with("init_completion_old_shape"));
+    let old_signer = refuse_old_completion(
+        format!(
+            r#"{{"body":{{"schema":"{INIT_COMPLETION_SCHEMA}","authority":{{"signed_by":"operator"}}}}}}"#
+        )
+        .as_bytes(),
+    )
+    .unwrap_err();
+    assert!(shown(old_signer).starts_with(OLD_SIGNER_FORM));
+    let node = key(1);
+    let unsealed =
+        require_node_seal(&key_form(), None, &node.public_key(), b"completion body").unwrap_err();
+    assert!(shown(unsealed).starts_with("init_completion_unsealed"));
+}

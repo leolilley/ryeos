@@ -39,6 +39,7 @@ use ryeos_runtime::callback_client::MAX_RUNTIME_REPLAY_PAGE_LIMIT;
 mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
+mod owner_label;
 mod routing;
 pub use routing::prime_own_executable_sha256;
 #[cfg(feature = "crash-qualification-test-support")]

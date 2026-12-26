@@ -176,7 +176,7 @@ fn the_launch_and_continuation_spawns_go_through_the_tracker() {
         ),
         (
             "crates/bin/daemon/src/uds/server/transport.rs",
-            "state_tasks().spawn(",
+            "state_tasks().spawn_labelled(",
             1,
         ),
     ] {

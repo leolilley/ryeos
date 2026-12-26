@@ -69,6 +69,9 @@ pub(crate) fn initialize_from_env() -> Result<()> {
         channel: Mutex::new(channel),
     })
     .map_err(|_| anyhow!("runtime phase-cut gate was initialized concurrently"))?;
+    ryeos_app::app_state_tasks::phase_hold::install(|phase, tasks| {
+        Box::pin(async move { reach_in_daemon(phase, &tasks).await })
+    });
     Ok(())
 }
 

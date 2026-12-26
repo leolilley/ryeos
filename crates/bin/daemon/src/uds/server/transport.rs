@@ -81,22 +81,26 @@ pub(super) async fn handle_connection(
         // shutdown joins before it closes the scheduler database and the live
         // Store: a detached owner would otherwise keep a clone of both alive.
         let request_id = request.request_id;
-        let request_owner = match state.state_tasks().spawn(tracing::Instrument::instrument(
-            async move {
-                let _frame_permit = frame_permit;
-                let response = super::routing::dispatch_dynamic_with_credentials(
-                    request,
-                    &request_state,
-                    peer.as_ref(),
-                    credentials,
-                    surface,
-                )
-                .await;
-                drop(_frame_permit);
-                response
-            },
-            span,
-        )) {
+        let owner_label = super::owner_label::request_owner_label(&request.method);
+        let request_owner = match state.state_tasks().spawn_labelled(
+            owner_label,
+            tracing::Instrument::instrument(
+                async move {
+                    let _frame_permit = frame_permit;
+                    let response = super::routing::dispatch_dynamic_with_credentials(
+                        request,
+                        &request_state,
+                        peer.as_ref(),
+                        credentials,
+                        surface,
+                    )
+                    .await;
+                    drop(_frame_permit);
+                    response
+                },
+                span,
+            ),
+        ) {
             Ok(owner) => owner,
             // Shutdown closed admission after this frame was read: nothing ran,
             // so the caller is told so and writes nothing.

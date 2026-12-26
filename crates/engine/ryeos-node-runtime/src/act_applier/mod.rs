@@ -40,11 +40,13 @@ mod act_lock;
 #[cfg(feature = "test-support")]
 mod fixture;
 mod live;
+mod log_repair;
 mod recover;
 mod rotate;
 mod top_up;
 
 pub use live::{LiveAct, LiveHolding, LiveHoldings};
+pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
 pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
