@@ -391,7 +391,7 @@ pub fn unreadable_grant_roles(
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
     })?;
-    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust);
+    let roles = OfflineRoles::load(app_root, node, trust);
     let mut unreadable = Vec::new();
     for name in &grant.content.roles {
         match roles.try_read(name) {
