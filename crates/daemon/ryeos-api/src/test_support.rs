@@ -12,10 +12,10 @@
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
 pub mod dedicated_session_fixtures;
-pub mod gated_tests;
+pub mod gated;
 pub mod product_witness_fixtures;
 
-pub use gated_tests::gated;
+pub use gated::gated;
 
 use std::sync::Arc;
 

@@ -55,10 +55,7 @@ const FRESH_ACT_SETTERS: [(&str, &str); 4] = [
         "crates/daemon/ryeos-api/src/routes/invocation.rs",
         "handler_context",
     ),
-    (
-        "crates/daemon/ryeos-api/src/test_support/gated_tests.rs",
-        "gated",
-    ),
+    ("crates/daemon/ryeos-api/src/test_support/gated.rs", "gated"),
     (
         "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs",
         "select_trusted_handler_context",
