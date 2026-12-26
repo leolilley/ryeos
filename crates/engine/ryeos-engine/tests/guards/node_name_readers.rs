@@ -23,6 +23,10 @@ const DISPLAY_READERS: &[&str] = &[
     "crates/daemon/ryeos-app/src/state.rs",
     // `identity/public_key` shows the name.
     "crates/daemon/ryeos-api/src/handlers/identity_public_key.rs",
+    // Tests that read the signed document back to check the name a first run
+    // or a rename wrote; they judge nothing by it.
+    "crates/daemon/ryeos-node/src/init/genesis_init_tests.rs",
+    "crates/daemon/ryeos-node/src/offline_operation/node_rename_tests.rs",
     // This guard.
     "crates/engine/ryeos-engine/tests/guards/node_name_readers.rs",
 ];
