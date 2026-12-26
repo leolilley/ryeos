@@ -110,11 +110,25 @@ async fn every_release_handler_refuses_a_frozen_namespace_with_its_code() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_namespace_that_is_not_frozen_goes_on_to_the_work() {
     let h = start(false).await;
+    let mut answers = Vec::new();
     for (service_ref, parameters) in requests(&h) {
-        let (_status, body) = service(&h, service_ref, parameters).await;
+        let (status, body) = service(&h, service_ref, parameters).await;
+        answers.push(format!("{service_ref}: {status} {body}"));
         assert_ne!(
             body["code"], "catalog_namespace_frozen",
             "{service_ref}: {body:#}"
         );
     }
+    // The work refuses the snapshot no project holds with a typed 4xx of its
+    // own. A 5xx or an answer with no code is a gap in that work, and the
+    // answers are printed so it can be named.
+    assert!(
+        answers.iter().all(|answer| {
+            let (_, rest) = answer.split_once(": ").unwrap();
+            let status: u16 = rest.split(' ').next().unwrap().parse().unwrap();
+            (400..500).contains(&status) && rest.contains("\"code\":\"")
+        }),
+        "the release work answered a snapshot no project holds without a typed 4xx:\n{}",
+        answers.join("\n")
+    );
 }
