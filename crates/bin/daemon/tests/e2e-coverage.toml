@@ -675,6 +675,11 @@ covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
 authority = true
 
+[tests.no_key_roles_e2e]
+covers = ["ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/routes/**", "crates/daemon/ryeos-app/src/operator_authority.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/caller_roles.rs"]
+authority = true
+
 [tests.node_descriptor_e2e]
 covers = ["ryeos-api"]
 paths = ["crates/daemon/ryeos-api/src/published/gate.rs", "crates/daemon/ryeos-api/src/published/node.rs", "crates/daemon/ryeos-api/src/remote/descriptor.rs", "crates/daemon/ryeos-api/src/remote/descriptor_fetch.rs", "crates/daemon/ryeos-api/src/handlers/remote_descriptor.rs"]
