@@ -797,3 +797,60 @@ async fn trace_stops_earlier_after_a_lower_events_replay_value() {
         other => panic!("not a typed refusal: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_zero_byte_budget_returns_no_event_and_keeps_the_cursor_on_every_scope() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    let state = Arc::new(state);
+    let b = identity(B);
+    for proof in [
+        proof_at(&b, Scope::Any, &identity(A)),
+        proof_at(
+            &b,
+            Scope::NamedOwners(vec![identity(A), b.clone()]),
+            &identity(A),
+        ),
+    ] {
+        for after in [None, Some(3)] {
+            let page = replay_chain(
+                state.clone(),
+                limited_user(B, SCAN_BOUND, 0),
+                &proof,
+                "T-root",
+                after,
+            )
+            .await
+            .unwrap();
+            assert_eq!(page["events"], serde_json::json!([]), "{proof:?}");
+            assert_eq!(page["truncated"], "byte_budget", "{proof:?}");
+            assert_eq!(
+                page["next_cursor"],
+                serde_json::json!(after.unwrap_or(0)),
+                "{proof:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_zero_byte_budget_in_events_replay_returns_no_event_and_keeps_the_cursor() {
+    use ryeos_app::event_store_service::EventReplayParams;
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    for after in [None, Some(3)] {
+        let page = state
+            .events
+            .replay(&EventReplayParams {
+                chain_root_id: Some("T-root".to_owned()),
+                thread_id: None,
+                after_chain_seq: after,
+                limit: 50,
+                event_types: None,
+                byte_budget: 0,
+            })
+            .unwrap();
+        assert!(page.events.is_empty());
+        assert_eq!(page.next_cursor, Some(after.unwrap_or(0)));
+    }
+}

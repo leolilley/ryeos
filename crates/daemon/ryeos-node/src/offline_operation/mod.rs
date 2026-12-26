@@ -34,6 +34,7 @@ pub mod facts;
 pub mod handlers;
 pub mod host;
 pub mod limits;
+pub mod log_repair;
 pub mod node_space_edit;
 pub mod seed;
 pub mod sign;
