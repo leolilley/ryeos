@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:12Z:d3c6ef1b92db7b6e04e5219848d3dc3731261e245f490ef28028858f55e913b6:ed25519.7K5LDtFElVPbbgHfhD+Ymg1nIXcE9bxyAvFmdlglTREV7lTKij+whRUAIFr5WT+1MZ7xhQpZfQXSuDjw1iz2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-26T06:39:35Z:1395218fbeb550b4b56c2fc0dccf845f88b5652d0ec30b3018ca5174b23ed2c8:ed25519.kyQRmR9t6Vl+opK3aZ/5x+aYcfe42bkxODC/EnLRIWZd/FlC51s1U8Ot6VIRSVXI5k1xjTwWytUuR5KDPeGiBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-qualification-testimony"
