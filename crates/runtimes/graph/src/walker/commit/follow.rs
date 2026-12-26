@@ -534,7 +534,7 @@ impl Walker {
 /// The failure a graph carries when a cohort member's typed failure ends it:
 /// the member's code and origin, from the same outcome object `state._outcome`
 /// holds, so the two cannot disagree.
-fn member_failure(member: &Value, diagnostic: Option<&str>) -> Option<GraphFailure> {
+pub(super) fn member_failure(member: &Value, diagnostic: Option<&str>) -> Option<GraphFailure> {
     let code = member.get("failure_code")?.as_str()?;
     let origin = match member.get("failure_origin").and_then(Value::as_str) {
         Some("author") => ryeos_runtime::FailureOrigin::Author,
