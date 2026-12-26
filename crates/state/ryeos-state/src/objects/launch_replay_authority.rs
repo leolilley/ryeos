@@ -77,8 +77,10 @@ impl AdmittedLaunchAuthority {
             accounting_scope,
             thread_ceiling,
             workspace_input,
-            // Lineage, the thread that evaluated this launch: it names who
-            // asked, not what is run, so a recorded answer is reused across it.
+            // Lineage: which run evaluated this launch. It is ancestry, not
+            // authority; who asked stays in the key through the caller
+            // authority, so a recorded answer is reused across it only for the
+            // same caller.
             evaluator_origin_chain: _,
             effective_caps,
             parent_delegation_caps,

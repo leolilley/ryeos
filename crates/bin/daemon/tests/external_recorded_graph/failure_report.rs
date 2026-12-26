@@ -194,3 +194,14 @@ pub async fn own_origin_chain(
     )?;
     Ok(capsule.launch_authority().evaluator_origin_chain)
 }
+
+/// The origin chain of the Tool a graph run dispatched.
+pub async fn dispatched_tool_origin_chain(
+    harness: &DaemonHarness,
+    chain: &Value,
+) -> anyhow::Result<Option<String>> {
+    Ok(dispatched_tool_capsule(harness, chain)
+        .await?
+        .launch_authority()
+        .evaluator_origin_chain)
+}

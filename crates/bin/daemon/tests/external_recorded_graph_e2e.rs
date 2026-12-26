@@ -156,9 +156,25 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     assert_eq!(replayed.replayed_from, executed.record_hash);
     assert_eq!(second.pointer("/result/result/result"), Some(first_result));
     // The launch answered by replay records its own lineage, not the first
-    // run's: its capsule's origin chain never names the first root.
+    // run's. The Tool the first run dispatched carries its root as the run
+    // that evaluated it; a root is launched by no run, so the replayed root's
+    // own capsule carries what the first root's carries, and never the first
+    // root's id.
+    let first_tool =
+        failure_report::dispatched_tool_origin_chain(&fixture.harness, &first_chain).await?;
+    assert_eq!(
+        first_tool.as_deref(),
+        Some(first_root.as_str()),
+        "the dispatched Tool names the run that evaluated it"
+    );
+    let second_own = failure_report::own_origin_chain(&fixture.harness, &second_root).await?;
+    assert_eq!(
+        second_own,
+        failure_report::own_origin_chain(&fixture.harness, &first_root).await?,
+        "the replayed launch's own lineage differs in kind from the first root's"
+    );
     assert_ne!(
-        failure_report::own_origin_chain(&fixture.harness, &second_root).await?,
+        second_own,
         Some(first_root.clone()),
         "the replayed launch carries the original run's origin chain"
     );
