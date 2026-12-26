@@ -163,3 +163,85 @@ fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
         "the state is left as it was"
     );
 }
+
+/// The shipped core no-key role's text with the read shapes in `without`
+/// left out.
+fn role_without(without: &[&str]) -> String {
+    let shipped = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/core/.ryeos/node/roles/no-key.yaml"),
+    )
+    .expect("the shipped no-key role");
+    let lines: Vec<&str> = shipped
+        .lines()
+        .filter(|line| !line.starts_with("# ryeos:signed:"))
+        .collect();
+    let mut kept = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if without
+            .iter()
+            .any(|shape| lines[at] == format!("  - name: ryeos.read.published.{shape}"))
+        {
+            at += 2;
+        } else {
+            kept.push_str(lines[at]);
+            kept.push('\n');
+            at += 1;
+        }
+    }
+    kept
+}
+
+#[test]
+fn the_gate_reads_the_no_key_role_again_for_every_request() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles::{
+        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
+    };
+    let (_tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
+        std::sync::Arc::new(CallerRolesPolicy {
+            schema: CURRENT_SCHEMA,
+            no_key: "published-live".to_owned(),
+            unknown_key: UnknownKeyRoles {
+                token: None,
+                listed: None,
+                open: None,
+            },
+        }),
+    ));
+    // Each version of the role is a logged act, as a real role change is.
+    let write = |without: &[&str]| {
+        crate::test_support::plant_node_role(
+            &state,
+            "published-live",
+            &lillux::signature::sign_content(
+                &role_without(without),
+                state.identity.signing_key(),
+                "#",
+                None,
+            ),
+        );
+    };
+
+    write(&[]);
+    assert!(gate::require(&state, PublishedRoute::List).is_ok());
+    assert!(gate::require(&state, PublishedRoute::Index).is_ok());
+
+    // The role item is signed again without the list shape: the next request
+    // for it is refused naming the capability, the index still serves, and
+    // the same state is used throughout.
+    write(&["list"]);
+    let refused = gate::require(&state, PublishedRoute::List).unwrap_err();
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code, "missing_required_capability");
+    assert_eq!(
+        refused.extra,
+        json!({ "required": ["ryeos.read.published.list"] })
+    );
+    assert!(gate::require(&state, PublishedRoute::Index).is_ok());
+
+    // And back.
+    write(&[]);
+    assert!(gate::require(&state, PublishedRoute::List).is_ok());
+}

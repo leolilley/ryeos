@@ -26,7 +26,7 @@ type Change<'a> = (String, Option<String>);
 /// grants directory changed that grant, whatever its kind, so a new kind of
 /// act is kept without an edit here. An entry that records no files is judged
 /// by its kind, as the genesis entries and the withdrawal are.
-fn grant_changes(entry: &Entry) -> Vec<Change<'_>> {
+pub(super) fn grant_changes(entry: &Entry) -> Vec<Change<'_>> {
     let Some(body) = entry.body.as_ref() else {
         return Vec::new();
     };

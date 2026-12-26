@@ -82,7 +82,6 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
-pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
 pub mod maintenance_gc;

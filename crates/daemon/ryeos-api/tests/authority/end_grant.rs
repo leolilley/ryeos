@@ -28,16 +28,14 @@ fn bare(key: &Ed25519SigningKey) -> String {
 /// A node-space role signed by the node key: `notice` days of notice, short
 /// notice allowed or not.
 fn plant_role(state: &AppState, name: &str, notice: u64, allow_short: bool) {
-    let directory = state.config.app_root.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&directory).unwrap();
     let body = format!(
         "capabilities: []\nexpiry_required: false\nnotice_before_end_days: {notice}\ndata_period_days: 0\nallow_short_notice_end: {allow_short}\nleaver_role: none\n"
     );
-    std::fs::write(
-        directory.join(format!("{name}.yaml")),
-        lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
-    )
-    .unwrap();
+    test_state::plant_node_role(
+        state,
+        name,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
 }
 
 fn grant_under(state: &AppState, role: &str) {

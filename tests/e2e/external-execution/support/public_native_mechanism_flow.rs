@@ -417,9 +417,9 @@ async fn public_native_mechanism_probe_settles_writer_then_captures() -> Result<
     );
     let imported = crate::production_service(
         &harness,
-        "service:external-content/import",
+        "service:external-content/import-retained-product",
         json!({
-            "source":"retained_product","witness_hash":captured["witness_hash"],
+            "witness_hash":captured["witness_hash"],
             "witness_source":{"kind":"local_capture"},"maximum_bytes":MAX_TOTAL,
         }),
     )
@@ -430,10 +430,15 @@ async fn public_native_mechanism_probe_settles_writer_then_captures() -> Result<
             && imported["entry_count"] == ENTRY_COUNT,
         "public import changed exact runtime"
     );
-    let bound = crate::production_service(&harness, "service:external-content/bind", json!({
-        "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
-        "manifest_hash":input.manifest_hash,"consumer_ref":TOOL,"consumer_kind":"installed_bundle",
-    })).await?;
+    let bound = crate::production_service(
+        &harness,
+        "service:external-content/bind-installed",
+        json!({
+            "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
+            "manifest_hash":input.manifest_hash,"consumer_ref":TOOL,
+        }),
+    )
+    .await?;
     ensure!(
         bound["manifest_hash"] == input.manifest_hash
             && bound["consumer_ref"] == TOOL

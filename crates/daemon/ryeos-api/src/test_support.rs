@@ -12,7 +12,10 @@
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
 pub mod dedicated_session_fixtures;
+pub mod gated;
 pub mod product_witness_fixtures;
+
+pub use gated::gated;
 
 use std::sync::Arc;
 
@@ -116,6 +119,14 @@ fn build_test_state_at(
     } else {
         ryeos_node_runtime::identity::NodeIdentity::load(&key_path).unwrap()
     };
+    // The node's own roles are read against its authority log, as the
+    // daemon's engine reads them.
+    let engine = Arc::new(engine.as_ref().clone().with_node_role_record(Arc::new(
+        ryeos_node_runtime::authority_log::node_roles::LoggedNodeRoles::new(
+            root,
+            identity.verifying_key().clone(),
+        ),
+    )));
     // Admission classifies the configured operator separately from remote
     // node claimants. Keep that authority real in the shared fixture so tests
     // exercise the production identity check instead of failing before the
@@ -690,63 +701,6 @@ pub fn signed_request_context(
     principal.handler_context()
 }
 
-/// `context` as the service gate leaves it for a call that required
-/// `capability`: a fresh signed request by a key whose stored grant file is
-/// the one the gate read, judged as the identity the key acts for.
-pub fn gated(
-    state: &AppState,
-    context: crate::handler_context::HandlerContext,
-    capability: &str,
-) -> crate::handler_context::HandlerContext {
-    let key = context
-        .fingerprint
-        .strip_prefix("fp:")
-        .unwrap_or(&context.fingerprint)
-        .to_owned();
-    let identity = state
-        .engine
-        .trust_store
-        .owner_for(&key)
-        .map(|owner| owner.principal);
-    let mut grant = ryeos_runtime::grant_check::CallerGrant::at_gate(None, &context.scopes);
-    grant.identity = identity.ok();
-    grant
-        .entries
-        .push(ryeos_runtime::grant_check::GrantEntry::any(
-            capability,
-            ryeos_runtime::grant_check::EntrySource::Direct,
-        ));
-    let proof = ryeos_runtime::authorizer::Authorizer::new()
-        .check(
-            &grant,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
-            &ryeos_runtime::grant_check::Target::reachable(),
-        )
-        .expect("the gate admits the call");
-    let digest = context
-        .signed_request_digest
-        .clone()
-        .unwrap_or_else(|| "b".repeat(64));
-    // A caller with no stored grant reaches the applier with none, which
-    // refuses it.
-    let stored = std::fs::read(state.config.authorized_keys_dir.join(format!("{key}.toml"))).ok();
-    start_authority_log(state);
-    let mut context = context
-        .with_caller_grant(Some(grant.clone()))
-        .with_gate_grant(grant)
-        .with_gate_proof(proof)
-        .with_signed_request_digest(Some(digest))
-        .with_fresh_act(true);
-    context.authenticated_grant_authority =
-        stored.map(
-            |stored| ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
-                principal_grant_hash: lillux::cas::sha256_hex(&stored),
-                forwarding: None,
-            },
-        );
-    context
-}
-
 /// Write `key` a grant of `scopes` held by the identity the node's trust
 /// store resolves the key to, so what the key holds is judged live as that
 /// identity's (as `gated` calls are).
@@ -828,4 +782,43 @@ pub fn start_authority_log(state: &AppState) {
             )
             .expect("start the authority log");
     }
+}
+
+/// Put the node-space role file `name` with `text` as a logged act, so the
+/// log's head records it and the node reads it.
+pub fn plant_node_role(state: &AppState, name: &str, text: &str) {
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 86_400,
+            envelope_retention_secs: 86_400,
+            max_bytes: 1 << 30,
+        };
+    let target =
+        std::path::PathBuf::from(ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR)
+            .join(format!("{name}.yaml"));
+    let current = std::fs::read(state.config.app_root.join(&target))
+        .ok()
+        .map(|bytes| lillux::cas::sha256_hex(&bytes));
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: Some(&RETENTION),
+        now: lillux::time::unix_secs_now(),
+    }
+    .apply(
+        ryeos_node_runtime::act_applier::Admission::Gated,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "role_change".to_owned(),
+            actor: ryeos_node_runtime::grant_body::test_identity(),
+            subject: None,
+            act: serde_json::json!({ "role": name }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                target,
+                text.as_bytes().to_vec(),
+                current,
+            )],
+        },
+    )
+    .expect("put the role file as a logged act");
 }
