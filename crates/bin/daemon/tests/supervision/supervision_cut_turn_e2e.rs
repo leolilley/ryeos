@@ -540,6 +540,25 @@ async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented
         1,
         "the turn is abandoned: {after:?}"
     );
+    // The capacity ledger settles: with the node stopped again after the
+    // restarted run ended, no incarnation is left outstanding.
+    let stopped = ryeos(
+        &daemon,
+        &["stop", "--timeout-secs", "60", "--app-root", &app_root],
+    )
+    .await?;
+    anyhow::ensure!(
+        stopped.status.success(),
+        "the second ryeos stop failed: {}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    let account = ryeos_node::native_capacity::inspect_capacity_account(&daemon.state_path)
+        .context("read the capacity account")?
+        .context("the node has a capacity account")?;
+    assert!(
+        !account.outstanding_incarnation,
+        "a stopped node holds no outstanding incarnation: {account:?}"
+    );
     drop(guard);
     Ok(())
 }
