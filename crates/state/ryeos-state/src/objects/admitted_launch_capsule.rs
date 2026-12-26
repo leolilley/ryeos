@@ -1788,12 +1788,6 @@ impl AdmittedLaunchAuthority {
             return Err(anyhow::Error::new(ProductBuildReuseRefused));
         }
         #[derive(Serialize)]
-        struct AccountingAuthority<'a> {
-            budget_authority_site_id: &'a str,
-            ledger_epoch: u64,
-            directive_budget_scope_present: bool,
-        }
-        #[derive(Serialize)]
         struct ReplayAuthority<'a> {
             schema: &'static str,
             exact_program_hash: &'a str,
@@ -1802,7 +1796,8 @@ impl AdmittedLaunchAuthority {
             launch_driver: &'a ExecutionLaunchDriver,
             artifact_identity: &'a AdmittedLaunchArtifactIdentity,
             execution_closure: &'a AdmittedExecutionClosure,
-            accounting_authority: Option<AccountingAuthority<'a>>,
+            accounting_authority:
+                Option<super::launch_replay_authority::ReplayAccountingAuthority<'a>>,
             thread_ceiling: &'a ThreadWorkloadCeiling,
             effective_caps: &'a [String],
             parent_delegation_caps: &'a Option<Vec<String>>,
@@ -1828,19 +1823,9 @@ impl AdmittedLaunchAuthority {
             runtime_ref,
             executor_ref,
         } = self;
-        let accounting_authority = accounting_scope.as_ref().map(|scope| {
-            let AdmittedAccountingScope {
-                budget_authority_site_id,
-                ledger_epoch,
-                execution_budget_id: _,
-                directive_budget_id,
-            } = scope;
-            AccountingAuthority {
-                budget_authority_site_id,
-                ledger_epoch: *ledger_epoch,
-                directive_budget_scope_present: directive_budget_id.is_some(),
-            }
-        });
+        let accounting_authority = accounting_scope
+            .as_ref()
+            .map(super::launch_replay_authority::replay_accounting_authority);
         super::canonical_value_digest(&serde_json::to_value(ReplayAuthority {
             schema: "ryeos.product_build_replay_authority.v1",
             exact_program_hash,
@@ -3915,6 +3900,62 @@ mod tests {
                 .canonical_ref,
             "tool:test/consumer"
         );
+    }
+
+    #[test]
+    fn dispatch_replay_ignores_only_the_launch_budget_ids() {
+        let mut authority = managed_capsule(serde_json::json!({})).launch_authority();
+        authority.accounting_scope = Some(AdmittedAccountingScope {
+            budget_authority_site_id: "site:test".into(),
+            ledger_epoch: 7,
+            execution_budget_id: "budget:first".into(),
+            directive_budget_id: Some("directive:first".into()),
+        });
+        let replay = authority.replay_digest().unwrap();
+        let mut next = authority.clone();
+        let scope = next.accounting_scope.as_mut().unwrap();
+        scope.execution_budget_id = "budget:second".into();
+        scope.directive_budget_id = Some("directive:second".into());
+        assert_ne!(authority.digest().unwrap(), next.digest().unwrap());
+        assert_eq!(replay, next.replay_digest().unwrap());
+        for change in 0..11 {
+            let mut changed = authority.clone();
+            match change {
+                0 => changed.accounting_scope.as_mut().unwrap().ledger_epoch += 1,
+                1 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .budget_authority_site_id = "site:other".into()
+                }
+                2 => {
+                    changed
+                        .accounting_scope
+                        .as_mut()
+                        .unwrap()
+                        .directive_budget_id = None
+                }
+                3 => changed.accounting_scope = None,
+                4 => changed.effective_caps.push("ryeos.test.additional".into()),
+                5 => changed.parent_delegation_caps = Some(vec!["ryeos.test.delegate".into()]),
+                6 => changed.exact_program_hash = "f".repeat(64),
+                7 => changed.runtime_ref = "runtime:test/other".into(),
+                8 => changed.thread_ceiling = bounded_ceiling(ThreadEffectCeiling::Recorded),
+                9 => changed.evaluator_origin_chain = Some("graph:test/origin".into()),
+                10 => changed.executor_ref = "native:test/other".into(),
+                _ => unreachable!(),
+            }
+            assert_ne!(
+                replay,
+                changed.replay_digest().unwrap(),
+                "authority change {change}"
+            );
+        }
+        // The replay identity is its own digest, never the recovery one or the
+        // product-build one.
+        assert_ne!(replay, authority.digest().unwrap());
+        assert_ne!(replay, authority.product_build_replay_digest().unwrap());
     }
 
     #[test]

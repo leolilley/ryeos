@@ -45,6 +45,7 @@ pub mod external_content_manifest;
 pub mod external_large_content_manifest;
 pub mod guest_runtime_materialization;
 pub mod item_source;
+mod launch_replay_authority;
 pub mod live_input;
 pub mod persistent_session_capsule;
 pub mod placement_runtime_seed;

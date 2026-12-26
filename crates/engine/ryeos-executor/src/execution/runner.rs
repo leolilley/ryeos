@@ -2615,7 +2615,7 @@ fn dispatch_subject_components_from_capsule(
             &capsule.launch_authority().product_build_replay_digest()?,
         )?
     } else {
-        capsule.launch_authority_digest()?
+        capsule.launch_authority().replay_digest()?
     };
     Ok((
         subject_ref,
