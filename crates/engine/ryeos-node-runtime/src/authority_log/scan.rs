@@ -52,8 +52,9 @@ pub struct Scan {
     /// The bytes after the last newline: an append a crash cut short, never
     /// covered by a head.
     pub partial_tail: u64,
-    /// The stored head, read but not judged.
-    pub head: Option<SignedHead>,
+    /// The stored head, read but not judged, or why it could not be read.
+    /// A head that does not read never hides the chain's own state.
+    pub head: Result<Option<SignedHead>, String>,
 }
 
 impl Scan {
@@ -74,8 +75,9 @@ impl Scan {
     }
 }
 
-/// Read and scan the log in `dir`. An I/O error is an error; a line or link
-/// that does not hold is a [`Break`], not an error.
+/// Read and scan the log in `dir`. An I/O error reading the log is an error;
+/// a line or link that does not hold is a [`Break`], not an error; a head that
+/// cannot be read is kept as its cause beside the chain's state.
 pub(super) fn scan(dir: &Path) -> Result<Scan> {
     let log_path = dir.join(super::store::LOG_FILE);
     let text = match std::fs::read(&log_path) {
@@ -134,7 +136,7 @@ pub(super) fn scan(dir: &Path) -> Result<Scan> {
             entry: serde_json::from_slice(line).ok(),
         })
         .collect();
-    let head = super::store::read_head(dir)?;
+    let head = super::store::read_head(dir).map_err(|error| format!("{error:#}"));
     Ok(Scan {
         kept,
         broken,

@@ -106,7 +106,12 @@ impl AuthorityLog {
             return Err(broken.error().into());
         }
         let entries = scan.kept;
-        let head = scan.head;
+        // The chain is judged first; a head that does not read is refused
+        // after it, with the head's own error.
+        let head = match scan.head {
+            Ok(head) => head,
+            Err(_) => read_head(dir)?,
+        };
         if let Some(head) = &head {
             head.verify(node_key)?;
             let at = entries

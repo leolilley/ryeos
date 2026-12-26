@@ -157,7 +157,14 @@ pub fn dropped_act(offset: u64, entry: Option<&Entry>) -> DroppedAct {
             offset,
             seq: None,
             kind: None,
-            effects: Vec::new(),
+            effects: vec![DroppedEffect {
+                file: None,
+                area: Area::Other,
+                change: None,
+                step: "the line does not parse, so what it changed, if anything, is not known"
+                    .to_owned(),
+                no_repair: Some("authority_log_repair_line_unknown"),
+            }],
         };
     };
     let kind = entry.envelope.kind.as_str();

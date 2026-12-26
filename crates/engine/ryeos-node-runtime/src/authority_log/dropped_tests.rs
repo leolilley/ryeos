@@ -108,9 +108,12 @@ fn a_file_or_kind_the_repair_does_not_model_refuses_it_typed() {
 }
 
 #[test]
-fn a_line_that_does_not_parse_is_listed_with_no_effects() {
+fn a_line_that_does_not_parse_refuses_the_repair_typed() {
     let act = dropped_act(42, None);
     assert_eq!(act.offset, 42);
     assert_eq!(act.seq, None);
-    assert!(act.effects.is_empty());
+    assert_eq!(
+        act.effects[0].no_repair,
+        Some("authority_log_repair_line_unknown")
+    );
 }

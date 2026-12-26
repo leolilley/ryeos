@@ -132,7 +132,7 @@ fn a_sound_log_has_no_break_and_drops_nothing() {
     assert_eq!(scan.kept.len(), 3);
     assert!(scan.dropped.is_empty());
     assert_eq!(scan.dropped_digest(), None);
-    assert_eq!(scan.head.unwrap().body.seq, 3);
+    assert_eq!(scan.head.unwrap().unwrap().body.seq, 3);
 }
 
 #[test]

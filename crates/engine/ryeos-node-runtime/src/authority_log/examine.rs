@@ -58,6 +58,8 @@ pub struct Examination {
     /// The last sound entry, when there is one.
     pub verifies_through: Option<u64>,
     pub head: Option<HeadState>,
+    /// Why the stored head could not be read, when it could not.
+    pub head_unreadable: Option<String>,
     /// Bytes after the last newline: an append a crash cut short, which the
     /// next open drops and no head covered.
     pub partial_tail: u64,
@@ -83,11 +85,17 @@ pub fn examine(app_root: &Path, node_key: &PublicKey) -> Result<Examination> {
     let last_kept = scan.kept.last();
     let verifies_through = last_kept.map(|entry| entry.envelope.seq);
     let break_at = scan.broken.as_ref().map(|broken| broken.seq);
-    let head = scan.head.as_ref().map(|head| HeadState {
-        seq: head.body.seq,
-        verifies: head.verify(node_key).is_ok(),
-        covers_dropped: break_at.is_some_and(|at| head.body.seq >= at),
-    });
+    let head_unreadable = scan.head.as_ref().err().cloned();
+    let head = scan
+        .head
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|head| HeadState {
+            seq: head.body.seq,
+            verifies: head.verify(node_key).is_ok(),
+            covers_dropped: break_at.is_some_and(|at| head.body.seq >= at),
+        });
     let broken = match (&scan.broken, scan.dropped_range(), scan.dropped_digest()) {
         (Some(broken), Some((offset, length)), Some(digest)) => {
             let acts: Vec<DroppedAct> = scan
@@ -136,6 +144,7 @@ pub fn examine(app_root: &Path, node_key: &PublicKey) -> Result<Examination> {
     Ok(Examination {
         verifies_through,
         head,
+        head_unreadable,
         partial_tail: scan.partial_tail,
         broken,
     })

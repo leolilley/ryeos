@@ -59,3 +59,44 @@ fn a_break_names_its_position_what_is_kept_and_what_a_repair_drops() {
         broken.notes
     );
 }
+
+#[test]
+fn a_head_that_does_not_read_is_named_beside_the_break_and_the_open_refuses_the_break() {
+    let node = node();
+    node.plant(&[10, 20, 30, 40]);
+    break_link(&node.log_path(), 2);
+    let head = super::super::authority_log_dir(&node.root).join("head.json");
+    std::fs::write(&head, b"{not a head").unwrap();
+    let examined = examine(&node.root, &node.vk()).unwrap();
+    assert_eq!(examined.broken.as_ref().unwrap().truncate_at, 3);
+    assert!(examined.head.is_none());
+    let cause = examined.head_unreadable.unwrap();
+    assert!(cause.contains("the head does not parse"), "{cause}");
+    let refused = super::super::AuthorityLog::open_read(&node.root, &node.vk()).unwrap_err();
+    assert!(
+        matches!(
+            refused.downcast_ref::<super::super::LogError>(),
+            Some(super::super::LogError::ChainBroken { seq: 3, .. })
+        ),
+        "{refused:#}"
+    );
+}
+
+#[test]
+fn a_line_that_does_not_parse_leaves_no_repair() {
+    let node = node();
+    node.plant(&[10, 20, 30]);
+    let mut stored: Vec<String> = std::fs::read_to_string(node.log_path())
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    stored[2] = "{not an entry".to_owned();
+    std::fs::write(node.log_path(), format!("{}\n", stored.join("\n"))).unwrap();
+    let examined = examine(&node.root, &node.vk()).unwrap();
+    assert_eq!(examined.code(), "authority_log_chain_broken_no_repair");
+    assert_eq!(
+        examined.broken.unwrap().no_repair,
+        ["authority_log_repair_line_unknown"]
+    );
+}

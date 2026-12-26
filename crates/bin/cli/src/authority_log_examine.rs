@@ -73,6 +73,9 @@ fn render(
             }
         ));
     }
+    if let Some(cause) = &examined.head_unreadable {
+        out.push(format!("head unreadable: {cause}"));
+    }
     if examined.partial_tail > 0 {
         out.push(format!(
             "{} bytes after the last line: an append a crash cut short, dropped at the next open",
