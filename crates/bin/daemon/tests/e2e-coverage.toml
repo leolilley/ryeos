@@ -284,8 +284,6 @@ paths = ["bundles/directive/.ryeos/services/models/*"]
 [tests.follow_child_caps_e2e]
 
 [tests.follow_cohort_refusal_e2e]
-covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
-paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 
 [tests.staged_gates_e2e]
 
@@ -385,8 +383,6 @@ authority = true
 [tests.renamed_node_e2e]
 
 [tests.first_holder_rename_top_up_e2e]
-covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/bin/cli/src/node_rename_command.rs", "crates/daemon/ryeos-node/src/offline_operation/node_rename.rs"]
 
 [tests.first_holder_top_up_e2e]
 authority = true
@@ -579,8 +575,6 @@ authority = true
 [tests.sse_thread_events_e2e]
 
 [tests.install_one_path_e2e]
-covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/daemon/ryeos-node/src/bundle_install/install.rs", "crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/init/bundle_judge.rs"]
 
 [tests.set_aside_commands_e2e]
 authority = true
@@ -652,6 +646,8 @@ paths = [
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/bin/daemon/tests/supervision/**",
+    "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/app_state_tasks.rs",

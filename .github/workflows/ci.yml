@@ -2831,6 +2831,8 @@ jobs:
             phase: child-lineage
           - label: pending-transition quarantine cut
             phase: pending-removal
+          - label: supervision stop and start cuts
+            phase: supervision
     env:
       RUSTC_WRAPPER: ""
     steps:
