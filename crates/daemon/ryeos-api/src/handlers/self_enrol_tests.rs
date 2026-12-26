@@ -217,9 +217,10 @@ fn pin_record(node: &mut Node) {
 }
 
 pub(crate) fn caller(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
-    HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
-        .with_signed_request_digest(Some("b".repeat(64)))
-        .with_fresh_act(true)
+    crate::test_support::gated::fresh_request(
+        HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
+            .with_signed_request_digest(Some("b".repeat(64))),
+    )
 }
 
 pub(crate) fn request(key: &lillux::crypto::Ed25519SigningKey) -> Request {

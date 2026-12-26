@@ -51,8 +51,8 @@ pub fn gated(
         .with_caller_grant(Some(grant.clone()))
         .with_gate_grant(grant)
         .with_gate_proof(proof)
-        .with_signed_request_digest(Some(digest))
-        .with_fresh_act(true);
+        .with_signed_request_digest(Some(digest));
+    context = fresh_request(context);
     context.authenticated_grant_authority =
         stored.map(
             |stored| ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -61,4 +61,12 @@ pub fn gated(
             },
         );
     context
+}
+
+/// `context` as a person's own fresh signed request leaves the entry that
+/// authenticated it: the one place a fixture gives a context the fresh act.
+pub fn fresh_request(
+    context: crate::handler_context::HandlerContext,
+) -> crate::handler_context::HandlerContext {
+    context.with_fresh_act(true)
 }
