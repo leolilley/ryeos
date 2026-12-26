@@ -21,9 +21,6 @@ use launch::{Layout, launch, require_administrator_start};
 
 const GUEST_ROOT: &str = "/ryeos";
 
-/// The child descriptor the sealed owner executable is started from.
-const OWNER_EXECUTABLE_FD: u32 = 3;
-
 /// Read the whole assignment, refusing an empty or oversize one.
 fn read_assignment(input: &mut impl std::io::Read) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -42,40 +39,36 @@ fn read_assignment(input: &mut impl std::io::Read) -> Result<Vec<u8>> {
 /// Run the sealed owner executable with exactly these arguments, no shell, no
 /// inherited environment and no stdin, and report its exit code. The owner is
 /// run as a child rather than replacing this process because Lillux has no
-/// process-replacing exec helper yet. The child's output is passed on.
+/// process-replacing exec helper yet. It inherits this process's output, so
+/// its output reaches the log as it is written, and it is stopped when its
+/// timeout passes.
 fn run_owner(
     owner: &lillux::InheritedDescriptorAuthority,
     args: &[OsString],
     timeout_seconds: f64,
 ) -> Result<i32> {
-    let mut request = lillux::SubprocessRequest {
-        cmd: String::new(),
-        argv0: Some("ryeos-external-guest-occurrence-owner".to_owned()),
-        args: args
-            .iter()
-            .map(|arg| {
-                arg.to_str()
-                    .map(str::to_owned)
-                    .context("owner argument is not UTF-8")
-            })
-            .collect::<Result<_>>()?,
-        cwd: None,
-        envs: Vec::new(),
-        stdin_data: None,
-        timeout: timeout_seconds,
-        limits: None,
-        inherited_fds: Vec::new(),
-        inherited_fd_mappings: Vec::new(),
-        supervised_status: None,
-    };
-    owner
-        .bind_as_subprocess_executable(&mut request, OWNER_EXECUTABLE_FD)
-        .map_err(anyhow::Error::msg)?;
-    let result = lillux::run(request);
-    eprint!("{}", result.stderr);
-    print!("{}", result.stdout);
-    ensure!(!result.timed_out, "the owner timed out");
-    Ok(result.exit_code)
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+
+    let descriptor = owner.inherited_descriptor().map_err(anyhow::Error::msg)?;
+    let mut child = std::process::Command::new(format!("/proc/self/fd/{descriptor}"))
+        .arg0("ryeos-external-guest-occurrence-owner")
+        .args(args)
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .context("start the sealed owner")?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout_seconds);
+    loop {
+        if let Some(status) = child.try_wait().context("wait for the owner")? {
+            return Ok(status.code().or(status.signal()).unwrap_or(1));
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().context("stop the timed-out owner")?;
+            child.wait().context("reap the timed-out owner")?;
+            anyhow::bail!("the owner timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 fn run() -> Result<i32> {
@@ -114,5 +107,27 @@ mod tests {
         assert_eq!(read_assignment(&mut exact.as_slice()).unwrap(), exact);
         let over = vec![b'a'; MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES + 1];
         assert!(read_assignment(&mut over.as_slice()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sealed(path: &str) -> lillux::InheritedDescriptorAuthority {
+        lillux::sealed_executable_memfd(c"test-owner", &std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sealed_owner_runs_from_its_descriptor_and_reports_its_exit_code() {
+        let ok = sealed("/bin/true");
+        assert_eq!(run_owner(&ok, &[], 30.0).unwrap(), 0);
+        let failing = sealed("/bin/false");
+        assert_eq!(run_owner(&failing, &[], 30.0).unwrap(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_owner_past_its_timeout_is_stopped_and_refused() {
+        let sleeper = sealed("/bin/sleep");
+        let error = run_owner(&sleeper, &[OsString::from("30")], 0.3).unwrap_err();
+        assert!(error.to_string().contains("timed out"));
     }
 }
