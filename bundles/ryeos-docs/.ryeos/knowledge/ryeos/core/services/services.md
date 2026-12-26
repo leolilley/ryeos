@@ -178,6 +178,8 @@ wrong origin site, or without a valid co-signature is refused with
 | `objects/closure/describe` | `objects.closure.describe` | `ryeos.execute.service.objects/closure/describe` |
 | `tree/list` | `tree.list` | `ryeos.execute.service.tree/list` |
 | `blob/read` | `blob.read` | `ryeos.execute.service.blob/read` |
+| `tree/diff` | `tree.diff` | `ryeos.execute.service.tree/diff` |
+| `blob/diff` | `blob.diff` | `ryeos.execute.service.blob/diff` |
 
 Object services read and write the node CAS. Reads (`has`, `get`, closure)
 name a typed root and serve only what that root reaches; `objects/get-any` is
@@ -185,7 +187,15 @@ the operator-only unscoped read. `tree/list` and `blob/read` read the caller's
 own project head by path instead of by hash: `tree/list` answers one directory
 of the captured tree (truncated past the item's `max_items`), and `blob/read`
 answers one file's bytes (refused past the item's `max_result_bytes`, with the
-size and the limit named). Remote push/pull, pushed HEAD execution, and
+size and the limit named). `tree/diff` and `blob/diff` compare two project
+snapshots, each side a typed root and optionally a snapshot digest that root
+reaches (a run's `thread_result`, a worker's `placement`, or a `project_head`
+alone for its head): `tree/diff` lists the paths added, removed and changed
+(a change of mode alone counts; a rename is a removed and an added path),
+stopping at the item's `max_items`; `blob/diff` answers the line hunks of one
+file, bounded by the item's `max_blob_bytes`, `max_diff_edits` and `max_hunks`.
+A digest the side's root does not reach is refused with the root scope code
+and the `side` that named it. Remote push/pull, pushed HEAD execution, and
 remote bundle install all depend on these services.
 Object fetch flows fail closed when requested hashes are missing.
 
