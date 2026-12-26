@@ -1888,6 +1888,19 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         );
         return Ok(());
     }
+    {
+        let probe_events = daemon.principal_events().await;
+        eprintln!(
+            "PAYLOAD-PROBE continuation={continuation} body={body:#}\nEVENTS={:#?}",
+            probe_events
+                .iter()
+                .map(|(thread, kind, payload)| format!(
+                    "{thread} {kind} {}",
+                    payload.to_string().chars().take(160).collect::<String>()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
     anyhow::ensure!(
         result["status"] == json!("failed") && result["success"] == json!(false),
         "a substituted executable must fail the turn: {body:#}"
