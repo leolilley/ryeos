@@ -54,6 +54,39 @@ static CONTRACT: RouteInvocationContract = RouteInvocationContract {
     principal: PrincipalPolicy::Forbidden,
 };
 
+/// The principal of a caller whose occurrence credential the node verified.
+/// The credential proved who is calling, but the caller carries no node key:
+/// it holds the no-key role, as every keyless caller does, and the service
+/// gate judges the call against that role.
+fn occurrence_principal<const N: usize>(
+    state: &ryeos_app::state::AppState,
+    id: String,
+    verifier_key: &'static str,
+    proven: [(&str, String); N],
+) -> Result<RoutePrincipal, RouteDispatchError> {
+    let (scopes, grant) = super::none_invocation::no_key_holding(state)?;
+    let mut metadata = BTreeMap::new();
+    metadata.insert(
+        crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+        grant,
+    );
+    for (key, value) in proven {
+        metadata.insert(key.to_owned(), value);
+    }
+    Ok(RoutePrincipal {
+        id,
+        scopes,
+        verifier_key,
+        verified: true,
+        authorized_key_class: None,
+        authenticated_origin_site_id: None,
+        authenticated_grant_authority: None,
+        minted_session_grant: None,
+        source_address: None,
+        metadata,
+    })
+}
+
 #[axum::async_trait]
 impl CompiledRouteInvocation for CompiledExternalOccurrenceVerifier {
     fn contract(&self) -> &'static RouteInvocationContract {
@@ -84,35 +117,22 @@ impl CompiledRouteInvocation for CompiledExternalOccurrenceVerifier {
             );
             RouteDispatchError::Unauthorized
         })?;
-        // The occurrence credential proved who is calling, but the caller
-        // carries no node key: it holds the no-key role, as every keyless
-        // caller does.
-        let (scopes, grant) = super::none_invocation::no_key_holding(&ctx.state)?;
-        let mut metadata = BTreeMap::new();
-        metadata.insert(
-            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
-            grant,
-        );
-        metadata.insert(
-            "placement_thread_id".into(),
-            authenticated.placement_thread_id().to_owned(),
-        );
-        metadata.insert(
-            "allocation_request_digest".into(),
-            authenticated.allocation_request_digest().to_owned(),
-        );
-        Ok(RouteInvocationResult::Principal(RoutePrincipal {
-            id: request.principal_id(),
-            scopes,
-            verifier_key: "external_occurrence",
-            verified: true,
-            authorized_key_class: None,
-            authenticated_origin_site_id: None,
-            authenticated_grant_authority: None,
-            minted_session_grant: None,
-            source_address: None,
-            metadata,
-        }))
+        let principal = occurrence_principal(
+            &ctx.state,
+            request.principal_id(),
+            "external_occurrence",
+            [
+                (
+                    "placement_thread_id",
+                    authenticated.placement_thread_id().to_owned(),
+                ),
+                (
+                    "allocation_request_digest",
+                    authenticated.allocation_request_digest().to_owned(),
+                ),
+            ],
+        )?;
+        Ok(RouteInvocationResult::Principal(principal))
     }
 }
 
@@ -149,35 +169,19 @@ impl CompiledRouteInvocation for CompiledExternalChannelVerifier {
             );
             RouteDispatchError::Unauthorized
         })?;
-        // The occurrence credential proved who is calling, but the caller
-        // carries no node key: it holds the no-key role, as every keyless
-        // caller does.
-        let (scopes, grant) = super::none_invocation::no_key_holding(&ctx.state)?;
-        let mut metadata = BTreeMap::new();
-        metadata.insert(
-            crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
-            grant,
-        );
-        metadata.insert(
-            "placement_thread_id".into(),
-            authenticated.placement_thread_id().to_owned(),
-        );
-        metadata.insert(
-            "frame_digest".into(),
-            authenticated.frame_digest().to_owned(),
-        );
-        Ok(RouteInvocationResult::Principal(RoutePrincipal {
-            id: request.principal_id(),
-            scopes,
-            verifier_key: "external_channel",
-            verified: true,
-            authorized_key_class: None,
-            authenticated_origin_site_id: None,
-            authenticated_grant_authority: None,
-            minted_session_grant: None,
-            source_address: None,
-            metadata,
-        }))
+        let principal = occurrence_principal(
+            &ctx.state,
+            request.principal_id(),
+            "external_channel",
+            [
+                (
+                    "placement_thread_id",
+                    authenticated.placement_thread_id().to_owned(),
+                ),
+                ("frame_digest", authenticated.frame_digest().to_owned()),
+            ],
+        )?;
+        Ok(RouteInvocationResult::Principal(principal))
     }
 }
 
