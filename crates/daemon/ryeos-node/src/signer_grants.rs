@@ -233,7 +233,11 @@ mod tests {
         }
     }
 
-    fn write_grant(rig: &Rig, subject: &Ed25519SigningKey, granted_by: &str) {
+    fn write_grant(
+        rig: &Rig,
+        subject: &Ed25519SigningKey,
+        issued: ryeos_node_runtime::identity::Issuance,
+    ) {
         create_authorized_key_toml(
             &rig.auth_dir,
             &fp(subject),
@@ -246,11 +250,21 @@ mod tests {
             &GrantTerms {
                 expires_at: GrantExpiry::At(4_102_444_800),
                 authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
-                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
+                issued,
             },
             rig.node.signing_key(),
         )
         .unwrap();
+    }
+
+    /// An enrolment's grant as the node writes it: the owner is the issuer,
+    /// and the grant that bounded it stands behind `bound_by`.
+    fn enrolled(evidence: &EnrolmentEvidence) -> ryeos_node_runtime::identity::Issuance {
+        ryeos_node_runtime::identity::Issuance::enrolled(
+            evidence.owner.parse().expect("the owner is a principal id"),
+            &evidence.bound_by,
+            evidence.to_granted_by(),
+        )
     }
 
     fn holds_a_grant(rig: &Rig, subject: &Ed25519SigningKey) -> bool {
@@ -314,9 +328,13 @@ mod tests {
             via: serde_json::to_string(&resolved.via).unwrap(),
             bound_by: "c".repeat(64),
         };
-        write_grant(&rig, &enrolled, &evidence.to_granted_by());
+        write_grant(&rig, &enrolled, self::enrolled(&evidence));
         // A grant that is not an enrolled one is never judged by this rule.
-        write_grant(&rig, &bystander, &format!("fp:{}", fp(&operator)));
+        write_grant(
+            &rig,
+            &bystander,
+            ryeos_node_runtime::identity::Issuance::for_tests(&format!("fp:{}", fp(&operator))),
+        );
 
         let ended = end_moved(&rig, &operator);
         assert!(ended.revoked.is_empty(), "the owner has not moved");
@@ -347,7 +365,7 @@ mod tests {
             via: "solo".to_owned(),
             bound_by: "c".repeat(64),
         };
-        write_grant(&rig, &enrolled, &evidence.to_granted_by());
+        write_grant(&rig, &enrolled, self::enrolled(&evidence));
         // The key resolves to its own solo principal, not the recorded one.
         let ended = end_moved(&rig, &operator);
         assert_eq!(ended.revoked.len(), 1);
