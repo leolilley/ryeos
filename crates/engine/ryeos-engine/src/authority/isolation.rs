@@ -35,8 +35,10 @@ mod inspection;
 mod network_inputs;
 mod policy;
 mod provenance;
+mod sandbox_mount;
 
 use authority::IsolationReadOnlyMountScope;
+use sandbox_mount::{mount_layer, sandbox_mount};
 
 pub use authority::{
     BUNDLE_STATE_ISOLATION_DESTINATION, IsolationAdmittedCommand, IsolationBundleStateHome,
@@ -5058,7 +5060,7 @@ impl IsolationRuntime {
                     &mount.destination,
                     IsolationMountAccess::Writable,
                     IsolationAuthorityPurpose::WritableMount,
-                    10,
+                    mount_layer(IsolationMountAccess::Writable),
                 )?;
             }
             if project_workspace.is_none() {
@@ -7791,7 +7793,7 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::Writable,
+            IsolationMountAccess::Writable,
         )
     } else {
         let mut mounts = resolve_readable_mounts(
@@ -7815,7 +7817,7 @@ pub fn project_mount_for_probe(
         (
             mount.source_handle,
             mount.destination,
-            lillux::LinuxSandboxMountAccess::ReadOnly,
+            IsolationMountAccess::ReadOnly,
         )
     };
     let source_fd = source_handle
@@ -7824,12 +7826,7 @@ pub fn project_mount_for_probe(
     // The handle owns the descriptor the mount names: the caller keeps it
     // alive until the sandbox has been prepared.
     Ok((
-        lillux::LinuxSandboxMount {
-            source_fd,
-            destination,
-            access,
-            layer: 20,
-        },
+        sandbox_mount(source_fd, destination, access, mount_layer(access)),
         source_handle,
     ))
 }
@@ -8377,15 +8374,12 @@ fn expected_mount_preparation_commitments(
             let source_fd = *by_id.get(&mount.source).ok_or_else(|| {
                 refused("compiled mount source has no admitted descriptor".into())
             })?;
-            Ok(lillux::LinuxSandboxMount {
+            Ok(sandbox_mount(
                 source_fd,
-                destination: PathBuf::from(mount.destination.as_str()),
-                access: match mount.access {
-                    IsolationMountAccess::ReadOnly => lillux::LinuxSandboxMountAccess::ReadOnly,
-                    IsolationMountAccess::Writable => lillux::LinuxSandboxMountAccess::Writable,
-                },
-                layer: mount.layer,
-            })
+                PathBuf::from(mount.destination.as_str()),
+                mount.access,
+                mount.layer,
+            ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let descendants = plan
