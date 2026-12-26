@@ -1602,9 +1602,24 @@ fn run_init_under_lock_on_storage(
         {
             None
         }
-        (Some(_), Some(_)) => bail!(
-            "selected node profile conflicts with the existing node policy generation; use explicit stopped-node policy changes"
-        ),
+        (Some(current), Some(selected)) => {
+            let chosen = selected.with_operator_sections_of(current);
+            let mut diff = String::new();
+            let mut names: std::collections::BTreeSet<&String> = chosen.keys().collect();
+            names.extend(current.policies().keys());
+            for name in names {
+                if chosen.get(name) != current.policies().get(name) {
+                    diff.push_str(&format!(
+                        "\nSECTION {name}\n selected: {}\n existing: {}",
+                        serde_json::to_string(&chosen.get(name)).unwrap_or_default(),
+                        serde_json::to_string(&current.policies().get(name)).unwrap_or_default()
+                    ));
+                }
+            }
+            bail!(
+                "selected node profile conflicts with the existing node policy generation; use explicit stopped-node policy changes{diff}"
+            )
+        }
     };
 
     // ── 6b. Build source bundle plan ──
