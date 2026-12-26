@@ -25,8 +25,28 @@ resolution: []
 composer: handler:ryeos/core/identity
 "##;
 
+/// A stand-in for the authority log head's record of node-space role files.
+#[derive(Debug, Default)]
+struct MapRecord(std::sync::Mutex<std::collections::HashMap<PathBuf, String>>);
+
+impl NodeRoleRecord for MapRecord {
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
+        Ok(self.0.lock().unwrap().get(path).cloned())
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|path| path.file_stem().is_some_and(|stem| stem == name)))
+    }
+}
+
 struct Node {
     engine: Engine,
+    record: std::sync::Arc<MapRecord>,
     node_key: lillux::crypto::Ed25519SigningKey,
     publisher: lillux::crypto::Ed25519SigningKey,
     app: tempfile::TempDir,
@@ -72,9 +92,12 @@ fn node() -> Node {
         vec![bundle.clone()],
     )
     .with_node_config_root(app.path().to_path_buf());
+    let logged = std::sync::Arc::new(MapRecord::default());
+    engine = engine.with_node_role_record(logged.clone());
     engine.trust_store = TrustStore::from_registry(node_key.public_key(), vec![record]).unwrap();
     Node {
         engine,
+        record: logged,
         node_key,
         publisher,
         app,
@@ -90,6 +113,17 @@ impl Node {
 
     fn read(&self, name: &str) -> Result<RoleSource, RoleSourceRefusal> {
         self.engine.read_role(name, &self.node_fp())
+    }
+
+    /// Record the node-space role file `name` as it is now, as an act would.
+    fn log(&self, name: &str) {
+        let path = self
+            .app
+            .path()
+            .join(".ryeos/node/roles")
+            .join(format!("{name}.yaml"));
+        let digest = lillux::cas::sha256_hex(&std::fs::read(&path).unwrap());
+        self.record.0.lock().unwrap().insert(path, digest);
     }
 }
 
@@ -127,8 +161,10 @@ fn a_node_role_counts_under_the_node_key_only() {
     crate::skip_without_live_bundles!();
     let node = node();
     plant(node.app.path(), "local", BODY, Some(&node.node_key));
+    node.log("local");
     assert_eq!(node.read("local").unwrap().space, ItemSpace::Node);
     plant(node.app.path(), "local", BODY, Some(&node.publisher));
+    node.log("local");
     let refused = node.read("local").unwrap_err();
     assert_eq!(refused.code(), "role_untrusted", "{refused}");
 }
@@ -156,6 +192,7 @@ fn a_role_in_two_spaces_is_ambiguous_naming_both() {
     let node = node();
     plant(&node.bundle, "twice", BODY, Some(&node.publisher));
     plant(node.app.path(), "twice", BODY, Some(&node.node_key));
+    node.log("twice");
     let refused = node.read("twice").unwrap_err();
     assert_eq!(refused.code(), "role_ambiguous");
     let RoleSourceRefusal::Ambiguous { first, second, .. } = refused else {
@@ -172,4 +209,34 @@ fn a_missing_role_is_unknown_by_name() {
     let refused = node.read("absent").unwrap_err();
     assert_eq!(refused.code(), "role_unknown");
     assert_eq!(refused.role(), "absent");
+}
+
+/// A node-signed role file counts only as the log records it: an older
+/// node-signed copy put back and a file the log never recorded are refused.
+#[test]
+fn a_node_role_counts_only_as_the_log_records_it() {
+    crate::skip_without_live_bundles!();
+    let node = node();
+    plant(node.app.path(), "local", WIDER, Some(&node.node_key));
+    node.log("local");
+    let older = std::fs::read(node.app.path().join(".ryeos/node/roles/local.yaml")).unwrap();
+    plant(node.app.path(), "local", BODY, Some(&node.node_key));
+    node.log("local");
+    assert_eq!(capability_count(&node.read("local").unwrap()), 1);
+    // The older, wider copy the node also signed is put back.
+    std::fs::write(node.app.path().join(".ryeos/node/roles/local.yaml"), older).unwrap();
+    let refused = node.read("local").unwrap_err();
+    assert_eq!(refused.code(), "node_space_role_not_logged", "{refused}");
+    // Signed by the node, never recorded.
+    plant(node.app.path(), "unlogged", BODY, Some(&node.node_key));
+    assert_eq!(
+        node.read("unlogged").unwrap_err().code(),
+        "node_space_role_not_logged"
+    );
+    // A logged file deleted.
+    std::fs::remove_file(node.app.path().join(".ryeos/node/roles/local.yaml")).unwrap();
+    assert_eq!(
+        node.read("local").unwrap_err().code(),
+        "node_space_role_not_logged"
+    );
 }

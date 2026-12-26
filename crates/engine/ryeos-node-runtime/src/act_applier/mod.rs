@@ -201,13 +201,19 @@ impl Applier<'_> {
     }
 
     fn open_log(&self) -> Result<AuthorityLog> {
-        AuthorityLog::open(
+        let log = AuthorityLog::open(
             self.app_root,
             self.held,
             self.node_key,
             self.first_window(),
             self.now,
-        )
+        )?;
+        // The open verified the whole chain and signed a head at its last
+        // entry: a role read refuses any head behind it from now on.
+        if let Some(head) = log.head() {
+            crate::authority_log::node_roles::raise_head_floor(self.app_root, head.body.seq);
+        }
+        Ok(log)
     }
 
     /// Open the log to write it, after settling what a crash left staged,
