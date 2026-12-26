@@ -1032,6 +1032,7 @@ impl HandlerContext {
     /// Prove that this transport-authenticated context is the exact authority
     /// represented by a sealed execution principal and site pair. Scope order
     /// is not authority; duplicate or reordered grants compare canonically.
+    #[track_caller]
     pub fn validate_execution_authority(
         &self,
         principal: &str,
@@ -1059,7 +1060,8 @@ impl HandlerContext {
                 )
             };
             anyhow::bail!(
-                "handler scopes differ from sealed execution scopes (handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                "handler scopes differ from sealed execution scopes (checked at {}; handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                std::panic::Location::caller(),
                 actual_scopes.len(),
                 expected_scopes.len(),
                 only(&expected_scopes, &actual_scopes),
@@ -1099,6 +1101,7 @@ impl HandlerContext {
 
     /// Narrow only the capability vector while preserving the exact
     /// authenticated principal class and origin established at ingress.
+    #[track_caller]
     pub fn narrowed_for_execution(
         &self,
         scopes: Vec<String>,
