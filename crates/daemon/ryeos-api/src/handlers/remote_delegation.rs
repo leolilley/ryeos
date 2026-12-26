@@ -512,4 +512,146 @@ mod tests {
         .unwrap();
         assert_eq!(answer["template"]["audience_site"], "site:nat");
     }
+
+    /// A grant on this node for a fresh key, naming `roles`, and the caller
+    /// context that key's request carries.
+    fn delegator(
+        state: &AppState,
+        seed: u8,
+        roles: &[&str],
+    ) -> (lillux::crypto::Ed25519SigningKey, String, HandlerContext) {
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+        let vk = key.public_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        let mut content = ryeos_node_runtime::identity::GrantContent::for_tests("delegator", &[]);
+        content.roles = roles.iter().map(|role| (*role).to_owned()).collect();
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
+            &content,
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        let caller = HandlerContext::new_with_authority(
+            format!("fp:{fp}"),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        (key, fp, caller)
+    }
+
+    /// The request that signs a delegation to the pinned remote for
+    /// `scope`, lasting `lifetime_secs` from now.
+    fn signed_request(
+        state: &AppState,
+        key: &lillux::crypto::Ed25519SigningKey,
+        fp: &str,
+        lifetime_secs: u64,
+    ) -> DelegateRequest {
+        let remote = pinned_remote(false);
+        let own_site = state.threads.site_id().to_owned();
+        let own_node = state.identity.principal_id();
+        let body = ryeos_node_runtime::remote_delegation::DelegationBody::new(
+            &format!("fp:{fp}"),
+            DelegationParties {
+                delegate_site: &own_site,
+                delegate_node: &own_node,
+                audience_site: &remote.site_id,
+                audience_node: &remote.principal_id,
+            },
+            &["ryeos.execute.service.objects/has".to_owned()],
+            lillux::time::unix_secs_now() + lifetime_secs,
+        );
+        DelegateRequest {
+            remote: remote.name,
+            delegation: Some(SignedDelegation::sign(body, key).unwrap()),
+        }
+    }
+
+    fn pin(state: &AppState) {
+        config::write_remote_pin(
+            &state.config.app_root,
+            &state.identity.signing_key().clone(),
+            &pinned_remote(false),
+            config::PinSource::DescriptorWithoutContact,
+            None,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_delegation_longer_than_the_roles_named_limit_is_refused_naming_it() {
+        let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
+        let (key, fp, caller) = delegator(&state, 93, &["full"]);
+        pin(&state);
+        let longest = 30 * 24 * 60 * 60;
+        let state = Arc::new(state);
+        let error = delegate(
+            signed_request(&state, &key, &fp, longest + 3_600),
+            caller.clone(),
+            state.clone(),
+        )
+        .await
+        .expect_err("a delegation past the role's limit is refused");
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(
+                    message.starts_with("delegation_lifetime_exceeds_limit"),
+                    "{message}"
+                );
+                assert!(message.contains(&longest.to_string()), "{message}");
+                assert!(message.contains("`full`"), "{message}");
+            }
+            other => panic!("unexpected refusal {other:?}"),
+        }
+        let stored = delegate(
+            signed_request(&state, &key, &fp, longest - 60),
+            caller,
+            state,
+        )
+        .await
+        .expect("one inside the limit is stored");
+        assert!(stored.get("digest").is_some(), "{stored}");
+    }
+
+    #[tokio::test]
+    async fn a_role_that_gives_the_capability_without_the_limit_refuses_a_delegation() {
+        let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
+        crate::test_support::start_authority_log(&state);
+        let body = format!(
+            "capabilities:\n  - name: {}\n    scope: any\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: false\nleaver_role: none\n",
+            ryeos_node_runtime::remote_delegation::DELEGATE_CAP
+        );
+        crate::test_support::plant_node_role(
+            &state,
+            "delegate-without-limit",
+            &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+        );
+        let (key, fp, caller) = delegator(&state, 94, &["delegate-without-limit"]);
+        pin(&state);
+        let state = Arc::new(state);
+        for request in [
+            DelegateRequest {
+                remote: "nat".to_owned(),
+                delegation: None,
+            },
+            signed_request(&state, &key, &fp, 60),
+        ] {
+            let error = delegate(request, caller.clone(), state.clone())
+                .await
+                .expect_err("no limit, no delegation");
+            match error {
+                HandlerError::Forbidden(message) => assert!(
+                    message.starts_with("delegation_lifetime_limit_missing"),
+                    "{message}"
+                ),
+                other => panic!("unexpected refusal {other:?}"),
+            }
+        }
+    }
 }
