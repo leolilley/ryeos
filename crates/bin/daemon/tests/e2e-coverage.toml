@@ -652,6 +652,8 @@ paths = [
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/bin/daemon/tests/supervision/**",
+    "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/app_state_tasks.rs",

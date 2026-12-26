@@ -62,6 +62,7 @@ pub mod process_scopes;
 pub mod public_routes;
 pub mod remote_delegation;
 mod respawn_retry;
+pub mod restart_record;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
 pub mod schedule_at;
