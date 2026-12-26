@@ -1506,7 +1506,7 @@ async fn run_midflight_stop(stop: MidflightStop) {
         "an orderly stop must not end in held custody\n--- daemon stderr ---\n{stderr}"
     );
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+        common::restart_record::restart_inhibition_in(&harness.state_path)
             .expect("read restart inhibition")
             .is_none(),
         "an orderly end must not inhibit restart"
@@ -1747,7 +1747,7 @@ async fn planned_rollover_with_a_settling_follow_child_exits_75_and_the_run_resu
         );
     }
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+        common::restart_record::restart_inhibition_in(&harness.state_path)
             .expect("read restart inhibition")
             .is_none(),
         "an orderly end must not inhibit restart"
@@ -1929,11 +1929,9 @@ async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_
         );
     }
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(
-            &harness.state_path.join(".ryeos/state")
-        )
-        .expect("read restart inhibition")
-        .is_none(),
+        common::restart_record::restart_inhibition_in(&harness.state_path)
+            .expect("read restart inhibition")
+            .is_none(),
         "an orderly end must not inhibit restart"
     );
 
@@ -2137,11 +2135,9 @@ async fn a_refused_stop_names_its_late_task_and_a_start_after_allow_restart_is_s
         String::from_utf8_lossy(&allowed.stderr)
     );
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(
-            &harness.state_path.join(".ryeos/state")
-        )
-        .expect("read restart inhibition")
-        .is_none(),
+        common::restart_record::restart_inhibition_in(&harness.state_path)
+            .expect("read restart inhibition")
+            .is_none(),
         "allow-restart clears the record"
     );
 
@@ -2286,7 +2282,7 @@ async fn orderly_stop_with_a_runtime_request_in_flight_closes_clean_and_exits_0(
         "an orderly stop must not end in held custody\n--- daemon stderr ---\n{stderr}"
     );
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+        common::restart_record::restart_inhibition_in(&harness.state_path)
             .expect("read restart inhibition")
             .is_none(),
         "an orderly end must not inhibit restart"
@@ -2430,7 +2426,7 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         );
     }
     assert!(
-        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+        common::restart_record::restart_inhibition_in(&harness.state_path)
             .expect("read restart inhibition")
             .is_none(),
         "an orderly end must not inhibit restart"
