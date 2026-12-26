@@ -8434,7 +8434,7 @@ fn kill_and_prove_group_dead(identity: &process::ExecutionProcessIdentity) -> bo
 
 async fn drain_running_threads(state: &AppState, latch: &DrainLatch) -> DrainOutcome {
     tracing::info!(
-        live = %state.state_tasks().live_label_summary(16),
+        live = %state.state_tasks.live_label_summary(16),
         "state tasks live as the drain begins"
     );
     let mut mode = latch.mode();
