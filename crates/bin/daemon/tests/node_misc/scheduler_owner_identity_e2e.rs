@@ -511,6 +511,34 @@ async fn a_scope_own_key_registers_its_own_schedule_and_not_over_anothers() {
         false
     );
 
+    // A scope-own caller reads the next fire times of its own schedule: the
+    // times are strictly increasing and no more than the count asked for.
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/next_fires",
+        json!({"schedule_id": own_id, "count": 3}),
+    )
+    .await;
+    let own_fires = result(
+        status,
+        &body,
+        "scheduler.next_fires of R's own schedule as R",
+    )["next_fires"]
+        .as_array()
+        .expect("next_fires is a list")
+        .clone();
+    assert!(
+        !own_fires.is_empty() && own_fires.len() <= 3,
+        "R reads fires of its own schedule: {own_fires:?}"
+    );
+    assert!(
+        own_fires
+            .windows(2)
+            .all(|pair| pair[0].as_i64() < pair[1].as_i64()),
+        "{own_fires:?}"
+    );
+
     let (status, body) = call(
         &w,
         &w.r,

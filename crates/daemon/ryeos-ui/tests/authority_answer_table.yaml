@@ -6693,7 +6693,7 @@ rows:
   differs: true
   why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+  not_reached: 'the handler''s owner filter, `owner_filter::require_seat_owns` on the schedule''s owner (the service gate has already judged the caller''s scope at that owner), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/explain
   gap: none
@@ -6812,7 +6812,7 @@ rows:
   differs: true
   why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+  not_reached: 'the handler''s owner filter, `owner_filter::require_seat_owns` on the schedule''s owner (the service gate has already judged the caller''s scope at that owner), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/pause
   gap: none
@@ -6843,7 +6843,7 @@ rows:
   differs: true
   why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+  not_reached: 'the handler''s owner filter, `owner_filter::require_seat_owns` on the schedule''s owner (the service gate has already judged the caller''s scope at that owner), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/reauthorize
   gap: none
@@ -6874,7 +6874,7 @@ rows:
   differs: true
   why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+  not_reached: 'the handler''s owner filter, `owner_filter::require_seat_owns` on the schedule''s owner (the service gate has already judged the caller''s scope at that owner), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/register
   gap: none
@@ -6934,7 +6934,7 @@ rows:
   differs: true
   why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
   changes_with: AR-17
-  not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
+  not_reached: 'the handler''s owner filter, `owner_filter::require_seat_owns` on the schedule''s owner (the service gate has already judged the caller''s scope at that owner), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/show_fires
   gap: none
