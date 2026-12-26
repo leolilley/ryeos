@@ -36,10 +36,12 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod act_lock;
+mod log_repair;
 mod recover;
 mod rotate;
 mod top_up;
 
+pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
 pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};

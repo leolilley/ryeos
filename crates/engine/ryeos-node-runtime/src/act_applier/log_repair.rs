@@ -1,0 +1,58 @@
+//! The authority log's repair through the one applier: under the act lock,
+//! the signer judged again by the one check, then the log truncated at the
+//! break the request names with its repair entry written there.
+
+use super::{ActRefusal, Admission, Applier, act_lock};
+use crate::authority_log::Envelope;
+use crate::authority_log::repair::{RepairExpect, RepairRefusal};
+
+/// A repair refused: by the judge, or by what the scan found.
+#[derive(Debug)]
+pub enum LogRepairRefusal {
+    Judged(ActRefusal),
+    Repair(RepairRefusal),
+}
+
+impl std::fmt::Display for LogRepairRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Judged(refusal) => write!(f, "{refusal}"),
+            Self::Repair(refusal) => write!(f, "{refusal}"),
+        }
+    }
+}
+
+impl std::error::Error for LogRepairRefusal {}
+
+impl Applier<'_> {
+    /// Repair the log as `expect` names, as the signer `admission` judges, by
+    /// the signer whose grant is `signer_key` at `signer_digest`, recording
+    /// `act` (the signed request it rests on) in the repair entry.
+    pub fn repair_log(
+        &self,
+        admission: Admission<'_>,
+        expect: &RepairExpect,
+        actor: crate::grant_body::PrincipalId,
+        signer_key: &str,
+        signer_digest: &str,
+        act: serde_json::Value,
+    ) -> Result<Envelope, LogRepairRefusal> {
+        self.held
+            .ensure_protects_app_root(self.app_root)
+            .map_err(|error| LogRepairRefusal::Judged(ActRefusal::Failed(error)))?;
+        let _held = act_lock::take(self.app_root)
+            .map_err(|error| LogRepairRefusal::Judged(ActRefusal::Failed(error)))?;
+        self.judge(&admission).map_err(LogRepairRefusal::Judged)?;
+        crate::authority_log::repair::repair(
+            self.app_root,
+            self.node_key,
+            expect,
+            actor,
+            signer_key,
+            signer_digest,
+            act,
+            self.now,
+        )
+        .map_err(LogRepairRefusal::Repair)
+    }
+}

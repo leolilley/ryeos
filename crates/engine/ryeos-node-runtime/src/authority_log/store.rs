@@ -16,7 +16,7 @@ use super::{
 use crate::state_lock::HeldStateLock;
 
 pub(super) const LOG_FILE: &str = "log.jsonl";
-const HEAD_FILE: &str = "head.json";
+pub(super) const HEAD_FILE: &str = "head.json";
 
 /// The envelope window a head states when the log has none to carry yet.
 /// An append and the repair at open carry the window the current head
@@ -55,6 +55,8 @@ impl AuthorityLog {
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
         let dir = authority_log_dir(app_root);
+        // A repair a crash interrupted is finished, or found not made, first.
+        super::repair::finish(&dir)?;
         let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         let records_no_roles = log.head.as_ref().is_some_and(|head| {
