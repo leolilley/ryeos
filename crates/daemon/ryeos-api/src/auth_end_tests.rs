@@ -160,3 +160,30 @@ fn past_the_data_period_the_grant_holds_nothing_and_is_refused_ended() {
         other => panic!("expected grant_ended, got {other:?}"),
     }
 }
+
+/// A role in the node's own space counts at the request only as the node's
+/// authority log records it: an older copy the node also signed, put back
+/// while it runs, refuses the request that names the role.
+#[test]
+fn a_request_naming_a_node_role_put_back_from_an_older_copy_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
+    plant_member_and_leaver(&state);
+    let file = state
+        .config
+        .app_root
+        .join(ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR)
+        .join("member.yaml");
+    let older = std::fs::read(&file).unwrap();
+    plant_role(&state, "member", " []", 30, "reader");
+    let key = Ed25519SigningKey::from_seed(&[134u8; 32]);
+    let fp = grant_ended(&state, &key, None);
+    send(&state, &key, &fp, "nonce-logged").unwrap();
+    std::fs::write(&file, older).unwrap();
+    match send(&state, &key, &fp, "nonce-put-back") {
+        Err(RequestAuthError::Role(refusal)) => {
+            assert_eq!(refusal.code(), "node_space_role_not_logged", "{refusal}")
+        }
+        other => panic!("expected the role refused, got {other:?}"),
+    }
+}

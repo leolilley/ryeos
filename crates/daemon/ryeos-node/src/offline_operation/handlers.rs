@@ -2481,15 +2481,18 @@ pub(super) fn bundle_replace(ctx: &HandlerContext<'_>) -> Result<Value> {
         }
     };
     let before = registration_digest()?;
-    let mut result = ctx.host.replace_bundle(super::host::BundleReplace {
-        app_root: ctx.app_root,
-        state_lock: ctx.state_lock,
-        node: ctx.node,
-        name: &arguments.name,
-        archive: ctx.inputs.require("archive")?,
-        preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
-    })?;
-    super::bundle_admission::admit_installed(ctx, &arguments.name)?;
+    let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
+    let mut result = {
+        ctx.host.replace_bundle(super::host::BundleReplace {
+            app_root: ctx.app_root,
+            state_lock: ctx.state_lock,
+            node: ctx.node,
+            name: &arguments.name,
+            archive: ctx.inputs.require("archive")?,
+            preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
+            admission: installer.admission(),
+        })?
+    };
     // The registration digests before and after, so a receipt reader sees
     // what was replaced without re-deriving it.
     let after = registration_digest()?;

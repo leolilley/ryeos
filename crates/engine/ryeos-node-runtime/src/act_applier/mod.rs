@@ -18,7 +18,8 @@
 //!
 //! Each act states how it is admitted ([`Admission`]). A stopped-node act is
 //! judged by the one check as a stopped-node read. A key's first contact is
-//! admitted by the running node under its signed open role. The node's genesis is
+//! admitted by the running node under its signed open role. A live act is
+//! judged by the gate's record of the call, judged again ([`LiveAct`]). The node's genesis is
 //! admitted only on a node whose first run has not completed. A retention
 //! checkpoint ([`Applier::checkpoint`]) judges nothing: maintenance admits
 //! the trim that writes it, and it changes no grant, role or policy.
@@ -36,11 +37,13 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod act_lock;
+mod live;
 mod log_repair;
 mod recover;
 mod rotate;
 mod top_up;
 
+pub use live::{LiveAct, LiveHolding, LiveHoldings};
 pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
 pub use rotate::{GrantRotation, ROTATE_KIND};
@@ -54,6 +57,14 @@ pub const GRANT_ISSUE_KIND: &str = "grant_issue";
 
 /// The kind of a log entry that ends a grant.
 pub const GRANT_WITHDRAW_KIND: &str = "grant_withdraw";
+
+/// The kind of a log entry that renews a grant: its file is replaced by one
+/// with a later expiry.
+pub const GRANT_RENEW_KIND: &str = "grant_renew";
+
+/// The kind of a log entry that ends a grant early, keeping its file as the
+/// record that it ended.
+pub const GRANT_END_KIND: &str = "grant_end";
 
 /// The file a node's first run completes by writing; genesis is admitted
 /// only before it exists.
@@ -83,6 +94,9 @@ pub enum Admission<'a> {
     /// admitted the caller's grant for the operation's capability before the
     /// handler ran, so the applier judges nothing more.
     Gated,
+    /// The caller of a live service, as its handler context recorded the
+    /// call: judged again by the applier ([`LiveAct`]).
+    Live(LiveAct<'a>),
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -265,17 +279,19 @@ impl Applier<'_> {
         // The act is judged and written under one lock, so what it was
         // judged on is what holds when it is written.
         let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
-        self.judge(&admission)?;
+        let mut acts = acts;
+        self.judge(&admission, &mut acts)?;
         let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
             .collect()
     }
 
-    fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
+    fn judge(&self, admission: &Admission<'_>, acts: &mut [Act]) -> Result<(), ActRefusal> {
         match admission {
             // The one service gate judged the caller's grant before the handler ran.
             Admission::Gated => Ok(()),
+            Admission::Live(live) => live::judge(live, acts),
             Admission::Offline {
                 authorized_keys_dir,
                 node,
@@ -476,9 +492,10 @@ impl Applier<'_> {
     }
 
     /// The node's genesis entries, `bodies` in order. Admitted only before
-    /// the node's first run completes, into an empty log or the start of
-    /// these same entries that a crashed first run left; it appends what
-    /// is missing.
+    /// the node's first run completes, into an empty log, the start of these
+    /// same entries that a crashed first run left, or all of them followed by
+    /// the acts the same run applied after them (a bundle's admission); it
+    /// appends what is missing and nothing when none is.
     pub fn genesis(&self, bodies: Vec<Body>) -> Result<(), ActRefusal> {
         let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         if init_completion_path(self.app_root).exists() {
@@ -488,15 +505,12 @@ impl Applier<'_> {
         }
         let mut log = self.open_settled()?;
         let held = log.entries().len();
-        let is_prefix = held <= bodies.len()
-            && log.entries().iter().zip(&bodies).all(|(entry, want)| {
-                entry.envelope.kind == GENESIS_GRANT_KIND
-                    && entry.body.as_ref().is_some_and(|body| {
-                        body.subject == want.subject
-                            && body.act == want.act
-                            && body.after == want.after
-                    })
-            });
+        let is_prefix = log.entries().iter().zip(&bodies).all(|(entry, want)| {
+            entry.envelope.kind == GENESIS_GRANT_KIND
+                && entry.body.as_ref().is_some_and(|body| {
+                    body.subject == want.subject && body.act == want.act && body.after == want.after
+                })
+        });
         if !is_prefix {
             return Err(ActRefusal::Genesis(format!(
                 "authority_log_genesis_mismatch: the authority log holds {held} entries that \

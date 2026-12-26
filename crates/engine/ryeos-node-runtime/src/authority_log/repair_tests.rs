@@ -323,3 +323,36 @@ fn a_head_that_does_not_read_keeps_its_cause_and_a_missing_head_is_named() {
         "the cause is kept: {unreadable}"
     );
 }
+
+#[test]
+fn only_a_signed_stopped_node_request_is_judged_for_a_repair() {
+    let node = node();
+    planted(&node, 0);
+    break_at(&node, 4);
+    let expect = expect_of(&node);
+    let before = stored(&node);
+    let refused = crate::act_applier::Applier {
+        app_root: &node.root,
+        held: &node.lock,
+        node_key: &node.key,
+        retention: Some(&RETENTION),
+        now: 100,
+    }
+    .repair_log(
+        crate::act_applier::Admission::Gated,
+        &expect,
+        actor(),
+        SIGNER,
+        &digest(9),
+        "the request",
+        serde_json::json!({}),
+    )
+    .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("authority_log_repair_offline_only"),
+        "{refused}"
+    );
+    assert_eq!(stored(&node), before, "a refused repair changes nothing");
+}

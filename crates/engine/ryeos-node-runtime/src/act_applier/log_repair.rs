@@ -46,7 +46,17 @@ impl Applier<'_> {
             .map_err(|error| LogRepairRefusal::Judged(ActRefusal::Failed(error)))?;
         let _held = act_lock::take(self.app_root)
             .map_err(|error| LogRepairRefusal::Judged(ActRefusal::Failed(error)))?;
-        self.judge(&admission).map_err(LogRepairRefusal::Judged)?;
+        // The repair is a stopped-node act: only a signed offline request
+        // is judged for it, by the one check for its exact scope.
+        if !matches!(admission, Admission::Offline { .. }) {
+            return Err(LogRepairRefusal::Judged(ActRefusal::Refused {
+                code: "authority_log_repair_offline_only",
+                detail: "the authority log is repaired only by a signed stopped-node request"
+                    .to_owned(),
+            }));
+        }
+        self.judge(&admission, &mut [])
+            .map_err(LogRepairRefusal::Judged)?;
         if let Some(made) = crate::authority_log::repair::recorded(self.app_root, request_digest)
             .map_err(|error| {
                 LogRepairRefusal::Repair(crate::authority_log::repair::RepairRefusal::Failed(

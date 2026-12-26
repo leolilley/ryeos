@@ -35,6 +35,9 @@ use ryeos_state::objects::{
 mod custody;
 #[cfg(test)]
 mod guest_relay_loopback_tests;
+mod program_check;
+#[cfg(test)]
+mod program_check_tests;
 mod program_refusal;
 
 use super::external_structured_session_relay::{
@@ -1107,6 +1110,7 @@ pub(crate) fn classify_prepared_session_admission_error(
     super::external_content::classify_quarantined_large_object(error)
         .or_else(|| classify_executor_identity_refusal(error))
         .or_else(|| program_refusal::classify_missing_program(error))
+        .or_else(|| program_refusal::classify_unrunnable_program(error))
 }
 
 /// The stable code of a launch refused because a worker executable's bytes or
@@ -2320,6 +2324,14 @@ fn admit_session_capsule(
             .intersect(outer_network_authority_ceiling),
         outer_resource_authority_ceiling,
     );
+    program_check::refuse_unrunnable_program(
+        plan.verified_program(),
+        session
+            .workspace_authority
+            .filesystem_ceiling()
+            .intersect(outer_filesystem_authority_ceiling),
+        environment,
+    )?;
     engine
         .admit_execution_target(
             plan.target_requirement(),

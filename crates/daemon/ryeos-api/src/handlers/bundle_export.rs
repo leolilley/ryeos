@@ -38,7 +38,7 @@ pub struct Request {
 
 pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value, HandlerError> {
     // Validate bundle name.
-    super::bundle_install::validate_name(&req.bundle_name)
+    ryeos_node::bundle_install::validate_name(&req.bundle_name)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
 
     // Find the bundle path from node config.
@@ -152,7 +152,7 @@ pub(crate) fn exported_blob_hashes(
     {
         return Ok(hashes.clone());
     }
-    super::bundle_install::validate_name(bundle_name)?;
+    ryeos_node::bundle_install::validate_name(bundle_name)?;
     let bundle_path = state
         .node_config
         .bundles
