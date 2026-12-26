@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T12:22:57Z:51d5c66ea7d9baa1dad3410bbd0d03b87c12f3bf0435cff46d14adc743674c34:ed25519.szfYUqUfudDKVOAabV1Yaw0XT66Weca4WSi2rQF0KpZotovZ12RtcOMaYJfdmsi6h6RUxC6sAP/kSxKih1RXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T19:07:07Z:eec554a8d7e62b44d7ad2ef011ad97ee29b189f37c43099dfc8d7a4017e37c77:ed25519.JTlnd2DjYu1+0hBIdRuBvnnIZUv6NUqUnLBgVcuwjGD/cW4ATIKC4OxVa1uzHTyYOQFFee2qbtyJV2EJ8DPjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -727,8 +727,8 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} must hold only [tests.<binary>], [full_ci.<suite>], [authority], [readers] and [merge_gate] tables")
     out: dict[str, dict] = {}
     for name, entry in tests.items():
-        if not isinstance(entry, dict) or not set(entry) <= {"paths", "authority", "bundle_set", "isolation", "synthetic_bins"}:
-            raise ValueError(f"[tests.{name}] may have `paths`, `authority`, `bundle_set`, `isolation` and `synthetic_bins`, nothing else (`covers` is gone: every test is selected by the daemon's whole closure)")
+        if not isinstance(entry, dict) or not set(entry) <= {"paths", "authority", "bundle_set", "isolation", "synthetic_bins", "cli_bin"}:
+            raise ValueError(f"[tests.{name}] may have `paths`, `authority`, `bundle_set`, `isolation`, `synthetic_bins` and `cli_bin`, nothing else (`covers` is gone: every test is selected by the daemon's whole closure)")
         lists = {}
         for key in ("paths",):
             value = entry.get(key, [])
@@ -746,9 +746,12 @@ def load_e2e_coverage(root: Path) -> dict[str, dict]:
             raise ValueError(f"[tests.{name}].isolation must be one of {sorted(E2E_ISOLATIONS)}")
         if "synthetic_bins" in entry and entry["synthetic_bins"] is not True:
             raise ValueError(f"[tests.{name}].synthetic_bins must be true when present")
+        if "cli_bin" in entry and entry["cli_bin"] is not True:
+            raise ValueError(f"[tests.{name}].cli_bin must be true when present")
         lists["bundle_set"] = bundle_set
         lists["isolation"] = isolation
         lists["synthetic_bins"] = entry.get("synthetic_bins") is True
+        lists["cli_bin"] = entry.get("cli_bin") is True
         out[name] = lists
     return out
 
@@ -774,7 +777,8 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
     in the ordinary e2e shards: it runs in a job that populates that bundle set
     (development when unnamed) and, for isolation "process_scope", in the
     process-scope e2e job, which provides the per-scope contract. A group holding
-    a test whose entry says `synthetic_bins = true` carries that flag.
+    a test whose entry says `synthetic_bins = true` or `cli_bin = true` carries that
+    flag.
     """
     groups: dict[tuple[str, str], list[str]] = {}
     for name in sorted(names):
@@ -789,6 +793,9 @@ def routed_groups(coverage: dict[str, dict], names: list[str]) -> list[dict]:
         if any(coverage[n].get("synthetic_bins") for n in t):
             # The routed job builds the synthetic fixture executables first.
             group["synthetic_bins"] = True
+        if any(coverage[n].get("cli_bin") for n in t):
+            # The routed job builds the ryeos CLI the tests run as an operator.
+            group["cli_bin"] = True
         out.append(group)
     return out
 
@@ -1143,6 +1150,26 @@ def support_files(root: Path, declaring: Path, text: str) -> list[Path]:
     return [f for f in ((declaring.parent / rel).resolve() for rel in PATH_ATTRIBUTE.findall(text)) if f.is_file()]
 
 
+CLI_BINARY_TOKENS = ("ryeos_binary(", "RYEOS_TEST_CLI_BINARY")
+
+
+def names_prepared_cli(root: Path, path: Path) -> bool:
+    """Whether a test file, or a file a `#[path]` attribute loads from it (transitively), runs the
+    prepared ryeos CLI."""
+    seen: set[Path] = set()
+    queue = [path]
+    while queue:
+        f = queue.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        text = f.read_text()
+        if any(token in text for token in CLI_BINARY_TOKENS):
+            return True
+        queue += support_files(root, f, text)
+    return False
+
+
 def test_sources(root: Path) -> dict[str, str]:
     """Each daemon test's source: its own file, plus the body of every function it calls
     (transitively) that is defined in the same file, the family's other modules, a file a
@@ -1389,6 +1416,8 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
                 faults.append(f"[tests.{name}] names bundle_set or isolation but is a module of family {layout[name]}: a routed test must be its own binary")
             if sets is not None and entry["bundle_set"] is not None and entry["bundle_set"] not in sets:
                 faults.append(f"[tests.{name}].bundle_set {entry['bundle_set']!r} is not a set {BUNDLE_SETS} defines")
+            if not entry["cli_bin"] and names_prepared_cli(top, tests_dir / f"{name}.rs"):
+                faults.append(f"[tests.{name}] runs the prepared ryeos CLI but its entry lacks `cli_bin = true`, so the routed job would not build it")
     for name in sorted(set(coverage) - names):
         faults.append(f"[tests.{name}] names no test file (expected tests/{name}.rs or a family module {name})")
     files = [f for f in git(root, "ls-files", "-z").decode().split("\0") if f]
