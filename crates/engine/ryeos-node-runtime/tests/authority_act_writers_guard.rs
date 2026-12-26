@@ -157,6 +157,10 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
         "a test tampers with a bundle's role; no product write",
     ),
     (
+        "crates/daemon/ryeos-node/src/init/bundle_judge.rs",
+        "names the role files a source bundle holds to choose the bundles installed before genesis; reads only",
+    ),
+    (
         "crates/daemon/ryeos-node/src/init/genesis.rs",
         "reads an installed bundle's role at genesis; writes nothing",
     ),
