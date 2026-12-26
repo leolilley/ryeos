@@ -95,7 +95,7 @@ fn help_without_an_install_lists_built_ins_and_a_note() {
         );
     }
     let output = run_help(&ryeos_binary(), &sandbox.home, None, &["help"]);
-    assert!(text(&output.stdout).contains("node reissue-registrations"));
+    assert!(text(&output.stdout).contains("node reset replay-indexes"));
 }
 
 #[test]

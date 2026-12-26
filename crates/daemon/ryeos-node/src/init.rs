@@ -72,7 +72,6 @@ pub mod first_holder_top_up;
 pub mod genesis;
 mod policy_profile_identity;
 mod profile_defaults;
-pub mod reissue_completion;
 mod rollback;
 pub(crate) mod root_judgement;
 pub mod update_completion;
@@ -8627,8 +8626,6 @@ mod tests {
         KeyRoot,
         /// A root sealed under a request the operator signed.
         RequestRoot,
-        /// A registrations re-issue successor over a key root.
-        ReissueHead,
     }
 
     /// Init, make the completion `latest`, run an operator rotation up to the
@@ -8662,9 +8659,10 @@ mod tests {
             // Judged against the completion in force, as every request is.
             body.precondition.insert(
                 crate::offline_operation::facts::FACT_INIT_COMPLETION.to_owned(),
-                crate::init::reissue_completion::head_digest(&state)
-                    .unwrap()
-                    .expect("the node has a completion"),
+                lillux::sha256_hex(
+                    &std::fs::read(crate::init::init_completion_path(&state))
+                        .expect("the node has a completion"),
+                ),
             );
             SignedRequest::sign(body, &operator).unwrap()
         };
@@ -8682,45 +8680,6 @@ mod tests {
                     None,
                 )
                 .unwrap();
-            }
-            Latest::ReissueHead => {
-                let request =
-                    request_by_operator(crate::init::reissue_completion::REISSUE_OPERATION);
-                let log = ryeos_node_runtime::authority_log::AuthorityLog::open_read(
-                    &state,
-                    &node_key.public_key(),
-                )
-                .unwrap();
-                let (seq, envelope_hash) = log.grant_position(&grant_digest).unwrap().unwrap();
-                let mut digests = read_sealed_completion(&state)
-                    .unwrap()
-                    .unwrap()
-                    .document
-                    .body
-                    .registration_digests;
-                let first = digests.keys().next().cloned().expect("a registration");
-                digests.insert(first, "f".repeat(64));
-                let successor = crate::init::reissue_completion::prepare_reissue_completion(
-                    &state,
-                    &node_key,
-                    &request,
-                    digests,
-                    crate::init::reissue_completion::SignerProof {
-                        public_key: operator.public_key().to_tagged_string(),
-                        grant_position: crate::init::update_proof::GrantPosition {
-                            seq,
-                            envelope_hash,
-                        },
-                    },
-                )
-                .unwrap()
-                .expect("the digests differ from the head's");
-                crate::init::reissue_completion::stage_reissue_successor(&state, &successor)
-                    .unwrap();
-                crate::init::reissue_completion::publish_reissue_successor(&state, &successor)
-                    .unwrap();
-                read_sealed_completion(&state)
-                    .expect("the chain with a re-issue head reads before the rotation");
             }
         }
         let prepared = crate::key_rotation::prepare_rotation_stating(
@@ -8794,12 +8753,6 @@ mod tests {
     fn an_operator_rotation_killed_after_the_grant_moved_is_finished_by_a_rerun_over_a_request_root()
      {
         killed_rotation_is_finished_by_its_rerun(Latest::RequestRoot);
-    }
-
-    #[test]
-    fn an_operator_rotation_killed_after_the_grant_moved_is_finished_by_a_rerun_over_a_reissue_head()
-     {
-        killed_rotation_is_finished_by_its_rerun(Latest::ReissueHead);
     }
 
     #[test]

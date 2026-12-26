@@ -5,8 +5,8 @@
 //! so the daemon and the CLI can refuse a root that has only the old one.
 //! Nothing here renames it: the owner renames the directory by hand. A node's
 //! bundle registrations name paths under it, so a node then runs
-//! `ryeos node reissue-registrations`; ryeos itself never renames or reads the
-//! old directory.
+//! `ryeos init`, which installs its bundles again under the new name; ryeos
+//! itself never renames or reads the old directory.
 
 use std::path::Path;
 
@@ -28,7 +28,7 @@ impl std::fmt::Display for ControlDirectorySuperseded {
         write!(
             f,
             "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; ryeos reads only {}/ and never renames it. \
-             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself; on a node, then run `ryeos node reissue-registrations --confirm`",
+             Rename {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself; on a node, then run `ryeos init`",
             Self::CODE,
             self.root.display(),
             crate::AI_DIR,

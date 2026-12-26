@@ -34,7 +34,6 @@ node backup create
 node backup verify
 node reset accounting-ledger
 node reset replay-indexes
-node reissue-registrations
 node reset external-content-bindings
 node reset bundle-events
 node large-objects purge-quarantine

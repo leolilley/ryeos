@@ -20,7 +20,6 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
-//!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined
@@ -108,11 +107,6 @@ pub struct LocalCommandDescriptor {
 
 const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
-        tokens: &["node", "reissue-registrations"],
-        summary: "Re-point bundle registrations at the .ryeos control directory",
-        category: "maintenance",
-    },
-    LocalCommandDescriptor {
         tokens: &["help"],
         summary: "Open the compact TTY help screen",
         category: "meta",
@@ -131,27 +125,6 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
 
 pub fn local_command_descriptors() -> &'static [LocalCommandDescriptor] {
     LOCAL_COMMANDS
-}
-
-/// Returns `Ok(true)` if the argv was handled by a lifecycle command, `Ok(false)`
-/// if no lifecycle command matched.
-///
-/// Errors from a matched lifecycle command propagate as `CliError::Local`.
-pub async fn try_dispatch(
-    argv: &[String],
-    console: &crate::tty::Console,
-) -> Result<bool, CliError> {
-    if argv.is_empty() {
-        return Ok(false);
-    }
-    match (argv[0].as_str(), argv.get(1).map(String::as_str)) {
-        ("node", Some("reissue-registrations")) => {
-            crate::reissue_registrations_command::run(&argv[2..], console)
-                .map_err(map_local_err)?;
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
 }
 
 #[derive(Parser, Debug)]

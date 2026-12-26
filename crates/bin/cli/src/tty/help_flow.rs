@@ -907,10 +907,6 @@ fn local_detail(tokens: &str, description: &str) -> String {
             "ryeos node reset replay-indexes --confirm [--app-root <DIR>]",
             "--confirm         confirm replay-index retirement\n--app-root <DIR>  application root",
         ),
-        "node reissue-registrations" => (
-            "ryeos node reissue-registrations [--dry-run | --confirm] [--app-root <DIR>]",
-            "--dry-run         report without writing\n--confirm         confirm the registrations are re-signed\n--app-root <DIR>  application root",
-        ),
         "node reset external-content-bindings" => (
             "ryeos node reset external-content-bindings [--dry-run | --confirm] [--app-root <DIR>]",
             "--dry-run         report without mutation\n--confirm         confirm binding retirement\n--app-root <DIR>  application root",

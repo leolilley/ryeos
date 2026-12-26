@@ -33,7 +33,6 @@ pub mod offline_operation;
 pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
-pub mod registrations_reissue;
 mod signed_chain;
 pub mod signer_grants;
 pub mod start;

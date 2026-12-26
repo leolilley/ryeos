@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::init::update_proof::{PREPARED_SCHEMA, PreparedAttestationBody, sign_prepared};
 use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
+use crate::offline_operation::facts::FACT_INIT_COMPLETION;
 
 fn key(seed: u8) -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[seed; 32])
@@ -889,10 +890,7 @@ fn an_operation_off_the_list_cannot_authorize_a_successor_and_the_list_is_one() 
     let refused = judged_with(&k, &pred, &link, &position_holds).unwrap_err();
     assert_eq!(refused.code(), "completion_successor_request_invalid");
     let operations: Vec<&str> = SUCCESSORS.iter().map(|entry| entry.operation).collect();
-    assert_eq!(
-        operations,
-        [applied_update::UPDATE_OPERATION, REISSUE_OPERATION]
-    );
+    assert_eq!(operations, [applied_update::UPDATE_OPERATION]);
 }
 
 #[test]
@@ -912,7 +910,7 @@ const GOLDEN_ROOT: &str = "3d7231972e79c77dd78c44fc58a4b8b5a5f4cea20bdc0f3d183a3
 
 mod pin;
 mod publish;
-mod reissue;
+mod read_back;
 
 #[test]
 fn a_chain_that_does_not_hold_refuses_the_start_through_the_boot_check() {

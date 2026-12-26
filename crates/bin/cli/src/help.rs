@@ -1155,11 +1155,6 @@ fn resolve_effective_help(
 fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Document {
     let command = command_tokens.join(" ");
     let (title, description, usage) = match command.as_str() {
-        "node reissue-registrations" => (
-            "ryeos node reissue-registrations",
-            "Re-point bundle registrations at the .ryeos control directory",
-            "ryeos node reissue-registrations [--dry-run | --confirm] [--json] [--app-root <DIR>]",
-        ),
         "execute" => (
             "ryeos execute",
             "Universal escape hatch",

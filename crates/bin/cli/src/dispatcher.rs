@@ -10,7 +10,6 @@ use ryeos_runtime::{
 };
 
 use crate::error::CliError;
-use crate::lifecycle_commands;
 use crate::presenter::Presenter;
 
 /// CLI struct for clap argument parsing.
@@ -207,10 +206,6 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     //      ryeos setup                      — configure provider/model state
     //      ryeos start/stop                 — manage the local daemon
     //      ryeos node status                — inspect lifecycle state
-    if lifecycle_commands::try_dispatch(&cli.rest, console).await? {
-        return Ok(());
-    }
-
     // With no node (no `<app_root>/.ryeos/node`), a command runs from the
     // installed package's verified command items or is refused there; with a
     // node, the node's own registry below is the only path.
