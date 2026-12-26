@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-26T08:27:02Z:5c30ab96b3b7fdd2fd7818006f2712aea638746b35d5b34bd239104c7fa31dbc:ed25519.5UM5mxHbf+xkSwOghp4v4icl7g9fDWTBEHuo4V5kAXGGA+m170ZfqJA6bawwnSJh1EZnpzMCOffgP9wigv4/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T09:08:46Z:b66b75bfd44a4ef8b5af6a0adcd6a3f65fd800f12e7453f5532b6e9b9d1b1051:ed25519.95YHY7qIdvJnIY7oFkY9luB4KGnWKIpKYU4YYQhXunQaDRIjGkHxZNjulgW/elyM1+ZQbSzE5lfQx/AM31qWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -105,9 +105,15 @@ note "node 1 pinned node 2 as $remote from its signed descriptor"
 
 # Node 2 needs a role to name in a token; the token's direct scopes carry
 # what each claim is for.
+# The role file is written on node 2 stopped and put in its authority log by
+# the operator's edit line, as a start of that node takes it.
+work2="${NODE_PROOF_2_WORK:-$(cd "$root2/.." && pwd)}"
+"$here/../lib/node-stop.sh" --work "$work2" >&2 || die "node 2 did not stop"
 app_root="$root2"
 member_role "$(cap publication/list)"
+log_member_role || die "node 2's member role could not be logged"
 app_root="$root1"
+"$here/../lib/node-start.sh" --work "$work2" >&2 || die "node 2 did not start again"
 on_ok "$root2" admission-token --class remote_node --role member --scopes "$attest" \
     --label proof-origin-node --ttl-secs 600
 cp "$work/out" "$work/node-token.json"
