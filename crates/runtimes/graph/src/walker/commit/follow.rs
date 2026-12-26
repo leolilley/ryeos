@@ -514,25 +514,28 @@ impl Walker {
     }
 }
 
-/// The typed failure for a refused follow handoff: the daemon's own code,
-/// message and retry flag when it refused, a fixed platform code when the
-/// handoff never reached it.
 /// The structured outcome of a follow the daemon refused before the parent
 /// suspended: its own code, as the outcome of a failed child carries it. The
 /// daemon never answers the handoff with an error once the parent's successor
 /// exists, so a classified answer is a refusal before the suspend. A failure
 /// that is not classified (a transport fault, the daemon's unclassified
-/// `request_failed`, a code that does not fit) ends the graph as before.
+/// `request_failed`, a code that does not fit) ends the graph as before, and
+/// so does a refusal the daemon marks retryable: that is a stop of the
+/// daemon (a planned shutdown, a busy store), not a verdict on the child, so
+/// it stays on the handoff failure path with its retry flag.
 fn refused_follow_outcome(error: &anyhow::Error) -> Option<Value> {
     use ryeos_runtime::envelope::{RuntimeResultStatus, status_outcome_kind};
     let Some(ryeos_runtime::callback::CallbackError::ActionFailed {
         code,
         message,
-        retryable: _,
+        retryable,
     }) = error.downcast_ref::<ryeos_runtime::callback::CallbackError>()
     else {
         return None;
     };
+    if *retryable {
+        return None;
+    }
     // `request_failed` is the daemon's answer to an error it did not classify:
     // a fault, not a refusal, so it ends the graph as it always has.
     if code == ryeos_runtime::callback::UNCLASSIFIED_CALLBACK_CODE
@@ -550,6 +553,9 @@ fn refused_follow_outcome(error: &anyhow::Error) -> Option<Value> {
     }))
 }
 
+/// The typed failure for a refused follow handoff: the daemon's own code,
+/// message and retry flag when it refused, a fixed platform code when the
+/// handoff never reached it.
 pub(in crate::walker) fn handoff_failure(error: &anyhow::Error) -> GraphFailure {
     match error.downcast_ref::<ryeos_runtime::callback::CallbackError>() {
         Some(ryeos_runtime::callback::CallbackError::ActionFailed {
@@ -575,3 +581,7 @@ pub(in crate::walker) fn handoff_failure(error: &anyhow::Error) -> GraphFailure 
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "follow_tests.rs"]
+mod tests;

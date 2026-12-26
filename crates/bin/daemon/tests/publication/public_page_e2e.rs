@@ -96,6 +96,16 @@ pub(crate) fn name_public_page_role(
     state_path: &Path,
     node: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
+    name_no_key_role(state_path, node, PUBLIC_PAGE_ROLE)
+}
+
+/// Name `role` as the role of a caller with no key, keeping the rest of the
+/// node's `caller_roles` section as it is.
+pub(crate) fn name_no_key_role(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    role: &str,
+) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/caller_roles.yaml");
     let mut section: serde_json::Value = match std::fs::read_to_string(&path) {
         Ok(text) => serde_yaml::from_str(
@@ -111,7 +121,7 @@ pub(crate) fn name_public_page_role(
             "unknown_key": {"token": null, "listed": null, "open": null},
         }),
     };
-    section["no_key"] = json!(PUBLIC_PAGE_ROLE);
+    section["no_key"] = json!(role);
     std::fs::write(
         path,
         lillux::signature::sign_content(&serde_yaml::to_string(&section)?, node, "#", None),
