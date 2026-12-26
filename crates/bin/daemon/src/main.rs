@@ -20,6 +20,7 @@ use ryeos_app::{kind_profiles, process, state, state_store};
 use ryeos_executor::executor as service_executor;
 use ryeos_node::lifecycle_marker;
 use ryeos_node_runtime::identity::NodeIdentity;
+use ryeos_node_runtime::startup_refusal::StartupRefused;
 use ryeos_node_runtime::state_lock;
 use ryeosd::config::{self, Cli, Config};
 #[cfg(feature = "scheduling")]
@@ -2817,6 +2818,13 @@ impl DaemonSelectedComposition {
                 "no lifecycle state directory to record the restart inhibition in"
             ),
         }
+        self.set_supervised_service_down(reason);
+    }
+
+    /// Set the host service down so its supervisor stops relaunching this
+    /// node, without signalling this process. The next explicit start sets it
+    /// up again.
+    fn set_supervised_service_down(&mut self, reason: &str) {
         let Some(app_root) = self.supervised_app_root.take() else {
             return;
         };
@@ -2834,6 +2842,19 @@ impl DaemonSelectedComposition {
             Err(error) => tracing::error!(reason, error = %format!("{error:#}"),
                 "could not set host service down before exit; the supervisor may restart this node"),
         }
+    }
+
+    /// A start refused for what a file says stops the supervisor and leaves
+    /// the next explicit start free: the failure is a fact about files a
+    /// person changes, so no persistent restart inhibition is recorded and
+    /// nothing but a fresh `ryeos start` is needed after the fix.
+    fn stop_supervisor_after_startup_refusal(&mut self, refusal: &StartupRefused) {
+        self.restart_inhibited = true;
+        tracing::warn!(
+            code = refusal.code(),
+            "start refused for what a file says; the host service is set down and the next start is free to retry"
+        );
+        self.set_supervised_service_down("startup_refused");
     }
 
     /// A capability floor refusal inhibits the restart at any stage. Native
@@ -2854,6 +2875,10 @@ impl DaemonSelectedComposition {
         // A capability floor refusal is a deterministic fact of this host and
         // policy, so it inhibits even before native bootstrap, where a start
         // spends nothing but would otherwise repeat the same refusal forever.
+        if let Some(refusal) = failure.and_then(StartupRefused::find) {
+            self.stop_supervisor_after_startup_refusal(refusal);
+            return;
+        }
         if let Some(refusal) =
             failure.and_then(ryeos_node::capability_report::CapabilityFloorRefused::find)
         {
@@ -3002,6 +3027,15 @@ impl DaemonSelectedComposition {
     fn close_root_admission(&self) {
         self.close_native_admission();
         let _ = self.root.close();
+    }
+
+    /// Record a startup failure with its full text as the exit's testimony
+    /// and hand the error back, so `ryeos start` and `ryeos node status` name
+    /// the cause of a refused start.
+    fn fail_startup(&mut self, error: anyhow::Error) -> anyhow::Error {
+        let detail = format!("{error:#}");
+        self.record_exit("startup_failed", Some(&detail), Some(&error));
+        error
     }
 
     /// `failure` is the error that ended the run, when there is one; it
@@ -4372,35 +4406,6 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&selected_app_root)?;
-    // The state lock proves no earlier incarnation is still writing, so a
-    // section a failed removal left in quarantine goes back under its own
-    // name now, before the first read of node configuration composes policy.
-    ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
-        .context("settle node-config quarantine leftovers before loading node config")?;
-    // Under the same lock and before anything reads grants, roles or
-    // policy: finish or drop what a crash left between an authority act's
-    // steps, so a logged revocation is in force from the first request,
-    // then judge any node-space file edited by hand while the node was
-    // stopped; an unsigned or unadmitted edit stops the start here.
-    let settled = ryeos_node::offline_operation::settle_authority_acts(
-        &selected_app_root,
-        composition
-            .process_state_lock
-            .as_ref()
-            .context("daemon state lock is absent")?,
-    )
-    .context("settle staged authority acts before the daemon serves")?;
-    for seq in settled.acts.finished {
-        eprintln!("authority act {seq}: finished after an interruption");
-    }
-    for edit in settled.edits {
-        eprintln!(
-            "authority act {}: took the edit of {} signed by {}",
-            edit.seq,
-            edit.file.display(),
-            edit.signer
-        );
-    }
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now
@@ -4425,6 +4430,45 @@ async fn run(
         lifecycle_started_at,
         launch_route,
     ));
+
+    // The state lock proves no earlier incarnation is still writing, so a
+    // section a failed removal left in quarantine goes back under its own
+    // name now, before the first read of node configuration composes policy.
+    if let Err(error) = ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root) {
+        return Err(composition.fail_startup(
+            error.context("settle node-config quarantine leftovers before loading node config"),
+        ));
+    }
+    // Under the same lock and before anything reads grants, roles or
+    // policy: finish or drop what a crash left between an authority act's
+    // steps, so a logged revocation is in force from the first request,
+    // then judge any node-space file edited by hand while the node was
+    // stopped; an unsigned or unadmitted edit stops the start here.
+    let settled = match ryeos_node::offline_operation::settle_authority_acts(
+        &selected_app_root,
+        composition
+            .process_state_lock
+            .as_ref()
+            .context("daemon state lock is absent")?,
+    ) {
+        Ok(settled) => settled,
+        Err(error) => {
+            return Err(composition.fail_startup(
+                error.context("settle staged authority acts before the daemon serves"),
+            ));
+        }
+    };
+    for seq in settled.acts.finished {
+        eprintln!("authority act {seq}: finished after an interruption");
+    }
+    for edit in settled.edits {
+        eprintln!(
+            "authority act {}: took the edit of {} signed by {}",
+            edit.seq,
+            edit.file.display(),
+            edit.signer
+        );
+    }
 
     let mut config = match Config::load(&config_sources) {
         Ok(config) => config,
@@ -10418,6 +10462,65 @@ mod selected_composition_tests {
                 .contains("requires accounting: fixture"),
             "{inhibition:?}"
         );
+    }
+
+    #[test]
+    fn a_start_refused_for_what_a_file_says_records_it_and_leaves_the_next_start_free() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let state_dir = composition
+            .lifecycle_exit
+            .as_ref()
+            .unwrap()
+            .state_dir
+            .clone();
+        let refused = anyhow::Error::new(StartupRefused::new(
+            "fixture_refused",
+            "fixture_refused: the role file differs from the log; sign an edit or restore it",
+        ))
+        .context("settle staged authority acts before the daemon serves");
+        let error = composition.fail_startup(refused);
+        // The failure is recorded as the exit, with the refusal's code and
+        // fix line in the text a status reads.
+        let Some(lifecycle_marker::LifecycleMarker::Exited {
+            reason,
+            error: text,
+            ..
+        }) = lifecycle_marker::read(&state_dir)
+        else {
+            panic!("a refused start records an exit")
+        };
+        assert_eq!(reason, "startup_failed");
+        let text = text.unwrap_or_default();
+        assert!(
+            text.contains("fixture_refused: the role file differs"),
+            "{text}"
+        );
+        assert!(text.contains("sign an edit or restore it"), "{text}");
+        assert!(StartupRefused::find(&error).is_some());
+        // The process exits with the status the supervisor never restarts on,
+        // but no restart inhibition is recorded: the next explicit start is
+        // not refused and needs no `allow-restart`.
+        assert!(composition.restart_inhibited);
+        assert!(
+            lifecycle_marker::read_restart_inhibition(&state_dir)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!state_dir.join("restart-inhibited.json").exists());
+        lifecycle_marker::require_restart_allowed(&state_dir)
+            .expect("a refused start leaves the next start free");
+    }
+
+    #[test]
+    fn a_failure_that_is_not_a_refusal_of_what_a_file_says_does_not_stop_the_supervisor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut composition, _attachment) = fixture(root.path());
+        let unreadable = anyhow::Error::new(std::io::Error::other("read failed"))
+            .context("settle staged authority acts before the daemon serves");
+        let error = composition.fail_startup(unreadable);
+        assert!(StartupRefused::find(&error).is_none());
+        assert!(!composition.restart_inhibited);
     }
 
     #[test]
