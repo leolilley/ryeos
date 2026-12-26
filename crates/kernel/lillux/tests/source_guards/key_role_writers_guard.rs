@@ -69,11 +69,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "create_authorized_key_toml_for_subject",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
-        "handle",
-        "create_authorized_key_toml",
-    ),
-    (
         "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
         "handle",
         "write_remote_pin",
@@ -183,11 +178,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "render_authorized_key_toml_for_subject",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/grant_file/end.rs",
-        "end_authorized_key_toml",
-        "render_ending_authorized_key_toml_for_subject",
-    ),
-    (
         "crates/engine/ryeos-node-runtime/src/grant_file/reconcile.rs",
         "plan_authorized_key_reconcile_locked",
         "render_authorized_key_toml_for_subject",
@@ -211,21 +201,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
         "write_authorized_remote_node_key_toml",
         "create_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
-        "renew_authorized_key_toml",
-        "render_ending_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "create_authorized_key_toml",
-        "render_authorized_key_toml_for_subject",
-    ),
-    (
-        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
-        "create_authorized_key_toml_for_subject",
-        "render_authorized_key_toml_for_subject",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
@@ -271,6 +246,36 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/tools/core-tools/src/actions/authorize.rs",
         "reconcile_client_grant",
         "reconcile_authorized_key_toml_scopes_for_subject",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/handlers/authorize_key.rs",
+        "handle",
+        "render_new_authorized_key_toml",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/end.rs",
+        "plan_end_authorized_key_toml",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/renew.rs",
+        "plan_renew_authorized_key_toml",
+        "render_ending_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml",
+        "create_authorized_key_toml_for_subject",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "create_authorized_key_toml_for_subject",
+        "render_new_authorized_key_toml",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/grant_file/write.rs",
+        "render_new_authorized_key_toml",
+        "render_authorized_key_toml_for_subject",
     ),
 ];
 

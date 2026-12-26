@@ -62,7 +62,38 @@ pub fn create_authorized_key_toml(
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<std::path::PathBuf> {
-    let signed = render_authorized_key_toml_for_subject(
+    create_authorized_key_toml_for_subject(
+        auth_dir,
+        fingerprint,
+        public_key_b64,
+        content,
+        created_at,
+        terms,
+        node_signing_key,
+        AuthorizedKeySubject::LocalClient,
+    )
+}
+
+/// The signed bytes of a new grant of any class, for a writer that creates
+/// it (none may stand in its place): what [`create_authorized_key_toml_for_subject`]
+/// publishes, and what a live act hands the act applier to write with its
+/// log entry. A remote subject's origin site must be canonical.
+pub fn render_new_authorized_key_toml(
+    fingerprint: &str,
+    public_key_b64: &str,
+    content: &GrantContent,
+    created_at: &str,
+    terms: &GrantTerms,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
+    subject: AuthorizedKeySubject<'_>,
+) -> Result<String> {
+    if let AuthorizedKeySubject::RemoteNode { origin_site_id }
+    | AuthorizedKeySubject::RemotePrincipal { origin_site_id } = subject
+    {
+        validate_canonical_site_id(origin_site_id)
+            .context("remote grant origin_site_id is not canonical")?;
+    }
+    render_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
         content,
@@ -70,13 +101,8 @@ pub fn create_authorized_key_toml(
         terms,
         node_signing_key,
         WildcardPolicy::Reject,
-        AuthorizedKeySubject::LocalClient,
-    )?;
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(&directory, fingerprint, signed.as_bytes(), Some(None))?;
-    Ok(auth_dir.join(format!("{fingerprint}.toml")))
+        subject,
+    )
 }
 
 /// Write a node-signed grant for a remote ryeos node. Unlike a normal client
@@ -118,20 +144,13 @@ pub fn create_authorized_key_toml_for_subject(
     node_signing_key: &lillux::crypto::Ed25519SigningKey,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<std::path::PathBuf> {
-    if let AuthorizedKeySubject::RemoteNode { origin_site_id }
-    | AuthorizedKeySubject::RemotePrincipal { origin_site_id } = subject
-    {
-        validate_canonical_site_id(origin_site_id)
-            .context("remote grant origin_site_id is not canonical")?;
-    }
-    let signed = render_authorized_key_toml_for_subject(
+    let signed = render_new_authorized_key_toml(
         fingerprint,
         public_key_b64,
         content,
         created_at,
         terms,
         node_signing_key,
-        WildcardPolicy::Reject,
         subject,
     )?;
     let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;

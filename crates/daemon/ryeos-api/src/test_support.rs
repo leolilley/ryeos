@@ -12,7 +12,10 @@
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
 pub mod dedicated_session_fixtures;
+pub mod gated;
 pub mod product_witness_fixtures;
+
+pub use gated::gated;
 
 use std::sync::Arc;
 
@@ -696,6 +699,89 @@ pub fn signed_request_context(
         lillux::sha256_hex(request),
     );
     principal.handler_context()
+}
+
+/// Write `key` a grant of `scopes` held by the identity the node's trust
+/// store resolves the key to, so what the key holds is judged live as that
+/// identity's (as `gated` calls are).
+pub fn grant_key(state: &AppState, key: &lillux::crypto::Ed25519SigningKey, scopes: &[&str]) {
+    use base64::Engine as _;
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint)
+        .expect("the key's identity")
+        .principal;
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint,
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            identity.clone(),
+            "granted-test",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(identity, "test-fixture"),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+    )
+    .expect("the key's grant");
+}
+
+/// Start the fixture node's authority log, as a node's genesis starts it:
+/// a live act appends under the window its first head states.
+/// The kinds of the node's authority log entries, oldest first.
+pub fn authority_log_kinds(state: &AppState) -> Vec<String> {
+    ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: None,
+        now: lillux::time::unix_secs_now(),
+    }
+    .entries()
+    .expect("read the authority log")
+    .into_iter()
+    .map(|entry| entry.envelope.kind)
+    .collect()
+}
+
+pub fn start_authority_log(state: &AppState) {
+    const RETENTION: ryeos_node_runtime::authority_log::trim::Retention =
+        ryeos_node_runtime::authority_log::trim::Retention {
+            body_retention_secs: 86_400,
+            envelope_retention_secs: 86_400,
+            max_bytes: 1 << 30,
+        };
+    let applier = ryeos_node_runtime::act_applier::Applier {
+        app_root: &state.config.app_root,
+        held: state.controller_lifetime.as_ref(),
+        node_key: state.identity.signing_key(),
+        retention: Some(&RETENTION),
+        now: lillux::time::unix_secs_now(),
+    };
+    if applier.head().expect("read the log head").is_none() {
+        applier
+            .apply(
+                ryeos_node_runtime::act_applier::Admission::Gated,
+                ryeos_node_runtime::act_applier::Act {
+                    kind: "test_fixture".to_owned(),
+                    actor: ryeos_node_runtime::grant_body::test_identity(),
+                    subject: None,
+                    act: serde_json::json!({}),
+                    writes: Vec::new(),
+                },
+            )
+            .expect("start the authority log");
+    }
 }
 
 /// Put the node-space role file `name` with `text` as a logged act, so the

@@ -162,9 +162,8 @@ pub async fn handle(
     let custody =
         super::grant_terms::receiver_custody(&state, &fingerprint, &carried, req.custody)?;
 
-    // 8. Create the authorized-key TOML. Online delegation is deliberately
-    // create-only: an API caller may not replace or reclassify an existing
-    // local-client, remote-node, remote-principal, or bootstrap grant.
+    // 8. Create the authorized-key TOML, written with its authority log
+    //    entry as the caller's act.
     let now = lillux::time::iso8601_now();
     let mut issued = super::grant_terms::caller_passed_on(&state, &ctx)?;
     if let Some(custody) = custody {
@@ -178,17 +177,27 @@ pub async fn handle(
         issued,
     )?;
     let holder = super::grant_terms::identity_of(&state, &fingerprint)?;
-    // Grants live where the authenticator reads them.
-    let auth_dir = state.config.authorized_keys_dir.clone();
-
-    let _path = ryeos_node_runtime::identity::create_authorized_key_toml(
-        &auth_dir,
+    // Grants live where the authenticator reads them. Online delegation is
+    // create-only: an API caller may not replace or reclassify an existing
+    // local-client, remote-node, remote-principal or bootstrap grant.
+    if state
+        .config
+        .authorized_keys_dir
+        .join(format!("{fingerprint}.toml"))
+        .exists()
+    {
+        return Err(HandlerError::Conflict(
+            "authorized-key fingerprint already exists; online replacement and reclassification are forbidden"
+                .to_string(),
+        ));
+    }
+    let signed = ryeos_node_runtime::identity::render_new_authorized_key_toml(
         &fingerprint,
         &key_b64,
         &ryeos_node_runtime::identity::GrantContent {
             conditions: carried,
             ..ryeos_node_runtime::identity::GrantContent::direct_any(
-                holder,
+                holder.clone(),
                 req.label.as_str(),
                 &normalized,
             )
@@ -196,20 +205,28 @@ pub async fn handle(
         &now,
         &terms,
         state.identity.signing_key(),
+        ryeos_node_runtime::identity::AuthorizedKeySubject::LocalClient,
     )
-    .map_err(|e| {
-        if matches!(
-            e.downcast_ref::<ryeos_node_runtime::identity::AuthorizedKeyCreateError>(),
-            Some(ryeos_node_runtime::identity::AuthorizedKeyCreateError::AlreadyExists)
-        ) {
-            HandlerError::Conflict(
-                "authorized-key fingerprint already exists; online replacement and reclassification are forbidden"
-                    .to_string(),
-            )
-        } else {
-            HandlerError::Internal(format!("{e:#}"))
-        }
-    })?;
+    .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+    super::grant_acts::apply(
+        &state,
+        &ctx,
+        ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND,
+        Some(holder),
+        serde_json::json!({
+            "service": "identity/authorize-key",
+            "key": format!("fp:{fingerprint}"),
+            "scopes": normalized,
+            "expires_at": super::grant_acts::expiry_value(terms.expires_at),
+            "grant_digest": lillux::cas::sha256_hex(signed.as_bytes()),
+        }),
+        super::grant_acts::GrantWrite {
+            fingerprint: fingerprint.clone(),
+            bytes: signed.into_bytes(),
+            replaces: None,
+        },
+    )
+    .await?;
 
     let response = Response {
         fingerprint,
@@ -399,12 +416,59 @@ mod tests {
     fn caller(state: &AppState, scope: &str) -> HandlerContext {
         let ryeos_node_runtime::identity::Issuance { key, .. } =
             crate::test_support::operator_passes_on(state);
-        HandlerContext::new(
-            key.expect("a passed-on issuance names its key"),
-            vec![scope.to_string()],
-            true,
+        crate::test_support::gated(
+            state,
+            HandlerContext::new(
+                key.expect("a passed-on issuance names its key"),
+                vec![scope.to_string()],
+                true,
+            )
+            .with_signed_request_digest(Some("b".repeat(64))),
+            "ryeos.execute.service.identity/authorize-key",
         )
-        .with_signed_request_digest(Some("b".repeat(64)))
+    }
+
+    fn issues(state: &AppState) -> usize {
+        crate::test_support::authority_log_kinds(state)
+            .iter()
+            .filter(|kind| *kind == ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND)
+            .count()
+    }
+
+    /// The first call's answer is lost after its act ran; the caller signs
+    /// a fresh request for the same grant. The grant is issued once: the
+    /// retry is refused, and the log holds one issue.
+    #[tokio::test]
+    async fn a_retry_after_a_lost_answer_is_refused_and_the_grant_is_issued_once() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let scope = "ryeos.execute.service.vault/list";
+        let first = caller(&state, scope);
+        let retry = first
+            .clone()
+            .with_signed_request_digest(Some("c".repeat(64)));
+        let state = Arc::new(state);
+        let (request, fingerprint) = grant_request(scope, None);
+        // The answer is dropped, as on a cut connection.
+        let again = Request {
+            public_key: request.public_key.clone(),
+            label: request.label.clone(),
+            scopes: request.scopes.clone(),
+            lifetime_secs: request.lifetime_secs,
+            custody: None,
+        };
+        drop(handle(request, first, state.clone()).await);
+        let refused = handle(again, retry, state.clone()).await.unwrap_err();
+        assert!(matches!(refused, HandlerError::Conflict(_)), "{refused:?}");
+        assert_eq!(issues(&state), 1);
+        assert!(
+            ryeos_node_runtime::identity::load_verified_authorized_key(
+                &fingerprint,
+                &state.config.authorized_keys_dir,
+                &state.identity,
+            )
+            .unwrap()
+            .is_some()
+        );
     }
 
     #[tokio::test]

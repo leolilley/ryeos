@@ -64,6 +64,17 @@ impl StartupRefused {
         &self.code
     }
 
+    /// The text a refused start shows (the daemon's exit record, and so
+    /// `ryeos node status`): the refusal's own text, which begins with its
+    /// code, whatever context the error was wrapped in on its way up; any other
+    /// error shows its whole chain.
+    pub fn shown(error: &anyhow::Error) -> String {
+        match Self::find(error) {
+            Some(refusal) => refusal.message.clone(),
+            None => format!("{error:#}"),
+        }
+    }
+
     /// The refusal anywhere in `error`'s chain, if there is one.
     pub fn find(error: &anyhow::Error) -> Option<&Self> {
         error.chain().find_map(|cause| cause.downcast_ref::<Self>())
@@ -121,6 +132,22 @@ mod tests {
         let found = StartupRefused::find(&error).unwrap();
         assert_eq!(found.cause::<Typed>(), Some(&Typed("x")));
         assert!(found.cause::<std::io::Error>().is_none());
+    }
+
+    #[test]
+    fn the_shown_text_of_a_refusal_begins_with_its_code_through_any_context() {
+        let error = anyhow::Error::new(StartupRefused::new(
+            "fixture_code",
+            "fixture_code: the file says X; edit it",
+        ))
+        .context("settle authority acts")
+        .context("start");
+        assert_eq!(
+            StartupRefused::shown(&error),
+            "fixture_code: the file says X; edit it"
+        );
+        let plain = anyhow::anyhow!("read failed").context("settle");
+        assert_eq!(StartupRefused::shown(&plain), "settle: read failed");
     }
 
     #[test]
