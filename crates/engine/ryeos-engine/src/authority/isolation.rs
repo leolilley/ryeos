@@ -38,7 +38,7 @@ mod provenance;
 mod sandbox_mount;
 
 use authority::IsolationReadOnlyMountScope;
-use sandbox_mount::{mount_layer, sandbox_mount};
+use sandbox_mount::{WRITABLE_MOUNT_LAYER, sandbox_mount};
 
 pub use authority::{
     BUNDLE_STATE_ISOLATION_DESTINATION, IsolationAdmittedCommand, IsolationBundleStateHome,
@@ -5060,7 +5060,7 @@ impl IsolationRuntime {
                     &mount.destination,
                     IsolationMountAccess::Writable,
                     IsolationAuthorityPurpose::WritableMount,
-                    mount_layer(IsolationMountAccess::Writable),
+                    WRITABLE_MOUNT_LAYER,
                 )?;
             }
             if project_workspace.is_none() {
@@ -7794,7 +7794,7 @@ pub fn project_mount_for_probe(
             mount.source_handle,
             mount.destination,
             IsolationMountAccess::Writable,
-            mount_layer(IsolationMountAccess::Writable),
+            WRITABLE_MOUNT_LAYER,
         )
     } else {
         let mut mounts = resolve_readable_mounts(

@@ -4,14 +4,9 @@ use std::path::PathBuf;
 
 use super::IsolationMountAccess;
 
-/// The layer a plan mount of this access takes: writable grants sit under the
-/// read-only ones.
-pub(super) fn mount_layer(access: IsolationMountAccess) -> u32 {
-    match access {
-        IsolationMountAccess::Writable => 10,
-        IsolationMountAccess::ReadOnly => 20,
-    }
-}
+/// The layer a writable plan mount takes: writable grants sit under the
+/// read-only ones, whose layer their resolver carries.
+pub(super) const WRITABLE_MOUNT_LAYER: u32 = 10;
 
 /// The one place a resolved mount and its access become the mount the sandbox
 /// is asked for. `expected_mount_preparation_commitments` builds every launch
@@ -44,7 +39,7 @@ mod tests {
             7,
             PathBuf::from("/project"),
             IsolationMountAccess::ReadOnly,
-            mount_layer(IsolationMountAccess::ReadOnly),
+            20,
         );
         assert_eq!(read.access, lillux::LinuxSandboxMountAccess::ReadOnly);
         assert_eq!(read.layer, 20);
@@ -52,7 +47,7 @@ mod tests {
             7,
             PathBuf::from("/project"),
             IsolationMountAccess::Writable,
-            mount_layer(IsolationMountAccess::Writable),
+            WRITABLE_MOUNT_LAYER,
         );
         assert_eq!(write.access, lillux::LinuxSandboxMountAccess::Writable);
         assert_eq!(write.layer, 10);
