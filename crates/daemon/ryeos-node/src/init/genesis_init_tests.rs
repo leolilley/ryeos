@@ -155,11 +155,11 @@ fn a_run_over_an_initialized_node_writes_no_grant() {
         .join(format!("{}.toml", report.user_key_fingerprint));
     let completion_before = fs::read(init_completion_path(&state)).unwrap();
     fs::remove_file(&grant).unwrap();
-    // The later run signs a new completion, and its key is judged against
-    // the grant it holds now: none.
+    // The later run reads the completion first, and its signer is judged
+    // against the grant it holds now: none.
     let refused = run_init(&make_opts(&state)).expect_err("a key with no grant signs nothing");
     assert!(
-        format!("{refused:#}").contains(crate::apply_authority::CAPABILITY_MISSING),
+        format!("{refused:#}").contains(super::root_judgement::SIGNER_UNRECORDED),
         "{refused:#}"
     );
     assert!(
