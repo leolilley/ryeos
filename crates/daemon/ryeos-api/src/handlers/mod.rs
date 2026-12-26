@@ -15,6 +15,7 @@ use crate::registry::ServiceDescriptor;
 pub mod accounting_summary;
 pub mod admission_attestations_for_subject;
 pub mod admission_claim;
+mod admission_claim_act;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;

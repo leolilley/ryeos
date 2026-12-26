@@ -236,6 +236,10 @@ pub(super) fn run(
 /// A refusal of the applier, as the handler answers it.
 fn refusal(refusal: ActRefusal) -> HandlerError {
     match refusal {
+        ActRefusal::Refused {
+            code: ryeos_node_runtime::act_applier::TOKEN_INVALID_CODE,
+            ..
+        } => super::admission_claim::invalid_token_refusal(),
         ActRefusal::Refused { code, detail } => {
             let status = match code {
                 "grant_changed_since_gate" => 409,

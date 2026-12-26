@@ -35,4 +35,5 @@ mod retained_operator_owners;
 mod service_recording_authority;
 mod session_owner_identity;
 mod shipped_roles;
+mod token_claim_act;
 mod usage_window_scope;
