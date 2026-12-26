@@ -195,6 +195,16 @@ fn owner_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[71_u8; 32])
 }
 
+/// A key that may push but holds no grant for `project/restore`.
+fn pusher_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[73_u8; 32])
+}
+
+const PUSH_ONLY_SCOPES: &[&str] = &[
+    "ryeos.execute.service.objects/put",
+    "ryeos.execute.service.system/push-head",
+];
+
 fn other_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[72_u8; 32])
 }
@@ -205,6 +215,7 @@ fn plant_keys(
     fixture: &FastFixture,
 ) -> Result<()> {
     write_authorized_key_with_scopes(state_path, &owner_key(), &fixture.node, OWNER_SCOPES)?;
+    write_authorized_key_with_scopes(state_path, &pusher_key(), &fixture.node, PUSH_ONLY_SCOPES)?;
     write_authorized_key_with_scopes(state_path, &other_key(), &fixture.node, OWNER_SCOPES)
 }
 
@@ -274,5 +285,64 @@ async fn a_key_that_is_no_operator_restores_its_own_project_and_no_other() -> Re
     let value = snapshot_value(&h, restored).await?;
     assert_eq!(value["restored_from"], json!(a));
     assert_eq!(value["parent_hashes"], json!([c]));
+    Ok(())
+}
+
+/// A key that can push but holds no `project/restore` grant is refused, and
+/// the head it pushed stays where it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_can_push_but_lacks_the_restore_grant_is_refused_and_the_head_stays()
+-> Result<()> {
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant_keys, |_| {}).await?;
+    let (_live, live) = live_project()?;
+    let key = pusher_key();
+
+    let mut parent: Option<String> = None;
+    let mut hashes = Vec::new();
+    for notes in ["first", "second", "third"] {
+        let source = checkout(notes)?;
+        let captured = project_push::capture_ai_only_snapshot(source.path(), parent.as_deref())?;
+        let pushed = project_push::push_snapshot_as(&h, Some(&key), &live, &captured).await?;
+        parent = Some(pushed.snapshot_hash.clone());
+        hashes.push(pushed.snapshot_hash);
+    }
+    let (a, c) = (hashes[0].clone(), hashes[2].clone());
+
+    let (status, body) = restore_as(&h, &key, &a, &c).await?;
+    ensure!(
+        status >= 400,
+        "a key without the restore grant restored: {status} {body}"
+    );
+    ensure!(
+        body["result"]["snapshot_hash"].is_null(),
+        "a refused restore returned a snapshot: {body}"
+    );
+
+    // The head is still the third push: a push-only key reads it back.
+    let session = project_push::post_json_as(
+        &h,
+        Some(&key),
+        "/objects/put",
+        json!({
+            "staging_id": null,
+            "project": {"kind": "named", "name": PROJECT},
+            "blobs": [],
+            "blob_chunks": [],
+            "objects": [],
+        }),
+    )
+    .await?;
+    ensure!(
+        session.0.is_success(),
+        "head read: {} {}",
+        session.0,
+        session.1
+    );
+    assert_eq!(
+        session.1["expected_previous_hash"].as_str(),
+        Some(c.as_str()),
+        "the refused restore left the head where it was: {}",
+        session.1
+    );
     Ok(())
 }
