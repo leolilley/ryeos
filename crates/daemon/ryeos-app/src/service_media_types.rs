@@ -190,7 +190,7 @@ pub fn extract_service_media_types(
     };
     let limit = limits
         .get(MAX_MEDIA_TYPES_LIMIT)
-        .ok_or_else(|| MediaTypesRefusal::Missing {
+        .ok_or(MediaTypesRefusal::Missing {
             field: MAX_MEDIA_TYPES_LIMIT,
         })?;
     if u64::try_from(table.len()).unwrap_or(u64::MAX) > limit {
