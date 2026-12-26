@@ -49,7 +49,7 @@ const NEEDS_NO_ADMISSION: &[(&str, &str)] = &[
         "runs over a no-project workspace the daemon created",
     ),
     (
-        "crates/daemon/ryeos-app/src/operator_external_content/product_composition.rs",
+        "crates/daemon/ryeos-app/src/external_content/product_composition.rs",
         "validation of a sealed request; it chooses no path",
     ),
     (

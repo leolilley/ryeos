@@ -1548,7 +1548,7 @@ fn prepare_product_selections(
             anyhow!("product selection requires retained local operator authority")
         })?;
         if recovered {
-            ryeos_app::operator_external_content::product_composition::verify_recovered_selections(
+            ryeos_app::external_content::product_composition::verify_recovered_selections(
                 state,
                 &resolution,
                 subject,
@@ -1572,7 +1572,7 @@ fn prepare_product_selections(
             }
             let qualification_project_context_resolver =
                 super::project_source::qualification_project_context_resolver(state);
-            ryeos_app::operator_external_content::product_composition::select_products_with_project_context_resolver(
+            ryeos_app::external_content::product_composition::select_products_with_project_context_resolver(
                 state,
                 context,
                 engine,
@@ -2207,7 +2207,7 @@ fn admit_session_capsule(
             &dependency.captured_verified_subject()?.resolved.kind,
             &mut resolution,
         )?;
-        ryeos_app::operator_external_content::product_composition::select_products(
+        ryeos_app::external_content::product_composition::select_products(
             state,
             context,
             engine,
