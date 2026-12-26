@@ -2882,7 +2882,7 @@ fn load_verified_dispatch_effect_record(
                 );
             }
         }
-        ryeos_app::operator_external_content::product_build::verify_current(
+        ryeos_app::external_content::product_build::verify_current(
             state,
             &guard,
             &retained,
@@ -3075,14 +3075,14 @@ fn publish_dispatch_effect_record(
     // this operation introduces no additional cache/head or unguarded gap.
     let (answer, observed_response_digest) =
         if capsule.project_authority.workspace_outputs().is_some() {
-            let accepted = ryeos_app::operator_external_content::product_build::accept_terminal(
+            let accepted = ryeos_app::external_content::product_build::accept_terminal(
                 state,
                 &capsule,
                 produced_by_thread,
                 &publication_guard,
             )?;
             let result = accepted.to_value()?;
-            ryeos_app::operator_external_content::product_build::verify_current(
+            ryeos_app::external_content::product_build::verify_current(
                 state,
                 &publication_guard,
                 &result,
@@ -3343,7 +3343,7 @@ fn promoted_scoped_producer_commands(
     let mut requires_ingress_handoff = false;
     for scenario_id in purpose.policy_source.policy.producer_scenarios.keys() {
         let selected =
-            ryeos_app::operator_external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
+            ryeos_app::external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
                 state,
                 &purpose.execution_view()?,
                 scenario_id,
@@ -3391,7 +3391,7 @@ fn promoted_scoped_producer_commands(
                     supervisor: bind(supervisor)?,
                     launcher: bind(launcher)?,
                     probe_source: Arc::new(
-                        ryeos_app::operator_external_content::product_qualification::capture_root_mechanism_probe_source(
+                        ryeos_app::external_content::product_qualification::capture_root_mechanism_probe_source(
                             state, key, &purpose.execution_view()?, scenario_id, &selected,
                         )?,
                     ),
@@ -6240,7 +6240,7 @@ pub(crate) fn finalize_direct_effective_program(
     )?;
     let qualification_project_context_resolver =
         super::project_source::qualification_project_context_resolver(state);
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         state,
         &resolved.current_site_id,
         engine,
@@ -11819,7 +11819,7 @@ async fn run_existing_recovered_thread(
     })?;
     let retained_resolution = retained_admission.resolution_output();
     let mut selection_resolution = retained_resolution.clone();
-    ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+    ryeos_app::external_content::product_composition::admit_root_product_selections(
         &state,
         &params.resolved.current_site_id,
         &engine,

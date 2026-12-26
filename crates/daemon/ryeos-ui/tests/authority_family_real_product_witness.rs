@@ -251,9 +251,8 @@ async fn check_the_accept() {
             .to_owned()
     };
     let state = Arc::new(state);
-    let owner_of = |hash: &str| {
-        ryeos_app::operator_external_content::product_witness_key(&state, hash).unwrap()
-    };
+    let owner_of =
+        |hash: &str| ryeos_app::external_content::product_witness_key(&state, hash).unwrap();
     assert_eq!(
         owner_of(&witness.witness_hash),
         Some(format!("fp:{holder}"))
@@ -290,7 +289,7 @@ async fn check_the_accept() {
         Some(format!("fp:{holder}"))
     );
     assert_eq!(
-        ryeos_app::operator_external_content::upload_stage_key(&state, &staging_id).unwrap(),
+        ryeos_app::external_content::upload_stage_key(&state, &staging_id).unwrap(),
         Some(format!("fp:{holder}")),
     );
     let pinned = state.state_store.pinned_state_authority().unwrap();

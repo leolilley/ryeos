@@ -95,6 +95,7 @@ fn the_no_key_roles_hold_exactly_what_the_keyless_routes_reach() {
 #[test]
 fn every_shipped_profile_names_installed_caller_roles_as_it_serves_today() {
     let mut checked = 0usize;
+    let mut release_authority_checked = false;
     let profiles = bundles_dir().join(".ryeos/node/init/profiles");
     for entry in std::fs::read_dir(&profiles).unwrap() {
         let path = entry.unwrap().path();
@@ -145,10 +146,24 @@ fn every_shipped_profile_names_installed_caller_roles_as_it_serves_today() {
         );
         assert_eq!(policy.unknown_key.listed, None, "{}", path.display());
         assert_eq!(policy.unknown_key.open, None, "{}", path.display());
+        // The release node's key signs releases for everyone, so no one-time
+        // pass admits a key there.
+        if path
+            .file_stem()
+            .is_some_and(|stem| stem == "release-authority")
+        {
+            assert!(!admits_by_token, "{}", path.display());
+            assert_eq!(policy.unknown_key.token, None, "{}", path.display());
+            release_authority_checked = true;
+        }
         checked += 1;
     }
     assert!(
         checked >= 16,
         "expected every shipped profile, saw {checked}"
+    );
+    assert!(
+        release_authority_checked,
+        "the release-authority profile is shipped"
     );
 }

@@ -26,6 +26,7 @@ mod idle_outbound_e2e;
 mod init_card_pty_e2e;
 mod init_plan_prompt_pty_e2e;
 mod init_rerun_e2e;
+mod install_one_path_e2e;
 mod item_revisions_e2e;
 mod large_object_quarantine_e2e;
 mod live_session_gc_e2e;

@@ -9,14 +9,14 @@ use serde_json::Value;
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::operator_external_content::qualification_testimony::RemoteContentTestimonyRefusal;
+use ryeos_app::external_content::qualification_testimony::RemoteContentTestimonyRefusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-pub type Request = ryeos_app::operator_external_content::candidate_program::CandidateProgramRequest;
+pub type Request = ryeos_app::external_content::candidate_program::CandidateProgramRequest;
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let response = ryeos_app::operator_external_content::candidate_program::admit(state, ctx, req)
+    let response = ryeos_app::external_content::candidate_program::admit(state, ctx, req)
         .await
         .map_err(remote_content_refusal)?;
     Ok(serde_json::to_value(response)?)

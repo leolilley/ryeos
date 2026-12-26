@@ -13,7 +13,7 @@ use ryeos_app::handler_error::typed_refusal;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-use ryeos_app::operator_external_content::{BindConsumerKind, BindRequest};
+use ryeos_app::external_content::{BindConsumerKind, BindRequest};
 use serde::Deserialize;
 
 /// Bind a staged manifest to one installed bundle's item.
@@ -87,7 +87,7 @@ pub async fn handle_installed(
     bind.consumer_ref = Some(req.consumer_ref);
     bind.validate_consumer_request()?;
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::bind(state, ctx, bind).await?,
+        ryeos_app::external_content::bind(state, ctx, bind).await?,
     )?)
 }
 
@@ -105,7 +105,7 @@ pub async fn handle_project_product(
     bind.project_identity = Some(req.project_identity);
     bind.validate_consumer_request()?;
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::bind_project_product(state, ctx, bind).await?,
+        ryeos_app::external_content::bind_project_product(state, ctx, bind).await?,
     )?)
 }
 
@@ -140,10 +140,10 @@ pub async fn handle_selected(
         },
     )
     .await?;
-    let response = ryeos_app::operator_external_content::bind_selected_literal_resolution(
+    let response = ryeos_app::external_content::bind_selected_literal_resolution(
         state,
         ctx,
-        ryeos_app::operator_external_content::binding_capability::SELECTED,
+        ryeos_app::external_content::binding_capability::SELECTED,
         bind,
         prepared.resolution(),
     )
@@ -155,7 +155,7 @@ pub async fn handle_selected(
 /// prepare. Callers validate the coordinate first.
 pub(crate) struct ConsumerPreparation {
     pub consumer_ref: String,
-    pub consumer_kind: ryeos_app::operator_external_content::BindConsumerKind,
+    pub consumer_kind: ryeos_app::external_content::BindConsumerKind,
     pub project_snapshot_hash: Option<String>,
     pub project_path: Option<PathBuf>,
     pub product_selections:
@@ -195,7 +195,7 @@ pub(crate) async fn prepare_consumer(
     );
     tokio::task::spawn_blocking(move || {
         let mut prepared = match preparation.consumer_kind {
-            ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle => {
+            ryeos_app::external_content::BindConsumerKind::InstalledBundle => {
                 ryeos_executor::execution::project_source::prepare_installed_bundle_external_consumer(
                     &preparation_state,
                     &preparation.consumer_ref,
@@ -203,7 +203,7 @@ pub(crate) async fn prepare_consumer(
                     preparation_context.scopes.clone(),
                 )?
             }
-            ryeos_app::operator_external_content::BindConsumerKind::PinnedProject => {
+            ryeos_app::external_content::BindConsumerKind::PinnedProject => {
                 ryeos_executor::execution::project_source::prepare_pinned_project_external_consumer(
                     &preparation_state,
                     &preparation.consumer_ref,
@@ -231,7 +231,7 @@ pub(crate) async fn prepare_consumer(
                     &checkout_id,
                 )?
             }
-            ryeos_app::operator_external_content::BindConsumerKind::ProjectProduct => {
+            ryeos_app::external_content::BindConsumerKind::ProjectProduct => {
                 return Err(anyhow::Error::new(typed_refusal(
                     "consumer_preparation_not_applicable",
                     400,

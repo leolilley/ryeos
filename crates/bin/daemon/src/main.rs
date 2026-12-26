@@ -3752,6 +3752,14 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(message) = ryeosd::service_owner_check::check_service_media_types(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::reads_media_types(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,
@@ -7600,11 +7608,10 @@ async fn recover_external_candidate_cleanups_async(
 
 async fn recover_bootstrap_source_cleanups_async(
     state: AppState,
-) -> Result<ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery> {
+) -> Result<ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = lillux::task::spawn_host_task("bootstrap-source-cleanup-recovery", move || {
-        let _ = sender
-            .send(ryeos_app::operator_runtime_snapshot::recover_bootstrap_source_cleanups(&state));
+        let _ = sender.send(ryeos_app::runtime_snapshot::recover_bootstrap_source_cleanups(&state));
     })
     .context("start Lillux bootstrap source cleanup recovery owner")?;
     task.detach();
@@ -7654,7 +7661,7 @@ fn log_external_candidate_cleanup_recovery(
 }
 
 fn log_bootstrap_source_cleanup_recovery(
-    report: ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery,
+    report: ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery,
     pass: &'static str,
 ) {
     if report.discovered != 0 {

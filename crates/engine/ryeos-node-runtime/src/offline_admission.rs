@@ -18,7 +18,6 @@ use ryeos_runtime::grant_check::{CallerGrant, Target};
 use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::{ConditionUnmet, RequestFacts, judge_all, key_custody, names_custody};
-use crate::grant_body::IssueKind;
 use crate::identity::{
     AuthorizedKeyError, NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder,
 };
@@ -123,7 +122,7 @@ pub fn judge_offline_signer(
             Err(no_role_offline(name))
         })
         .map_err(|refusal| OfflineRefusal::Unavailable(refusal.to_string()))?;
-    if grant.issued.kind == IssueKind::PassedOn {
+    if grant.issued.kind.stands_on_issuer() {
         caller = judge_issuers(authorized_keys_dir, node, now, &trust, &direct, caller)?;
     }
     Authorizer::new()
@@ -193,7 +192,7 @@ pub fn signer_caller_grant(
             })
         })
         .map_err(|refusal| OfflineRefusal::Unavailable(refusal.to_string()))?;
-    if grant.issued.kind == IssueKind::PassedOn {
+    if grant.issued.kind.stands_on_issuer() {
         caller = judge_issuers(authorized_keys_dir, node, now, &trust, grant, caller)?;
     }
     Ok(caller)
