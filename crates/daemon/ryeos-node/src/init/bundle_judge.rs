@@ -120,19 +120,6 @@ impl<'a> Judge<'a> {
             .map_err(refusal)
     }
 
-    /// The capability a command of the bundle at `source` needs that the
-    /// first holder's grant lacks, when one is lacking: what a top-up could
-    /// add to let the judgement pass.
-    pub(super) fn missing_capability(&self, source: &Path) -> Option<String> {
-        ryeos_node_runtime::bundle_admission::missing_capability(
-            &self.policy,
-            &self.installer,
-            source,
-        )
-        .ok()
-        .flatten()
-    }
-
     /// Admit the commands of the installed bundles in `names` whose record
     /// does not list them yet, as acts of the first holder's identity. A
     /// bundle the holder's grant cannot admit fails the run.

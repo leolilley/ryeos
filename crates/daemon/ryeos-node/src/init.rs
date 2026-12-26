@@ -2020,35 +2020,9 @@ fn run_init_under_lock_on_storage(
                 else {
                     bail!("init source-set plan unexpectedly included installed bundle {name}");
                 };
-                if let Err(refusal) = judge.judge_source(source_path) {
-                    // The listed top-up would give the holder what a command
-                    // needs: the run ends on the list, nothing changed.
-                    let cured = judge
-                        .missing_capability(source_path)
-                        .and_then(|capability| {
-                            first_holder_scope_additions
-                                .as_ref()
-                                .filter(|list| !list.applied)
-                                .and_then(|list| {
-                                    list.additions
-                                        .iter()
-                                        .find(|addition| addition.scope == capability)
-                                        .map(|addition| addition.scope.clone())
-                                })
-                        });
-                    return match cured {
-                        Some(scope) => list_only_report(
-                            first_holder_scope_additions,
-                            Some(format!(
-                                "bundle `{name}` needs `{scope}`, which the listed top-up adds; \
-                                 confirm it to continue"
-                            )),
-                        ),
-                        None => {
-                            Err(refusal.context(format!("judge the commands of bundle `{name}`")))
-                        }
-                    };
-                }
+                judge
+                    .judge_source(source_path)
+                    .with_context(|| format!("judge the commands of bundle `{name}`"))?;
                 checked.insert(
                     name.clone(),
                     ryeos_app::bundle_transaction::tree_digest(source_path)?,
