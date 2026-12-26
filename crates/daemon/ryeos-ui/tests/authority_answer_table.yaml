@@ -3463,7 +3463,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential's own check is tested in external_occurrence_invocation_tests
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-attach body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; a well-formed call for an occurrence the node never placed or that has ended gets the typed refusal `external_channel_no_live_placement` (404, one body for both), and the occurrence credential's own check is tested in external_occurrence_invocation_tests
 - kind: service
   id: external-execution/channel-exchange
   gap: none
@@ -3492,7 +3492,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; the occurrence credential's own check is tested in external_occurrence_invocation_tests
+  not_reached: no caller check in the handler past the generic capability gate (its answer shows in g03 and g09); the table's placeholder request carries no channel-exchange body (`missing field schema`), so every shape that passes the gate stops `method_invalid_arg`, an answer the caller could act on; a well-formed call for an occurrence the node never placed or that has ended gets the typed refusal `external_channel_no_live_placement` (404, one body for both), and the occurrence credential's own check is tested in external_occurrence_invocation_tests
 - kind: service
   id: external-execution/provider-inventory
   gap: none

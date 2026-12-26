@@ -272,24 +272,24 @@ async fn a_no_key_role_without_the_channel_capability_is_refused_by_the_gate_nam
         );
 
         // The shipped role holds the capability: the gate admits the call and
-        // the service itself refuses an occurrence the node never placed.
+        // the service itself refuses an occurrence the node never placed, with
+        // its own typed refusal: one code and a fixed answer.
         write(&[]);
         match call_as_occurrence(&state, &service).await {
-            // The handler's own failure reaches a keyless caller redacted to
-            // a stable code and a fixed sentence; its cause goes to the log.
-            // The gate's refusal would be a 403.
             Err(RouteDispatchError::Structured {
                 code, status, body, ..
             }) => {
-                assert_eq!(code, "service_failed", "{}: {body}", service.service);
-                assert_eq!(status, 500, "{}: {body}", service.service);
+                assert_eq!(
+                    code, "external_channel_no_live_placement",
+                    "{}: {body}",
+                    service.service
+                );
+                assert_eq!(status, 404, "{}: {body}", service.service);
                 assert_eq!(
                     body,
                     serde_json::json!({
-                        "error": {
-                            "code": "service_failed",
-                            "message": "the service could not complete the request",
-                        }
+                        "code": "external_channel_no_live_placement",
+                        "error": "the service refused the request",
                     }),
                     "{}",
                     service.service
@@ -302,5 +302,89 @@ async fn a_no_key_role_without_the_channel_capability_is_refused_by_the_gate_nam
                 other.variant_name()
             ),
         }
+    }
+}
+
+/// A call for an occurrence the node never placed is the node's content answer,
+/// not a fault: it is refused with the typed refusal and nothing is logged at
+/// warning or error level for it, whichever service it names.
+#[test]
+fn a_call_for_an_unplaced_occurrence_logs_no_failure() {
+    use ryeos_node_runtime::node_policy::sections::caller_roles::{
+        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
+    };
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = std::sync::Arc::new((*state.node_policy).clone().with_test_record(
+        std::sync::Arc::new(CallerRolesPolicy {
+            schema: CURRENT_SCHEMA,
+            no_key: "channel-live".to_owned(),
+            unknown_key: UnknownKeyRoles {
+                token: None,
+                listed: None,
+                open: None,
+            },
+        }),
+    ));
+    crate::test_support::plant_node_role(
+        &state,
+        "channel-live",
+        &lillux::signature::sign_content(
+            &no_key_role_without(&[]),
+            state.identity.signing_key(),
+            "#",
+            None,
+        ),
+    );
+    ryeos_tracing::test::prime_callsites();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for service in channel_services() {
+        let (answer, capture) = ryeos_tracing::test::capture_full(|| {
+            runtime.block_on(call_as_occurrence(&state, &service))
+        });
+        match answer {
+            Err(RouteDispatchError::Structured { code, status, .. }) => {
+                assert_eq!(
+                    code, "external_channel_no_live_placement",
+                    "{}",
+                    service.service
+                );
+                assert_eq!(status, 404, "{}", service.service);
+            }
+            other => panic!(
+                "{}: not the typed refusal: {:?}",
+                service.service,
+                other.is_ok()
+            ),
+        }
+        fn failures<'a>(
+            span: &'a ryeos_tracing::test::RecordedSpan,
+            into: &mut Vec<&'a ryeos_tracing::test::RecordedEvent>,
+        ) {
+            into.extend(
+                span.events
+                    .iter()
+                    .filter(|e| e.level <= tracing::Level::WARN),
+            );
+            for child in &span.children {
+                failures(child, into);
+            }
+        }
+        let mut logged: Vec<_> = capture
+            .orphan_events
+            .iter()
+            .filter(|event| event.level <= tracing::Level::WARN)
+            .collect();
+        for root in &capture.roots {
+            failures(root, &mut logged);
+        }
+        assert!(
+            logged.is_empty(),
+            "{}: a failure was logged: {logged:?}",
+            service.service
+        );
     }
 }
