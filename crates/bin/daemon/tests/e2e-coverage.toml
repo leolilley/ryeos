@@ -132,6 +132,9 @@ bundle_set = "bundle-source"
 bundle_set = "release-authority"
 isolation = "process_scope"
 
+[tests.bundle_release_frozen_e2e]
+bundle_set = "release-authority"
+
 [tests.bundle_staging_apply_e2e]
 
 [tests.bundle_staging_lane_e2e]
