@@ -200,3 +200,31 @@ async fn a_spent_token_copied_back_claims_nothing() {
         "the copy is left where it was put"
     );
 }
+
+#[tokio::test]
+async fn a_minter_grant_that_cannot_be_read_refuses_the_claim_and_the_token_stays() {
+    ryeos_engine::skip_without_live_bundles!();
+    let node = node();
+    let state = &node.state;
+    plant_token(state, "unreadable", &node.minted_by, Some(&node.minted_key));
+    // A directory where the minter's grant file is: not absent, not readable.
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", operator_fingerprint(state)));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let refused = claim_planted(state.clone(), "unreadable").await;
+    match &refused {
+        Err(HandlerError::Structured { code, status, .. }) => {
+            assert_eq!(code, "authority_unavailable");
+            assert_eq!(*status, 503);
+        }
+        other => panic!("expected the typed 503, got {other:?}"),
+    }
+    assert!(
+        token_file(state, "unreadable").exists(),
+        "nothing was spent"
+    );
+    assert!(claims(state).is_empty());
+}

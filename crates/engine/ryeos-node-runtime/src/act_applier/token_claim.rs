@@ -53,8 +53,12 @@ pub enum MinterRefusal {
     /// The minting key no longer acts for the identity that minted the
     /// token, or the token names no minter this node can attribute it to.
     Refused { code: &'static str, detail: String },
-    /// The node could not read what it needed.
+    /// The node could not read what it needed (`authority_unavailable`).
     Unavailable(String),
+    /// What the claim was worked out against changed before it was judged;
+    /// nothing was written and a retry can succeed
+    /// (`admission_claim_minter_changed`).
+    Changed(String),
 }
 
 /// Reads the minter of a token. The node supplies it, because the owner
@@ -168,9 +172,11 @@ pub(super) fn judge(
     }
     let minter = claim.minter.read().map_err(|refusal| match refusal {
         MinterRefusal::Refused { code, detail } => refused(code, detail),
-        MinterRefusal::Unavailable(detail) => ActRefusal::Failed(anyhow::anyhow!(
-            "authority_unavailable: the token's minter cannot be read: {detail}"
-        )),
+        MinterRefusal::Unavailable(detail) => refused(
+            "authority_unavailable",
+            format!("the token's minter cannot be read: {detail}"),
+        ),
+        MinterRefusal::Changed(detail) => refused("admission_claim_minter_changed", detail),
     })?;
     let minter_grant = match &minter {
         Some(facts) => {

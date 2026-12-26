@@ -242,7 +242,8 @@ fn refusal(refusal: ActRefusal) -> HandlerError {
         } => super::admission_claim::invalid_token_refusal(),
         ActRefusal::Refused { code, detail } => {
             let status = match code {
-                "grant_changed_since_gate" => 409,
+                "grant_changed_since_gate" | "admission_claim_minter_changed" => 409,
+                "authority_unavailable" => 503,
                 _ => 403,
             };
             HandlerError::Structured {
@@ -257,5 +258,36 @@ fn refusal(refusal: ActRefusal) -> HandlerError {
             ))
         }
         other => HandlerError::Internal(format!("{other}")),
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn answered(code: &'static str) -> (String, u16) {
+        match refusal(ActRefusal::Refused {
+            code,
+            detail: "cause".to_owned(),
+        }) {
+            HandlerError::Structured { code, status, .. } => (code, status),
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unreadable_minter_answers_the_typed_503() {
+        assert_eq!(
+            answered("authority_unavailable"),
+            ("authority_unavailable".to_owned(), 503)
+        );
+    }
+
+    #[test]
+    fn a_minter_that_changed_while_the_claim_was_worked_out_answers_409() {
+        assert_eq!(
+            answered("admission_claim_minter_changed"),
+            ("admission_claim_minter_changed".to_owned(), 409)
+        );
     }
 }

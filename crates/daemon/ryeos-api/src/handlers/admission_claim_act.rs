@@ -55,6 +55,22 @@ impl TokenMinterJudge for NodeMinter {
                 ),
             });
         }
+        let bare = key.strip_prefix("fp:").unwrap_or(key);
+        // Not found is a key with no grant file; any other failure to read it
+        // is not an absent grant and is never recorded as one.
+        let grant_path = state
+            .config
+            .authorized_keys_dir
+            .join(format!("{bare}.toml"));
+        let grant_digest = match std::fs::read(&grant_path) {
+            Ok(bytes) => Some(lillux::cas::sha256_hex(&bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(MinterRefusal::Unavailable(format!(
+                    "the minting key's grant cannot be read: {error}"
+                )));
+            }
+        };
         let (identity, holdings) = super::grant_terms::key_live_holdings(state, key)
             .map_err(|error| MinterRefusal::Unavailable(format!("{error:?}")))?;
         let mut carried: Vec<Condition> = Vec::new();
@@ -69,21 +85,13 @@ impl TokenMinterJudge for NodeMinter {
         match &self.passed {
             Ok(built) if *built == carried => {}
             Ok(_) => {
-                return Err(MinterRefusal::Unavailable(
-                    "the minter's conditions changed while the claim was worked out".to_owned(),
+                return Err(MinterRefusal::Changed(
+                    "the minter's conditions changed while the claim was worked out; nothing was written"
+                        .to_owned(),
                 ));
             }
             Err(error) => return Err(MinterRefusal::Unavailable(error.clone())),
         }
-        let bare = key.strip_prefix("fp:").unwrap_or(key);
-        let grant_digest = std::fs::read(
-            state
-                .config
-                .authorized_keys_dir
-                .join(format!("{bare}.toml")),
-        )
-        .ok()
-        .map(|bytes| lillux::cas::sha256_hex(&bytes));
         Ok(Some(MinterFacts {
             identity,
             key: bare.to_owned(),
