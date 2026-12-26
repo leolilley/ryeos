@@ -62,6 +62,8 @@ fn only_an_entry_that_authenticated_the_request_sets_a_fresh_act() {
         [
             "crates/bin/daemon/src/main.rs",
             "crates/daemon/ryeos-api/src/routes/invocation.rs",
+            // The test fixture that leaves a context as the service gate does.
+            "crates/daemon/ryeos-api/src/test_support/gated.rs",
             "crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs",
         ],
         "a new caller of `with_fresh_act` makes a call the person's own act"
