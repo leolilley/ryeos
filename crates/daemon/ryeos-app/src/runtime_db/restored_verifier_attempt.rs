@@ -2,7 +2,7 @@
 //! verifier. A pending or uncertain upload/run may not be replayed.
 
 use super::*;
-use crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot;
+use crate::external_content::product_qualification::AuthenticatedConsumerRoot;
 use anyhow::{Context as _, ensure};
 use ryeos_external_execution_contract::restored_runtime_measurement::{
     ConsumerRuntimeVerificationCoordinate, ConsumerRuntimeVerifierSelection,

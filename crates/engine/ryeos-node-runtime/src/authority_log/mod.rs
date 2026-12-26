@@ -28,6 +28,7 @@ pub mod node_policies;
 pub mod node_roles;
 pub mod pin;
 pub mod position;
+pub mod repair;
 pub mod scan;
 mod store;
 pub mod trim;

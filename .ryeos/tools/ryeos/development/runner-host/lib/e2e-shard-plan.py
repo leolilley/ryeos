@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T09:26:06Z:1c1b87cd902cb195d3a61921a974296fd2077ca906e1bfe19aee67e2cec381c7:ed25519.IyiynPFjYLYPjeI7F0iLR9YhwOuhqIEcLF1fzaiuP+WsrM8LssLPsm5tzZdMJbWJsD41678p6Y7WtonKaJHRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T14:36:30Z:1891affc3a6d8b32a8236e50a57bfc1371c2d0a6139bbba40648fce6c0c05496:ed25519.EpTpWa4Wr+RApRgHXCydiq/JnSGwiwDzjCSRup3BP3NUSBvWWBpTdirk7uRWK3/xyFWoKHDpcuYNKKJ7jVEeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -29,9 +29,9 @@ dropped.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
-import statistics
 import sys
 from pathlib import Path
 
@@ -45,8 +45,13 @@ RESULT_LINE = re.compile(
 SAFE = re.compile(r"[A-Za-z0-9_:./-]+")
 
 
-class Fault(Exception):
-    pass
+# The placement rule every shard planner shares lives in shard_plan.py beside
+# this file; `python3 -I` does not put this directory on the import path, so it
+# is loaded from it.
+_spec = importlib.util.spec_from_file_location("shard_plan", HERE / "shard_plan.py")
+shard_plan = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(shard_plan)
+Fault = shard_plan.Fault
 
 
 def unit_of(binary_id: str, test: str) -> str:
@@ -72,27 +77,6 @@ def selected_tests(listing: dict) -> dict[str, list[str]]:
 def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
     data = yaml.safe_load(path.read_text()) or {}
     return {str(k): float(v) for k, v in (data.get("seconds") or {}).items()}
-
-
-def weights(units: list[str], seconds: dict[str, float]) -> tuple[dict[str, float], list[str]]:
-    """Each unit's weight, and the units the table lacks (weighed at the table's median)."""
-    if not seconds:
-        raise Fault("the seconds table is empty")
-    median = statistics.median(seconds.values())
-    missing = sorted(u for u in units if u not in seconds)
-    return {u: seconds.get(u, median) for u in units}, missing
-
-
-def plan(weight: dict[str, float], shards: int) -> list[list[str]]:
-    if shards < 1:
-        raise Fault("at least one shard is needed")
-    loads = [0.0] * shards
-    placed: list[list[str]] = [[] for _ in range(shards)]
-    for unit in sorted(weight, key=lambda u: (-weight[u], u)):
-        index = min(range(shards), key=lambda i: (loads[i], i))
-        placed[index].append(unit)
-        loads[index] += weight[unit]
-    return [sorted(p) for p in placed]
 
 
 def filterset(units: dict[str, list[str]], placed: list[str]) -> str:
@@ -125,8 +109,8 @@ def filterset(units: dict[str, list[str]], placed: list[str]) -> str:
 def plan_all(listing: dict, seconds: dict[str, float], shards: int):
     """Every shard's placement, refusing unless each selected test is on exactly one."""
     units = selected_tests(listing)
-    weight, missing = weights(sorted(units), seconds)
-    placed = plan(weight, shards)
+    weight, missing = shard_plan.weigh(sorted(units), seconds)
+    placed = shard_plan.place(weight, shards)
     every = [u for shard in placed for u in shard]
     if sorted(every) != sorted(units) or len(every) != len(set(every)):
         raise Fault("the shards do not hold each selected unit exactly once")

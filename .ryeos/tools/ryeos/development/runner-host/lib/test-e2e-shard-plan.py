@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T09:26:06Z:a4da6933af96d15dd2a824605103f448c7bc4695e8e6d9c74668fb4b64599e89:ed25519.3vFh+fVuLruXgakg6JBuyD0axXP1HJDRakKDD5dOfL6z3S6SE0bTbGBQazxQZRQEYrL8fZ65wl/GsO0v2CelBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T14:36:30Z:53aa53a7070c05a9e13b467586aa84ae26a6c3f1f52aa9a3c65453584f9a5a05:ed25519.7cUGzD8E+BgcvQzWjfKmnvPD/6srhY+L1UH6p07HYZXp2IinwH9SqPztQVJaK+xiIEgGAQ3Xj9wYOeVWUsJCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -71,7 +71,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(sorted(seen), sorted(t for tests in units.values() for t in tests))
 
     def test_heaviest_first_onto_the_least_loaded_shard(self):
-        placed = e2e.plan({"a": 10.0, "b": 9.0, "c": 5.0, "d": 4.0, "e": 4.0}, 2)
+        placed = e2e.shard_plan.place({"a": 10.0, "b": 9.0, "c": 5.0, "d": 4.0, "e": 4.0}, 2)
         loads = sorted(sum({"a": 10, "b": 9, "c": 5, "d": 4, "e": 4}[u] for u in shard) for shard in placed)
         self.assertEqual(loads, [14, 18])
 
@@ -82,7 +82,7 @@ class PlanTests(unittest.TestCase):
 
     def test_a_unit_the_table_lacks_is_placed_at_the_median_and_named(self):
         units = e2e.selected_tests(FAMILY)
-        weight, missing = e2e.weights(sorted(units), SECONDS)
+        weight, missing = e2e.shard_plan.weigh(sorted(units), SECONDS)
         self.assertEqual(missing, ["ryeosd::b other_bare"])
         self.assertEqual(weight["ryeosd::b other_bare"], 40.0)
         placed = e2e.plan_all(FAMILY, SECONDS, 2)[1]
@@ -90,7 +90,7 @@ class PlanTests(unittest.TestCase):
 
     def test_an_empty_table_is_refused(self):
         with self.assertRaises(e2e.Fault):
-            e2e.weights(["x"], {})
+            e2e.shard_plan.weigh(["x"], {})
 
 
 class FiltersetTests(unittest.TestCase):
