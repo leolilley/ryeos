@@ -244,7 +244,7 @@ fn assert_stop_scope_required(result: Result<Value, HandlerError>) {
             let declared =
                 ryeos_app::service_capability_clause::extract_capability_by_value(&fields)
                     .unwrap()
-                    .unwrap()
+                    .remove(0)
                     .named()
                     .remove(0)
                     .refusal();

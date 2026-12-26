@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T10:27:52Z:7f599f9718edbfdd7f681fe393485d66c05d8837c871d1cd6dce2a43a59dac35:ed25519.J0TA5i5fFlIYfZM9OzD2kzvP1wCy0EpTM3pO3DturNhlP5hAyR/4271qI7KDlxMCPAebOFKrT314qNxo2xClAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:06:53Z:dd7dfad27b78927f73bcad5ada90abe4ee7e27f723182646069bd7f36130377a:ed25519.lsaqDuCjNhvEicMqzZ8OdrwscZu14lM1owQVRyJJn0Yh181bfay8zEMr/kQPiE+ZNakmfs4ySsQ97Hde/fVfAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service
@@ -14,13 +14,13 @@ required_caps: ["ryeos.execute.service.worker-executions/resolve-approval"]
 # A decline (`accept: false`) needs the decline capability too; `accept` is
 # required by the schema, so an absent one is refused.
 capability_by_value:
-  request_field: accept
-  applies: always
-  cases:
-    - {value: false, adds: ryeos.act.thread.decline, must_be_named: false}
-    - {value: true, adds: nothing}
-  other_value: refused
-  absent: refused
+  - request_field: accept
+    applies: always
+    cases:
+      - {value: false, adds: ryeos.act.thread.decline, must_be_named: false}
+      - {value: true, adds: nothing}
+    other_value: refused
+    absent: refused
 schema: {chain_root_id: string, approval_id: string, request_digest: string, option_set_digest: string, accept: boolean}
 disclosure:
   principal:

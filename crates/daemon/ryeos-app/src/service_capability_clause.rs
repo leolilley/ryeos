@@ -1,29 +1,36 @@
-//! What a service item says about a capability a request value adds.
+//! What a service item says about capabilities a request value adds.
 //!
 //! A signed service item may declare `capability_by_value`, beside its
-//! `required_caps`:
+//! `required_caps`: a list of clauses, each on its own request field.
 //!
 //! ```yaml
 //! capability_by_value:
-//!   request_field: command_type      # a dotted path of named fields
-//!   applies: always                  # always | record_named
-//!   cases:
-//!     - {value: interrupt, adds: <capability>, must_be_named: false}
-//!     - {value: stop, adds: <capability>, must_be_named: true,
-//!        refusal_code: <code>}
-//!     - {value: cancel, adds: nothing}
-//!   other_value: refused             # refused | nothing | <capability>
-//!   absent: refused                  # refused | nothing | <capability>
+//!   - request_field: command_type    # a dotted path of named fields
+//!     applies: always                # always | record_named
+//!     cases:
+//!       - {value: interrupt, adds: <capability>, must_be_named: false}
+//!       - {value: stop, adds: <capability>, must_be_named: true,
+//!          refusal_code: <code>}
+//!       - {value: cancel, adds: nothing}
+//!     other_value: refused           # refused | nothing | <capability>
+//!     absent: refused                # refused | nothing | <capability>
+//!   - request_field: target.rebind
+//!     applies: always
+//!     present: {adds: <capability>, must_be_named: false}
+//!     absent: nothing
 //! ```
 //!
-//! The gate reads the request's value at `request_field` and requires the
-//! capability its case adds, together with the item's own, at the same
-//! target. A value is a string or a boolean; `nothing` adds no capability,
-//! and `refused` refuses the request. `applies: record_named` reads the
-//! clause only when the request names the record the owner block declares,
-//! so a request that creates one needs the item's own capability only; it is
-//! declared only beside an owner that names one record and creates it when
-//! the request names none.
+//! The gate reads the request's value at each clause's `request_field` and
+//! requires every capability the clauses add, together with the item's own,
+//! at the same target. A value clause matches a string or a boolean against
+//! its `cases`; a `present` clause adds its capability whenever the field
+//! exists, whatever its value (`null`, an empty map and an empty list
+//! included), so the gate never judges less than a handler could read there.
+//! `nothing` adds no capability, and `refused` refuses the request.
+//! `applies: record_named` reads the clause only when the request names the
+//! record the owner block declares, so a request that creates one needs the
+//! item's own capability only; it is declared only beside an owner that
+//! names one record and creates it when the request names none.
 //!
 //! A case that adds a capability states `must_be_named`: when true, only a
 //! grant entry that names the capability meets it, never a wildcard. It may
@@ -130,10 +137,14 @@ impl CaseValue {
     }
 }
 
-/// A service item's `capability_by_value` clause.
+/// One clause of a service item's `capability_by_value` list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapabilityByValue {
     pub request_field: String,
+    /// A `present` clause: what a request in which the field exists
+    /// requires, whatever its value. Its `cases` are empty and its
+    /// `other_value` is never read.
+    pub present: Option<Requires>,
     /// Where the word matched against `cases` comes from, when it is not the
     /// request's own value.
     pub declared_by: Option<DeclaredBy>,
@@ -161,7 +172,9 @@ impl CapabilityByValue {
     pub fn named(&self) -> Vec<Added> {
         self.cases
             .iter()
-            .filter_map(|(_, requires)| match requires {
+            .map(|(_, requires)| requires)
+            .chain(self.present.as_ref())
+            .filter_map(|requires| match requires {
                 Requires::Capability(added) if added.must_be_named => Some(added.clone()),
                 _ => None,
             })
@@ -169,7 +182,15 @@ impl CapabilityByValue {
     }
 
     /// What a request whose value at `request_field` is `value` requires.
+    /// For a `present` clause any value counts, `null` included; for a value
+    /// clause `null` counts as absent.
     pub fn requires(&self, value: Option<&Value>) -> &Requires {
+        if let Some(present) = &self.present {
+            return match value {
+                Some(_) => present,
+                None => &self.absent,
+            };
+        }
         let Some(value) = value.filter(|value| !value.is_null()) else {
             return &self.absent;
         };
@@ -197,6 +218,16 @@ pub enum ClauseRefusal {
     AppliesInvalid,
     /// `declared_by` names a resolver no node registers.
     SourceUnknown(String),
+    /// A clause declares `present` beside `cases`, `other_value` or
+    /// `declared_by`.
+    PresentWithCases,
+    /// Two clauses name the same request field.
+    FieldDuplicate(String),
+    /// The list names no clause.
+    ClausesEmpty,
+    /// A single mapping, the form read before the list: the item is
+    /// re-signed with its clause inside a list.
+    ListRequired,
 }
 
 impl ClauseRefusal {
@@ -211,6 +242,10 @@ impl ClauseRefusal {
             Self::WordMissing(_) => "service_capability_clause_word_missing",
             Self::AppliesInvalid => "service_capability_clause_applies_invalid",
             Self::SourceUnknown(_) => "service_capability_clause_source_unknown",
+            Self::PresentWithCases => "service_capability_clause_present_with_cases",
+            Self::FieldDuplicate(_) => "service_capability_clause_field_duplicate",
+            Self::ClausesEmpty => "service_capability_clause_list_empty",
+            Self::ListRequired => "service_capability_clause_list_required",
         }
     }
 }
@@ -254,6 +289,21 @@ impl std::fmt::Display for ClauseRefusal {
                 f,
                 "`capability_by_value.declared_by` names resolver `{resolver}`, which no value resolver is registered for"
             ),
+            Self::PresentWithCases => write!(
+                f,
+                "a `capability_by_value` clause that declares `present` declares no `cases`, `other_value` or `declared_by`"
+            ),
+            Self::FieldDuplicate(field) => write!(
+                f,
+                "two `capability_by_value` clauses name request field `{field}`; one field has one clause"
+            ),
+            Self::ClausesEmpty => {
+                write!(f, "`capability_by_value` must list at least one clause")
+            }
+            Self::ListRequired => write!(
+                f,
+                "`capability_by_value` is a single mapping, the form read before the list of clauses: put the clause in a list and re-sign the item"
+            ),
         }
     }
 }
@@ -262,6 +312,7 @@ impl std::error::Error for ClauseRefusal {}
 
 const CLAUSE_KEYS: &[&str] = &[
     "request_field",
+    "present",
     "declared_by",
     "applies",
     "cases",
@@ -406,16 +457,73 @@ fn case(value: &Value) -> Result<(CaseValue, Requires), ClauseRefusal> {
     Ok((value, requires))
 }
 
-/// The item's clause, or `None` when it declares none.
+/// The item's clauses, in the order it lists them; empty when it declares
+/// none.
 pub fn extract_capability_by_value(
     metadata_extra: &HashMap<String, Value>,
-) -> Result<Option<CapabilityByValue>, ClauseRefusal> {
+) -> Result<Vec<CapabilityByValue>, ClauseRefusal> {
     let Some(value) = metadata_extra.get("capability_by_value") else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
+    let items = match value {
+        Value::Array(items) => items,
+        Value::Object(_) => return Err(ClauseRefusal::ListRequired),
+        _ => {
+            return Err(ClauseRefusal::Invalid(
+                "must be a list of clauses".to_owned(),
+            ));
+        }
+    };
+    if items.is_empty() {
+        return Err(ClauseRefusal::ClausesEmpty);
+    }
+    let mut clauses: Vec<CapabilityByValue> = Vec::with_capacity(items.len());
+    for item in items {
+        let parsed = clause(item)?;
+        if clauses
+            .iter()
+            .any(|seen| seen.request_field == parsed.request_field)
+        {
+            return Err(ClauseRefusal::FieldDuplicate(parsed.request_field));
+        }
+        if parsed.declared_by.is_some() && clauses.iter().any(|seen| seen.declared_by.is_some()) {
+            return Err(ClauseRefusal::Invalid(
+                "one clause at most reads its word from a record (`declared_by`)".to_owned(),
+            ));
+        }
+        clauses.push(parsed);
+    }
+    Ok(clauses)
+}
+
+/// A clause's `present`: a mapping of `adds` (a capability) and
+/// `must_be_named`, with an optional `refusal_code`, as a case carries them.
+fn present(value: &Value) -> Result<Requires, ClauseRefusal> {
+    let map = value.as_object().ok_or_else(|| {
+        ClauseRefusal::Invalid(
+            "`present` must be a mapping of `adds` and `must_be_named`".to_owned(),
+        )
+    })?;
+    if map.contains_key("value") {
+        return Err(ClauseRefusal::Invalid(
+            "`present` carries no `value`: the field's existence is what it matches".to_owned(),
+        ));
+    }
+    let mut as_case = map.clone();
+    as_case.insert("value".to_owned(), Value::Bool(true));
+    match case(&Value::Object(as_case))? {
+        (_, Requires::Capability(added)) => Ok(Requires::Capability(added)),
+        _ => Err(ClauseRefusal::Invalid(
+            "`present` must add a capability".to_owned(),
+        )),
+    }
+}
+
+/// One clause of the list.
+fn clause(value: &Value) -> Result<CapabilityByValue, ClauseRefusal> {
     let map = value
         .as_object()
-        .ok_or_else(|| ClauseRefusal::Invalid("must be a mapping".to_owned()))?;
+        .ok_or_else(|| ClauseRefusal::Invalid("each clause must be a mapping".to_owned()))?;
     if let Some(key) = map.keys().find(|key| !CLAUSE_KEYS.contains(&key.as_str())) {
         return Err(ClauseRefusal::Invalid(format!("unknown key `{key}`")));
     }
@@ -423,8 +531,25 @@ pub fn extract_capability_by_value(
         Some(Value::String(path)) if crate::service_owner::is_field_path(path) => path.clone(),
         _ => return Err(ClauseRefusal::FieldInvalid),
     };
-    let declared_by = declared_by(map.get("declared_by"))?;
     let applies = applies(map)?;
+    if let Some(declared) = map.get("present") {
+        if ["cases", "other_value", "declared_by"]
+            .iter()
+            .any(|key| map.contains_key(*key))
+        {
+            return Err(ClauseRefusal::PresentWithCases);
+        }
+        return Ok(CapabilityByValue {
+            request_field,
+            present: Some(present(declared)?),
+            declared_by: None,
+            applies,
+            cases: Vec::new(),
+            other_value: Requires::Refused,
+            absent: word(map, "absent")?,
+        });
+    }
+    let declared_by = declared_by(map.get("declared_by"))?;
     let items = match map.get("cases") {
         Some(Value::Array(items)) if !items.is_empty() => items,
         Some(Value::Array(_)) | None => return Err(ClauseRefusal::CasesEmpty),
@@ -438,14 +563,15 @@ pub fn extract_capability_by_value(
         }
         cases.push((value, requires));
     }
-    Ok(Some(CapabilityByValue {
+    Ok(CapabilityByValue {
         request_field,
+        present: None,
         declared_by,
         applies,
         cases,
         other_value: word(map, "other_value")?,
         absent: word(map, "absent")?,
-    }))
+    })
 }
 
 /// Refuses `applies: record_named` beside an owner where it could never be
@@ -468,19 +594,19 @@ pub fn check_applies(
     }
 }
 
-/// The item's clause, checked against its owner: what service admission and
-/// the start-up catalog check both run. The start-up check also refuses a
-/// `declared_by` resolver the node does not register, with
+/// The item's clauses, each checked against its owner: what service
+/// admission and the start-up catalog check both run. The start-up check
+/// also refuses a `declared_by` resolver the node does not register, with
 /// [`check_declared_by`].
 pub fn admitted_capability_by_value(
     metadata_extra: &HashMap<String, Value>,
     owner: &ServiceOwner,
-) -> Result<Option<CapabilityByValue>, ClauseRefusal> {
-    let clause = extract_capability_by_value(metadata_extra)?;
-    if let Some(clause) = &clause {
+) -> Result<Vec<CapabilityByValue>, ClauseRefusal> {
+    let clauses = extract_capability_by_value(metadata_extra)?;
+    for clause in &clauses {
         check_applies(clause, owner)?;
     }
-    Ok(clause)
+    Ok(clauses)
 }
 
 /// Refuses a clause whose `declared_by` names a resolver `resolvers` does not

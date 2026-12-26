@@ -746,10 +746,10 @@ fn a_planted_submit_item_without_the_stop_declaration_admits_a_queue_only_grant_
     };
     let judged = |declared: bool| {
         let fields = submit_item_fields(declared);
-        let clause =
+        let clauses =
             ryeos_app::service_capability_clause::extract_capability_by_value(&fields).unwrap();
         let needed = super::needed_under(
-            clause.as_ref(),
+            &clauses,
             &serde_json::json!({"stop": "now"}),
             false,
             &[SUBMIT.to_owned()],
@@ -774,4 +774,82 @@ fn a_planted_submit_item_without_the_stop_declaration_admits_a_queue_only_grant_
     let (needed, result) = judged(false);
     assert!(!needed.contains(&STOP.to_owned()), "{needed:?}");
     result.expect("with no declaration the stop is not judged by the item");
+}
+
+/// The shipped item's fields, read from the core bundle.
+fn shipped_fields(relative: &str) -> std::collections::HashMap<String, serde_json::Value> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/core/.ryeos/services")
+        .join(relative);
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap()
+}
+
+#[test]
+fn a_rebind_into_a_named_thread_needs_both_the_follow_up_and_the_rebind_capability() {
+    const INPUT: &str = "ryeos.execute.service.threads/input";
+    const FOLLOWUP: &str = "ryeos.act.thread.followup";
+    const REBIND: &str = "ryeos.execute.service.threads/input.rebind";
+    let fields = shipped_fields("threads/input.yaml");
+    let clauses =
+        ryeos_app::service_capability_clause::extract_capability_by_value(&fields).unwrap();
+    let needed = |params: serde_json::Value| {
+        super::needed_under(&clauses, &params, true, &[INPUT.to_owned()]).unwrap()
+    };
+    // No intent and a rebind: the union of what each clause adds.
+    assert_eq!(
+        needed(serde_json::json!({"target": {"thread_id": "T", "rebind": {"model": "x"}}})),
+        [INPUT, FOLLOWUP, REBIND]
+    );
+    // A rebind field that exists counts, whatever it holds.
+    for rebind in [
+        serde_json::Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({"model": "x"}),
+    ] {
+        assert!(
+            needed(serde_json::json!({"target": {"thread_id": "T", "rebind": rebind}}))
+                .contains(&REBIND.to_owned()),
+            "{rebind}"
+        );
+    }
+    assert_eq!(
+        needed(serde_json::json!({"target": {"thread_id": "T"}})),
+        [INPUT, FOLLOWUP]
+    );
+    let holding = |capabilities: &[&str]| CallerGrant {
+        identity: Some(pid('a')),
+        entries: capabilities
+            .iter()
+            .map(|capability| GrantEntry {
+                capability: (*capability).to_owned(),
+                scope: Scope::Any,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            })
+            .collect(),
+    };
+    let both = needed(serde_json::json!({"target": {"thread_id": "T", "rebind": {"model": "x"}}}));
+    let judge = |grant: &CallerGrant| {
+        judge_grant(
+            &Authorizer::new(),
+            Some(grant),
+            &grant.unnarrowed_names(),
+            "service:threads/input",
+            &both,
+            false,
+            &Target::undeclared(),
+            None,
+        )
+    };
+    judge(&holding(&[INPUT, FOLLOWUP, REBIND])).expect("both capabilities meet it");
+    // A follow-up holder without the rebind capability is refused naming it,
+    // and a rebind holder without the follow-up is refused naming that.
+    for (held, missing) in [([INPUT, FOLLOWUP], REBIND), ([INPUT, REBIND], FOLLOWUP)] {
+        let refused = judge(&holding(&held)).unwrap_err();
+        assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+        assert!(refused.to_string().contains(missing), "{refused}");
+    }
 }

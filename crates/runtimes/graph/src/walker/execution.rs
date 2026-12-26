@@ -858,6 +858,12 @@ impl Walker {
             let mut errors = Vec::new();
             let mut budget_exhausted = 0usize;
             let mut total_cost: Option<RuntimeCost> = None;
+            // The outcome of the failed member with the lowest index that has
+            // a typed failure code. This resume runs only once every member
+            // has settled, and `wrapper.items` is in the follow's input
+            // order, so the member chosen is fixed by the input, not by which
+            // member finished first.
+            let mut failed_member: Option<Value> = None;
             for (index, classified) in wrapper.items.into_iter().enumerate() {
                 child_thread_ids.push(classified.child_thread_id);
                 match classified.outcome {
@@ -885,10 +891,20 @@ impl Walker {
                         // (kind and partial result); any other failed slot
                         // stays null.
                         results[index] = failure.outcome.clone().unwrap_or(Value::Null);
+                        let member_code = failure
+                            .outcome
+                            .as_ref()
+                            .and_then(|outcome| outcome.get("failure_code"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if failed_member.is_none() && member_code.is_some() {
+                            failed_member = failure.outcome.clone();
+                        }
                         errors.push(ErrorRecord {
                             step,
                             node: current.to_string(),
                             error: format!("follow item {index} failed: {}", failure.diagnostic),
+                            code: member_code,
                         });
                         if let Err(error) = add_runtime_cost(&mut total_cost, failure.cost) {
                             return StepOutcome::IntegrityFailed(IntegrityFailedOutcome {
@@ -989,6 +1005,7 @@ impl Walker {
                 statuses,
                 errors,
                 budget_exhausted,
+                failed_member,
                 collect_key: node.collect.clone(),
                 collect_threads_key: node.collect_threads.clone(),
                 item_id: raw_item_id,
@@ -1052,6 +1069,7 @@ impl Walker {
                 statuses: vec![],
                 errors: vec![],
                 budget_exhausted: 0,
+                failed_member: None,
                 collect_key: node.collect.clone(),
                 collect_threads_key: node.collect_threads.clone(),
                 item_id: raw_item_id,
