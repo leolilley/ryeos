@@ -141,11 +141,8 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
             replayed.source,
             executed.effect_identity,
             replayed.effect_identity,
-            failure_report::effect_identity_diff(
-                &fixture.harness.state_path,
-                (&first_chain, &first_root),
-                (&second_chain, &second_root),
-            ),
+            failure_report::effect_identity_diff(&fixture.harness, &first_chain, &second_chain)
+                .await,
         );
     }
     assert_eq!(replayed.effect_class, RuntimeDispatchEffectClass::Recorded);

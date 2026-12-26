@@ -79,38 +79,48 @@ fn flatten(prefix: &str, value: &Value, out: &mut std::collections::BTreeMap<Str
     }
 }
 
-fn root_capsule(
-    state: &Path,
+/// The capsule of the Tool a graph run dispatched: the subject its dispatch
+/// effect is keyed on.
+async fn dispatched_tool_capsule(
+    harness: &DaemonHarness,
     chain: &Value,
-    root: &str,
 ) -> anyhow::Result<ryeos_state::objects::AdmittedLaunchCapsule> {
-    let threads = chain
-        .pointer("/threads")
-        .or_else(|| chain.pointer("/chain/threads"))
+    let edges = chain
+        .pointer("/edges")
+        .or_else(|| chain.pointer("/chain/edges"))
         .and_then(Value::as_array)
-        .context("chain threads")?;
-    let hash = threads
+        .context("chain edges")?;
+    let child = edges
         .iter()
-        .find(|thread| thread["thread_id"] == root)
-        .and_then(|thread| thread["admitted_launch_capsule_hash"].as_str())
-        .context("root capsule hash")?;
+        .find_map(|edge| edge["target_thread_id"].as_str())
+        .context("dispatched child")?;
+    let record =
+        production_service(harness, "service:threads/get", json!({"thread_id": child})).await?;
+    let hash = record
+        .pointer("/thread/admitted_launch_capsule_hash")
+        .and_then(Value::as_str)
+        .context("child capsule hash")?;
     ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(
-        lillux::CasStore::new(state.join(".ryeos/state/objects"))
+        lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"))
             .get_object(hash)?
-            .context("retained root capsule")?,
+            .context("retained child capsule")?,
     )
 }
 
-/// What differs between two root capsules in the parts a dispatch-effect
+/// What differs between the capsules of the Tool two graph runs dispatched, in the parts a dispatch-effect
 /// identity digests: the launch authority and the caller authority.
-pub fn effect_identity_diff(state: &Path, first: (&Value, &str), second: (&Value, &str)) -> String {
-    let result = (|| -> anyhow::Result<String> {
-        let a = root_capsule(state, first.0, first.1)?;
-        let b = root_capsule(state, second.0, second.1)?;
+pub async fn effect_identity_diff(
+    harness: &DaemonHarness,
+    first: &Value,
+    second: &Value,
+) -> String {
+    let result = async {
+        let a = dispatched_tool_capsule(harness, first).await?;
+        let b = dispatched_tool_capsule(harness, second).await?;
         let mut report = format!(
             "launch_authority_digest {} / {}\ncaller_authority_digest {} / {}\n",
-            a.launch_authority_digest()?,
-            b.launch_authority_digest()?,
+            a.launch_authority().replay_digest()?,
+            b.launch_authority().replay_digest()?,
             a.dispatch_effect_caller_authority_digest()?,
             b.dispatch_effect_caller_authority_digest()?,
         );
@@ -156,7 +166,8 @@ pub fn effect_identity_diff(state: &Path, first: (&Value, &str), second: (&Value
                 shown += 1;
             }
         }
-        Ok(report)
-    })();
+        Ok::<_, anyhow::Error>(report)
+    }
+    .await;
     result.unwrap_or_else(|error| format!("capsule comparison failed: {error:#}"))
 }
