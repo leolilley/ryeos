@@ -425,6 +425,10 @@ paths = ["crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs", "cr
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
 paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 
+[tests.follow_cohort_refusal_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
+
 [tests.staged_gates_e2e]
 covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/runtimes/graph/src/walker.rs"]
