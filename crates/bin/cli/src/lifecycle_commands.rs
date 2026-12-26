@@ -3228,6 +3228,14 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The host's setuid id-mapping tools against the digests the node recorded
+    // at its last start. Shown, never a launch condition.
+    checks.push(if initialized {
+        crate::doctor_host_id_map_tools::check(&config.app_root)
+    } else {
+        crate::doctor_host_id_map_tools::not_checked("the node is not initialized")
+    });
+
     // The shipped idle-outbound allowed set, read from the installed core
     // bundle. It is printed, never measured here.
     checks.push(if initialized {

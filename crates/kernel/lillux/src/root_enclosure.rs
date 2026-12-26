@@ -106,8 +106,8 @@ mod imp {
     use super::{Path, RootEnclosureSpec};
 
     const ID_MAP_TOOLS: [(&str, &str); 2] = [
-        ("/usr/bin/newuidmap", "/etc/subuid"),
-        ("/usr/bin/newgidmap", "/etc/subgid"),
+        (crate::host_id_map_tools::ID_MAP_TOOL_PATHS[0], "/etc/subuid"),
+        (crate::host_id_map_tools::ID_MAP_TOOL_PATHS[1], "/etc/subgid"),
     ];
     const NEW_ROOT: &str = "/tmp";
     const OLD_ROOT: &str = ".enclosure-former-root";
