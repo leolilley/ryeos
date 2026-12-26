@@ -1,0 +1,53 @@
+# ryeos:signed:2026-12-26T17:38:45Z:00dcffaf4f4cd16d972bf21fad6fa45f027ed2af4c8a74477ac78ba33b2da56d:ed25519.dK1uZgg5icwpzYeJTXepAf2DMD3ZzKH8yr9JaFnTS6dgyGh7nJKrwxgzTKmC1M6D61ju4qW/Sgn210mPLdpQDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "blob"
+name: "diff"
+kind: service
+endpoint: blob.diff
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.blob/diff"]
+schema:
+  root: object
+  from: object?
+  to: object?
+  path: string?
+# Every number here bounds the work, not only the answer.
+# max_blob_bytes is the most bytes of either side's blob read before the diff
+# runs; a larger blob is refused as blob_diff_over_limit with the side, its
+# size and this limit. max_diff_edits is the most edits the line diff searches
+# before it stops and answers the hunks of the part of both texts it reached
+# with `truncated: true`. max_hunks is the most hunks one answer carries, and
+# context_lines the unchanged lines kept around each change. A change takes
+# effect at the next start.
+limits:
+  max_blob_bytes: 262144
+  max_diff_edits: 2000
+  max_hunks: 200
+  context_lines: 3
+description: "Return the line hunks between one file in two project snapshots, each named by a read root (`from` and `to`: a root and, for any root but a project head, the snapshot digest reachable under it) and the file's `path`. A side that lacks the file is an empty text; a file that is not UTF-8 text answers `binary: true` with both sizes and no hunks; a blob over max_blob_bytes is refused with the side, its size and the limit. Answers truncated when max_diff_edits or max_hunks cut the diff"
+# Each answer line is a line of one side's text, so the answer carries at most
+# the text of both blobs; JSON escaping can grow a control byte six-fold. The
+# cap below must stay above twelve times limits.max_blob_bytes plus the
+# envelope; a test over this item holds it.
+disclosure:
+  principal:
+    - "/path"
+    - "/binary"
+    - "/from/present"
+    - "/from/size"
+    - "/to/present"
+    - "/to/size"
+    - "/hunks/*/from_start"
+    - "/hunks/*/from_lines"
+    - "/hunks/*/to_start"
+    - "/hunks/*/to_lines"
+    - "/hunks/*/lines/*/op"
+    - "/hunks/*/lines/*/text"
+    - "/truncated"
+  max_result_bytes: 4194304

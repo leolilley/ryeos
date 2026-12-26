@@ -30,6 +30,14 @@ fn blob_item() -> Value {
     item("bundles/core/.ryeos/services/blob/read.yaml")
 }
 
+fn tree_diff_item() -> Value {
+    item("bundles/core/.ryeos/services/tree/diff.yaml")
+}
+
+fn blob_diff_item() -> Value {
+    item("bundles/core/.ryeos/services/blob/diff.yaml")
+}
+
 fn disclosure(item: &Value) -> ServiceDisclosure {
     ServiceDisclosure::parse(item.get("disclosure").expect("disclosure block")).unwrap()
 }
@@ -55,6 +63,56 @@ fn a_scoped_caller_receives_the_names_of_a_full_directory() {
         disclosure.bounds(),
     )
     .expect("a directory at the shipped limit, with long names, fits the caps");
+    assert_eq!(shaped, answer);
+}
+
+#[test]
+fn a_scoped_caller_receives_a_full_tree_diff() {
+    let item = tree_diff_item();
+    let disclosure = disclosure(&item);
+    let long = |n: u64| format!("{n:04}{}", "p".repeat(250));
+    let max = limit(&item, "max_items");
+    let answer = json!({
+        "added": (0..max / 3).map(|n| json!({"path": long(n), "size": 1, "mode": 420})).collect::<Vec<_>>(),
+        "removed": (0..max / 3).map(|n| json!({"path": long(n), "size": 1, "mode": 420})).collect::<Vec<_>>(),
+        "changed": (0..max - 2 * (max / 3)).map(|n| json!({
+            "path": long(n), "from": {"size": 1, "mode": 420}, "to": {"size": 2, "mode": 493},
+        })).collect::<Vec<_>>(),
+        "truncated": true,
+    });
+    let shaped = shape_result(
+        DisclosureClass::Principal,
+        Some(&disclosure),
+        answer.clone(),
+        disclosure.bounds(),
+    )
+    .expect("a diff at the shipped limit, with long paths, fits the caps");
+    assert_eq!(shaped, answer);
+}
+
+#[test]
+fn a_scoped_caller_receives_the_hunks_of_a_diff_at_the_limits() {
+    let item = blob_diff_item();
+    let disclosure = disclosure(&item);
+    let hunks = limit(&item, "max_hunks");
+    let answer = json!({
+        "path": "src/main.rs",
+        "binary": false,
+        "from": {"present": true, "size": 10},
+        "to": {"present": true, "size": 11},
+        "hunks": (0..hunks).map(|n| json!({
+            "from_start": n, "from_lines": 7, "to_start": n, "to_lines": 7,
+            "lines": (0..7).map(|l| json!({"op": "context", "text": format!("line {l} {}", "t".repeat(200))})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "truncated": false,
+    });
+    let shaped = shape_result(
+        DisclosureClass::Principal,
+        Some(&disclosure),
+        answer.clone(),
+        disclosure.bounds(),
+    )
+    .expect("the most hunks the item allows fit its disclosure caps");
     assert_eq!(shaped, answer);
 }
 
@@ -94,6 +152,28 @@ fn the_disclosure_caps_hold_every_answer_the_limits_allow() {
         "blob/read's disclosure cap {cap} must hold limits.max_result_bytes {raw} base64-encoded \
          ({encoded}) and its envelope"
     );
+    // Every answer line is a line of one side's text; JSON escaping can grow a
+    // control byte six-fold, and both sides' text can be in the answer.
+    let diff = blob_diff_item();
+    let both_sides_escaped = 12 * limit(&diff, "max_blob_bytes");
+    let diff_cap = diff
+        .pointer("/disclosure/max_result_bytes")
+        .and_then(Value::as_u64)
+        .expect("blob/diff declares a disclosure result cap");
+    assert!(
+        diff_cap >= both_sides_escaped + ENVELOPE_BYTES,
+        "blob/diff's disclosure cap {diff_cap} must hold both sides' text at limits.max_blob_bytes, \
+         escaped ({both_sides_escaped}), and its envelope"
+    );
+    let tree_diff = tree_diff_item();
+    let diff_items = tree_diff
+        .pointer("/disclosure/max_items")
+        .and_then(Value::as_u64)
+        .expect("tree/diff declares a disclosure item cap");
+    assert!(
+        diff_items >= limit(&tree_diff, "max_items"),
+        "tree/diff's disclosure item cap {diff_items} must hold limits.max_items"
+    );
     let tree = tree_item();
     let items = tree
         .pointer("/disclosure/max_items")
@@ -107,7 +187,7 @@ fn the_disclosure_caps_hold_every_answer_the_limits_allow() {
 
 #[test]
 fn a_caller_with_no_key_receives_neither() {
-    for item in [tree_item(), blob_item()] {
+    for item in [tree_item(), blob_item(), tree_diff_item(), blob_diff_item()] {
         let disclosure = disclosure(&item);
         let shaped = shape_result(
             DisclosureClass::Public,

@@ -439,6 +439,20 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "owner_principal(",
     ),
     (
+        "tree/diff",
+        "root",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/objects_read_scope.rs",
+        "owner_principal(",
+    ),
+    (
+        "blob/diff",
+        "root",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/objects_read_scope.rs",
+        "owner_principal(",
+    ),
+    (
         "objects/put",
         "project",
         Class::OwnerFiltered,
@@ -758,6 +772,11 @@ const NO_HOST_RESOURCE: &[(&str, &str, &str)] = &[
         "path",
         "a project-relative path inside the captured tree of the caller's own project head: checked canonical (no `..`, no leading slash, no backslash) and used only as a key into the tree's map, never joined to a host path",
     ),
+    (
+        "blob/diff",
+        "path",
+        "a project-relative path inside the captured tree of each side's snapshot, which the caller's read root reaches: checked canonical (no `..`, no leading slash, no backslash) and used only as a key into the tree's map, never joined to a host path",
+    ),
 ];
 
 /// Order pins: inside the named function of the file's production text, the
@@ -844,6 +863,22 @@ const ORDER_PINS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "handle",
         "project_head_snapshot(",
         "open_blob(",
+    ),
+    (
+        "tree/diff",
+        "root",
+        "crates/daemon/ryeos-api/src/handlers/tree_diff.rs",
+        "handle",
+        "resolve_snapshot(",
+        "tree_of_snapshot(",
+    ),
+    (
+        "blob/diff",
+        "root",
+        "crates/daemon/ryeos-api/src/handlers/blob_diff.rs",
+        "handle",
+        "resolve_snapshot(",
+        "read_side(",
     ),
 ];
 
