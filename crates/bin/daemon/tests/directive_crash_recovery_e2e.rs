@@ -1861,18 +1861,36 @@ async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_
     .expect("plant marker tool");
     plant_follow_parent_graph(project.path(), &fixture.publisher).expect("plant parent graph");
 
-    let (status, body) = tokio::time::timeout(
-        Duration::from_secs(120),
-        harness.post_execute(
-            "graph:follow_parent",
-            project.path().to_str().expect("UTF-8 project path"),
-            json!({}),
+    // The parent's answer waits on the held launch, so the request runs on its
+    // own task while the test waits for the boundary.
+    let body = json!({
+        "item_ref": "graph:follow_parent",
+        "ref_bindings": {},
+        "project_path": project.path().to_str().expect("UTF-8 project path"),
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
         ),
-    )
-    .await
-    .expect("the parent graph suspends at its follow node")
-    .expect("post the parent graph");
-    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    });
+    let body_bytes = serde_json::to_vec(&body).expect("serialize body");
+    let headers = build_signed_headers_for_bytes(
+        harness.user_key.as_ref().expect("user key"),
+        harness.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &body_bytes,
+    );
+    let url = format!("http://{}/execute", harness.bind);
+    let execute = tokio::spawn(async move {
+        let mut request = reqwest::Client::new()
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body_bytes);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let _ = request.send().await;
+    });
 
     let evidence = match phase_gate.wait_reached_with_evidence().await {
         Ok(evidence) => evidence,
@@ -1897,6 +1915,7 @@ async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_
         .stop_gracefully()
         .await
         .expect("an orderly stop with a follow child launch in flight exits 0");
+    execute.abort();
     let stderr = harness.stderr_so_far();
     for refused in [
         "scheduler database close did not complete",
