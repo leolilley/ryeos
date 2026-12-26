@@ -569,6 +569,9 @@ jobs:
       - name: Check a daemon test reaches every package the item kinds it plants run through
         run: python3 -B tests/development/test_kind_packages.py
 
+      - name: Check a workspace shard that ran past 60 minutes shows a warning
+        run: python3 -B tests/development/test_shard_warning.py
+
       - name: Check a routed_probe dispatch runs one routed daemon e2e group on its own
         run: python3 -B tests/development/test_routed_probe.py
 
@@ -671,7 +674,9 @@ jobs:
       - name: Check gate package selection
         run: python3 -B scripts/test-gate-package-selection.py
       - name: Check the workspace test archive shard planner
-        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
+        run: |
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-shard-plan.py
+          python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
       - name: Check the measured test-seconds merge resolver
         run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-merge-seconds.py
 
@@ -1445,7 +1450,11 @@ jobs:
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.reuse.result == 'success' && needs.bundles.result == 'success' && needs.workspace-archive.result == 'success' && needs.classify.result == 'success' && needs.static-policy.result != 'failure' && needs.rust-policy.result != 'failure' }}
     needs: [reuse, bundles, workspace-archive, classify, static-policy, rust-policy]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Shard 7 of 8 ran 55 minutes on 25 Dec (run 51848423820) and was cancelled at the old 60-minute limit
+    # twice on 26 Dec (runs 51893923991 and 51911365814: 12 and 13 tests left, every finished test passing).
+    # The hash partition puts the slow ryeos-node init tests (60 to 200 s each) and the directive run tests
+    # on one shard. Until the shards are balanced by measured seconds, the limit leaves room for the slowest.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -1454,6 +1463,9 @@ jobs:
       # Shards only run prebuilt binaries.
       RUSTC_WRAPPER: ""
     steps:
+      - name: Note when the shard started
+        run: echo "SHARD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -1549,10 +1561,15 @@ jobs:
           E2E_EXCLUDE: ${{ needs.classify.outputs.e2e_exclude }}
         run: |
           set -o pipefail
-          exclude=()
-          if [[ -n "$E2E_EXCLUDE" ]]; then exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass); fi
+          # The plan says what this shard runs: its whole binaries and, for a binary too
+          # heavy for one shard, only its parts of it. A shard whose filterset selects no
+          # test fails, unless the e2e exclusion can empty it.
+          run_filter="$(cat "$RUNNER_TEMP/test-archive/run-filterset")"
+          [[ -n "$run_filter" ]] || { echo "::error::this shard's archive carries no run filterset"; exit 1; }
+          selected=(-E "$run_filter" --no-tests=fail)
+          if [[ -n "$E2E_EXCLUDE" ]]; then selected=(-E "($run_filter) & not ($E2E_EXCLUDE)" --no-tests=pass); fi
           ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            "${exclude[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
+            "${selected[@]}" 2>&1 | tee "$RUNNER_TEMP/shard.log"
 
       - name: Run the ignored ryeos-ui tests and require the exact count
         # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
@@ -1602,6 +1619,22 @@ jobs:
             python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Warn when the shard ran past 60 minutes
+        # The job's limit is 90 minutes while the shards are not balanced by measured seconds; a shard over
+        # the old 60 shows here, as a warning on the run and a line in its summary, so a slow shard cannot hide.
+        if: ${{ always() }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          started="${SHARD_STARTED_AT:-}"
+          [[ $started =~ ^[0-9]+$ ]] || { echo "::warning title=Shard time unknown::shard $SHARD has no start time"; exit 0; }
+          minutes=$(( ($(date +%s) - started) / 60 ))
+          echo "Shard $SHARD took $minutes minutes (job limit 90)."
+          if (( minutes > 60 )); then
+            echo "::warning title=Slow workspace shard::Workspace tests shard $SHARD ran $minutes minutes, past 60. Rebalance the shards (X-79 option 3) before the 90-minute limit is reached."
+            echo "### Slow shard $SHARD: $minutes minutes (over 60)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Disk left at the end of the shard
         # Pass or fail: what the extracted archive and the tests' bundle

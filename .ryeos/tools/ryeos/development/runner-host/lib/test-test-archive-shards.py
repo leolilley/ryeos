@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-21T09:52:12Z:752fa26d3540b8081afc4fbd2e1e61d62a1fadf1e99dc6d89f9debe86b83781e:ed25519.l5plufrDBMxdBrzkXg36jnQ41Oq49B05l4UDi2AZufdK44rP2mGuL4SBuKFw1eVDigJixmsaGct8ooG536eWBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:17:13Z:c983d3bbca925219b7c8802d4e6e97a1fd1a48dde999b702793931578cf41595:ed25519.IYjHswoK6EghQb4l1CTT+b48+77KCM9xYlyYkHfmrnct06eQPX1l0Da7ZVxwTPaBTHgzcL9VOkNd616mnltQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -260,6 +260,104 @@ class SelectedPlanTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "out" / "groups.json").read_text()), {})
             named = (root / "out" / "shard-1.binaries").read_text() + (root / "out" / "shard-2.binaries").read_text()
             self.assertEqual(named.split(), ["a"])
+
+
+class SplitPlanTests(unittest.TestCase):
+    """A binary too heavy for one shard is run in parts; every test still runs exactly once."""
+
+    NAMES = [f"init::tests::t{i}" for i in range(8)] + [f"off::t{i}" for i in range(4)]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.seconds = {"big": 100.0, "light1": 10.0, "light2": 10.0, "light3": 10.0, "light4": 10.0}
+        self.tests = {"big": {n: (10.0 if n.startswith("init") else 5.0) for n in self.NAMES}}
+        self.saved = (shards.load_seconds, shards.load_test_seconds, shards.load_groups)
+        shards.load_seconds = lambda: self.seconds
+        shards.load_test_seconds = lambda: self.tests
+        shards.load_groups = lambda: {}
+        ids = list(self.seconds)
+        (self.dir / "binaries.json").write_text(json.dumps(listing(ids)))
+        suites = {
+            "big": {"testcases": {n: {"filter-match": {"status": "matches"}} for n in self.NAMES}},
+        }
+        (self.dir / "split.json").write_text(json.dumps({"rust-suites": suites}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        shards.load_seconds, shards.load_test_seconds, shards.load_groups = self.saved
+
+    def plan(self, shard_count=4, extra=()):
+        out = self.dir / "plan"
+        argv = ["plan", "--binaries", str(self.dir / "binaries.json"), "--split-listing", str(self.dir / "split.json"),
+                "--shards", str(shard_count), "--out-dir", str(out), *extra]
+        self.assertEqual(shards.main(argv), 0)
+        return out
+
+    def test_a_heavy_binary_is_split_and_each_test_runs_exactly_once(self):
+        out = self.plan()
+        split = json.loads((out / "split.json").read_text())
+        self.assertGreaterEqual(split["big"], 2)
+        holders = [k for k in range(1, 5) if "big" in (out / f"shard-{k}.binaries").read_text().split()]
+        self.assertEqual(len(holders), split["big"])
+        for name in self.NAMES:
+            covering = [k for k in holders if self.selects((out / f"shard-{k}.run-filterset").read_text(), name)]
+            self.assertEqual(len(covering), 1, name)
+
+    @staticmethod
+    def selects(expr, name):
+        """The run filterset's `(binary_id(=big) & (...))` part, evaluated for one test of big."""
+        import re
+        for part in re.findall(r"\(binary_id\(=big\) & \((.*?)\)\)(?: \||$)", expr):
+            for module in re.findall(r"test\(/\^\(([^)]*)\)::/\)", part):
+                if any(name.startswith(m.replace("\\", "") + "::") for m in module.split("|")):
+                    return True
+            if any(name == t for t in re.findall(r"test\(=([^)]*)\)", part)):
+                return True
+        return False
+
+    def test_the_last_shards_catch_all_excludes_every_split_binary(self):
+        out = self.plan()
+        run = (out / "shard-4.run-filterset").read_text()
+        self.assertTrue(run.startswith("not ("))
+        self.assertIn("binary_id(=big)", run.split(")")[0] + run.split(" | (")[0])
+        # `big` appears only as excluded in the catch-all, then added back only through its parts.
+        catch_all = run.split(" | (binary_id")[0]
+        self.assertIn("binary_id(=big)", catch_all)
+
+    def test_a_binary_no_table_names_is_planned_whole(self):
+        out = self.plan()
+        for k in range(1, 4):
+            for b in (out / f"shard-{k}.binaries").read_text().split():
+                if b != "big":
+                    self.assertIn(f"binary_id(={b})", (out / f"shard-{k}.run-filterset").read_text())
+        # The last shard takes the whole binaries no other shard names, and none of `big` but its parts.
+        last = (out / "shard-4.run-filterset").read_text().split(" | (")[0]
+        self.assertTrue(last.startswith("not ("))
+        self.assertIn("binary_id(=big)", last)
+
+    def test_the_union_allows_a_split_binary_in_its_parts_archives_only(self):
+        per = {"a1": {"big", "x"}, "a2": {"big", "y"}}
+        self.assertEqual(shards.union_faults({"big", "x", "y"}, per, {"big": 2}), [])
+        self.assertTrue(shards.union_faults({"big", "x", "y"}, per, {}))
+        self.assertTrue(shards.union_faults({"big", "x", "y"}, per, {"big": 3}))
+
+    def test_a_test_the_listing_has_but_the_table_lacks_is_still_planned_once(self):
+        self.NAMES.append("init::tests::new_one")
+        try:
+            suites = {"big": {"testcases": {n: {"filter-match": {"status": "matches"}} for n in self.NAMES}}}
+            (self.dir / "split.json").write_text(json.dumps({"rust-suites": suites}))
+            out = self.plan()
+            holders = [k for k in range(1, 5) if "big" in (out / f"shard-{k}.binaries").read_text().split()]
+            covering = [k for k in holders if self.selects((out / f"shard-{k}.run-filterset").read_text(), "init::tests::new_one")]
+            self.assertEqual(len(covering), 1)
+        finally:
+            self.NAMES.pop()
+
+    def test_a_split_binary_without_a_listing_is_refused(self):
+        out = self.dir / "plan2"
+        argv = ["plan", "--binaries", str(self.dir / "binaries.json"), "--shards", "4", "--out-dir", str(out)]
+        self.assertEqual(shards.main(argv), 1)
 
 
 if __name__ == "__main__":

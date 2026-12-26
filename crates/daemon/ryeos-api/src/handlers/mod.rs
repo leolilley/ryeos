@@ -151,6 +151,7 @@ pub mod remote_worker_workflows;
 pub mod renew_key;
 pub mod revisions;
 pub mod revoke_key;
+mod revoke_pass;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
@@ -172,6 +173,7 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+mod self_enrol_act;
 mod self_enrol_open;
 pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
@@ -246,6 +248,16 @@ pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
         .iter()
         .find(|(declared, _)| *declared == service_ref)
         .map_or(&[], |(_, limits)| limits)
+}
+
+/// The services whose handler labels what it returns with the media types its
+/// signed item declares.
+const READS_MEDIA_TYPES: &[&str] = &[blob_read::DESCRIPTOR.service_ref];
+
+/// Whether the handler of `service_ref` reads `media_types` and
+/// `default_media_type` from its signed item.
+pub fn reads_media_types(service_ref: &str) -> bool {
+    READS_MEDIA_TYPES.contains(&service_ref)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[

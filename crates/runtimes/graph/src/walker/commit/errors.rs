@@ -240,6 +240,27 @@ impl Walker {
         input: CommitStepContext<'_>,
         outcome: LeafSoftErrorOutcome,
     ) -> CommitResult {
+        self.commit_leaf_soft_error_from(input, outcome, true).await
+    }
+
+    /// The same commit for a step that already emitted its `graph_step_started`
+    /// (a follow that suspended its lifecycle before the daemon refused the
+    /// handoff): the step is started once, however it ends.
+    pub(super) async fn commit_leaf_soft_error_after_start(
+        &self,
+        input: CommitStepContext<'_>,
+        outcome: LeafSoftErrorOutcome,
+    ) -> CommitResult {
+        self.commit_leaf_soft_error_from(input, outcome, false)
+            .await
+    }
+
+    async fn commit_leaf_soft_error_from(
+        &self,
+        input: CommitStepContext<'_>,
+        outcome: LeafSoftErrorOutcome,
+        emit_started: bool,
+    ) -> CommitResult {
         let CommitStepContext {
             graph_run_id,
             step,
@@ -267,8 +288,10 @@ impl Walker {
         // Soft error: dispatch completed, but the child returned a terminal
         // failure or the stored follow envelope was invalid.
         // graph_step_started → tool_call_start → tool_call_result(error) → graph_step_completed(error) → [redirect/continue/fail]
-        self.emit_graph_step_started(graph_run_id, step, current)
-            .await;
+        if emit_started {
+            self.emit_graph_step_started(graph_run_id, step, current)
+                .await;
+        }
         self.emit_tool_call_start(graph_run_id, step, current, item_id)
             .await;
         self.emit_tool_call_result(
@@ -342,6 +365,19 @@ impl Walker {
         )
         .await;
 
+        // A follow the daemon refused, ending the graph with no `on_error`,
+        // fails it with the refusal's own code, from the same outcome object a
+        // redirect would put in `state._outcome`.
+        let refused_failure = if emit_started {
+            None
+        } else {
+            worker_outcome.as_ref().and_then(|outcome| {
+                super::follow::member_failure(
+                    outcome,
+                    Some(format!("node '{current}' failed: {error}").as_str()),
+                )
+            })
+        };
         if let Some(worker_outcome) = worker_outcome
             && !matches!(next_on_error, NextOnError::PolicyFail)
         {
@@ -458,7 +494,7 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: None,
+                    failure: refused_failure,
                 })
                 .await
             }
