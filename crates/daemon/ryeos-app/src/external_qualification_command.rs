@@ -8,7 +8,7 @@ use ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRun
 use ryeos_state::objects::canonical_value_digest;
 use serde_json::Value;
 
-use crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::runtime_db::external_execution::{
     ExternalAllocationOwner, QualificationWorkerCommandPhase, QualificationWorkerCommandRecord,
     QualificationWorkerProcessPhase,

@@ -10,11 +10,11 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-pub type Request = ryeos_app::operator_external_content::ReleaseRequest;
+pub type Request = ryeos_app::external_content::ReleaseRequest;
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::release(state, ctx, req).await?,
+        ryeos_app::external_content::release(state, ctx, req).await?,
     )?)
 }
 
