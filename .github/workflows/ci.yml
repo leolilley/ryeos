@@ -58,7 +58,7 @@ on:
         default: ""
         type: string
       routed_test:
-        description: "With routed_probe: run only this one test of the group (empty: every test of the group)"
+        description: "With routed_probe: run only this one test binary of the group, by file name without .rs (empty: every test binary of the group)"
         required: false
         default: ""
         type: string
