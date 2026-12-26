@@ -11,7 +11,7 @@ use ryeos_executor::executor::ServiceAvailability;
 
 pub async fn handle(state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::scrub(state).await?,
+        ryeos_app::external_content::scrub(state).await?,
     )?)
 }
 

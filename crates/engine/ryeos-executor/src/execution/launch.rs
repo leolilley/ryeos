@@ -5822,7 +5822,7 @@ async fn prepare_managed_launch_authority_in_mode(
         super::admitted_trust::validate_hook_plan_current_trust(engine, current_trust_store, &plan)
             .map_err(BuildAndLaunchError::Internal)?;
 
-        ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+        ryeos_app::external_content::product_composition::admit_root_product_selections(
             params.state,
             &params.resolved.current_site_id,
             engine,
@@ -13120,15 +13120,36 @@ async fn launch_follow_child_with_claim(
     // authority, envelope and managed-runtime launch across its awaits; it
     // lives on the heap so building it inside a runtime worker never costs
     // that worker's stack.
-    let result = Box::pin(launch_claimed_follow_child(
-        &state,
-        thread,
-        provenance_override,
-        parent_context,
-        launch_handoff,
-        prepared_child,
-    ))
-    .await;
+    #[cfg(feature = "test-support")]
+    let planted_refusal = super::fault_injection::take(super::fault_injection::Site::FollowLaunch)
+        .is_some()
+        .then(|| {
+            BuildAndLaunchError::LaunchPreparation(Box::new(
+                DispatchError::LaunchPreparationFailed {
+                    code: "follow_launch_planted_refusal".to_owned(),
+                    message: "a test seam refused this follow child's launch".to_owned(),
+                    classification: "configuration".to_owned(),
+                    binding: None,
+                    details: Box::new(std::collections::BTreeMap::new()),
+                },
+            ))
+        });
+    #[cfg(not(feature = "test-support"))]
+    let planted_refusal: Option<BuildAndLaunchError> = None;
+    let result = match planted_refusal {
+        Some(refusal) => Err(refusal),
+        None => {
+            Box::pin(launch_claimed_follow_child(
+                &state,
+                thread,
+                provenance_override,
+                parent_context,
+                launch_handoff,
+                prepared_child,
+            ))
+            .await
+        }
+    };
 
     match result {
         Ok(native) => Ok(SuccessorLaunchOutcome::Launched(native)),
@@ -13166,13 +13187,16 @@ fn settle_claimed_launch_failure(
     if error.node_report_unreadable() {
         return error;
     }
-    match finalize_failed_and_kick_follow(
-        state,
-        thread_id,
-        chain_root_id,
-        launch_owner,
-        json!({ "error": error.to_string() }),
-    ) {
+    // A launch refused while it was being prepared leaves the typed failure
+    // a claimed root's refusal leaves (`launch_refusal_failure`), so a
+    // waiting follow parent reads the refusal's own code from its child.
+    let stored = match &error {
+        BuildAndLaunchError::LaunchPreparation(dispatch_error) => {
+            launch_refusal_failure(thread_id, dispatch_error.as_ref())
+        }
+        _ => json!({ "error": error.to_string() }),
+    };
+    match finalize_failed_and_kick_follow(state, thread_id, chain_root_id, launch_owner, stored) {
         Ok(()) => error,
         Err(cleanup_error) => BuildAndLaunchError::Internal(anyhow::anyhow!(
             "{launch} failed: {error}; terminal cleanup also failed: {cleanup_error}"

@@ -163,6 +163,12 @@ impl VerifiedAuthorizedKeyGrant {
         self.issued.was_passed_on_by(principal)
     }
 
+    /// Whether this is a self-enrolled grant bounded by the grant of the key
+    /// `principal` (bare hex or `fp:<hex>`): revoking that grant withdraws it.
+    pub fn was_enrolled_under(&self, principal: &str) -> bool {
+        self.issued.was_enrolled_under(principal)
+    }
+
     /// The capability names the service gate reads: the direct capabilities
     /// at scope any with no narrowing. A capability of another scope, a
     /// narrowed one and every capability of a named role are left out, so

@@ -1865,23 +1865,18 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         "graph run {status}: {body:#}"
     );
     let result = &body["result"];
+    // A changed executable (its payload or its signed sidecar) is refused when
+    // the follow is admitted, before the parent suspends and before any child
+    // exists, so the refusal is the follow step's failure: the graph's
+    // `on_error` branch runs and reads the daemon's own code, as the
+    // platform's, from `state._outcome`.
+    let probe = &result["result"]["result"]["probe"];
     anyhow::ensure!(
-        result["status"] == json!("failed") && result["success"] == json!(false),
-        "a substituted executable must fail the turn: {body:#}"
-    );
-    // The follow node ends the graph with a typed failure: the daemon's own
-    // code, marked as the platform's, read from the field and never from text.
-    let failure = &result["result"];
-    anyhow::ensure!(
-        failure["origin"] == json!("platform"),
-        "the refusal must be a platform failure: {body:#}"
-    );
-    let code = failure["code"]
-        .as_str()
-        .with_context(|| format!("the failed graph carries no typed failure code: {body:#}"))?;
-    anyhow::ensure!(
-        code == EXECUTOR_IDENTITY_CHANGED,
-        "expected `{EXECUTOR_IDENTITY_CHANGED}`, got `{code}`: {body:#}"
+        probe["child_thread_id"].is_null()
+            && probe["route"] == json!("recovered")
+            && probe["outcome_dump"]["failure_code"] == json!(EXECUTOR_IDENTITY_CHANGED)
+            && probe["outcome_dump"]["failure_origin"] == json!("platform"),
+        "a changed executable must reach `on_error` with its typed code and no child: {body:#}"
     );
     let events = daemon.principal_events().await;
     anyhow::ensure!(

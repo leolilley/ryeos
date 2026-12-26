@@ -37,12 +37,16 @@ use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
 mod act_lock;
+mod enrolment;
 mod live;
+mod log_repair;
 mod recover;
 mod rotate;
 mod top_up;
 
+pub use enrolment::{EnrolmentAct, EnrolmentFacts, EnrolmentJudge, EnrolmentRefusal, OwnerGrant};
 pub use live::{LiveAct, LiveHolding, LiveHoldings};
+pub use log_repair::LogRepairRefusal;
 pub use recover::RecoverReport;
 pub use rotate::{GrantRotation, ROTATE_KIND};
 pub use top_up::{SignedTopUp, TOP_UP_KIND, TopUpStatement, confirmation_digest};
@@ -95,6 +99,10 @@ pub enum Admission<'a> {
     /// The caller of a live service, as its handler context recorded the
     /// call: judged again by the applier ([`LiveAct`]).
     Live(LiveAct<'a>),
+    /// A key enrolling itself, or renewing its enrolment, under the node's
+    /// policy: judged against the log and what the node holds now
+    /// ([`EnrolmentAct`]).
+    Enrolment(EnrolmentAct<'a>),
 }
 
 /// One path an act changes: where it is under the app root, the change,
@@ -290,6 +298,9 @@ impl Applier<'_> {
             // The one service gate judged the caller's grant before the handler ran.
             Admission::Gated => Ok(()),
             Admission::Live(live) => live::judge(live, acts),
+            Admission::Enrolment(enrolment) => {
+                enrolment::judge(enrolment, &self.open_log()?, self.now, acts)
+            }
             Admission::Offline {
                 authorized_keys_dir,
                 node,

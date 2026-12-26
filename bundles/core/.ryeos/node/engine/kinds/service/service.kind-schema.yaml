@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T10:06:53Z:10221b3a6fc6e003da7f979eefa0dcaa39032bde6cc19fc3a2ed264927fc8446:ed25519.3BpuHDQaf11bJotYA1kMOHWu5WgxwlqYRZJNUyrOg3k9UWh4UjIRXVEA0U0hQeKidZNOMWQjNLu8ZFtnFGuwDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T17:12:42Z:538a151187ef77e1478f9f88d8f8735f9a593197a2ab42f067007a209e6224f6:ed25519.OX18XI2PTXbM6YFpJg3KdTAv2bJvaTPXcCRdr876M0KR5xP5cyVyeQU2JX5KSx6dKyKRpxv+6ppwhiYAUadpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -166,6 +166,13 @@ composed_value_contract:
     # integer. They are part of the signed definition, so no request raises
     # them; the executor hands them to the handler with its context.
     limits: { type: single, prim: mapping }
+    # For a service that labels the bytes it returns: the media type of each
+    # file extension (lower-case keys, no dot), and the type of every other
+    # name. Both are required of such a service and neither has a default in
+    # code (`service_media_types_missing`); the table is bounded by
+    # `limits.max_media_types`.
+    media_types: { type: single, prim: mapping }
+    default_media_type: { type: single, prim: string }
 metadata:
   rules:
     name:
@@ -228,3 +235,9 @@ metadata:
     limits:
       from: path_value
       key: limits
+    media_types:
+      from: path_value
+      key: media_types
+    default_media_type:
+      from: path
+      key: default_media_type

@@ -153,7 +153,7 @@ class GatePackageSelection(unittest.TestCase):
         calls = self.invocations("--nextest-archive-shards", "{tmp}/shards", "--archive-shards", "3")
         lists = [c for c in calls if c[:2] == ["nextest", "list"]]
         self.assertIn("binaries-only", lists[0])
-        self.assertEqual(len(lists), 3)  # the binaries, then one per consumer group
+        self.assertEqual(len(lists), 4)  # the binaries, one per consumer group, then the binaries that may be split
         ignored = [c for c in lists[1:] if "package(ryeos-ui)" in c[c.index("-E") + 1]]
         self.assertEqual(ignored[0][ignored[0].index("--run-ignored") + 1], "only")
         archives = [c for c in calls if c[:2] == ["nextest", "archive"]]
