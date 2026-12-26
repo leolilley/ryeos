@@ -16,6 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use lillux::crypto::PublicKey;
+use ryeos_engine::role_source::NodeRoleRecordError;
 
 /// Where node-space role items live under the app root.
 pub const NODE_ROLES_DIR: &str = ".ryeos/node/roles";
@@ -65,13 +66,14 @@ fn floor_key(app_root: &Path) -> std::path::PathBuf {
 
 /// Refuse a head behind what this process already verified, then raise the
 /// floor to it.
-fn head_floor(app_root: &Path, seq: u64) -> Result<(), String> {
+fn head_floor(app_root: &Path, seq: u64) -> Result<(), NodeRoleRecordError> {
     let mut floors = floors();
     let floor = floors.entry(floor_key(app_root)).or_insert(0);
     if seq < *floor {
-        return Err(format!(
-            "authority_log_rollback: the head stands at {seq}, behind {floor} this node already verified"
-        ));
+        return Err(NodeRoleRecordError::Rollback {
+            head_seq: seq,
+            verified_seq: *floor,
+        });
     }
     *floor = seq;
     Ok(())
@@ -86,24 +88,40 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl ryeos_engine::role_source::NodeRoleRecord for LoggedNodeRoles {
-    fn recorded(&self, path: &Path) -> Result<Option<String>, String> {
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
         let Some(name) = role_file_name(&self.app_root, path) else {
             return Ok(None);
         };
+        Ok(self.head_roles()?.remove(&name))
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(records_role_in(&self.head_roles()?, name))
+    }
+}
+
+impl LoggedNodeRoles {
+    /// The role map of the current head, its signature verified and its
+    /// sequence held against the process's floor. No head records nothing.
+    fn head_roles(&self) -> Result<BTreeMap<String, String>, NodeRoleRecordError> {
         let dir = super::authority_log_dir(&self.app_root);
-        let Some(head) = super::store::read_head(&dir).map_err(|error| format!("{error:#}"))?
+        let Some(head) = super::store::read_head(&dir)
+            .map_err(|error| NodeRoleRecordError::Unreadable(format!("{error:#}")))?
         else {
-            return Ok(None);
+            return Ok(BTreeMap::new());
         };
         head.verify(&self.node_key)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| NodeRoleRecordError::Untrusted(error.to_string()))?;
         head_floor(&self.app_root, head.body.seq)?;
-        Ok(head
-            .body
-            .node_roles
-            .as_ref()
-            .and_then(|roles| roles.get(&name).cloned()))
+        Ok(head.body.node_roles.unwrap_or_default())
     }
+}
+
+/// Whether `roles` holds a role file whose name, less its extension, is `name`.
+fn records_role_in(roles: &BTreeMap<String, String>, name: &str) -> bool {
+    roles.keys().any(|file| {
+        is_role_file_name(file) && Path::new(file).file_stem().is_some_and(|stem| stem == name)
+    })
 }
 
 /// The node-space role files a log opened with its whole chain verified
@@ -112,7 +130,8 @@ impl ryeos_engine::role_source::NodeRoleRecord for LoggedNodeRoles {
 #[derive(Debug)]
 pub struct OpenedLogRoles {
     app_root: std::path::PathBuf,
-    roles: BTreeMap<String, String>,
+    /// The head's role map, or why the log did not open, its cause kept.
+    roles: std::result::Result<BTreeMap<String, String>, String>,
 }
 
 impl OpenedLogRoles {
@@ -121,17 +140,41 @@ impl OpenedLogRoles {
     pub fn of(app_root: &Path, log: &super::AuthorityLog) -> Self {
         Self {
             app_root: app_root.to_path_buf(),
-            roles: log
+            roles: Ok(log
                 .head()
                 .and_then(|head| head.body.node_roles.clone())
-                .unwrap_or_default(),
+                .unwrap_or_default()),
         }
+    }
+
+    /// The record of the log of the node at `app_root`, opened with its whole
+    /// chain verified; a log that does not open answers every read with its
+    /// cause.
+    pub fn open(app_root: &Path, node_key: &PublicKey) -> Self {
+        match super::AuthorityLog::open_read(app_root, node_key) {
+            Ok(log) => Self::of(app_root, &log),
+            Err(error) => Self {
+                app_root: app_root.to_path_buf(),
+                roles: Err(format!("{error:#}")),
+            },
+        }
+    }
+
+    fn roles(&self) -> Result<&BTreeMap<String, String>, NodeRoleRecordError> {
+        self.roles
+            .as_ref()
+            .map_err(|cause| NodeRoleRecordError::Unreadable(cause.clone()))
     }
 }
 
 impl ryeos_engine::role_source::NodeRoleRecord for OpenedLogRoles {
-    fn recorded(&self, path: &Path) -> Result<Option<String>, String> {
-        Ok(role_file_name(&self.app_root, path).and_then(|name| self.roles.get(&name).cloned()))
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
+        let roles = self.roles()?;
+        Ok(role_file_name(&self.app_root, path).and_then(|name| roles.get(&name).cloned()))
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(records_role_in(self.roles()?, name))
     }
 }
 
@@ -251,3 +294,7 @@ pub(super) fn carry<'a>(
     }
     roles
 }
+
+#[cfg(test)]
+#[path = "node_roles_tests.rs"]
+mod tests;

@@ -1,7 +1,9 @@
 //! A running node reads a role in its own space only as its authority log's
 //! head records it: an older node-signed role file put back, with or without
-//! the older head beside it, is refused; a real role change is read at once
-//! and moves the floor a head put back is judged against.
+//! the older head beside it, is refused, and so are a logged role file
+//! deleted and a node-signed role file the log does not record; a real role
+//! change is read at once and moves the floor a head put back is judged
+//! against.
 
 use ryeos_api::test_support as test_state;
 
@@ -59,6 +61,14 @@ fn refused_not_logged(state: &AppState) -> String {
     refused.to_string()
 }
 
+/// Refused as a head behind one this process verified, naming both.
+fn refused_rollback(state: &AppState) {
+    let refused = read(state).unwrap_err();
+    assert_eq!(refused.code(), "authority_log_rollback", "{refused}");
+    let shown = refused.to_string();
+    assert!(shown.contains("behind"), "{shown}");
+}
+
 #[test]
 fn an_older_role_file_and_head_put_back_on_a_running_node_are_refused() {
     ryeos_engine::skip_without_live_bundles!();
@@ -69,8 +79,7 @@ fn an_older_role_file_and_head_put_back_on_a_running_node_are_refused() {
     refused_not_logged(&state);
     // And the older head beside it, which records that file.
     std::fs::write(head_file(&state), &head).unwrap();
-    let refused = refused_not_logged(&state);
-    assert!(refused.contains("authority_log_rollback"), "{refused}");
+    refused_rollback(&state);
 }
 
 #[test]
@@ -91,8 +100,7 @@ fn an_older_role_file_and_head_put_back_while_stopped_are_refused_after_the_star
     }
     .head()
     .unwrap();
-    let refused = refused_not_logged(&state);
-    assert!(!refused.contains("authority_log_rollback"), "{refused}");
+    refused_not_logged(&state);
 }
 
 #[test]
@@ -105,6 +113,43 @@ fn a_role_change_is_read_at_once_and_a_head_from_before_it_is_refused() {
     plant(&state, WIDER);
     assert!(holds(&read(&state).unwrap(), VAULT));
     std::fs::write(head_file(&state), &before).unwrap();
-    let refused = refused_not_logged(&state);
-    assert!(refused.contains("authority_log_rollback"), "{refused}");
+    refused_rollback(&state);
+}
+
+#[test]
+fn a_logged_role_file_deleted_on_a_running_node_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    plant(&state, NARROW);
+    read(&state).unwrap();
+    std::fs::remove_file(role_file(&state)).unwrap();
+    refused_not_logged(&state);
+}
+
+#[test]
+fn a_node_signed_role_file_the_log_does_not_record_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let unlogged = role_file(&state).with_file_name("unlogged.yaml");
+    std::fs::create_dir_all(unlogged.parent().unwrap()).unwrap();
+    std::fs::write(
+        &unlogged,
+        lillux::signature::sign_content(NARROW, state.identity.signing_key(), "#", None),
+    )
+    .unwrap();
+    let refused =
+        Role::read_live(&state.engine, "unlogged", state.identity.fingerprint()).unwrap_err();
+    assert_eq!(refused.code(), "node_space_role_not_logged", "{refused}");
+}
+
+#[test]
+fn a_head_that_cannot_be_read_is_unreadable_not_unlogged() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    plant(&state, NARROW);
+    std::fs::remove_file(head_file(&state)).unwrap();
+    std::fs::create_dir(head_file(&state)).unwrap();
+    let refused = read(&state).unwrap_err();
+    assert_eq!(refused.code(), "role_unreadable", "{refused}");
+    assert!(refused.to_string().contains("head.json"), "{refused}");
 }

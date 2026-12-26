@@ -296,9 +296,10 @@ impl OfflineRoles {
         };
         // The caller holds the node's state lock; the log is read with its
         // whole chain verified, not from a bare head file.
-        let logged = crate::authority_log::AuthorityLog::open_read(app_root, node.verifying_key())
-            .ok()
-            .map(|log| crate::authority_log::node_roles::OpenedLogRoles::of(app_root, &log));
+        let logged = Some(crate::authority_log::node_roles::OpenedLogRoles::open(
+            app_root,
+            node.verifying_key(),
+        ));
         Self {
             kinds,
             roots,

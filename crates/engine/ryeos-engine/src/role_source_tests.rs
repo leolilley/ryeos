@@ -30,8 +30,17 @@ composer: handler:ryeos/core/identity
 struct MapRecord(std::sync::Mutex<std::collections::HashMap<PathBuf, String>>);
 
 impl NodeRoleRecord for MapRecord {
-    fn recorded(&self, path: &Path) -> Result<Option<String>, String> {
+    fn recorded(&self, path: &Path) -> Result<Option<String>, NodeRoleRecordError> {
         Ok(self.0.lock().unwrap().get(path).cloned())
+    }
+
+    fn records_role(&self, name: &str) -> Result<bool, NodeRoleRecordError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|path| path.file_stem().is_some_and(|stem| stem == name)))
     }
 }
 
@@ -222,6 +231,12 @@ fn a_node_role_counts_only_as_the_log_records_it() {
     plant(node.app.path(), "unlogged", BODY, Some(&node.node_key));
     assert_eq!(
         node.read("unlogged").unwrap_err().code(),
+        "node_space_role_not_logged"
+    );
+    // A logged file deleted.
+    std::fs::remove_file(node.app.path().join(".ryeos/node/roles/local.yaml")).unwrap();
+    assert_eq!(
+        node.read("local").unwrap_err().code(),
         "node_space_role_not_logged"
     );
 }
