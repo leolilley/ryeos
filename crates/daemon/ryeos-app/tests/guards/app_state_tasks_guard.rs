@@ -210,3 +210,51 @@ fn shutdown_joins_the_tracker_after_the_drain_and_before_the_scheduler_database_
         "the scheduler database close must follow the join of the state tasks"
     );
 }
+
+/// The join's bound is one of the drain's own budgets from
+/// `ryeos_app::process`: never a number written at the call, and never a
+/// constant declared for it. The grace stays the node's documented ceiling in
+/// `process`, where its reason is written.
+#[test]
+fn the_join_bound_is_a_drain_budget_from_the_process_module() {
+    let root = workspace_root();
+    let relative = "crates/bin/daemon/src/main.rs";
+    let text = std::fs::read_to_string(root.join(relative)).expect("read the daemon main");
+    let main = rust_source_text::production_text(relative, &text);
+    let compact: String = main.split_whitespace().collect();
+    let mut calls = 0;
+    for (at, _) in compact.match_indices(".join_state_tasks(") {
+        calls += 1;
+        let args_start = at + ".join_state_tasks(".len();
+        let mut depth = 1;
+        let mut end = args_start;
+        for (offset, ch) in compact[args_start..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                end = args_start + offset;
+                break;
+            }
+        }
+        let arg = &compact[args_start..end];
+        assert!(
+            arg.starts_with("process::") || arg.starts_with("ryeos_app::process::"),
+            "join_state_tasks is given `{arg}`; its bound is a budget from ryeos_app::process"
+        );
+        assert!(
+            !arg.contains("from_secs")
+                && !arg.contains("from_millis")
+                && !arg.chars().any(|c| c.is_ascii_digit()),
+            "join_state_tasks is given a duration written at the call: `{arg}`"
+        );
+        let item = arg.rsplit("::").next().unwrap_or(arg);
+        assert!(
+            !compact.contains(&format!("const{item}:")),
+            "`{item}` must be declared in ryeos_app::process, not in the daemon"
+        );
+    }
+    assert_eq!(calls, 1, "the daemon joins the state tasks in one place");
+}
