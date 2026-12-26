@@ -299,6 +299,7 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_node_external_execution_provision_credential" => crate::lifecycle_external_credential::ExternalProvisionCredentialArgs::command(),
         "lifecycle_external_content_product_publish" => crate::product_publish::Args::command(),
         "lifecycle_codex_login_device" => crate::codex_device_login::Args::command(),
+        "lifecycle_node_rename" => crate::node_rename_command::Args::command(),
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }

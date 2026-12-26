@@ -160,6 +160,7 @@ async fn answers_under(role: &'static str) {
         keys(&public_key),
         [
             "fingerprint",
+            "node_name",
             "principal_id",
             "signing_key",
             "site_id",

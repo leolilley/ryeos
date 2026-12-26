@@ -13,9 +13,10 @@ use crate::lifecycle_commands::parse_or_render_help;
     name = "ryeos node rename",
     about = "Give the node a new name",
     long_about = "Changes the name in the node's public identity document and signs the document again with the node's own key. The name is public to anyone who can reach the node, and it is only a label: nothing trusts, pins or routes by it, only the node's fingerprint does. 1 to 32 characters: lowercase letters, digits and hyphens, starting with a letter. The node must be stopped; the next start serves the new name.",
-    no_binary_name = true
+    no_binary_name = true,
+    disable_help_flag = true
 )]
-struct Args {
+pub(crate) struct Args {
     /// The new name.
     name: String,
 
