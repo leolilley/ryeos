@@ -47,6 +47,7 @@
 //! is kept, the node starts under a protected host-runtime binding inside a
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
+pub mod bundle_left_behind;
 pub mod bundle_release_fixture;
 pub mod callback_probe;
 pub mod catalog_policy_fixture;
