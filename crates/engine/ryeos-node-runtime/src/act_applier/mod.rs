@@ -36,9 +36,9 @@ use crate::grant_body::PrincipalId;
 use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
 
+mod act_lock;
 #[cfg(feature = "test-support")]
 mod fixture;
-mod act_lock;
 mod live;
 mod recover;
 mod rotate;
