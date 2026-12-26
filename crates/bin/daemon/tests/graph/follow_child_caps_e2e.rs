@@ -226,7 +226,15 @@ async fn a_followed_child_declaring_a_capability_its_parent_lacks_reaches_the_on
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_refused_after_the_parent_suspended_resumes_the_parent_once() {
     let (rig, events) = run_with(&["ryeos.execute.tool.*"], true, Some("follow_launch")).await;
-    assert_eq!(starts_of(&events, "fetch"), 1, "{events:#?}");
+    // The follow node starts once when the parent suspends and once when the
+    // successor resumes at it, as for every follow; the predecessor did not
+    // also continue past it.
+    assert_eq!(starts_of(&events, "fetch"), 2, "{events:#?}");
+    let continued = events
+        .iter()
+        .filter(|(_, kind, _)| kind == "thread_continued")
+        .count();
+    assert_eq!(continued, 1, "{events:#?}");
     assert_eq!(starts_of(&events, "recover"), 1, "{events:#?}");
     assert_eq!(starts_of(&events, "done"), 0, "{events:#?}");
     let completed = events
