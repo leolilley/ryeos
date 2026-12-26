@@ -644,15 +644,30 @@ async fn a_dedicated_session_command_held_at_the_stop_executes_nothing_and_the_r
     );
     let store = open_daemon_state(&daemon.state_path)?;
     let events = daemon.principal_events().await;
-    let placements: Vec<String> = events
+    let contacted: Vec<&str> = events
         .iter()
         .filter(|(_, event, _)| event == "hosted_command.contacting")
-        .map(|(thread, _, _)| thread.clone())
+        .map(|(thread, _, _)| thread.as_str())
         .collect();
     assert!(
-        placements.is_empty(),
-        "the held command must have contacted no worker: {placements:?}"
+        contacted.is_empty(),
+        "the held command must have contacted no worker: {contacted:?}"
     );
+    // The session's own command record: the held command was never settled.
+    let mut threads: Vec<&str> = events
+        .iter()
+        .map(|(thread, _, _)| thread.as_str())
+        .collect();
+    threads.sort_unstable();
+    threads.dedup();
+    for thread in threads {
+        for command in store.dedicated_session_commands(thread)? {
+            assert_ne!(
+                command.state, "completed",
+                "the held command must not have settled: {command:?}"
+            );
+        }
+    }
     drop(store);
 
     let bind = daemon.bind.to_string();
@@ -700,7 +715,6 @@ async fn a_dedicated_session_command_held_at_the_stop_executes_nothing_and_the_r
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
-    eprintln!("EVENTS AFTER START: {after:?}");
     let turns = after
         .iter()
         .filter(|(_, event)| event == "hosted_session.turn_started")
