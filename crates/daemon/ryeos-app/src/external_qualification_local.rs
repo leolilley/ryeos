@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, bail, ensure};
 use ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate;
 
-use crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::qualification_workspace_custody::{
     QualificationUnregisteredRollbackCustody, QualificationUnregisteredWorkspaceCustody,
     QualificationWorkspaceCustody, QualificationWorkspaceCustodyCoordinate,

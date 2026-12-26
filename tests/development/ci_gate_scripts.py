@@ -965,7 +965,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("  e2e-routed:\n", text)
         self.assertIn("needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all", text)
-        self.assertIn('exclude=(-E "not ($E2E_EXCLUDE)" --no-tests=pass)', text)
+        self.assertIn('selected=(-E "($run_filter) & not ($E2E_EXCLUDE)" --no-tests=pass)', text)
         self.assertIn("bundle-set: ${{ matrix.group.bundle_set }}", text)
         self.assertIn('"RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1"', text)
 
@@ -2421,6 +2421,9 @@ class UnsignedItems(unittest.TestCase):
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-matrix-case-seconds.yaml":
