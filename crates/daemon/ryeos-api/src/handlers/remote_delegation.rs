@@ -511,6 +511,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(answer["template"]["audience_site"], "site:nat");
+        // The longest delegation the service reports is the role's named limit.
+        assert_eq!(answer["max_lifetime_secs"], 30 * 24 * 60 * 60);
+        assert_eq!(answer["limit_role"], "full");
     }
 
     /// A grant on this node for a fresh key, naming `roles`, and the caller
