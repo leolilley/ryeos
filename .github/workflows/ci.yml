@@ -536,6 +536,9 @@ jobs:
       - name: Check a daemon test reaches every package the item kinds it plants run through
         run: python3 -B tests/development/test_kind_packages.py
 
+      - name: Check a workspace shard that ran past 60 minutes shows a warning
+        run: python3 -B tests/development/test_shard_warning.py
+
       - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
         run: python3 -B tests/development/test_reuse_merge_check.py
 
@@ -1422,6 +1425,9 @@ jobs:
       # Shards only run prebuilt binaries.
       RUSTC_WRAPPER: ""
     steps:
+      - name: Note when the shard started
+        run: echo "SHARD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -1570,6 +1576,22 @@ jobs:
             python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Warn when the shard ran past 60 minutes
+        # The job's limit is 90 minutes while the shards are not balanced by measured seconds; a shard over
+        # the old 60 shows here, as a warning on the run and a line in its summary, so a slow shard cannot hide.
+        if: ${{ always() }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          started="${SHARD_STARTED_AT:-}"
+          [[ $started =~ ^[0-9]+$ ]] || { echo "::warning title=Shard time unknown::shard $SHARD has no start time"; exit 0; }
+          minutes=$(( ($(date +%s) - started) / 60 ))
+          echo "Shard $SHARD took $minutes minutes (job limit 90)."
+          if (( minutes > 60 )); then
+            echo "::warning title=Slow workspace shard::Workspace tests shard $SHARD ran $minutes minutes, past 60. Rebalance the shards (X-79 option 3) before the 90-minute limit is reached."
+            echo "### Slow shard $SHARD: $minutes minutes (over 60)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Disk left at the end of the shard
         # Pass or fail: what the extracted archive and the tests' bundle
