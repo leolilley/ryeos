@@ -163,6 +163,16 @@ fn kept_page(
             })
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))
     };
+    // A budget of zero returns no event and leaves the cursor where the
+    // caller asked from, on every scope: the store's empty page would
+    // otherwise send the scoped read round the same position again.
+    if byte_budget == 0 {
+        return Ok(KeptPage {
+            events: Vec::new(),
+            next_cursor: Some(req.after_chain_seq.unwrap_or(0)),
+            truncated: Some(Truncated::ByteBudget),
+        });
+    }
     if *scope == OwnerFilter::Every {
         let asked = req.limit.min(max_scanned);
         let page = read(req.after_chain_seq, asked)?;
