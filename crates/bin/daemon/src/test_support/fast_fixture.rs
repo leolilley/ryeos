@@ -1875,6 +1875,15 @@ fn hosted_host_enclosure_floor(
 /// the daemon (which never runs `ryeos start`) records a fixed placeholder;
 /// any other failure to compute the digest fails the fixture.
 fn fixture_substrate_digest() -> Result<String> {
+    // A CLI built into its own target directory (`RYEOS_TEST_CLI_BINARY`) is
+    // the one `ryeos start` runs, from an install layout that holds it beside
+    // the daemon, so that layout is what the node's binaries are.
+    if std::env::var_os("RYEOS_TEST_CLI_BINARY").is_some_and(|v| !v.is_empty()) {
+        let cli = super::ryeos_binary();
+        let bin_dir = cli.parent().context("the installed ryeos has a bin dir")?;
+        return ryeos_node::native_substrate::native_substrate_image_digest(bin_dir)
+            .context("compute the fixture's native substrate digest");
+    }
     let daemon = super::ryeosd_binary();
     let bin_dir = daemon.parent().context("ryeosd binary has a parent dir")?;
     if !bin_dir
