@@ -301,6 +301,19 @@ fn handler_parser(handler: &str) -> clap::Command {
         "lifecycle_external_content_product_publish" => crate::product_publish::Args::command(),
         "lifecycle_codex_login_device" => crate::codex_device_login::Args::command(),
         "lifecycle_node_rename" => crate::node_rename_command::Args::command(),
+        // The help screens read their few flags by hand; these name them.
+        "help_screen" => clap::Command::new("help")
+            .disable_help_flag(true)
+            .arg_required_else_help(true)
+            .arg(clap::Arg::new("plain").long("plain").action(clap::ArgAction::SetTrue))
+            .arg(clap::Arg::new("all").long("all").action(clap::ArgAction::SetTrue))
+            .arg(clap::Arg::new("app-root").long("app-root")),
+        "commands_screen" => {
+            clap::Command::new("help")
+                .disable_help_flag(true)
+                .arg_required_else_help(true)
+                .arg(clap::Arg::new("app-root").long("app-root"))
+        }
         other => panic!("package handler {other} has no parser named in this test"),
     }
 }
