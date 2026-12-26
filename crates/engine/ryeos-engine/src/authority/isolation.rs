@@ -7343,6 +7343,8 @@ fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineE
     }
 }
 
+const NODE_POLICY_SYSTEM_RUNTIME_ROOTS: [&str; 4] = ["/usr", "/bin", "/lib", "/lib64"];
+
 /// The host directories every enclosure under node policy binds read-only so
 /// that dynamically linked programs can run. A captured ceiling binds none of
 /// them. The spawn path and the admission check both read this one function.
@@ -7350,14 +7352,14 @@ pub fn system_runtime_mount_roots(
     ceiling: IsolationFilesystemAuthorityCeiling,
 ) -> &'static [&'static str] {
     match ceiling {
-        IsolationFilesystemAuthorityCeiling::NodePolicy => &["/usr", "/bin", "/lib", "/lib64"],
+        IsolationFilesystemAuthorityCeiling::NodePolicy => &NODE_POLICY_SYSTEM_RUNTIME_ROOTS,
         IsolationFilesystemAuthorityCeiling::CapturedExecution
         | IsolationFilesystemAuthorityCeiling::CapturedInputs => &[],
     }
 }
 
 fn is_on_system_runtime_surface(path: &Path) -> bool {
-    ["/usr", "/bin", "/lib", "/lib64"]
+    system_runtime_mount_roots(IsolationFilesystemAuthorityCeiling::NodePolicy)
         .iter()
         .filter_map(|root| lillux::canonicalize_existing_path(Path::new(root)).ok())
         .any(|root| path.starts_with(root))
