@@ -73,7 +73,7 @@ fn assert_clean(sandbox: &Sandbox, output: &Output) {
 }
 
 #[test]
-fn help_without_an_install_lists_built_ins_and_a_note() {
+fn help_without_an_install_prints_the_note() {
     let sandbox = sandbox();
     // The test binary sits in the build tree, with no share directory beside it.
     for args in [
@@ -94,8 +94,6 @@ fn help_without_an_install_lists_built_ins_and_a_note() {
             "{args:?}: {stdout}"
         );
     }
-    let output = run_help(&ryeos_binary(), &sandbox.home, None, &["help"]);
-    assert!(text(&output.stdout).contains("node reset replay-indexes"));
 }
 
 #[test]

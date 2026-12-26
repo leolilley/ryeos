@@ -94,10 +94,12 @@ fn report(output: &Output) -> Value {
         .unwrap_or_else(|error| panic!("init printed no JSON ({error}): {}", printed(output)))
 }
 
-/// The node as it stood before its authority log began: the log is gone and
-/// the completion is the one such a node wrote, without the mark that a log
-/// held an entry, signed again by the operator key and sealed by the node.
-fn before_the_log(app_root: &Path) {
+/// The node as it stood before its authority log began, reached as such a node
+/// was left: its log gone and its completion the one such a node wrote.
+/// Remove the node's authority log and rewrite its init completion without
+/// the mark that a log held an entry, signed again by the operator's key and
+/// sealed by the node, so the completion stands as the earlier node wrote it.
+pub(crate) fn before_the_log(app_root: &Path) {
     std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
         app_root,
     ))
@@ -110,22 +112,25 @@ fn before_the_log(app_root: &Path) {
         &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path(),
     )
     .expect("the operator's key");
-    let mut document: Value = serde_json::from_slice(&completion_bytes(app_root)).unwrap();
+    let path = app_root.join(".ryeos/config/onboarding/init-completion.json");
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the init completion"))
+            .expect("the init completion is JSON");
     document["body"]
         .as_object_mut()
-        .unwrap()
+        .expect("the completion body")
         .remove("log_started");
-    let canonical = lillux::canonical_json(&document["body"]).unwrap();
+    let canonical = lillux::canonical_json(&document["body"]).expect("the canonical body");
     let sign = |key: &lillux::crypto::Ed25519SigningKey| {
         ryeos_node::offline_operation::contract::encode_signature(&key.sign(canonical.as_bytes()))
     };
     document["signature"] = serde_json::json!(sign(&operator));
     document["node_seal"] = serde_json::json!(sign(node.signing_key()));
     std::fs::write(
-        app_root.join(".ryeos/config/onboarding/init-completion.json"),
-        serde_json::to_vec_pretty(&document).unwrap(),
+        &path,
+        serde_json::to_vec_pretty(&document).expect("the completion bytes"),
     )
-    .unwrap();
+    .expect("write the completion");
 }
 
 /// The registrations as a node set up before the rename wrote them: each
@@ -201,11 +206,6 @@ fn fingerprint_of_key(app_root: &Path) -> String {
     .expect("the node's identity")
     .fingerprint()
     .to_owned()
-}
-
-fn completion_bytes(app_root: &Path) -> Vec<u8> {
-    std::fs::read(app_root.join(".ryeos/config/onboarding/init-completion.json"))
-        .expect("the init completion")
 }
 
 fn registration_bytes(app_root: &Path) -> Vec<(String, Vec<u8>)> {

@@ -200,10 +200,9 @@ fn a_node_set_up_before_the_authority_log_is_topped_up_and_the_log_starts_with_t
     let first = report(&init(&app_root, &home, None));
     let holder = first["user_key_fingerprint"].as_str().unwrap().to_owned();
     drop_scope(&app_root, &holder);
-    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
-        &app_root,
-    ))
-    .expect("the log a node set up before it never had");
+    // The node as it stood before the log: no log, and a completion that
+    // does not record one.
+    crate::renamed_node_e2e::before_the_log(&app_root);
 
     let shown = report(&init(&app_root, &home, None));
     let digest = shown["first_holder_scope_additions"]["confirmation"]
