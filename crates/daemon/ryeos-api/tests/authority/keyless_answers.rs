@@ -87,7 +87,7 @@ fn the_keyless_health_answer_is_liveness_alone() {
 }
 
 #[test]
-fn the_keyless_public_key_answer_is_exactly_the_nodes_own_five_fields() {
+fn the_keyless_public_key_answer_is_exactly_the_nodes_own_six_fields() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     state.vault_fingerprint = Some("vault-fingerprint-of-this-node".to_owned());
     let node_principal = state.identity.principal_id();
@@ -120,10 +120,13 @@ fn the_keyless_public_key_answer_is_exactly_the_nodes_own_five_fields() {
         "principal_id",
         "site_id",
         "vault_fingerprint",
+        "node_name",
     ]
     .into_iter()
     .collect();
     assert_eq!(keys, expected, "{shaped}");
+    // The name is the node's own public label; a node never named says null.
+    assert!(shaped["node_name"].is_null(), "{shaped}");
     // The one principal id in the answer is the node's own.
     assert_eq!(shaped["principal_id"], serde_json::json!(node_principal));
     assert_eq!(

@@ -17,11 +17,13 @@ impl Walker {
             suppressed_errors,
             guard,
             inputs,
-            execution: _,
-            cache: _,
+            execution,
+            cache,
         } = input;
         let FollowSuspendOutcome {
             item_id,
+            next_on_error,
+            elapsed_ms,
             ref_bindings,
             product_selections,
             params,
@@ -131,6 +133,37 @@ impl Walker {
             }
             Err(e) => {
                 let msg = format!("follow handoff failed: {e:#}");
+                // The daemon answered the handoff with a refusal before it
+                // suspended this graph (the child's admission, such as the
+                // capabilities the parent does not hold): the refusal is
+                // this follow step's failure, so the node's `on_error` runs
+                // with the code in `state._outcome`, as for any failed step.
+                if let Some(outcome) = refused_follow_outcome(&e) {
+                    return self
+                        .commit_leaf_soft_error_after_start(
+                            CommitStepContext {
+                                graph_run_id,
+                                step,
+                                current,
+                                state,
+                                suppressed_errors,
+                                guard,
+                                inputs,
+                                execution,
+                                cache,
+                            },
+                            LeafSoftErrorOutcome {
+                                item_id: item_ref.clone(),
+                                error: msg,
+                                next_on_error,
+                                elapsed_ms,
+                                cost: None,
+                                observation: None,
+                                outcome: Some(outcome),
+                            },
+                        )
+                        .await;
+                }
                 let failure = handoff_failure(&e);
                 self.commit_terminal(CommitTerminalInput {
                     graph_run_id,
@@ -481,6 +514,62 @@ impl Walker {
     }
 }
 
+/// The failure a graph carries when a failed follow's typed outcome ends it:
+/// the outcome's code and origin, from the same object `state._outcome`
+/// holds, so the two cannot disagree.
+pub(super) fn member_failure(member: &Value, diagnostic: Option<&str>) -> Option<GraphFailure> {
+    let code = member.get("failure_code")?.as_str()?;
+    let origin = match member.get("failure_origin").and_then(Value::as_str) {
+        Some("author") => ryeos_runtime::FailureOrigin::Author,
+        _ => ryeos_runtime::FailureOrigin::Platform,
+    };
+    Some(GraphFailure {
+        code: code.to_owned(),
+        message: diagnostic.unwrap_or_default().to_owned(),
+        origin,
+        retryable: false,
+    })
+}
+
+/// The structured outcome of a follow the daemon refused before the parent
+/// suspended: its own code, as the outcome of a failed child carries it. The
+/// daemon never answers the handoff with an error once the parent's successor
+/// exists, so a classified answer is a refusal before the suspend. A failure
+/// that is not classified (a transport fault, the daemon's unclassified
+/// `request_failed`, a code that does not fit) ends the graph as before, and
+/// so does a refusal the daemon marks retryable: that is a stop of the
+/// daemon (a planned shutdown, a busy store), not a verdict on the child, so
+/// it stays on the handoff failure path with its retry flag.
+fn refused_follow_outcome(error: &anyhow::Error) -> Option<Value> {
+    use ryeos_runtime::envelope::{RuntimeResultStatus, status_outcome_kind};
+    let Some(ryeos_runtime::callback::CallbackError::ActionFailed {
+        code,
+        message,
+        retryable,
+    }) = error.downcast_ref::<ryeos_runtime::callback::CallbackError>()
+    else {
+        return None;
+    };
+    if *retryable {
+        return None;
+    }
+    // `request_failed` is the daemon's answer to an error it did not classify:
+    // a fault, not a refusal, so it ends the graph as it always has.
+    if code == ryeos_runtime::callback::UNCLASSIFIED_CALLBACK_CODE
+        || !ryeos_runtime::RuntimeFailure::code_fits(code)
+    {
+        return None;
+    }
+    Some(serde_json::json!({
+        "outcome_kind": status_outcome_kind(RuntimeResultStatus::Failed),
+        "failure_code": code,
+        "failure_origin": "platform",
+        "child_thread_id": Value::Null,
+        "status": RuntimeResultStatus::Failed.as_str(),
+        "result": { "code": code, "message": message },
+    }))
+}
+
 /// The typed failure for a refused follow handoff: the daemon's own code,
 /// message and retry flag when it refused, a fixed platform code when the
 /// handoff never reached it.
@@ -509,3 +598,7 @@ pub(in crate::walker) fn handoff_failure(error: &anyhow::Error) -> GraphFailure 
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "follow_tests.rs"]
+mod tests;

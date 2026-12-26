@@ -31,3 +31,4 @@ item_handler!(run_node_substrate_digest_item, sync run_node_substrate_digest_com
 item_handler!(run_node_authority_log_check_item, async crate::authority_log_check::run);
 item_handler!(run_node_authority_log_examine_item, sync crate::authority_log_examine::run);
 item_handler!(run_node_sign_edit_item, sync crate::node_sign_edit::run);
+item_handler!(run_node_rename_item, sync crate::node_rename_command::run);

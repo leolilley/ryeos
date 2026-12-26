@@ -151,6 +151,7 @@ pub use selected_invocation_bookkeeping::{
 };
 pub mod service_capability_clause;
 pub mod service_gate;
+pub mod service_media_types;
 pub mod service_owner;
 pub mod service_registry;
 pub mod source_closure_admission;

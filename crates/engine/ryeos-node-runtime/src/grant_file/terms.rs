@@ -222,6 +222,12 @@ pub enum AuthorizedKeyError {
         source: GrantFieldError,
     },
     #[error(
+        "authorized-key grant {fingerprint} was written by a self-enrolment as an admission, \
+         before an enrolled grant was bounded by its owner at every request; it holds nothing now: \
+         enrol the key again with `ryeos identity self-enrol`, which replaces this file"
+    )]
+    EnrolmentPredatesOwnerBound { fingerprint: String },
+    #[error(
         "authorized-key grant {fingerprint} was passed on and names a role; a passed-on grant \
          gives capabilities its issuer holds, never a role: re-issue it naming the capabilities"
     )]
@@ -258,6 +264,7 @@ impl AuthorizedKeyError {
             Self::StaleConstraints { .. } => "grant_constraints_retired",
             Self::NeverExpiresNotOperator { .. } => "grant_never_expires_not_operator",
             Self::GrantFieldInvalid { .. } => "grant_field_invalid",
+            Self::EnrolmentPredatesOwnerBound { .. } => "enrolment_predates_owner_bound",
             Self::RoleNotPassable { .. } => "issue_role_not_passable",
             Self::GenesisHolderMoved { .. } => "genesis_holder_moved",
         }

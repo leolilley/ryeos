@@ -11,6 +11,7 @@
 //     reconcile_authorized_key_toml_scopes_for_subject|
 //     write_principal_pin|
 //     write_remote_pin|pin_remote|write_public_identity\w*|
+//     write_named_public_identity\w*|write_renamed_public_identity\w*|
 //     write_operator_records\w*|record_init_signers|Change::Pin|Change::Succeed|
 //     SignerRecord::new|render_\w*authorized_key_toml\w*)\b' -- crates
 // over the production text of each file (the part outside `#[cfg(test)]`
@@ -39,6 +40,8 @@ const WRITERS: &[&str] = &[
     "write_remote_pin",
     "pin_remote",
     "write_public_identity",
+    "write_named_public_identity_at",
+    "write_renamed_public_identity",
     "write_operator_records",
     "record_init_signers",
     "Change::Pin",
@@ -81,7 +84,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
         "handle",
-        "create_authorized_key_toml",
+        "render_new_authorized_key_toml",
     ),
     (
         "crates/daemon/ryeos-api/src/remote/config.rs",
@@ -101,7 +104,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/daemon/ryeos-node/src/init.rs",
         "run_init_under_lock_on_storage",
-        "write_public_identity",
+        "write_public_identity_keeping_name",
     ),
     (
         "crates/daemon/ryeos-node/src/init/genesis.rs",
@@ -220,6 +223,31 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     (
         "crates/engine/ryeos-node-runtime/src/identity.rs",
         "write_public_identity",
+        "write_public_identity_at",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init.rs",
+        "run_init_under_lock_on_storage",
+        "write_named_public_identity_at",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/offline_operation/node_rename.rs",
+        "rename_node",
+        "write_renamed_public_identity",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity_at",
+        "write_named_public_identity_at",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity_keeping_name",
+        "write_named_public_identity_at",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/identity.rs",
+        "write_public_identity_at",
         "write_public_identity_at",
     ),
     (

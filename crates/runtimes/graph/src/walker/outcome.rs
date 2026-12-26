@@ -474,6 +474,10 @@ impl ExpressionFailureEffects {
 
 pub(super) struct FollowSuspendOutcome {
     pub(super) item_id: String,
+    /// Where the node's failure goes: a follow the daemon refuses before it
+    /// suspends the parent is this node's own failure.
+    pub(super) next_on_error: NextOnError,
+    pub(super) elapsed_ms: u64,
     pub(super) ref_bindings: BTreeMap<String, String>,
     pub(super) product_selections: ryeos_runtime::callback::ProductSelectionInputs,
     pub(super) params: Value,

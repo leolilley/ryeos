@@ -21,6 +21,7 @@ mod doctor_public_routes;
 mod doctor_record_keys;
 mod doctor_recording_depths;
 mod doctor_restart_skipped;
+mod doctor_revoked_dependents;
 #[cfg(feature = "model-provider-setup")]
 mod doctor_spend_route;
 pub mod effective_metadata;
@@ -49,6 +50,7 @@ mod lifecycle_registry;
 mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;
+mod node_rename_command;
 mod node_sign_edit;
 mod node_upgrade;
 mod node_upgrade_first_holder;

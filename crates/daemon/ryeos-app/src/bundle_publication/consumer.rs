@@ -143,9 +143,7 @@ impl CurrentConsumerPublicationPolicy {
         )?;
         policy.validate()?;
         let catalog = policy.require_catalog(namespace)?;
-        if catalog.frozen {
-            bail!("catalog namespace `{namespace}` is frozen for consumer admission");
-        }
+        catalog.ensure_not_frozen()?;
         let publisher = trust_store
             .get(&catalog.publisher_fingerprint)
             .with_context(|| format!("catalog publisher for `{namespace}` is not pinned"))?;

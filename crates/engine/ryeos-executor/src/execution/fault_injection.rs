@@ -26,6 +26,9 @@ pub enum Site {
     PreThread,
     /// The same point, failing as an unusable process scope does.
     Scope,
+    /// A followed child's launch, after its parent's successor exists: the
+    /// launch is refused with a typed launch-preparation refusal.
+    FollowLaunch,
 }
 
 impl Site {
@@ -37,6 +40,7 @@ impl Site {
             Site::Settle => "settle",
             Site::PreThread => "pre_thread",
             Site::Scope => "scope",
+            Site::FollowLaunch => "follow_launch",
         }
     }
 
@@ -47,6 +51,7 @@ impl Site {
         static SETTLE: AtomicBool = AtomicBool::new(false);
         static PRE_THREAD: AtomicBool = AtomicBool::new(false);
         static SCOPE: AtomicBool = AtomicBool::new(false);
+        static FOLLOW_LAUNCH: AtomicBool = AtomicBool::new(false);
         match self {
             Site::PreRuntime => &PRE_RUNTIME,
             Site::Spawn => &SPAWN,
@@ -54,6 +59,7 @@ impl Site {
             Site::Settle => &SETTLE,
             Site::PreThread => &PRE_THREAD,
             Site::Scope => &SCOPE,
+            Site::FollowLaunch => &FOLLOW_LAUNCH,
         }
     }
 }

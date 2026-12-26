@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node rename` — give a stopped node a new name in its signed public identity
 //!   - `ryeos node reissue-registrations` — re-point bundle registrations after the control directory rename
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
@@ -5847,6 +5848,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
     rows.push(crate::doctor_record_keys::principal_keys_without_grant(
         app_root,
     ));
+    rows.push(crate::doctor_revoked_dependents::revoked_key_dependents_live(app_root));
     rows.push(principals_row(app_root, &node_key));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()

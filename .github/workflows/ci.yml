@@ -2405,7 +2405,6 @@ jobs:
       BUNDLE_SET: ${{ matrix.group.bundle_set }}
       ISOLATION: ${{ matrix.group.isolation }}
       SYNTHETIC_BINS: ${{ matrix.group.synthetic_bins || 'false' }}
-      CLI_BIN: ${{ matrix.group.cli_bin || 'false' }}
       TESTS: ${{ join(matrix.group.tests, ' ') }}
     steps:
       - name: Check out repository
@@ -2457,13 +2456,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RYEOSD_TEST_STDERR_DIR"
-          if [[ "$CLI_BIN" == true ]]; then
-            # The operator CLI a test runs against its node, where the test
-            # support looks for the prepared binary.
-            cargo build --locked -p ryeos-cli --bin ryeos
-            ls -l target/debug/ryeos
-            export RYEOS_TEST_CLI_BINARY="$PWD/target/debug/ryeos"
-          fi
           if [[ "$SYNTHETIC_BINS" == true ]]; then
             # The executables the group's synthetic fixtures name; a test
             # selects them by this directory, never from PATH.
@@ -2508,7 +2500,6 @@ jobs:
                 "RYEOS_TEST_REQUIRE_PROCESS_SCOPES=1" "RYEOS_TEST_SCOPE_ACCOUNT=$(id -u):$(id -g)" \
                 ${RYEOS_TEST_SYNTHETIC_BIN_DIR:+"RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"} \
                 ${RYEOS_TEST_STATIC_BIN_DIR:+"RYEOS_TEST_STATIC_BIN_DIR=$RYEOS_TEST_STATIC_BIN_DIR"} \
-                ${RYEOS_TEST_CLI_BINARY:+"RYEOS_TEST_CLI_BINARY=$RYEOS_TEST_CLI_BINARY"} \
                 "$exe" --test-threads=1 2>&1 | tee "$log"
             else
               "$exe" --test-threads=1 2>&1 | tee "$log"
