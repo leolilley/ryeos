@@ -970,7 +970,7 @@ pub struct RefBindingDeclWire {
 #[serde(rename_all = "snake_case")]
 pub enum ContinuationRebindWire {
     Never,
-    Operator,
+    ByCapability,
 }
 
 /// Restrictive condition activated by a present resolved ref binding. This

@@ -563,12 +563,6 @@ sites:
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/models_options.rs
-  function: answer
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/models_options.rs
   function: can_execute
   term: .authorize(
   calls: 1

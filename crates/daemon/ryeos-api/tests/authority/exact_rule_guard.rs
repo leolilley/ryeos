@@ -123,9 +123,10 @@ fn the_shipped_submit_item_declares_the_stop_must_be_named_with_its_refusal_code
         serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let fields: std::collections::HashMap<String, serde_json::Value> =
         serde_json::from_value(serde_json::to_value(&item).unwrap()).unwrap();
-    let clause = ryeos_app::service_capability_clause::extract_capability_by_value(&fields)
-        .unwrap()
-        .expect("the item declares a clause");
+    let clauses =
+        ryeos_app::service_capability_clause::extract_capability_by_value(&fields).unwrap();
+    assert_eq!(clauses.len(), 1, "{clauses:?}");
+    let clause = &clauses[0];
     assert_eq!(clause.request_field, "stop");
     let named = clause.named();
     assert_eq!(named.len(), 1, "{named:?}");

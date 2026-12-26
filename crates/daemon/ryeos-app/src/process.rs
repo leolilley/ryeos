@@ -57,7 +57,10 @@ pub const LAUNCH_OWNER_UNWIND_BUDGET: Duration = Duration::from_millis(
 /// Bound on proving the pinned group empty after SIGKILL. The proof polls every
 /// [`KILL_POLL_INTERVAL_MS`], so a group that dies quickly returns quickly;
 /// the bound only lets slow kernel teardown (large unmaps, exit through
-/// uninterruptible I/O) finish before the stop is reported unsettled.
+/// uninterruptible I/O) finish before the stop is reported unsettled. The
+/// shutdown's join of the tracked state tasks waits for the same length of
+/// time, so a task that is still running then is reported as late, never
+/// waited on without end.
 pub const POST_SIGKILL_SETTLE_BOUND: Duration =
     Duration::from_secs(MAX_GRACEFUL_SHUTDOWN_GRACE_SECS);
 
