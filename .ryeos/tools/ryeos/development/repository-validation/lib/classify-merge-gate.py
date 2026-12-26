@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-25T07:55:27Z:155b8d8cc15ed9b4d2367423fe08eca288a7a219f2ca5b0169b27b6bb7d48d41:ed25519.BA9Vm44pX16Fk5KHYv+Dl0rEnzvf7BSl9CBp+Zg3CdxKMiWF3SUklAmRGc+JRdng/LevWG+BMDG0NGDX/dBrDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T05:27:11Z:35d9b0cb98c762723cd270c6ae2cfe87a4ad66bdff9929685925a95260badd79:ed25519.Cnc8OLn0ecrPzmE1MtCFGHX4OkG6UhqDLDxpdG5oIf8hDQ8VIzlvPGscSwSNNpO+CY1N6SEeI3g/AvfA3rI4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -82,6 +82,9 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kind_packages  # noqa: E402  (sibling module of this signed tool)
 
 # Prefixes (directories end in "/") whose changes cannot affect anything the
 # skipped jobs check: the client crates, the UI daemon crate, the UI bundle and
@@ -1123,6 +1126,88 @@ def e2e_shard_count(selected: int) -> int:
     return E2E_MAX_SHARDS
 
 
+FN_START = re.compile(r"^[ \t]*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+
+
+def function_bodies(text: str) -> dict[str, str]:
+    """Every `fn name` in `text` with the source up to the next `fn` at any depth (an over-read, never an under-read)."""
+    starts = list(FN_START.finditer(text))
+    return {m.group(1): text[m.start() : starts[i + 1].start() if i + 1 < len(starts) else len(text)] for i, m in enumerate(starts)}
+
+
+PATH_ATTRIBUTE = re.compile(r"#\[path\s*=\s*\"([^\"]+)\"\s*\]")
+
+
+def support_files(root: Path, declaring: Path, text: str) -> list[Path]:
+    """The files `#[path = "..."]` attributes in `text` load, relative to the declaring file."""
+    return [f for f in ((declaring.parent / rel).resolve() for rel in PATH_ATTRIBUTE.findall(text)) if f.is_file()]
+
+
+def test_sources(root: Path) -> dict[str, str]:
+    """Each daemon test's source: its own file, plus the body of every function it calls
+    (transitively) that is defined in the same file, the family's other modules, a file a
+    `#[path]` attribute loads, or the shared helpers under tests/common/. A planting function is
+    one that signs; what a daemon starts with is planted by functions that do not, so the
+    harness's start is not read as a plant."""
+    tests = (root / E2E_COVERAGE).parent
+    layout = e2e_layout(root)
+
+    def bodies(files: list[Path]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for f in files:
+            for fn, body in function_bodies(f.read_text()).items():
+                out[fn] = out.get(fn, "") + "\n" + body
+        return out
+
+    common = bodies(sorted((tests / "common").glob("*.rs")))
+    sources = {}
+    for name, family in layout.items():
+        path = tests / (f"{name}.rs" if family is None else f"{family}/{name}.rs")
+        text = path.read_text() if path.is_file() else ""
+        files = [] if family is None else sorted((tests / family).glob("*.rs"))
+        reach = [path, *files]
+        support: list[Path] = []
+        for f in reach:
+            if f.is_file():
+                support += support_files(root, f, f.read_text())
+        defined = {**common, **bodies(support), **bodies([f for f in files if f != path])}
+        own = function_bodies(text)
+        seen: set[str] = set()
+        queue, gathered = [text], [text]
+        while queue:
+            for called in set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", queue.pop())):
+                if called in defined and called not in own and called not in seen:
+                    seen.add(called)
+                    gathered.append(defined[called])
+                    queue.append(defined[called])
+        sources[name] = "\n".join(gathered)
+    return sources
+
+
+def derived_reach(root: Path) -> tuple[dict[str, set[str]], dict[str, list[str]]]:
+    """Per daemon test: the packages its planted item kinds run through, and the kinds it plants.
+
+    Returns ({test: packages}, {test: sorted kinds}). Raises `kind_packages.KindError` when a
+    planted kind or the binaries it runs through cannot be resolved.
+    """
+    directories = kind_packages.kind_directories(root)
+    members = workspace_packages(root)
+    edges = workspace_edges(root)
+    per_kind: dict[str, set[str]] = {}
+    reach: dict[str, set[str]] = {}
+    planted: dict[str, list[str]] = {}
+    for name, text in sorted(test_sources(root).items()):
+        kinds = sorted(directories[d] for d in kind_packages.planted_directories(text, set(directories)))
+        packages: set[str] = set()
+        for kind in kinds:
+            if kind not in per_kind:
+                per_kind[kind] = kind_packages.kind_packages(root, kind, PAYLOAD_OWNERSHIP, members, edges, package_closure)
+            packages |= per_kind[kind]
+        reach[name] = packages
+        planted[name] = kinds
+    return reach, planted
+
+
 def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str], str]:
     """Return (selected binaries, uncovered packages, reason).
 
@@ -1139,6 +1224,7 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
     names = sorted(layout)
     coverage = load_e2e_coverage(top)
     patterns = {name: [glob_regex(g) for g in entry["paths"]] for name, entry in coverage.items()}
+    derived = derived_reach(top)[0]
     selected: set[str] = set()
     uncovered: set[str] = set()
     for path in paths:
@@ -1180,7 +1266,7 @@ def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str],
         hits = {
             name
             for name, entry in coverage.items()
-            if package in entry["covers"] or any(p.match(path) for p in patterns[name])
+            if package in entry["covers"] or package in derived.get(name, ()) or any(p.match(path) for p in patterns[name])
         }
         if hits:
             selected |= hits
@@ -1210,6 +1296,15 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
     names = set(layout)
     packages = workspace_packages(top)
     tests_dir = (top / E2E_COVERAGE).parent
+    # A test's reach is derived from the kinds it plants; a kind that does not resolve, or an item
+    # planted through a path the scan cannot read, fails here instead of selecting nothing.
+    try:
+        derived_reach(top)
+        for name, text in sorted(test_sources(top).items()):
+            for line in kind_packages.hidden_plants(text, set(kind_packages.kind_directories(top))):
+                faults.append(f"[tests.{name}] plants an item through a path built at run time ({line!r}); name the item directory in the test so the coverage map can see which kind it plants")
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: planted kinds: {error}")
 
     def file_of(name: str) -> str:
         family = layout.get(name)

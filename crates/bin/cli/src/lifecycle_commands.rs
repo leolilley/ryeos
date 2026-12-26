@@ -6764,9 +6764,7 @@ fn node_policy_section_schemas() -> serde_json::Value {
 /// `error` must already carry the node's own profile and host class.
 fn stale_section_schema_detail(error: &anyhow::Error) -> Option<serde_json::Value> {
     use ryeos_node_runtime::node_policy::generation::NodePolicySectionSchemaStale;
-    let stale = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<NodePolicySectionSchemaStale>())?;
+    let stale = NodePolicySectionSchemaStale::of(error)?;
     let command = stale.cure_command();
     Some(serde_json::json!({
         "code": "node_policy_section_schema_stale",

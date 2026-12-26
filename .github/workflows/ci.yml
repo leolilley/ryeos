@@ -533,6 +533,9 @@ jobs:
       - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
         run: python3 -B tests/development/test_always_job_selection.py
 
+      - name: Check a daemon test reaches every package the item kinds it plants run through
+        run: python3 -B tests/development/test_kind_packages.py
+
       - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
         run: python3 -B tests/development/test_reuse_merge_check.py
 

@@ -18,8 +18,9 @@ const DEFINED_IN: &str = "crates/daemon/ryeos-node/src/init.rs";
 /// Callers that exist on 4 Dec 2026, each removed by R-91, with how many
 /// calls the file holds.
 const GAP_UNTIL_R91: &[(&str, usize)] = &[
-    ("crates/daemon/ryeos-api/src/handlers/bundle_install.rs", 2),
+    ("crates/daemon/ryeos-api/src/handlers/bundle_install.rs", 1),
     ("crates/daemon/ryeos-api/src/handlers/bundle_remove.rs", 1),
+    ("crates/daemon/ryeos-node/src/bundle_install/install.rs", 1),
 ];
 
 fn repo_root() -> PathBuf {

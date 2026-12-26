@@ -73,7 +73,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value> {
     // Validate bundle name locally before hitting the network.
-    crate::handlers::bundle_install::validate_name(&req.bundle_name)?;
+    ryeos_node::bundle_install::validate_name(&req.bundle_name)?;
 
     if let Some(report) = precheck_install(&req.bundle_name, &state, false)? {
         return Ok(report);
@@ -625,7 +625,7 @@ fn is_remote_fetch_generation_name(file_name: &str) -> bool {
     let Some((bundle_name, generation)) = rest.rsplit_once(".remote-fetch-") else {
         return false;
     };
-    if crate::handlers::bundle_install::validate_name(bundle_name).is_err() {
+    if ryeos_node::bundle_install::validate_name(bundle_name).is_err() {
         return false;
     }
     let Ok(generation_id) = uuid::Uuid::parse_str(generation) else {

@@ -170,6 +170,16 @@ impl SetUp {
     }
 }
 
+/// The scope of an operation init itself never judges, so a grant without it
+/// still lets init run.
+pub(super) fn an_operation_init_never_judges() -> String {
+    table::operations()
+        .iter()
+        .find(|spec| spec.id == "node.credentials.backup")
+        .expect("the operation table lists credentials backup")
+        .scope()
+}
+
 pub(super) fn a_table_scope(local_only: bool) -> String {
     table::operations()
         .iter()
@@ -508,6 +518,45 @@ fn a_node_with_no_log_and_no_loadable_policy_is_refused_with_the_cause_and_nothi
 }
 
 #[test]
+fn an_init_over_an_initialized_node_tops_the_grant_up_before_it_installs_a_bundle() {
+    let node = set_up();
+    let scope = an_operation_init_never_judges();
+    node.without(&scope);
+    let confirmation = node.plan().expect("the grant lacks one").confirmation;
+    let opts = set_up_options(&node.root);
+    let held_before_the_first_bundle = std::cell::Cell::new(None);
+    let stopped = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(confirmation),
+        },
+        |progress| {
+            if progress.phase == super::super::InitPhase::InstallingBundles {
+                held_before_the_first_bundle.set(Some(
+                    node.grant(&node.holder)
+                        .content
+                        .capabilities
+                        .iter()
+                        .any(|held| held.name == scope),
+                ));
+                anyhow::bail!("stopped at the first bundle");
+            }
+            Ok(())
+        },
+    );
+    assert!(stopped.is_err());
+    assert_eq!(
+        held_before_the_first_bundle.get(),
+        Some(true),
+        "the grant held the capability when the first bundle was about to be judged"
+    );
+}
+
+#[test]
 fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
     let node = set_up();
     node.without(&a_table_scope(false));
@@ -551,4 +600,61 @@ fn a_topped_up_grant_is_found_after_the_log_trims_and_the_old_one_is_not() {
         .expect("the topped-up grant is found through the checkpoint");
     log.position_holds(seq, &hash, &new).unwrap();
     assert_eq!(log.grant_position(&old).unwrap(), None);
+}
+
+#[test]
+fn a_bare_init_over_a_node_with_no_log_shows_the_list_and_changes_nothing_then_a_confirmed_one_succeeds()
+ {
+    let node = set_up();
+    node.without(&an_operation_init_never_judges());
+    let log = ryeos_node_runtime::authority_log::authority_log_dir(&node.root);
+    std::fs::remove_dir_all(&log).unwrap();
+    let completion = super::super::init_completion_path(&node.root);
+    let before = std::fs::read(&completion).unwrap();
+    let grant = node.file_digest(&node.holder);
+    let opts = set_up_options(&node.root);
+    let shown = super::super::run_init(&opts)
+        .expect("a bare run shows the list")
+        .first_holder_scope_additions
+        .expect("the list");
+    assert!(!shown.applied);
+    assert_eq!(std::fs::read(&completion).unwrap(), before);
+    assert_eq!(node.file_digest(&node.holder), grant);
+    assert!(!log.exists(), "a bare run starts no log");
+    let report = super::super::run_init_with_operator_ceremony(
+        &opts,
+        super::super::InitOperatorCeremony {
+            profile: Default::default(),
+            entropy_contribution: None,
+            supplied_key: None,
+            holders: Vec::new(),
+            confirm_first_holder_scope_additions: Some(shown.confirmation),
+        },
+        |_| Ok(()),
+    )
+    .expect("the confirmed run succeeds");
+    assert!(
+        report
+            .first_holder_scope_additions
+            .is_some_and(|added| added.applied)
+    );
+    assert!(log.exists(), "the top-up gave the log its first entry");
+}
+
+#[test]
+fn an_init_over_a_node_with_no_log_and_nothing_to_record_is_refused_with_the_cure() {
+    let node = set_up();
+    std::fs::remove_dir_all(ryeos_node_runtime::authority_log::authority_log_dir(
+        &node.root,
+    ))
+    .unwrap();
+    let refused = format!(
+        "{:#}",
+        super::super::run_init(&set_up_options(&node.root)).unwrap_err()
+    );
+    assert!(refused.contains("authority_log_missing"), "{refused}");
+    assert!(
+        refused.contains("restore the log from a backup"),
+        "{refused}"
+    );
 }

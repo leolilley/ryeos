@@ -239,8 +239,7 @@ impl Node {
 }
 
 fn refusal(error: &anyhow::Error) -> EditRefusal {
-    error
-        .downcast_ref::<EditRefusal>()
+    EditRefusal::of(error)
         .unwrap_or_else(|| panic!("not an edit refusal: {error:#}"))
         .clone()
 }

@@ -82,7 +82,12 @@ fn give_the_signer_registry_its_event_chain(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_without_event_storage_refuses_to_start_until_the_policy_reset() -> Result<()> {
     common::require_bundles_prepared(&["core"])?;
-    let (mut h, fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    let (mut h, fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        // A node initialized by `ryeos init` holds its genesis in the
+        // authority log, which the replacement's init judges against.
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await?;
     h.stop_gracefully().await?;
     give_the_signer_registry_its_event_chain(
         &h.state_path,
@@ -191,7 +196,12 @@ fn printed_cure(refusal: &str, profile: &str, host_class: &str) -> Result<Vec<St
 async fn a_node_whose_command_registration_is_at_the_old_schema_is_cured_by_the_command_it_prints()
 -> Result<()> {
     common::require_bundles_prepared(&["core"])?;
-    let (mut h, fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    let (mut h, fixture) = DaemonHarness::start_fast_core_only_with(|state_path, _, _| {
+        // A node initialized by `ryeos init` holds its genesis in the
+        // authority log, which the replacement's init judges against.
+        common::fast_fixture::log_genesis_for_operator(state_path)
+    })
+    .await?;
     h.stop_gracefully().await?;
     give_the_signer_registry_its_event_chain(
         &h.state_path,

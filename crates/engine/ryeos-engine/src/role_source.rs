@@ -37,8 +37,12 @@ pub trait NodeRoleRecord: Send + Sync + std::fmt::Debug {
 /// Why a [`NodeRoleRecord`] gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeRoleRecordError {
-    /// The head or log could not be read; the cause is kept.
+    /// The head or log could not be read for a reason that is about what it
+    /// holds; the cause is kept.
     Unreadable(String),
+    /// The head or log could not be read because of an I/O failure of the
+    /// machine at that moment, which a retry may clear; the cause is kept.
+    Unavailable(String),
     /// The head was read and is not one the node signed.
     Untrusted(String),
     /// The head stands behind one this process already verified.
@@ -73,6 +77,10 @@ pub enum RoleSourceRefusal {
     },
     #[error("role `{name}` could not be read: {reason}")]
     Unreadable { name: String, reason: String },
+    /// The role's file could not be read for a reason that is not about the
+    /// file: an I/O error that a retry may clear.
+    #[error("role `{name}` is unavailable: {reason}")]
+    Unavailable { name: String, reason: String },
     #[error("role `{name}` at {file} is not the file the node's authority log records: {reason}")]
     NotLogged {
         name: String,
@@ -96,6 +104,7 @@ impl RoleSourceRefusal {
             Self::Ambiguous { .. } => "role_ambiguous",
             Self::Untrusted { .. } => "role_untrusted",
             Self::Unreadable { .. } => "role_unreadable",
+            Self::Unavailable { .. } => "role_unavailable",
             Self::NotLogged { .. } => "node_space_role_not_logged",
             Self::Rollback { .. } => "authority_log_rollback",
         }
@@ -107,6 +116,7 @@ impl RoleSourceRefusal {
             | Self::Ambiguous { name, .. }
             | Self::Untrusted { name, .. }
             | Self::Unreadable { name, .. }
+            | Self::Unavailable { name, .. }
             | Self::NotLogged { name, .. }
             | Self::Rollback { name, .. } => name,
         }
@@ -153,6 +163,10 @@ fn record_refusal(name: &str, file: String, error: NodeRoleRecordError) -> RoleS
             name: name.to_owned(),
             reason: format!("the node's authority log could not be read: {cause}"),
         },
+        NodeRoleRecordError::Unavailable(cause) => RoleSourceRefusal::Unavailable {
+            name: name.to_owned(),
+            reason: format!("the node's authority log could not be read: {cause}"),
+        },
         NodeRoleRecordError::Untrusted(reason) => RoleSourceRefusal::NotLogged {
             name: name.to_owned(),
             file,
@@ -167,6 +181,15 @@ fn record_refusal(name: &str, file: String, error: NodeRoleRecordError) -> RoleS
             verified_seq,
         },
     }
+}
+
+/// Whether `error` is an I/O failure other than the file's absence: a
+/// condition of the machine at that moment, not of the file.
+pub fn is_io_failure(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .any(|io| io.kind() != std::io::ErrorKind::NotFound)
 }
 
 /// The one role reader: `name` resolved through `roots` (the node-config
@@ -244,8 +267,20 @@ pub fn read_role_in(
         file: file.clone(),
         reason,
     };
-    let content = crate::item_resolution::read_item_source_no_follow(&resolved.winner_path)
-        .map_err(|error| unreadable(error.to_string()))?;
+    let content = match lillux::read_regular_file_bounded_no_follow(
+        &resolved.winner_path,
+        crate::item_resolution::MAX_ITEM_SOURCE_BYTES,
+    ) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|error| unreadable(format!("the item is not UTF-8: {error}")))?,
+        Err(error) if is_io_failure(&error) => {
+            return Err(RoleSourceRefusal::Unavailable {
+                name: name.to_owned(),
+                reason: format!("{error:#}"),
+            });
+        }
+        Err(error) => return Err(unreadable(format!("{error:#}"))),
+    };
     let envelope = schema
         .spec_for(&resolved.matched_ext)
         .map(|spec| spec.signature.clone())
@@ -308,3 +343,16 @@ pub fn read_role_in(
 #[cfg(test)]
 #[path = "role_source_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod io_failure_tests {
+    use super::is_io_failure;
+
+    #[test]
+    fn an_io_error_other_than_absence_is_a_failure_of_the_machine_not_of_the_file() {
+        let io = |code| anyhow::Error::from(std::io::Error::from_raw_os_error(code));
+        assert!(is_io_failure(&io(5).context("securely read the role")));
+        assert!(!is_io_failure(&io(2).context("securely read the role")));
+        assert!(!is_io_failure(&anyhow::anyhow!("not a regular file")));
+    }
+}

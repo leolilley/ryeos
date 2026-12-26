@@ -2,8 +2,9 @@
 //!
 //! Grant publication belongs beside node identity, not inside an isolated
 //! Tool that would need private node keys mounted into its workspace. Reuse
-//! the canonical reconciliation transaction; never add an engine kind branch
-//! or let a remote operator select this node's signing identity or app root.
+//! the canonical reconciliation plan, written by the act applier with its log
+//! entry; never add an engine kind branch or let a remote operator select
+//! this node's signing identity or app root.
 
 use std::sync::Arc;
 
@@ -56,24 +57,64 @@ pub async fn handle(
         issued,
     )
     .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
-    tokio::task::spawn_blocking(move || {
-        // Standalone dispatch already owns this exact lock. Borrow that
-        // authority, not a boolean mode flag or a second flock acquisition.
-        // The live daemon deliberately does not expose its lifecycle lock.
-        let stopped_node = state
-            .extensions
-            .get::<ryeos_node_runtime::state_lock::StateLock>();
-        let result = ryeos_core_tools::actions::authorize::run_authorize_client_with_authority(
-            params,
-            &terms,
-            &state.identity,
-            &state.config.authorized_keys_dir,
-            stopped_node.as_deref(),
-        )?;
-        serde_json::to_value(result).map_err(Into::into)
-    })
+    // Standalone dispatch owns the stopped node's lock: borrow that authority,
+    // not a boolean mode flag or a second flock acquisition. It writes the
+    // grant itself, as a stopped-node act.
+    if let Some(stopped_node) = state
+        .extensions
+        .get::<ryeos_node_runtime::state_lock::StateLock>()
+    {
+        return tokio::task::spawn_blocking(move || {
+            let result = ryeos_core_tools::actions::authorize::run_authorize_client_with_authority(
+                params,
+                &terms,
+                &state.identity,
+                &state.config.authorized_keys_dir,
+                Some(stopped_node.as_ref()),
+            )?;
+            serde_json::to_value(result).map_err(Into::into)
+        })
+        .await
+        .context("grant reconciliation worker stopped")?;
+    }
+    // On a running node the grant is worked out here and written with its
+    // authority log entry as the caller's act. A semantic conversion needs
+    // the stopped node.
+    let scopes = params.scopes.clone();
+    let planned = ryeos_core_tools::actions::authorize::plan_authorize_client(
+        params,
+        &terms,
+        &state.identity,
+        &state.config.authorized_keys_dir,
+    )?;
+    let ryeos_core_tools::actions::authorize::PlannedClientGrant {
+        plan,
+        result,
+        holder,
+    } = planned;
+    super::grant_acts::apply(
+        &state,
+        &context,
+        ryeos_node_runtime::act_applier::GRANT_ISSUE_KIND,
+        Some(holder),
+        serde_json::json!({
+            "service": "identity/authorize-client",
+            "key": format!("fp:{}", result.fingerprint),
+            "scopes": scopes,
+            "merged": result.merged,
+            "dropped_scopes": result.dropped_scopes,
+            "expires_at": super::grant_acts::expiry_value(terms.expires_at),
+            "grant_digest": lillux::cas::sha256_hex(&plan.signed),
+        }),
+        super::grant_acts::GrantWrite {
+            fingerprint: result.fingerprint.clone(),
+            bytes: plan.signed,
+            replaces: plan.expected_hash,
+        },
+    )
     .await
-    .context("grant reconciliation worker stopped")?
+    .map_err(anyhow::Error::from)?;
+    serde_json::to_value(result).map_err(Into::into)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

@@ -35,6 +35,56 @@ pub fn renew_authorized_key_toml(
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
 ) -> Result<RenewedAuthorizedKey> {
+    let planned = plan_renew_authorized_key_toml(
+        auth_dir,
+        fingerprint,
+        renewer,
+        renewer_is_operator,
+        terms,
+        node_identity,
+    )?;
+    publish_planned(auth_dir, fingerprint, &planned)?;
+    Ok(planned.outcome)
+}
+
+/// A grant file worked out and signed but not yet written: its bytes, the
+/// digest of the file they replace, and what the change is. A live act hands
+/// it to the act applier, which writes it with its log entry only if the
+/// file still holds `replaces`.
+#[derive(Debug, Clone)]
+pub struct PlannedGrant<T> {
+    pub bytes: Vec<u8>,
+    pub replaces: String,
+    pub outcome: T,
+}
+
+/// Publish a planned grant in place of the file it replaces.
+pub(crate) fn publish_planned<T>(
+    auth_dir: &Path,
+    fingerprint: &str,
+    planned: &PlannedGrant<T>,
+) -> Result<()> {
+    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
+    let _lock = directory.lock_exclusive()?;
+    directory.ensure_path_binding()?;
+    publish_authorized_key_bytes(
+        &directory,
+        fingerprint,
+        &planned.bytes,
+        Some(Some(planned.replaces.as_str())),
+    )
+}
+
+/// [`renew_authorized_key_toml`]'s judgement and signed bytes, writing
+/// nothing.
+pub fn plan_renew_authorized_key_toml(
+    auth_dir: &Path,
+    fingerprint: &str,
+    renewer: &str,
+    renewer_is_operator: bool,
+    terms: &GrantTerms,
+    node_identity: &NodeIdentity,
+) -> Result<PlannedGrant<RenewedAuthorizedKey>> {
     // Renewal re-signs through the ending renderer, which does not judge the
     // expiry, so the renewal judges it here.
     if terms.expires_at == GrantExpiry::None {
@@ -89,21 +139,18 @@ pub fn renew_authorized_key_toml(
         WildcardPolicy::Reject,
         subject,
     )?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(
-        &directory,
-        fingerprint,
-        signed.as_bytes(),
-        Some(Some(existing.source_file_hash.as_str())),
-    )?;
-    Ok(RenewedAuthorizedKey {
-        previous_grant_digest: existing.source_file_hash.clone(),
-        grant_digest: lillux::sha256_hex(signed.as_bytes()),
-        previous_expires_at: existing.expires_at,
-        expires_at: terms.expires_at,
-        principal_class: existing.principal_class,
-        scopes: existing.content.capability_names(),
-        label: existing.content.label,
+    Ok(PlannedGrant {
+        replaces: existing.source_file_hash.clone(),
+        outcome: RenewedAuthorizedKey {
+            previous_grant_digest: existing.source_file_hash.clone(),
+            grant_digest: lillux::sha256_hex(signed.as_bytes()),
+            previous_expires_at: existing.expires_at,
+            expires_at: terms.expires_at,
+            principal_class: existing.principal_class,
+            scopes: existing.content.capability_names(),
+            label: existing.content.label,
+        },
+        bytes: signed.into_bytes(),
     })
 }
 

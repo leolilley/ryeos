@@ -60,8 +60,7 @@ fn settle(fx: &Fixture) -> Result<crate::offline_operation::StartSettle> {
 }
 
 fn refusal(error: &anyhow::Error) -> crate::offline_operation::node_space_edit::EditRefusal {
-    error
-        .downcast_ref::<crate::offline_operation::node_space_edit::EditRefusal>()
+    crate::offline_operation::node_space_edit::EditRefusal::of(error)
         .unwrap_or_else(|| panic!("not an edit refusal: {error:#}"))
         .clone()
 }
@@ -178,6 +177,22 @@ fn a_hand_edit_with_no_edit_line_refuses_the_start_naming_the_file() {
     let error = settle(&fx).unwrap_err();
     let refused = refusal(&error);
     assert_eq!(refused.code(), "node_space_role_not_logged");
+    // A refusal of what the file says: the daemon stops its supervisor on it,
+    // and the text a status shows begins with the code and names the cure.
+    assert!(
+        ryeos_node_runtime::startup_refusal::StartupRefused::find(&error).is_some(),
+        "{error:#}"
+    );
+    assert!(
+        error
+            .to_string()
+            .starts_with("node_space_role_not_logged: "),
+        "{error:#}"
+    );
+    assert!(
+        error.to_string().contains("ryeos node sign-edit"),
+        "{error:#}"
+    );
     assert!(
         error.to_string().contains(".ryeos/node/roles/editors.yaml"),
         "{error:#}"
@@ -521,4 +536,76 @@ fn a_head_from_before_the_role_record_takes_the_disk_once_and_a_later_restore_is
         "node_space_role_not_logged",
         "{error:#}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_role_file_that_is_a_link_or_not_a_file_refuses_the_start_and_one_that_cannot_be_read_does_not()
+{
+    use ryeos_node_runtime::startup_refusal::StartupRefused;
+    use std::os::unix::fs::PermissionsExt;
+
+    // A link where a role file should be is a fact about the file.
+    let (fx, _) = fixture_with_head();
+    let target = fx.path().join("elsewhere.yaml");
+    std::fs::write(&target, ROLE).unwrap();
+    std::fs::create_dir_all(role_path(&fx, "linked").parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, role_path(&fx, "linked")).unwrap();
+    let error = settle(&fx).unwrap_err();
+    assert!(StartupRefused::find(&error).is_some(), "{error:#}");
+    assert!(error.to_string().contains("symbolic link"), "{error:#}");
+
+    // So is a directory with a role file's name.
+    let (fx, _) = fixture_with_head();
+    std::fs::create_dir_all(role_path(&fx, "folder")).unwrap();
+    let error = settle(&fx).unwrap_err();
+    assert!(StartupRefused::find(&error).is_some(), "{error:#}");
+    assert!(
+        error.to_string().contains("not a regular file"),
+        "{error:#}"
+    );
+
+    // A file that cannot be opened is not: the next start may read it, so the
+    // failure stays plain and the supervisor retries it. (Skipped where the
+    // process can read a file with no permissions, as root can.)
+    let (fx, _) = fixture_with_head();
+    plant(&fx, "locked", ROLE);
+    let path = role_path(&fx, "locked");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_err() {
+        let error = settle(&fx).unwrap_err();
+        assert!(StartupRefused::find(&error).is_none(), "{error:#}");
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[test]
+fn every_edit_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+    use crate::offline_operation::node_space_edit::EditRefusal;
+    use ryeos_node_runtime::startup_refusal::StartupRefused;
+    let refusals = [
+        EditRefusal::NotLogged {
+            files: vec!["a.yaml".to_owned()],
+        },
+        EditRefusal::Invalid {
+            file: "a.yaml".to_owned(),
+            reason: "why".to_owned(),
+        },
+        EditRefusal::NotGranted {
+            file: "a.yaml".to_owned(),
+            capability: "cap".to_owned(),
+            detail: "who".to_owned(),
+        },
+        EditRefusal::PolicyNotLogged {
+            files: vec!["p.yaml".to_owned()],
+        },
+    ];
+    for refusal in refusals {
+        let code = refusal.code();
+        let error = crate::offline_operation::node_space_edit::refused(refusal)
+            .context("settle authority acts")
+            .context("start");
+        let shown = StartupRefused::shown(&error);
+        assert!(shown.starts_with(code), "{shown}");
+    }
 }

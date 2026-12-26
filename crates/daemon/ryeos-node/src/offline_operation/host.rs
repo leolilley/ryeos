@@ -81,6 +81,8 @@ pub struct BundleReplace<'a> {
     /// A gzip-compressed tar of the bundle tree, digest-verified.
     pub archive: &'a [u8],
     pub preserve_runtime_artifacts: bool,
+    /// Who installs, judged before the copy and admitted by the install.
+    pub admission: crate::bundle_install::InstallAdmission<'a>,
 }
 
 /// What `node.bundle.apply-staged` asks the host to do: install the staged
@@ -100,6 +102,8 @@ pub struct StagedBundleApply<'a> {
     pub evidence: &'a std::collections::BTreeMap<String, Vec<u8>>,
     /// What to do when a bundle of that name is installed.
     pub replace: StageReplace,
+    /// Who installs, judged before the copy and admitted by the install.
+    pub admission: crate::bundle_install::InstallAdmission<'a>,
 }
 
 /// What an apply of a staged bundle does about an installed bundle of the
