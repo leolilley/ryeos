@@ -54,10 +54,21 @@ pub fn verify(
         artifacts == &serde_json::json!([]) && thread["final_cost"].is_null(),
         "ordinary result added artifacts or cost"
     );
-    let db = rusqlite::Connection::open_with_flags(
-        state.join(".ryeos/state/runtime.sqlite3"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    ryeos_app::test_support::read_existing_runtime(
+        &state.join(".ryeos/state/runtime.sqlite3"),
+        |db| verify_retained(db, &capsule, capsule_hash, id, result, snapshot),
+    );
+    Ok(())
+}
+
+fn verify_retained(
+    db: &rusqlite::Connection,
+    capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
+    capsule_hash: &str,
+    id: &str,
+    result: &Value,
+    snapshot: &str,
+) -> Result<()> {
     let (phase, reservation, occurrence): (String, String, String) = db.query_row(
         "SELECT phase,reservation_json,occurrence_json FROM external_execution_allocation WHERE placement_thread_id=?1", [id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
