@@ -210,19 +210,18 @@ fn the_gate_reads_the_no_key_role_again_for_every_request() {
             },
         }),
     ));
-    let directory = state.config.app_root.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&directory).unwrap();
+    // Each version of the role is a logged act, as a real role change is.
     let write = |without: &[&str]| {
-        std::fs::write(
-            directory.join("published-live.yaml"),
-            lillux::signature::sign_content(
+        crate::test_support::plant_node_role(
+            &state,
+            "published-live",
+            &lillux::signature::sign_content(
                 &role_without(without),
                 state.identity.signing_key(),
                 "#",
                 None,
             ),
-        )
-        .unwrap();
+        );
     };
 
     write(&[]);
