@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T09:54:34Z:f580e7c9a9edbfa6ed81e5e93574189e51dc777d3637c7ecea1e2662851651a0:ed25519.V8Byjhp5EiiIQP/bM04rdbpe4Mk6HiMGicdAJJwdlnPEtILL58EoWd14E993FqEhD2lSIYXJwnpqMN4IVO9mCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T17:12:42Z:538a151187ef77e1478f9f88d8f8735f9a593197a2ab42f067007a209e6224f6:ed25519.OX18XI2PTXbM6YFpJg3KdTAv2bJvaTPXcCRdr876M0KR5xP5cyVyeQU2JX5KSx6dKyKRpxv+6ppwhiYAUadpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -89,12 +89,15 @@ composed_value_contract:
     # `service_requires_fresh_act_invalid`): `true` when the service may be
     # reached only by the person's own act, never by a call from inside a run.
     requires_fresh_act: { type: single, prim: boolean }
-    # Optional: a capability a request value adds to `required_caps`
-    # (`{request_field, applies, cases: [{value, adds}], other_value,
-    # absent}`), judged by the gate in the same check. A malformed clause is
+    # Optional: capabilities request values add to `required_caps`, a list
+    # of clauses, one per request field. A value clause is `{request_field,
+    # applies, cases: [{value, adds}], other_value, absent}`; a present clause
+    # is `{request_field, applies, present: {adds, must_be_named}, absent}`
+    # and adds its capability whenever the field exists, whatever its value.
+    # The gate judges every clause in the same check. A malformed clause is
     # refused, typed (`service_capability_clause_*`), by service admission
     # and the startup catalog check; nothing in it is defaulted.
-    capability_by_value: { type: single, prim: mapping }
+    capability_by_value: { type: single, prim: sequence }
     result_retention:
       type: single
       prim: string

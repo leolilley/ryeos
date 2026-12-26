@@ -30,19 +30,26 @@ fn shipped(path: &str) -> HashMap<String, Value> {
 struct Path {
     service_ref: String,
     base: String,
+    /// Every clause the item declares, as the gate reads them.
+    clauses: Vec<CapabilityByValue>,
+    /// The clause that adds the act's capability.
     clause: CapabilityByValue,
 }
 
 fn path(service: &'static str) -> Path {
     let item = shipped(&format!("core/.ryeos/services/{service}.yaml"));
-    let clause = extract_capability_by_value(&item)
-        .unwrap()
+    let clauses = extract_capability_by_value(&item).unwrap();
+    let clause = clauses
+        .iter()
+        .find(|clause| clause.present.is_none())
+        .cloned()
         .expect("the item declares its act clause");
     let caps = item["required_caps"].as_array().unwrap();
     assert_eq!(caps.len(), 1, "{service}");
     Path {
         service_ref: format!("service:{service}"),
         base: caps[0].as_str().unwrap().to_owned(),
+        clauses,
         clause,
     }
 }
@@ -150,7 +157,7 @@ fn terms_for(needed: &[String]) -> GateTerms {
 /// The gate's answer for `grant` on `line`, at a thread `owner` holds.
 fn judged(line: &Line, grant: &CallerGrant, owner: &PrincipalId) -> Result<Proof, DispatchError> {
     let needed = needed_under(
-        Some(&line.path.clause),
+        &line.path.clauses,
         &line.params,
         true,
         &[line.path.base.to_owned()],
@@ -236,7 +243,7 @@ fn the_shipped_roles_full_passes_every_line_and_the_others_none() {
 fn a_fresh_launch_needs_the_services_own_capability_only() {
     let line = path("threads/input");
     let needed = needed_under(
-        Some(&line.clause),
+        &line.clauses,
         &json!({"input": "x", "target": {"kind": "fresh"}, "intent": "interrupt"}),
         false,
         &[line.base.to_owned()],
@@ -253,7 +260,7 @@ fn a_value_the_clause_does_not_admit_is_refused_naming_the_field_only() {
         json!({"thread_id": "T-1"}),
     ] {
         let refused =
-            needed_under(Some(&line.clause), &params, true, &[line.base.to_owned()]).unwrap_err();
+            needed_under(&line.clauses, &params, true, &[line.base.to_owned()]).unwrap_err();
         assert_eq!(refused.http_status(), StatusCode::BAD_REQUEST);
         assert_eq!(refused.code(), "request_value_not_admitted");
         let text = format!("{refused:?}");
@@ -276,7 +283,7 @@ fn an_unowned_chain_is_not_reached_at_scope_own() {
         .unwrap();
     let held = grant(&me, holding(&line, Scope::Own));
     let needed = needed_under(
-        Some(&line.path.clause),
+        &line.path.clauses,
         &line.params,
         true,
         &[line.path.base.to_owned()],
@@ -310,7 +317,7 @@ fn judged_route(
     let route = path("worker-executions/command");
     let params = json!({"chain_root_id": "T-1", "route_id": "turn.start"});
     let base = needed_under(
-        Some(&route.clause),
+        &route.clauses,
         &params,
         true,
         std::slice::from_ref(&route.base),
@@ -350,7 +357,7 @@ fn the_routed_command_reads_its_word_from_the_executions_signed_item() {
         let params = json!({"chain_root_id": "T-1", "route_id": route_id});
         assert_eq!(
             needed_under(
-                Some(&route.clause),
+                &route.clauses,
                 &params,
                 true,
                 std::slice::from_ref(&route.base)
