@@ -491,7 +491,7 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
         .get(&session.root_attachment_id)
         .expect("surface attachment")
         .clone();
-    let attachment_principal = attachment.compiled_binding.binding.principal_id.clone();
+    let attachment_principal = attachment.compiled_binding.binding.named_principal().unwrap().to_owned();
     let seat_reader =
         ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's thread reader");
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {

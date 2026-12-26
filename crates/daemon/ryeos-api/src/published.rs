@@ -37,6 +37,9 @@ use serde_json::{Value, json};
 
 mod gate;
 mod node;
+mod read;
+
+pub use read::{PublishedAnswer, PublishedRead, PublishedRefusal, read};
 
 /// The path prefix this table owns.
 pub const PUBLISHED_PREFIX: &str = "/published";
@@ -866,5 +869,7 @@ pub async fn serve(app: Arc<AppState>, request: Request) -> Response {
     }
 }
 
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod tests;

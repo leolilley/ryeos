@@ -134,7 +134,8 @@ pub struct CompiledUiArt {
 #[serde(deny_unknown_fields)]
 pub struct CompiledUiBinding {
     pub contract_revision: String,
-    pub principal_id: String,
+    /// Who the binding is for; read only through [`Principal::named`].
+    pub principal: crate::binding_principal::Principal,
     /// The project identity the binding's items were judged against at
     /// mint. Revalidation judges against the same identity, re-checking
     /// signer standing against the current trust store.
@@ -150,6 +151,10 @@ pub struct CompiledUiBinding {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub view_sets: BTreeMap<String, EmbeddedViewIdentity>,
     pub sources: BTreeMap<String, BTreeMap<String, CompiledUiSource>>,
+    /// The publication reads of a binding compiled for a caller with no key,
+    /// by owner and channel; empty in every other binding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub published_sources: BTreeMap<String, BTreeMap<String, ryeos_api::published::PublishedRead>>,
     pub affordances: BTreeMap<String, BTreeMap<String, CompiledUiAffordance>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface_route: Option<CompiledUiRoute>,
@@ -183,6 +188,12 @@ pub fn project_source_ceiling_digest(sources: &[String]) -> Result<String> {
 }
 
 impl CompiledUiBinding {
+    /// The principal the binding was compiled for, or the typed refusal when
+    /// it has none. The one reader of [`Self::principal`].
+    pub fn named_principal(&self) -> Result<&str, crate::binding_principal::BindingHasNoPrincipal> {
+        self.principal.named()
+    }
+
     /// Every item ref this binding was compiled from: the surface, each view
     /// and view set it names, and the members of each one's extends chain. A
     /// view or view set that failed to resolve is still named, because the
@@ -910,7 +921,7 @@ impl SessionCompiledUiBinding {
         let binding = CompiledUiBinding {
             project_source_ceiling_digest,
             contract_revision: context.contract_revision.to_string(),
-            principal_id: context.principal_id.to_string(),
+            principal: crate::binding_principal::Principal::Named(context.principal_id.to_string()),
             signer_project: context.signer_project.clone(),
             project_root: context.project_root.map(str::to_string),
             request_engine_generation_identity: context
@@ -922,6 +933,7 @@ impl SessionCompiledUiBinding {
             views: context.identities.views,
             view_sets: context.identities.view_sets,
             sources,
+            published_sources: BTreeMap::new(),
             affordances,
             surface_route,
             attenuated,

@@ -20,7 +20,7 @@ use ryeos_app::state::AppState;
 /// browser seat, else the verified signed caller.
 pub(crate) fn seat_key(ctx: &HandlerContext) -> Result<String, HandlerError> {
     if let Some(attachment) = crate::seat_auth::compiled_ui_attachment() {
-        return Ok(attachment.compiled_binding.binding.principal_id.clone());
+        return Ok(attachment.compiled_binding.binding.named_principal()?.to_owned());
     }
     ctx.require_verified()?;
     Ok(ctx.fingerprint.clone())

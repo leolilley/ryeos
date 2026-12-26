@@ -242,7 +242,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     let binding_surface = &attachment.compiled_binding.binding.surface.canonical_ref;
     crate::session_surface_policy::require_surface_admitted(
         &state,
-        &attachment.compiled_binding.binding.principal_id,
+        attachment.compiled_binding.binding.named_principal()?,
         binding_surface,
     )?;
     let project_access =
@@ -279,7 +279,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             Some(crate::seat_read_policy::RequestFacts {
                 params: std::mem::take(&mut bound.params),
                 session: crate::seat_read_policy::SessionFacts {
-                    principal_id: &attachment.compiled_binding.binding.principal_id,
+                    principal_id: attachment.compiled_binding.binding.named_principal()?,
                     project_root: project_marker.as_deref(),
                 },
             }),
@@ -1663,13 +1663,13 @@ impl<'a> SessionMarkers<'a> {
             .typed("@session:key")?
             .compiled
             .binding
-            .principal_id
-            .clone())
+            .named_principal()?
+            .to_owned())
     }
 
     fn principal(&self) -> Result<String> {
         let facts = self.typed("@session:principal")?;
-        let key = &facts.compiled.binding.principal_id;
+        let key = &facts.compiled.binding.named_principal()?;
         match facts.state.engine.trust_store.owner_for(key) {
             Ok(owner) => Ok(owner.principal.to_string()),
             Err(refusal) => Err(owner_marker_refusal(refusal)),
@@ -3449,7 +3449,7 @@ mod tests {
         );
         {
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-            binding.principal_id = key;
+            binding.principal = crate::binding_principal::Principal::Named((key).to_string());
             binding.signer_project =
                 ryeos_state::project_identity::LogicalProject::Stated(identity.clone());
         }
@@ -3587,7 +3587,7 @@ mod tests {
         {
             // The seal a launch without live write receives: no identity.
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
-            binding.principal_id = key.clone();
+            binding.principal = crate::binding_principal::Principal::Named((key.clone()).to_string());
             binding.signer_project = ryeos_app::project_registry::live_logical_project(
                 &state, &key, None, &scopes, &canonical,
             );
