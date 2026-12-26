@@ -97,11 +97,15 @@ async fn resolve_release_source_generation(
     let project_name =
         ryeos_state::project_identity::ProjectDeclaration::declared_name(project_identity)?
             .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "project_manifest_missing: release source {} has no {}; a project's name is the `name:` of its manifest",
-                    project_identity.display(),
-                    ryeos_state::project_identity::PROJECT_DECLARATION_PATH
-                )
+                anyhow::Error::new(typed_refusal(
+                    "project_manifest_missing",
+                    422,
+                    format!(
+                        "project_manifest_missing: release source {} has no {}; a project's name is the `name:` of its manifest",
+                        project_identity.display(),
+                        ryeos_state::project_identity::PROJECT_DECLARATION_PATH
+                    ),
+                ))
             })?;
     let source = ryeos_executor::execution::project_source::ProjectSource::PushedHead {
         project: ryeos_state::project_identity::PushedProject::Named { name: project_name },

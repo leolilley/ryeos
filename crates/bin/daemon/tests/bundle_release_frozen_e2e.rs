@@ -119,6 +119,13 @@ async fn a_namespace_that_is_not_frozen_goes_on_to_the_work() {
             "{service_ref}: {body:#}"
         );
     }
+    // Each service names the project with no manifest under its own code.
+    for answer in &answers {
+        assert!(
+            answer.contains(": 422 ") && answer.contains("\"code\":\"project_manifest_missing\""),
+            "{answer}"
+        );
+    }
     // The work refuses the snapshot no project holds with a typed 4xx of its
     // own. A 5xx or an answer with no code is a gap in that work, and the
     // answers are printed so it can be named.
