@@ -514,6 +514,23 @@ impl Walker {
     }
 }
 
+/// The failure a graph carries when a failed follow's typed outcome ends it:
+/// the outcome's code and origin, from the same object `state._outcome`
+/// holds, so the two cannot disagree.
+pub(super) fn member_failure(member: &Value, diagnostic: Option<&str>) -> Option<GraphFailure> {
+    let code = member.get("failure_code")?.as_str()?;
+    let origin = match member.get("failure_origin").and_then(Value::as_str) {
+        Some("author") => ryeos_runtime::FailureOrigin::Author,
+        _ => ryeos_runtime::FailureOrigin::Platform,
+    };
+    Some(GraphFailure {
+        code: code.to_owned(),
+        message: diagnostic.unwrap_or_default().to_owned(),
+        origin,
+        retryable: false,
+    })
+}
+
 /// The structured outcome of a follow the daemon refused before the parent
 /// suspended: its own code, as the outcome of a failed child carries it. The
 /// daemon never answers the handoff with an error once the parent's successor
