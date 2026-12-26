@@ -250,7 +250,7 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
         "the finding names the varied graph, not the replayed one: {report:#}"
     );
     let row = doctor_graph_replay_row(&fixture.harness);
-    assert_eq!(row["status"], "warn", "{row:#}");
+    assert_eq!(row["status"], "warning", "{row:#}");
     let doctor_nodes = row["detail"]["nodes"].as_array().context("doctor nodes")?;
     assert_eq!(doctor_nodes.len(), 1, "{row:#}");
     assert_eq!(doctor_nodes[0]["node"], "run", "{row:#}");
