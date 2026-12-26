@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T18:41:19Z:5bb00a19a404699e30c4e0d0dd27ad6a5d5290547f25bec5d601c61c05107cdd:ed25519.xINNazBpKfzGIxLrIAIRqsGPchXMzIEXRKeEVvkx1+mUfcUvSKlm9O3UBWfuz8DBPFhaiV78841Ba2CEg2zYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:06:53Z:276b8bb8e136eab687dc6ffd44847ea27aadb4e766464db29bc72b25594b3ed4:ed25519.nB+C0gi6Fb4Tc1JLdToGgVLjlJXOX7IonCQPGbKHwxcPIofBOxhyzP4x7fz9ihrpLRbNNJ13VIcy+q4U8HVBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
 owner:
@@ -10,13 +10,13 @@ required_caps: ["ryeos.execute.service.bundle/pull"]
 # capability: the gate asks for it only when the request sets
 # allow_internal: true.
 capability_by_value:
-  request_field: allow_internal
-  applies: always
-  cases:
-    - {value: true, adds: ryeos.execute.service.bundle/pull.internal, must_be_named: false}
-    - {value: false, adds: nothing}
-  other_value: refused
-  absent: nothing
+  - request_field: allow_internal
+    applies: always
+    cases:
+      - {value: true, adds: ryeos.execute.service.bundle/pull.internal, must_be_named: false}
+      - {value: false, adds: nothing}
+    other_value: refused
+    absent: nothing
 schema:
   source: string
   node: string?

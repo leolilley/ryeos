@@ -38,12 +38,13 @@ pub fn stop_requirement(state: &AppState) -> HandlerResult<Added> {
 pub fn requirement_in(
     fields: &std::collections::HashMap<String, serde_json::Value>,
 ) -> Result<Added, String> {
-    let clause = extract_capability_by_value(fields)
-        .map_err(|refusal| format!("{}: {refusal}", refusal.code()))?
-        .ok_or_else(|| "the item has no `capability_by_value`".to_owned())?;
-    if clause.request_field != "stop" {
-        return Err("its clause is not on the `stop` field".to_owned());
-    }
+    let clauses = extract_capability_by_value(fields)
+        .map_err(|refusal| format!("{}: {refusal}", refusal.code()))?;
+    let clause = match clauses.as_slice() {
+        [] => return Err("the item has no `capability_by_value`".to_owned()),
+        [clause] if clause.request_field == "stop" => clause,
+        _ => return Err("its one clause is not on the `stop` field".to_owned()),
+    };
     let mut named = clause.named();
     match (named.pop(), named.is_empty()) {
         (Some(added), true) if added.refusal_code.is_some() => Ok(added),
@@ -59,7 +60,7 @@ mod tests {
 
     fn fields(clause: Option<serde_json::Value>) -> HashMap<String, serde_json::Value> {
         clause
-            .map(|clause| HashMap::from([("capability_by_value".to_owned(), clause)]))
+            .map(|clause| HashMap::from([("capability_by_value".to_owned(), json!([clause]))]))
             .unwrap_or_default()
     }
 

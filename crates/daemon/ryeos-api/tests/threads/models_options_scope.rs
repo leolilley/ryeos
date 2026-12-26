@@ -1,7 +1,10 @@
-//! `models.options` is an owner-scoped read of the model a thread or item runs
-//! with and the model choices that can be rebound. A member reads its own
-//! thread and sees every choice disabled as `rebind_operator_only`; the
-//! operator sees the real reasons. A stranger learns nothing of a thread.
+//! `models.options` is a read of the model a thread or item runs with and the
+//! model choices that can be rebound. Every caller the service admits sees
+//! the same reasons: who may rebind is the capability the rebind asks for, not
+//! a reading of the caller. The service item's owner block judges a thread's
+//! reader before the read runs: a caller whose scope does not reach the
+//! thread's owner is answered `not_found` at the gate (the shipped answer
+//! table's `models/options` row), so the read itself holds no owner check.
 
 use ryeos_api::test_support as test_state;
 
@@ -10,7 +13,7 @@ use std::collections::BTreeMap;
 use ryeos_api::handler_context::HandlerContext;
 use ryeos_api::handlers::models_options::{
     BindingScope, OptionsSource, RebindRule, Routing, Sealed, answer, judge_requested_rebind,
-    model_choice_offered, option_id, require_operator_rebind,
+    model_choice_offered, option_id,
 };
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
@@ -31,7 +34,6 @@ const CAP: &str = "ryeos.execute.service.models/options";
 const BINDINGS: &str = "ryeos.execute.directive.test/models/*";
 const ITEM: &str = "ryeos.execute.directive.test/item";
 const MEMBER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
-const STRANGER: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 const SECRET: &str = "sk-live-planted-secret-value";
 
 struct Fake {
@@ -44,7 +46,7 @@ impl Fake {
     fn new() -> Self {
         Self {
             rule: RebindRule {
-                rebind: ContinuationRebind::Operator,
+                rebind: ContinuationRebind::ByCapability,
                 carry_minimum: Some(16_000),
             },
             untrusted: &[],
@@ -225,7 +227,7 @@ fn structured_code(error: HandlerError) -> String {
 }
 
 #[test]
-fn a_member_sees_every_choice_disabled_as_rebind_operator_only() {
+fn a_member_sees_the_real_reasons_as_the_operator_does() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     create_thread(&state, "T-mine", MEMBER);
     let read = ask(
@@ -239,12 +241,18 @@ fn a_member_sees_every_choice_disabled_as_rebind_operator_only() {
     assert_eq!(read["current"]["model"], "model-big");
     assert_eq!(read["current"]["tier"], "big");
     assert_eq!(read["current"]["reasoning"]["effort"], "high");
-    let rows = read["choices"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
-    for row in rows {
-        assert_eq!(row["enabled"], false, "{row}");
-        assert_eq!(row["reason"], "rebind_operator_only", "{row}");
-    }
+    assert_eq!(read["choices"].as_array().unwrap().len(), 3);
+    assert_eq!(choice(&read, "model-big")["enabled"], true);
+    assert_eq!(
+        choice(&read, "model-small")["reason"],
+        "context_window_below_carry_minimum"
+    );
+    assert_eq!(choice(&read, "ghost")["reason"], "model_tier_not_found");
+    // The operator's read of a thread of its own lists the same choices.
+    let ctx = operator(&state);
+    create_thread(&state, "T-op", &operator_id(&state));
+    let theirs = ask(&state, &ctx, json!({"thread_id": "T-op"}), &Fake::new()).unwrap();
+    assert_eq!(read["choices"], theirs["choices"]);
 }
 
 #[test]
@@ -310,15 +318,36 @@ fn no_response_string_carries_a_secret_looking_value() {
 }
 
 #[test]
-fn a_stranger_and_an_unknown_thread_are_both_not_found() {
+fn an_unknown_thread_is_not_found() {
     let (_tmp, _owner, state) = test_state::build_test_state();
-    create_thread(&state, "T-theirs", MEMBER);
-    for (ctx, id) in [
-        (member(STRANGER), "T-theirs"),
-        (member(MEMBER), "T-nowhere"),
-    ] {
-        let error = ask(&state, &ctx, json!({"thread_id": id}), &Fake::new()).unwrap_err();
-        assert!(matches!(error, HandlerError::NotFound), "{error:?}");
+    let error = ask(
+        &state,
+        &member(MEMBER),
+        json!({"thread_id": "T-nowhere"}),
+        &Fake::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, HandlerError::NotFound), "{error:?}");
+}
+
+/// The read holds no owner check of its own: the service item's owner block
+/// is the one, judged at the gate with the item's `non_owner_refusal`.
+#[test]
+fn the_service_item_names_the_thread_owner_and_answers_a_non_owner_not_found() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(
+        root.join("../../../bundles/directive/.ryeos/services/models/options.yaml"),
+    )
+    .unwrap();
+    let item: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    assert_eq!(item["owner"]["record_kind"], "thread");
+    assert_eq!(item["owner"]["request_field"][0], "thread_id");
+    assert_eq!(item["owner"]["when_absent"], "node_wide");
+    assert_eq!(item["non_owner_refusal"], "not_found");
+    let source = std::fs::read_to_string(root.join("src/handlers/models_options.rs")).unwrap();
+    let production = rust_source_text::production_text("models_options.rs", &source);
+    for check in ["require_owner(", "is_owner(", "is_operator("] {
+        assert!(!production.contains(check), "the read calls {check}");
     }
 }
 
@@ -396,12 +425,10 @@ fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
     assert_eq!(read["target"], "item");
     assert_eq!(read["applies"], "now");
     assert_eq!(read["current"]["model"], "model-big");
-    assert!(
-        read["choices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| { row["reason"] == "rebind_operator_only" && row["enabled"] == false })
+    assert_eq!(choice(&read, "model-big")["enabled"], true);
+    assert_eq!(
+        choice(&read, "model-small")["reason"],
+        "context_window_below_carry_minimum"
     );
     // An item the caller cannot execute is not described to it.
     let bare = HandlerContext::new_with_authority(
@@ -508,32 +535,55 @@ fn offered(
 }
 
 #[test]
-fn a_member_rebind_is_refused_rebind_operator_only() {
+fn a_rebind_to_an_offered_choice_is_allowed_for_the_operator_and_a_member_alike() {
     let (_tmp, _owner, state) = test_state::build_test_state();
-    let judged =
-        ryeos_app::operator_authority::disclosure_class_for(&state, &member(MEMBER)).is_operator();
-    assert!(!judged);
-    let (code, status, body) = refusal(require_operator_rebind(judged).unwrap_err());
-    assert_eq!(code, "rebind_operator_only");
-    assert_eq!(status, 403);
-    assert!(!body.to_string().contains("directive:"));
+    for ctx in [operator(&state), member(MEMBER)] {
+        offered(
+            &state,
+            &ctx,
+            &Fake::new(),
+            "T-op",
+            "directive:test/models/big",
+        )
+        .unwrap();
+    }
 }
 
 #[test]
-fn an_operator_rebind_to_an_offered_choice_is_allowed() {
+fn a_thread_sealed_with_the_old_rebind_word_offers_no_choice_and_says_so() {
     let (_tmp, _owner, state) = test_state::build_test_state();
-    let ctx = operator(&state);
-    let judged = ryeos_app::operator_authority::disclosure_class_for(&state, &ctx).is_operator();
-    assert!(judged);
-    require_operator_rebind(judged).unwrap();
-    offered(
+    create_thread(&state, "T-old", MEMBER);
+    let fake = Fake {
+        rule: RebindRule {
+            rebind: ContinuationRebind::SealedOldWord,
+            carry_minimum: Some(16_000),
+        },
+        untrusted: &[],
+    };
+    let read = ask(
         &state,
-        &ctx,
-        &Fake::new(),
-        "T-op",
-        "directive:test/models/big",
+        &member(MEMBER),
+        json!({"thread_id": "T-old"}),
+        &fake,
     )
     .unwrap();
+    assert_eq!(read["rebindable"], false);
+    assert_eq!(read["choices"], json!([]));
+    // Its current model is still read from the sealed facts.
+    assert_eq!(read["current"]["model"], "model-big");
+    let (code, status, body) = refusal(
+        offered(
+            &state,
+            &member(MEMBER),
+            &fake,
+            "T-old",
+            "directive:test/models/big",
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(code, "model_choice_not_offered");
+    assert_eq!(status, 409);
+    assert_eq!(body["reason"], "continuation_rebind_old_word");
 }
 
 #[test]
@@ -632,29 +682,32 @@ fn a_thread_with_no_sealed_launch_offers_no_model_choice() {
 #[test]
 fn a_requested_rebind_is_judged_by_the_declared_value_of_each_name() {
     let declared: BTreeMap<String, ContinuationRebind> = BTreeMap::from([
-        ("model".to_owned(), ContinuationRebind::Operator),
+        ("model".to_owned(), ContinuationRebind::ByCapability),
         ("sealed".to_owned(), ContinuationRebind::Never),
+        ("old".to_owned(), ContinuationRebind::SealedOldWord),
     ]);
-    // `operator`: the operator passes, anyone else is refused as such.
-    assert!(judge_requested_rebind(Some(&declared), ["model"], true).is_ok());
-    let error = judge_requested_rebind(Some(&declared), ["model"], false).unwrap_err();
-    assert_eq!(structured_code(error), "rebind_operator_only");
-    // `never`, and a name the contract does not declare, are refused to
-    // everyone, the operator included.
+    // `by_capability`: the service gate has judged who may; the name passes.
+    assert!(judge_requested_rebind(Some(&declared), ["model"]).is_ok());
+    // `never`, and a name the contract does not declare, are refused.
     for name in ["sealed", "undeclared"] {
-        for operator in [true, false] {
-            let error = judge_requested_rebind(Some(&declared), [name], operator).unwrap_err();
-            assert_eq!(structured_code(error), "continuation_rebind_never");
-        }
+        let error = judge_requested_rebind(Some(&declared), [name]).unwrap_err();
+        assert_eq!(structured_code(error), "continuation_rebind_never");
     }
+    // A name a thread's contract sealed with the old word is refused typed,
+    // never as a decode error.
+    let (code, status, _) = refusal(judge_requested_rebind(Some(&declared), ["old"]).unwrap_err());
+    assert_eq!(
+        (code.as_str(), status),
+        ("continuation_rebind_old_word", 409)
+    );
     // A thread with no sealed managed runtime declares nothing.
-    let error = judge_requested_rebind(None, ["model"], true).unwrap_err();
+    let error = judge_requested_rebind(None, ["model"]).unwrap_err();
     assert_eq!(structured_code(error), "continuation_rebind_never");
     // One refused name refuses the whole request.
-    let error = judge_requested_rebind(Some(&declared), ["model", "sealed"], true).unwrap_err();
+    let error = judge_requested_rebind(Some(&declared), ["model", "sealed"]).unwrap_err();
     assert_eq!(structured_code(error), "continuation_rebind_never");
     // An empty request judges nothing.
-    assert!(judge_requested_rebind(Some(&declared), std::iter::empty::<&str>(), false).is_ok());
+    assert!(judge_requested_rebind(Some(&declared), std::iter::empty::<&str>()).is_ok());
 }
 
 #[test]
