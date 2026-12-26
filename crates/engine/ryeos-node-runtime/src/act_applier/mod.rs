@@ -474,9 +474,10 @@ impl Applier<'_> {
     }
 
     /// The node's genesis entries, `bodies` in order. Admitted only before
-    /// the node's first run completes, into an empty log or the start of
-    /// these same entries that a crashed first run left; it appends what
-    /// is missing.
+    /// the node's first run completes, into an empty log, the start of these
+    /// same entries that a crashed first run left, or all of them followed by
+    /// the acts the same run applied after them (a bundle's admission); it
+    /// appends what is missing and nothing when none is.
     pub fn genesis(&self, bodies: Vec<Body>) -> Result<(), ActRefusal> {
         let _held = act_lock::take(self.app_root).map_err(ActRefusal::Failed)?;
         if init_completion_path(self.app_root).exists() {
@@ -486,15 +487,12 @@ impl Applier<'_> {
         }
         let mut log = self.open_settled()?;
         let held = log.entries().len();
-        let is_prefix = held <= bodies.len()
-            && log.entries().iter().zip(&bodies).all(|(entry, want)| {
-                entry.envelope.kind == GENESIS_GRANT_KIND
-                    && entry.body.as_ref().is_some_and(|body| {
-                        body.subject == want.subject
-                            && body.act == want.act
-                            && body.after == want.after
-                    })
-            });
+        let is_prefix = log.entries().iter().zip(&bodies).all(|(entry, want)| {
+            entry.envelope.kind == GENESIS_GRANT_KIND
+                && entry.body.as_ref().is_some_and(|body| {
+                    body.subject == want.subject && body.act == want.act && body.after == want.after
+                })
+        });
         if !is_prefix {
             return Err(ActRefusal::Genesis(format!(
                 "authority_log_genesis_mismatch: the authority log holds {held} entries that \
