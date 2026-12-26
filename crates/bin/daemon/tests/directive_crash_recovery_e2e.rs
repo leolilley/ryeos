@@ -1971,6 +1971,222 @@ async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_
         .expect("stop the recovered daemon before the test ends");
 }
 
+/// A real refused stop. The follow child's launch task is admitted and parks
+/// for good, so shutdown's join of the state tasks ends with it still live:
+/// the daemon exits 70 and leaves its restart record naming the late task,
+/// and `ryeos stop` says so and exits non-zero. After `ryeos node allow-restart`
+/// a start is sound: the graph completes, the child's tool runs once and the
+/// capacity account holds nothing outstanding.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_stop_names_its_late_task_and_a_start_after_allow_restart_is_sound() {
+    let stage = "follow_child_launch_parked";
+    let mock = MockProvider::start(vec![
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            plant_vault_with_zen_key(state_path)
+        };
+    let (mut phase_gate, mut phase_child) =
+        RuntimePhaseCutGate::pair(stage).expect("create exact parked-launch gate");
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        phase_child
+            .configure_command(command, stage)
+            .expect("configure exact parked-launch channel");
+        command.env(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_directive_runtime=debug",
+        );
+    })
+    .await
+    .expect("start daemon");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_recovery_directive(project.path(), &fixture.publisher, 2, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::from_millis(200),
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+    plant_follow_parent_graph(project.path(), &fixture.publisher).expect("plant parent graph");
+
+    let body = json!({
+        "item_ref": "graph:follow_parent",
+        "ref_bindings": {},
+        "project_path": project.path().to_str().expect("UTF-8 project path"),
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let body_bytes = serde_json::to_vec(&body).expect("serialize body");
+    let headers = build_signed_headers_for_bytes(
+        harness.user_key.as_ref().expect("user key"),
+        harness.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &body_bytes,
+    );
+    let url = format!("http://{}/execute", harness.bind);
+    let execute = tokio::spawn(async move {
+        let mut request = reqwest::Client::new()
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body_bytes);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let _ = request.send().await;
+    });
+    let evidence = match phase_gate.wait_reached_with_evidence().await {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the follow child launch did not report the {stage} boundary: {error:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    };
+    assert_eq!(evidence, "tracked=true");
+
+    let app_root = harness.state_path.to_string_lossy().into_owned();
+    let cli = |args: Vec<&str>| {
+        let mut command = std::process::Command::new(common::ryeos_binary());
+        command
+            .args(args)
+            .env("RYEOS_APP_ROOT", &harness.state_path)
+            .env("HOME", harness.user_space.path())
+            .stdin(std::process::Stdio::null());
+        command
+    };
+    let stopped = tokio::task::block_in_place(|| {
+        cli(vec![
+            "stop",
+            "--timeout-secs",
+            "60",
+            "--app-root",
+            &app_root,
+        ])
+        .output()
+    })
+    .expect("run ryeos stop");
+    execute.abort();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stopped.stdout),
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    assert!(
+        !stopped.status.success(),
+        "a stop that left a restart refusal must not succeed: {said}"
+    );
+    assert!(
+        said.contains("native_custody_unresolved") && said.contains("allow-restart"),
+        "the stop names the refusal and the step: {said}"
+    );
+    let record = ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+        .expect("read restart inhibition")
+        .expect("the refused stop leaves its record");
+    assert_eq!(record.reason, "native_custody_unresolved");
+    assert!(
+        record
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("runtime.spawn_follow_child"),
+        "the record names the late task: {record:?}"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        0,
+        "the parked launch never started the child's tool"
+    );
+
+    let allowed = tokio::task::block_in_place(|| {
+        cli(vec!["node", "allow-restart", "--app-root", &app_root]).output()
+    })
+    .expect("run ryeos node allow-restart");
+    assert!(
+        allowed.status.success(),
+        "allow-restart: {}{}",
+        String::from_utf8_lossy(&allowed.stdout),
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert!(
+        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+            .expect("read restart inhibition")
+            .is_none(),
+        "allow-restart clears the record"
+    );
+
+    harness
+        .respawn_with(|command| {
+            command.env(
+                "RUST_LOG",
+                "info,ryeos_directive_runtime=debug,ryeosd=debug",
+            );
+        })
+        .await
+        .expect("start after allow-restart");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let events = harness.principal_events().await;
+        if events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "graph_completed")
+        {
+            let started = events
+                .iter()
+                .filter(|(_, event_type, _)| event_type == "thread_created")
+                .count();
+            let ended = events
+                .iter()
+                .filter(|(_, event_type, _)| event_type == "graph_completed")
+                .count();
+            assert_eq!(ended, 1, "the run record ends once: {events:#?}");
+            assert!(started >= 2, "the parent and its child exist: {events:#?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the graph run did not complete after the start; events={events:#?}\n{}",
+            harness.drain_stderr_nonblocking().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the child's tool runs once across the refused stop and the start"
+    );
+    harness
+        .stop_gracefully()
+        .await
+        .expect("the started node stops clean");
+    let account = ryeos_node::native_capacity::inspect_capacity_account(&harness.state_path)
+        .expect("read the capacity account")
+        .expect("the node has a capacity account");
+    assert!(
+        !account.outstanding_incarnation,
+        "the capacity account holds nothing outstanding: {account:?}"
+    );
+}
+
 /// X-39: an orderly stop while a runtime callback request is in flight. The
 /// request task holds the application state, and with it the live Store and
 /// the scheduler gate, until it returns; shutdown must join it before it closes

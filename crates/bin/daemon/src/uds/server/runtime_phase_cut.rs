@@ -70,7 +70,13 @@ pub(crate) fn initialize_from_env() -> Result<()> {
     })
     .map_err(|_| anyhow!("runtime phase-cut gate was initialized concurrently"))?;
     ryeos_app::app_state_tasks::phase_hold::install(|phase, tasks| {
-        Box::pin(async move { reach_in_daemon(phase, &tasks).await })
+        Box::pin(async move {
+            if selects(FOLLOW_CHILD_LAUNCH_PARKED_PHASE) {
+                park_in_daemon(FOLLOW_CHILD_LAUNCH_PARKED_PHASE).await
+            } else {
+                reach_in_daemon(phase, &tasks).await
+            }
+        })
     });
     Ok(())
 }
@@ -136,6 +142,25 @@ pub(crate) async fn reach_in_daemon(
     tasks.closed().await;
     tokio::time::sleep(std::time::Duration::from_secs(REQUEST_HOLD_SECS)).await;
     bail!("daemon phase-cut boundary ended by the state-task join")
+}
+
+/// The follow child's launch task, admitted, parked for good: it records the
+/// boundary and never ends, so shutdown's join of the state tasks times out
+/// and the stop leaves its restart record. A qualifying parent selects this
+/// phase in place of the held one to get a real refused stop.
+pub(crate) const FOLLOW_CHILD_LAUNCH_PARKED_PHASE: &str = "follow_child_launch_parked";
+
+async fn park_in_daemon(phase: &str) -> Result<()> {
+    let Some(gate) = GATE.get() else {
+        return Ok(());
+    };
+    if gate.selected != phase {
+        return Ok(());
+    }
+    let tracked = ryeos_app::app_state_tasks::AppStateTasks::running_in_tracked_task();
+    record_reached(gate, phase, Some(format!("tracked={tracked}")))?;
+    std::future::pending::<()>().await;
+    Ok(())
 }
 
 /// How long a parked callback outlives its release. Half the shutdown grace:
