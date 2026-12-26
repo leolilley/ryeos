@@ -3453,7 +3453,7 @@ fn input_inspect_handler(
             ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
         >()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
+        catalog.ensure_not_frozen()?;
         let ownership = exact_release_payload_ownership(&source_generation, &state)?;
         let inspected = ryeos_app::bundle_publication::admitted_build::inspect_release_input(
             &ownership,
@@ -3566,7 +3566,7 @@ fn generation_build_handler(
             ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
         >()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
+        catalog.ensure_not_frozen()?;
         anyhow::ensure!(
             policy.section_digest()? == request.bundle_publication_policy_section_digest
                 && catalog.trust_epoch == request.trust_epoch,
@@ -3909,7 +3909,7 @@ fn generation_qualify_handler(
             ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
         >()?;
         let catalog = policy.require_catalog(&request.catalog_namespace)?;
-        anyhow::ensure!(!catalog.frozen, "bundle publication catalog is frozen");
+        catalog.ensure_not_frozen()?;
         let environment =
             calibrated_catalog_environment(catalog, &source_generation, &context, &state)?;
         let admitted_input =

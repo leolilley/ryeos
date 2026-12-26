@@ -113,6 +113,16 @@ pub struct BundlePublicationPolicy {
 }
 
 impl BundleCatalogPolicy {
+    /// A frozen catalog namespace is one fact with one answer: every place
+    /// that refuses because of it returns this error, a
+    /// [`CatalogUploaderRefusal::Frozen`] in the chain.
+    pub fn ensure_not_frozen(&self) -> anyhow::Result<()> {
+        if self.frozen {
+            return Err(CatalogUploaderRefusal::Frozen.into());
+        }
+        Ok(())
+    }
+
     /// The caller may transport content into this catalog only if it is listed
     /// and the catalog is not frozen. The list is policy data the node's signed
     /// section carries for this namespace, not authority: it grants neither
@@ -121,9 +131,7 @@ impl BundleCatalogPolicy {
     /// [`CatalogUploaderRefusal`] in the error chain, so every caller answers the
     /// same code.
     pub fn require_uploader(&self, fingerprint: &str) -> anyhow::Result<()> {
-        if self.frozen {
-            return Err(CatalogUploaderRefusal::Frozen.into());
-        }
+        self.ensure_not_frozen()?;
         require_authorized_uploader(&self.authorized_uploaders, fingerprint)
     }
 }
