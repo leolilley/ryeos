@@ -230,6 +230,15 @@ impl NodePolicySectionSchemaStale {
         self
     }
 
+    /// This refusal as a start refusal, so a node that meets it is not
+    /// restarted by its supervisor until a person runs the cure.
+    pub fn into_start_refusal(self) -> anyhow::Error {
+        anyhow::Error::new(crate::startup_refusal::StartupRefused::from_error(
+            Self::CODE,
+            self,
+        ))
+    }
+
     /// The exact stopped-node command that cures this refusal.
     pub fn cure_command(&self) -> String {
         let profile = self.profile.as_deref().unwrap_or("<profile>");
@@ -276,6 +285,19 @@ impl std::fmt::Display for NodePolicySectionSchemaStale {
 }
 
 impl std::error::Error for NodePolicySectionSchemaStale {}
+
+impl NodePolicySectionSchemaStale {
+    /// The code a start refused for this reason carries.
+    pub const CODE: &'static str = "node_policy_section_schema_stale";
+
+    /// The refusal inside an error from loading a generation, whether carried
+    /// as a start refusal or bare.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        crate::startup_refusal::StartupRefused::find(error)
+            .and_then(crate::startup_refusal::StartupRefused::cause::<Self>)
+            .or_else(|| error.chain().find_map(|cause| cause.downcast_ref::<Self>()))
+    }
+}
 
 /// The stopped-node command that replaces a policy generation from the
 /// release's profile, as an operator types it.
@@ -1210,7 +1232,7 @@ fn load_policy_generation_from_directory(
                     .find(|section| section.name() == stale.section)
                     .and_then(|section| section.after_reset()),
             }
-            .into()
+            .into_start_refusal()
         },
     )
 }
@@ -2411,6 +2433,21 @@ mod tests {
     }
 
     #[test]
+    fn a_generation_that_cannot_be_read_is_not_a_start_refusal() {
+        let root = tempfile::tempdir().unwrap();
+        let error = load_policy_generation(
+            root.path(),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &NodePolicyTable::new(),
+        )
+        .expect_err("no generation is installed");
+        assert!(
+            crate::startup_refusal::StartupRefused::find(&error).is_none(),
+            "{error:#}"
+        );
+    }
+
+    #[test]
     fn a_stale_section_schema_refuses_with_the_exact_cure() {
         let section = crate::node_policy::sections::ui_browser_sessions::SECTION_NAME;
         let fixture = CarryFixture::new();
@@ -2423,12 +2460,29 @@ mod tests {
         fixture.install(&installed, Some(&[section]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
+        let stale = NodePolicySectionSchemaStale::of(&error)
             .expect("the refusal is typed")
             .clone();
         assert_eq!((stale.stored, stale.required), (5, 8));
         assert!(stale.reset_section_needed);
+        // The refusal is one of what the files say: the daemon stops its
+        // supervisor on it, and the text a status shows begins with its code
+        // and carries the cure.
+        let refused = crate::startup_refusal::StartupRefused::find(&error)
+            .expect("a stale section is a start refusal");
+        assert_eq!(refused.code(), NodePolicySectionSchemaStale::CODE);
+        assert!(
+            error
+                .to_string()
+                .starts_with("node_policy_section_schema_stale: "),
+            "{error:#}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("ryeos node reset policy-generation"),
+            "{error:#}"
+        );
         let filled = stale
             .clone()
             .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()));
@@ -2461,9 +2515,7 @@ mod tests {
         fixture.install(&installed, Some(&[]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
-            .unwrap();
+        let stale = NodePolicySectionSchemaStale::of(&error).unwrap();
         assert!(!stale.reset_section_needed);
         assert!(
             stale
@@ -2495,8 +2547,7 @@ mod tests {
         fixture.install(&installed, Some(&[]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-1 bundle_staging section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
+        let stale = NodePolicySectionSchemaStale::of(&error)
             .expect("the refusal is typed")
             .clone()
             .with_installed_profile(Some("standard".to_owned()), Some("local".to_owned()));
@@ -2530,8 +2581,7 @@ mod tests {
         fixture.install(&installed, Some(&[]));
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-1 section does not load");
-        let stale = error
-            .downcast_ref::<NodePolicySectionSchemaStale>()
+        let stale = NodePolicySectionSchemaStale::of(&error)
             .expect("the refusal is typed")
             .clone();
         assert_eq!((stale.stored, stale.required), (1, 2));
@@ -2573,11 +2623,7 @@ mod tests {
         // The strict loader refuses the stale section.
         let error = load_policy_generation(fixture.root.path(), &fixture.trust, &fixture.table)
             .expect_err("a schema-5 section does not load");
-        assert!(
-            error
-                .downcast_ref::<NodePolicySectionSchemaStale>()
-                .is_some()
-        );
+        assert!(NodePolicySectionSchemaStale::of(&error).is_some());
 
         // The meaning-blind read lists every section and the operator record.
         let listed = read_installed_policy_bodies(fixture.root.path(), &fixture.trust)

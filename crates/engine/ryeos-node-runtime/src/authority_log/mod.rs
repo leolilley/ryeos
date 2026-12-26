@@ -21,11 +21,14 @@ use serde_json::Value;
 
 use crate::grant_body::PrincipalId;
 
+pub mod dropped;
+pub mod examine;
 mod grant_keep;
 pub mod node_policies;
 pub mod node_roles;
 pub mod pin;
 pub mod position;
+pub mod scan;
 mod store;
 pub mod trim;
 
