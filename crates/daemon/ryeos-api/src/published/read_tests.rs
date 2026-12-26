@@ -19,6 +19,45 @@ async fn served(state: &Arc<AppState>, path: &str) -> (u16, Vec<u8>) {
     (status, bytes.to_vec())
 }
 
+/// A state with the shipped no-key role live and the node's publication
+/// policy, as a running node holds both.
+fn live_state() -> (impl Sized, impl Sized, Arc<AppState>) {
+    use ryeos_node_runtime::node_policy::sections::{
+        caller_roles::{CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles},
+        publication::PublicationPolicy,
+    };
+    let (tmp, store, mut state) = crate::test_support::build_test_state_with_bundles();
+    state.node_policy = Arc::new(
+        (*state.node_policy)
+            .clone()
+            .with_test_record(Arc::new(CallerRolesPolicy {
+                schema: CURRENT_SCHEMA,
+                no_key: "published-read-live".to_owned(),
+                unknown_key: UnknownKeyRoles {
+                    token: None,
+                    listed: None,
+                    open: None,
+                },
+            }))
+            .with_test_record(Arc::new(PublicationPolicy::as_shipped())),
+    );
+    plant_role(&state, &[]);
+    (tmp, store, Arc::new(state))
+}
+
+fn plant_role(state: &AppState, without: &[&str]) {
+    crate::test_support::plant_node_role(
+        state,
+        "published-read-live",
+        &lillux::signature::sign_content(
+            &super::tests::role_without(without),
+            state.identity.signing_key(),
+            "#",
+            None,
+        ),
+    );
+}
+
 fn refusal_body(refusal: &PublishedRefusal) -> Value {
     let mut body = json!({ "code": refusal.code });
     if let (Some(into), Some(from)) = (body.as_object_mut(), refusal.extra.as_object()) {
@@ -30,8 +69,7 @@ fn refusal_body(refusal: &PublishedRefusal) -> Value {
 #[tokio::test]
 async fn a_read_returns_the_bytes_the_published_route_serves() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
-    let state = Arc::new(state);
+    let (_tmp, _store, state) = live_state();
     let (status, bytes) = served(&state, "/published").await;
     assert_eq!(status, 200);
     let answer = read(&state, &PublishedRead::List {}).expect("the list reads");
@@ -41,8 +79,7 @@ async fn a_read_returns_the_bytes_the_published_route_serves() {
 #[tokio::test]
 async fn a_describe_and_a_blob_that_refuse_refuse_as_the_published_route_does() {
     ryeos_engine::skip_without_live_bundles!();
-    let (_tmp, _store, state) = crate::test_support::build_test_state_with_bundles();
-    let state = Arc::new(state);
+    let (_tmp, _store, state) = live_state();
     let id = "1".repeat(32);
     let hash = "a".repeat(64);
     for (path, read_it) in [
@@ -102,33 +139,8 @@ fn a_read_the_closed_list_does_not_name_is_not_a_read() {
 #[test]
 fn a_read_asks_the_live_no_key_role_each_time() {
     ryeos_engine::skip_without_live_bundles!();
-    use ryeos_node_runtime::node_policy::sections::caller_roles::{
-        CURRENT_SCHEMA, CallerRolesPolicy, UnknownKeyRoles,
-    };
-    let (_tmp, _store, mut state) = crate::test_support::build_test_state_with_bundles();
-    state.node_policy = Arc::new((*state.node_policy).clone().with_test_record(Arc::new(
-        CallerRolesPolicy {
-            schema: CURRENT_SCHEMA,
-            no_key: "published-read-live".to_owned(),
-            unknown_key: UnknownKeyRoles {
-                token: None,
-                listed: None,
-                open: None,
-            },
-        },
-    )));
-    let write = |without: &[&str]| {
-        crate::test_support::plant_node_role(
-            &state,
-            "published-read-live",
-            &lillux::signature::sign_content(
-                &super::tests::role_without(without),
-                state.identity.signing_key(),
-                "#",
-                None,
-            ),
-        );
-    };
+    let (_tmp, _store, state) = live_state();
+    let write = |without: &[&str]| plant_role(&state, without);
     write(&[]);
     assert!(read(&state, &PublishedRead::List {}).is_ok());
     write(&["list"]);
