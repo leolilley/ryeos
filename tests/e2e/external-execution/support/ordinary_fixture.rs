@@ -194,6 +194,7 @@ pub async fn prepare_public_ordinary_fixture(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let roots =
         vec![ryeos_external_candidate_supervisor::test_support::TEST_CA_DER_BASE64.to_owned()];
+    let operator_sources = ryeos_external_execution_contract::operator_network_inputs();
     let transport = ExternalControllerTransportContract {
         schema: 3,
         https_origin: format!("https://localhost:{}", listener.local_addr()?.port()),
@@ -204,15 +205,18 @@ pub async fn prepare_public_ordinary_fixture(
         maximum_response_bytes: 2 * 1024 * 1024,
         max_clock_skew_ms: None,
         network_inputs: ExternalNetworkInputPolicy {
+            // The sources the qualification declares, so the launch shape
+            // the binding carries is the shape the guest runtime was
+            // qualified for.
             resolver: ExternalNetworkInputSelection {
-                source: "/etc/resolv.conf".into(),
-                max_bytes: 65536,
-                required: true,
+                source: operator_sources.resolver_source.into(),
+                max_bytes: operator_sources.resolver_max_bytes,
+                required: operator_sources.resolver_required,
             },
             hosts: ExternalNetworkInputSelection {
-                source: "/etc/hosts".into(),
-                max_bytes: 65536,
-                required: true,
+                source: operator_sources.hosts_source.into(),
+                max_bytes: operator_sources.hosts_max_bytes,
+                required: operator_sources.hosts_required,
             },
         },
     };
