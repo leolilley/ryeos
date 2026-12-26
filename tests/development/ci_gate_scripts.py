@@ -263,8 +263,8 @@ class E2ESelection(unittest.TestCase):
     """Which daemon end-to-end binaries a merge gate runs, from the coverage map."""
 
     MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[tests.one_e2e]\n\n'
+        '[tests.two_e2e]\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/a/src/lib.rs"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n\n'
         '[full_ci.init]\nreason = "init"\nclosure_of = "pkg-c"\npaths = ["bundles/*/.ryeos/node/commands/**", "tests/e2e/init-profiles/check.sh"]\n'
@@ -283,7 +283,7 @@ class E2ESelection(unittest.TestCase):
         "crates/k/Cargo.toml": '[package]\nname = "pkg-k"\nversion = "0"\n',
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "// e2e\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -316,8 +316,17 @@ class E2ESelection(unittest.TestCase):
         selected, uncovered, _ = classify_mod.select_e2e_tests(root, paths)
         return selected, uncovered
 
-    def test_covered_package_selects_its_binaries(self):
-        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}), (["one_e2e"], []))
+    def test_a_package_in_the_daemon_closure_selects_every_binary(self):
+        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}), (["one_e2e", "two_e2e"], []))
+
+    def test_a_binary_the_daemon_tests_name_puts_its_package_in_the_closure(self):
+        # pkg-b is not a dependency of the daemon; one test runs its binary by name.
+        files = {"crates/b/src/main.rs": "fn main() {}\n",
+                 "crates/bin/daemon/tests/one_e2e.rs": 'fn t() { run("pkg-b"); }\n'}
+        root, paths = self.repo({**files, "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        selected, uncovered, _ = classify_mod.select_e2e_tests(root, ["crates/b/src/lib.rs"])
+        self.assertEqual((selected, uncovered), (["one_e2e", "two_e2e"], []))
+        self.assertIn("pkg-b", classify_mod.support_binary_packages(Path(root)))
 
     def test_path_glob_selects_and_other_paths_of_that_crate_do_not(self):
         self.assertEqual(self.select({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), (["two_e2e"], []))
@@ -370,14 +379,13 @@ class E2ESelection(unittest.TestCase):
 
     def test_a_package_owned_file_selects_what_it_did_before_the_unowned_rule_in_this_tree(self):
         # Only a file no Cargo package owns may start reading the map's `paths`;
-        # a package-owned file selects as it always did (here by its own `paths`
-        # entry, which also names a second binary), and an unowned file no entry
+        # a package-owned file selects as it always did (here by the daemon's whole closure), and an unowned file no entry
         # names selects nothing and is not reported as an uncovered package.
         top = str(TOP)
         worker = "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/local_route_worker.rs"
         self.assertEqual(
             classify_mod.select_e2e_tests(top, [worker])[:2],
-            (["external_adapter_restart_e2e", "local_worker_route_e2e"], []),
+            (sorted(classify_mod.e2e_layout(TOP)), []),
         )
         unowned = sorted(p for p in (TOP / "tests/e2e/external-execution/fixtures").rglob("*") if p.is_file())[0]
         self.assertEqual(
@@ -411,7 +419,7 @@ class E2ESelection(unittest.TestCase):
     def test_cli_prints_selection_and_shards(self):
         root, _ = self.repo({"crates/a/src/lib.rs": "pub fn f() { }\n", "crates/b/src/lib.rs": "pub fn f() { }\n"})
         out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
-        self.assertIn('e2e_tests=["one_e2e"]', out)
+        self.assertIn('e2e_tests=["one_e2e","two_e2e"]', out)
         self.assertIn("e2e_shards=[1]", out)
         self.assertIn('e2e_uncovered=["pkg-b"]', out)
 
@@ -584,17 +592,28 @@ class E2ESelection(unittest.TestCase):
         root, _ = self.repo({})
         self.assertEqual(classify_mod.check_e2e_coverage(root), ([], ["pkg-b", "pkg-c"]))
         bad = (
-            '[tests.one_e2e]\ncovers = ["pkg-a", "nope", "ryeosd"]\n\n'
-            '[tests.gone_e2e]\ncovers = []\npaths = ["crates/zz/**"]\n'
+            '[tests.one_e2e]\n\n'
+            '[tests.gone_e2e]\npaths = ["crates/zz/**"]\n'
         )
         root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad})
         faults, _ = classify_mod.check_e2e_coverage(root)
         joined = "\n".join(faults)
-        for needle in ("tests/two_e2e.rs has no", "[tests.gone_e2e] names no test file", "unknown package 'nope'",
-                       "covers ryeosd", "matches no tracked file", "needs exactly [full_ci."):
+        for needle in ("tests/two_e2e.rs has no", "[tests.gone_e2e] names no test file", "matches no tracked file", "needs exactly [full_ci."):
             self.assertIn(needle, joined)
         done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--check-e2e-coverage"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 1)
+
+
+class E2ECoversGone(unittest.TestCase):
+    """The map keeps no per-test package list: `covers` is refused."""
+
+    def test_a_covers_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, classify_mod.E2E_COVERAGE, '[tests.x]\ncovers = ["pkg-a"]\n')
+            with self.assertRaises(ValueError) as caught:
+                classify_mod.load_e2e_coverage(root)
+            self.assertIn("`covers` is gone", str(caught.exception))
 
 
 class E2EFamilySelection(unittest.TestCase):
@@ -604,8 +623,8 @@ class E2EFamilySelection(unittest.TestCase):
     select = E2ESelection.select
 
     MAP = E2ESelection.MAP + (
-        '\n[tests.three_e2e]\ncovers = ["pkg-b"]\n\n'
-        '[tests.four_e2e]\ncovers = []\npaths = ["crates/k/src/lib.rs"]\n'
+        '\n[tests.three_e2e]\n\n'
+        '[tests.four_e2e]\npaths = ["crates/k/src/lib.rs"]\n'
     )
     BASE_FILES = {
         **E2ESelection.BASE_FILES,
@@ -627,8 +646,9 @@ class E2EFamilySelection(unittest.TestCase):
     def test_a_changed_module_selects_only_that_module(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/fam/three_e2e.rs": "// changed\n"}), (["three_e2e"], []))
 
-    def test_a_covered_package_selects_the_module_through_the_map(self):
-        self.assertEqual(self.select({"crates/b/src/lib.rs": "pub fn f() { }\n"}), (["three_e2e"], []))
+    def test_a_package_in_the_daemon_closure_selects_the_module_too(self):
+        self.assertEqual(self.select({"crates/a/src/lib.rs": "pub fn f() { }\n"}),
+                         (["four_e2e", "one_e2e", "three_e2e", "two_e2e"], []))
 
     def test_a_changed_family_main_selects_the_whole_family(self):
         self.assertEqual(self.select({"crates/bin/daemon/tests/fam/main.rs": "mod four_e2e;\nmod three_e2e;\n// x\n"}),
@@ -692,7 +712,7 @@ class TestSharding(unittest.TestCase):
         (root / classify_mod.TEST_SECONDS).parent.mkdir(parents=True)
         (root / classify_mod.TEST_SECONDS).write_text(seconds)
         (root / classify_mod.E2E_COVERAGE).parent.mkdir(parents=True)
-        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\ncovers = []\n\n' + merge_gate)
+        (root / classify_mod.E2E_COVERAGE).write_text('[tests.x]\n\n' + merge_gate)
         return root
 
     @staticmethod
@@ -793,9 +813,9 @@ class E2ERouting(unittest.TestCase):
     repo = E2ESelection.repo
     select = E2ESelection.select
     MAP = E2ESelection.MAP + (
-        '\n[tests.ra_e2e]\ncovers = ["pkg-b"]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
-        '[tests.bs_e2e]\ncovers = ["pkg-b"]\nbundle_set = "bundle-source"\nsynthetic_bins = true\n\n'
-        '[tests.three_e2e]\ncovers = []\n'
+        '\n[tests.ra_e2e]\nbundle_set = "release-authority"\nisolation = "process_scope"\n\n'
+        '[tests.bs_e2e]\nbundle_set = "bundle-source"\nsynthetic_bins = true\n\n'
+        '[tests.three_e2e]\n'
     )
     BASE_FILES = {
         **E2ESelection.BASE_FILES,
@@ -804,7 +824,7 @@ class E2ERouting(unittest.TestCase):
         "crates/bin/daemon/tests/fam/main.rs": "mod three_e2e;\n",
         "crates/bin/daemon/tests/fam/three_e2e.rs": "// module\n",
         "scripts/pkg/bundle-sets.sh": "ryeos_bundle_set_ids() {\n  printf '%s\\n' development release-authority bundle-source core\n}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n' + "".join(
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n' + "".join(
             f'\n[[test]]\nname = "{n}"\npath = "tests/{n}.rs"\n' for n in ("one_e2e", "two_e2e", "ra_e2e", "bs_e2e")),
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
     }
@@ -816,8 +836,8 @@ class E2ERouting(unittest.TestCase):
         return dict(l.split("=", 1) for l in done.stdout.splitlines() if "=" in l)
 
     def test_routed_tests_leave_the_ordinary_selection_and_are_grouped(self):
-        out = self.outputs({"crates/b/src/lib.rs": "pub fn f() { }\n"})
-        self.assertEqual(json.loads(out["e2e_tests"]), [])
+        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e", "three_e2e", "two_e2e"])
         self.assertEqual(json.loads(out["e2e_routed"]), [
             {"bundle_set": "bundle-source", "isolation": "none", "tests": ["bs_e2e"], "synthetic_bins": True},
             {"bundle_set": "release-authority", "isolation": "process_scope", "tests": ["ra_e2e"]},
@@ -826,8 +846,8 @@ class E2ERouting(unittest.TestCase):
         self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
 
     def test_an_unrouted_change_routes_nothing_but_the_full_list_stays(self):
-        out = self.outputs({"crates/a/src/lib.rs": "pub fn f() { }\n"})
-        self.assertEqual(json.loads(out["e2e_tests"]), ["one_e2e"])
+        out = self.outputs({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"})
+        self.assertEqual(json.loads(out["e2e_tests"]), ["two_e2e"])
         self.assertEqual(json.loads(out["e2e_routed"]), [])
         self.assertEqual(len(json.loads(out["e2e_routed_all"])), 2)
 
@@ -1038,8 +1058,8 @@ class AuthoritySelection(unittest.TestCase):
         'tokens = ["speaks_for", "remote_principal"]\n'
         'packages = ["pkg-k"]\n\n'
         '[authority.smoke]\nsuite = "one_e2e"\ntest = "smoke_one"\n\n'
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\nauthority = true\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[tests.one_e2e]\nauthority = true\n\n'
+        '[tests.two_e2e]\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "r"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "r"\npaths = ["crates/k/src/lib.rs"]\n'
         '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
@@ -1058,7 +1078,7 @@ class AuthoritySelection(unittest.TestCase):
         "crates/k/src/lib.rs": "pub fn f() {}\n",
         "crates/k/src/authority/trust.rs": "pub fn t() {}\n",
         "crates/k/src/proc/mod.rs": "pub fn p() {}\n",
-        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
+        "crates/bin/daemon/Cargo.toml": '[package]\nname = "ryeosd"\nversion = "0"\n\n[dependencies]\npkg-a = { path = "../../a" }\n\n[[test]]\nname = "one_e2e"\npath = "tests/one_e2e.rs"\n\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
         "crates/bin/daemon/src/main.rs": "fn main() {}\n",
         "crates/bin/daemon/tests/one_e2e.rs": "#[test]\nfn smoke_one() {}\n",
         "crates/bin/daemon/tests/two_e2e.rs": "// e2e\n",
@@ -1121,7 +1141,7 @@ class AuthoritySelection(unittest.TestCase):
 
     def test_a_map_with_no_authority_table_selects_nothing(self):
         files = dict(self.BASE_FILES)
-        files["crates/bin/daemon/tests/e2e-coverage.toml"] = '[tests.one_e2e]\ncovers = ["pkg-a"]\n'
+        files["crates/bin/daemon/tests/e2e-coverage.toml"] = '[tests.one_e2e]\n'
         root, paths = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"}, files)
         base = classify_mod.git(root, "merge-base", "HEAD", "origin/next").decode().strip()
         self.assertFalse(classify_mod.select_authority(root, base, paths)["selected"])
@@ -1141,7 +1161,7 @@ class AuthoritySelection(unittest.TestCase):
         root, _ = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"})
         out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
         self.assertIn('process_scope_suites=[{"suite":"one_e2e","test":"smoke_one"}]', out)
-        self.assertIn('e2e_tests=["one_e2e"]', out)
+        self.assertIn('e2e_tests=["one_e2e","two_e2e"]', out)
         root, paths = self.repo({"crates/a/src/operator_authority.rs": "pub fn h() { }\n"})
         base = classify_mod.git(root, "merge-base", "HEAD", "origin/next").decode().strip()
         added = classify_mod.add_authority_packages(root, base, paths, [])
@@ -1162,7 +1182,7 @@ class AuthoritySelection(unittest.TestCase):
         bad = (
             '[authority]\npaths = ["crates/zz/**"]\ntokens = ["speaks_for"]\npackages = ["nope"]\n\n'
             '[authority.smoke]\nsuite = "one_e2e"\ntest = "missing_test"\n\n'
-            '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n[tests.two_e2e]\ncovers = []\n'
+            '[tests.one_e2e]\n\n[tests.two_e2e]\n'
         )
         files = dict(self.BASE_FILES)
         files["crates/bin/daemon/tests/e2e-coverage.toml"] = bad
@@ -1185,7 +1205,7 @@ class DeltaSince(unittest.TestCase):
     """Whether a branch that re-merged next needs a fresh gate."""
 
     MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[tests.one_e2e]\npaths = ["crates/a/src/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
         '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
@@ -1366,7 +1386,7 @@ class DeltaSince(unittest.TestCase):
         return regate, found
 
     FULL_MAP = (
-        '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
+        '[tests.one_e2e]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**", "tools/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
         '\n[full_ci.init]\nreason = "init"\npaths = ["tests/e2e/init-profiles/check.sh"]\n'
@@ -1656,7 +1676,7 @@ class DeltaSince(unittest.TestCase):
                     self.assertTrue(any("failed on one side" in line for line in found), found)
 
     def test_only_a_shared_e2e_test_regates(self):
-        # next edits the e2e test file; the branch edits a package that test covers.
+        # next edits the e2e test file; the branch edits a file only that test's `paths` name.
         # No shared package, dependency edge or wiring path.
         branch = {"crates/a/src/lib.rs": "pub fn f() { }\n"}
         old = self.scenario(branch, {"crates/bin/daemon/tests/one_e2e.rs": "// e2e changed\n"})
@@ -1669,7 +1689,7 @@ class DeltaSince(unittest.TestCase):
         self.setUp()
         self.new_base({"crates/bin/daemon/tests/two_e2e.rs": "// e2e\n"})
         self.new_base({"crates/bin/daemon/Cargo.toml": self.BASE_FILES["crates/bin/daemon/Cargo.toml"] + '\n[[test]]\nname = "two_e2e"\npath = "tests/two_e2e.rs"\n',
-                       classify_mod.E2E_COVERAGE: self.MAP + '\n[tests.two_e2e]\ncovers = ["pkg-b"]\n'})
+                       classify_mod.E2E_COVERAGE: self.MAP + '\n[tests.two_e2e]\n'})
         old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
         regate, found = self.regate(old)
         self.assertFalse(regate, found)
