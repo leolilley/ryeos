@@ -20,6 +20,15 @@ use lillux::crypto::PublicKey;
 /// Where node-space role items live under the app root.
 pub const NODE_ROLES_DIR: &str = ".ryeos/node/roles";
 
+/// The role file name of `file`, a path relative to the app root as an act
+/// records it, when it lies directly in the node-space role directory.
+pub fn recorded_role_file(file: &Path) -> Option<String> {
+    (file.parent() == Some(Path::new(NODE_ROLES_DIR)))
+        .then(|| file.file_name())
+        .flatten()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 /// Role files are small; anything larger is not one.
 pub const ROLE_FILE_MAX_BYTES: u64 = 1024 * 1024;
 

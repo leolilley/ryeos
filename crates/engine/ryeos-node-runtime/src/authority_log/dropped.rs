@@ -14,7 +14,6 @@ use serde::Serialize;
 
 use super::Entry;
 use super::node_policies::NODE_POLICIES_DIR;
-use super::node_roles::NODE_ROLES_DIR;
 use crate::act_applier::{GENESIS_GRANT_KIND, ROTATE_KIND, TOP_UP_KIND};
 
 /// Where a file an act changed lies.
@@ -39,11 +38,6 @@ impl Area {
     pub fn of(file: &Path) -> Self {
         let grants = super::grant_keep::grants_dir();
         let revoked = crate::grant_revocation::revocations_dir(&grants);
-        let file_name = || {
-            file.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
         if file == grants {
             Self::Grants
         } else if file.parent() == Some(grants.as_path()) {
@@ -57,8 +51,8 @@ impl Area {
             }
         } else if file.starts_with(&revoked) {
             Self::Revocation
-        } else if file.parent() == Some(Path::new(NODE_ROLES_DIR)) {
-            Self::NodeRole { name: file_name() }
+        } else if let Some(name) = super::node_roles::recorded_role_file(file) {
+            Self::NodeRole { name }
         } else if file.starts_with(NODE_POLICIES_DIR) {
             Self::NodePolicies
         } else {
