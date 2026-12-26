@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-26T05:15:02Z:e355764674a81d3a9e677fe79b7a756ca986282d639649acca7d397235c18fe1:ed25519.OahgzJuuXwKKtXN2dtWvl/wzv1GQfPt4b9zPubAW7zJEq7Ke2t45PNq1JPcr6on8rH3C2raYRt4sPUB3lsvlDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T05:27:11Z:35d9b0cb98c762723cd270c6ae2cfe87a4ad66bdff9929685925a95260badd79:ed25519.Cnc8OLn0ecrPzmE1MtCFGHX4OkG6UhqDLDxpdG5oIf8hDQ8VIzlvPGscSwSNNpO+CY1N6SEeI3g/AvfA3rI4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1135,21 +1135,42 @@ def function_bodies(text: str) -> dict[str, str]:
     return {m.group(1): text[m.start() : starts[i + 1].start() if i + 1 < len(starts) else len(text)] for i, m in enumerate(starts)}
 
 
+PATH_ATTRIBUTE = re.compile(r"#\[path\s*=\s*\"([^\"]+)\"\s*\]")
+
+
+def support_files(root: Path, declaring: Path, text: str) -> list[Path]:
+    """The files `#[path = "..."]` attributes in `text` load, relative to the declaring file."""
+    return [f for f in ((declaring.parent / rel).resolve() for rel in PATH_ATTRIBUTE.findall(text)) if f.is_file()]
+
+
 def test_sources(root: Path) -> dict[str, str]:
-    """Each daemon test's source: its own file, plus the body of every function it calls that is
-    defined in the same file or in the family's other modules. The shared harness under
-    tests/common/ is not read: it plants what every daemon starts with, not what a test plants."""
+    """Each daemon test's source: its own file, plus the body of every function it calls
+    (transitively) that is defined in the same file, the family's other modules, a file a
+    `#[path]` attribute loads, or the shared helpers under tests/common/. A planting function is
+    one that signs; what a daemon starts with is planted by functions that do not, so the
+    harness's start is not read as a plant."""
     tests = (root / E2E_COVERAGE).parent
     layout = e2e_layout(root)
+
+    def bodies(files: list[Path]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for f in files:
+            for fn, body in function_bodies(f.read_text()).items():
+                out[fn] = out.get(fn, "") + "\n" + body
+        return out
+
+    common = bodies(sorted((tests / "common").glob("*.rs")))
     sources = {}
     for name, family in layout.items():
         path = tests / (f"{name}.rs" if family is None else f"{family}/{name}.rs")
         text = path.read_text() if path.is_file() else ""
-        defined: dict[str, str] = {}
-        if family is not None:
-            for sibling in sorted((tests / family).glob("*.rs")):
-                for fn, body in function_bodies(sibling.read_text()).items():
-                    defined[fn] = defined.get(fn, "") + "\n" + body
+        files = [] if family is None else sorted((tests / family).glob("*.rs"))
+        reach = [path, *files]
+        support: list[Path] = []
+        for f in reach:
+            if f.is_file():
+                support += support_files(root, f, f.read_text())
+        defined = {**common, **bodies(support), **bodies([f for f in files if f != path])}
         own = function_bodies(text)
         seen: set[str] = set()
         queue, gathered = [text], [text]
@@ -1280,7 +1301,7 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
     try:
         derived_reach(top)
         for name, text in sorted(test_sources(top).items()):
-            for line in kind_packages.hidden_plants(text):
+            for line in kind_packages.hidden_plants(text, set(kind_packages.kind_directories(top))):
                 faults.append(f"[tests.{name}] plants an item through a path built at run time ({line!r}); name the item directory in the test so the coverage map can see which kind it plants")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         faults.append(f"{E2E_COVERAGE}: planted kinds: {error}")

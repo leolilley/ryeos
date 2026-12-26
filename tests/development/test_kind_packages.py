@@ -104,6 +104,49 @@ class Planting(unittest.TestCase):
         self.assertTrue(any("built at run time" in f and "x_e2e" in f for f in faults), faults)
 
 
+class Helpers(unittest.TestCase):
+    """What a test plants through helpers it calls."""
+
+    def tree(self, helper_dir: str = "common") -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        tests = "crates/bin/daemon/tests"
+        write(root, f"{tests}/a_e2e.rs", 'mod h;\n#[test]\nfn t() { plant_x(&k); }\n')
+        write(root, f"{tests}/b_e2e.rs", '#[path = "support/s.rs"]\nmod s;\n#[test]\nfn t() { plant_y(&k); }\n')
+        write(root, f"{tests}/c_e2e.rs", '#[test]\nfn t() { start(&k); }\n')
+        write(root, f"{tests}/common/h.rs", 'pub fn plant_x(s: &Key) { let d = root.join(".ryeos/directives"); sign_content(b, s); }\n')
+        write(root, f"{tests}/support/s.rs", 'pub fn plant_y(s: &Key) { let d = root.join(".ryeos/graphs"); sign_content(b, s); }\n')
+        write(root, f"{tests}/common/boot.rs", 'pub fn start(s: &Key) { let d = root.join(".ryeos/config"); write(d); }\n')
+        return root
+
+    def planted(self, name: str) -> set[str]:
+        sources = classify_mod.test_sources(self.tree())
+        return kp.planted_directories(sources[name], {"directives", "graphs", "config"})
+
+    def test_a_directive_planted_only_through_a_common_helper_is_seen(self):
+        self.assertEqual(self.planted("a_e2e"), {"directives"})
+
+    def test_a_graph_planted_through_a_path_attribute_file_is_seen(self):
+        self.assertEqual(self.planted("b_e2e"), {"graphs"})
+
+    def test_what_the_harness_writes_at_start_without_signing_is_not_a_plant(self):
+        self.assertEqual(self.planted("c_e2e"), set())
+
+    def test_a_join_chain_to_a_variable_directory_is_a_hidden_plant(self):
+        for text in (
+            'fn p(s: &Key, d: &str) { root.join(".ryeos").join(d); sign_content(b, s); }',
+            'fn p(s: &Key, d: &str) { Path::new(".ryeos").join(&d); sign_content(b, s); }',
+            'fn p(s: &Key, d: &str) { root.join(".ryeos/".to_string() + d); sign_content(b, s); }',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(len(kp.hidden_plants(text)), 1)
+
+    def test_a_dynamic_file_name_under_a_literal_directory_is_not_hidden(self):
+        text = 'fn p(s: &Key, n: &str) { root.join(format!(".ryeos/directives/{n}.md")); sign_content(b, s); }'
+        self.assertEqual(kp.hidden_plants(text), [])
+
+
 class Resolution(unittest.TestCase):
     def tree(self, handler_ref: str = "handler:t/h") -> Path:
         tmp = tempfile.TemporaryDirectory()

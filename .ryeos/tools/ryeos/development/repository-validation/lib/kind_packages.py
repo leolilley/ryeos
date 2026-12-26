@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-26T05:15:02Z:98b958b756ca3f76a80e7e2e1132d0852abf657cc629357e84570f9cf8143790:ed25519.+WFBVM1Df55f75gvAU3ToMEtZ4zPIRm0Hc4BdOnUWq5huXKz+ovzFw2zCKNzq8uJZD3LCqUsO5TZwL7jKtqiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T05:27:11Z:41ebc54593ce3a4345ed7eb01976aa940f421095fd99738a9da8d085c3766970:ed25519.G+zye0tnSNKf6U2cfIvkVB5ddqrjaYwSBITcdjUufyVjECvxWnhBfanD4etZdkTnDSWJQykHlUNW1XmRLnZpAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Which Cargo packages an item kind runs through, and which kinds a daemon test plants.
 
 The merge gate's daemon test map names, per test binary, the packages whose
@@ -190,6 +190,21 @@ def planted_directories(text: str, directories: set[str]) -> set[str]:
     return found
 
 
-def hidden_plants(text: str) -> list[str]:
-    """Lines in a signing function that build an item directory under `.ryeos` from a variable, where no scan can read it."""
-    return [line.strip() for chunk in signing_chunks(text) for line in chunk.splitlines() if DYNAMIC_ITEM_DIRECTORY.search(line)]
+DYNAMIC_FORMS = (
+    DYNAMIC_ITEM_DIRECTORY,
+    re.compile(r"\.ryeos/\"(?:\.\w+\(\))?\s*\+"),  # ".ryeos/" + a variable
+    re.compile(r"\"\.ryeos\"\s*\)+\s*\.join\(\s*[^\"\s)]"),  # .join(".ryeos").join(dir), Path::new(".ryeos").join(dir)
+)
+
+
+def hidden_plants(text: str, directories: set[str] | None = None) -> list[str]:
+    """Lines of a signing function that put a directory under `.ryeos` that is not a literal: built
+    from a variable (`".ryeos/{dir}"`, `".ryeos/" + dir`, `.join(".ryeos").join(dir)`). Comments are not code.
+    `directories` is unused and kept so callers can pass what they know."""
+    found = []
+    for chunk in signing_chunks(text):
+        for line in chunk.splitlines():
+            code = line.split("//", 1)[0]
+            if any(form.search(code) for form in DYNAMIC_FORMS):
+                found.append(line.strip())
+    return found
