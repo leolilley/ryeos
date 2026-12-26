@@ -464,6 +464,57 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
     assert!(is_installed(&listing(&b).await, BUNDLE));
 }
 
+/// A bundle activated from a stage leaves the registration and the admission
+/// record that `ryeos bundle install` of the same source leaves on a node that
+/// has started once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_apply_leaves_what_bundle_install_leaves() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let args = arguments(&b, BUNDLE, &digest);
+    queue_apply(&b, &args).await;
+    restart_to_apply(&mut b).await;
+    assert!(is_installed(&listing(&b).await, BUNDLE));
+    b.stop_gracefully().await.expect("stop the applying node");
+
+    let (mut other, _other_fixture) =
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys(
+            Ed25519SigningKey::from_seed(&[0x5d; 32]),
+            Ed25519SigningKey::from_seed(&[0x5e; 32]),
+        )
+        .await
+        .expect("start the installing node once");
+    other.stop_gracefully().await.expect("stop it");
+    let source = common::workspace_root().join("bundles").join(BUNDLE);
+    let installed = std::process::Command::new(common::ryeos_binary())
+        .args(["bundle", "install", BUNDLE])
+        .arg(&source)
+        .env("RYEOS_APP_ROOT", &other.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", other.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos");
+    assert!(
+        installed.status.success(),
+        "bundle install failed: {}",
+        printed(&installed)
+    );
+
+    let (staged_registration, staged_record) =
+        common::bundle_left_behind::left_behind(app_root(&b), BUNDLE);
+    let (install_registration, install_record) =
+        common::bundle_left_behind::left_behind(&other.state_path, BUNDLE);
+    assert_eq!(
+        staged_registration, install_registration,
+        "the registration differs between a staged apply and bundle install"
+    );
+    assert_eq!(
+        staged_record, install_record,
+        "the admission record differs between a staged apply and bundle install"
+    );
+}
+
 /// `ryeos start` applies the offline inbox in its own process before it
 /// checks for a restart inhibition. Only the daemon's startup applies a staged
 /// bundle, so that pass leaves the request queued, uncounted, and says it
