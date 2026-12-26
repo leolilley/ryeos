@@ -38,7 +38,22 @@ fn text(path: &Path) -> &str {
 }
 
 fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
-    let bundles = common::workspace_root().join("bundles");
+    init_from(
+        &common::workspace_root().join("bundles"),
+        "local",
+        app_root,
+        home,
+        confirm,
+    )
+}
+
+fn init_from(
+    bundles: &Path,
+    host_class: &str,
+    app_root: &Path,
+    home: &Path,
+    confirm: Option<&str>,
+) -> Output {
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
     // The node is started below, so it records the digest of the binaries
     // that start it, as the node's own start computes it.
@@ -53,11 +68,11 @@ fn init(app_root: &Path, home: &Path, confirm: Option<&str>) -> Output {
         "--app-root",
         text(app_root),
         "--source",
-        text(&bundles),
+        text(bundles),
         "--node-profile",
         "core",
         "--host-class",
-        "local",
+        host_class,
         "--trust-file",
         text(&trust),
         "--substrate-image-digest",
@@ -309,11 +324,38 @@ async fn a_renamed_node_boots_after_init_and_not_before() {
         .expect_err("the node booted on registrations naming the old directory");
 
     // `ryeos init` on the stopped node reinstalls its bundles; the node boots.
+    // The node runs the profile as the fixture narrows it, so init is given
+    // the profile source narrowed the same way and the node's own host class.
     let home = b.user_space.path().to_path_buf();
-    let mut done = report(&init(&app_root, &home, None));
+    let source = tempfile::tempdir().expect("the profile source root");
+    common::fast_fixture::author_direct_host_profile_source(
+        &common::workspace_root().join("bundles"),
+        "core",
+        source.path(),
+    )
+    .expect("the narrowed profile source");
+    let substrate: Value = serde_json::from_slice(
+        &std::fs::read(app_root.join(".ryeos/node/substrate-identity.json"))
+            .expect("the node's substrate identity"),
+    )
+    .expect("substrate identity JSON");
+    let host_class = substrate["host_class"].as_str().expect("a host class");
+    let mut done = report(&init_from(
+        source.path(),
+        host_class,
+        &app_root,
+        &home,
+        None,
+    ));
     if let Some(list) = done["first_holder_scope_additions"].as_object() {
         let digest = list["confirmation"].as_str().expect("a digest").to_owned();
-        done = report(&init(&app_root, &home, Some(&digest)));
+        done = report(&init_from(
+            source.path(),
+            host_class,
+            &app_root,
+            &home,
+            Some(&digest),
+        ));
     }
     let moved = registration_paths(&app_root);
     assert!(
