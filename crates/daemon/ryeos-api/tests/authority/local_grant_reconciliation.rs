@@ -54,12 +54,16 @@ async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request = |scopes: &str, merge: bool| -> Request {
         serde_json::from_value(json!({
@@ -197,12 +201,16 @@ async fn semantic_conversion_borrows_only_the_exact_standalone_lock() {
     let client = NodeIdentity::create(&client_dir.path().join("client.pem")).unwrap();
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(client.verifying_key().raw_bytes());
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request = |origin: &str, conversion: bool| -> Request {
         serde_json::from_value(json!({
@@ -261,12 +269,16 @@ async fn authorize_client_refuses_to_rewrite_the_operator_grant() {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = test_state::gated(
+        &state,
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.identity/authorize-client",
     );
     let request: Request = serde_json::from_value(json!({
         "public_key": base64::engine::general_purpose::STANDARD

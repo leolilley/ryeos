@@ -119,6 +119,9 @@ pub(crate) fn grant(
         retention: retention.as_ref(),
         now,
     };
+    // OPEN_PATH, not the act lock, keeps this count true up to the write:
+    // only this path writes open grants, and a trim between the read and
+    // the write only drops old entries.
     let entries = applier
         .entries()
         .map_err(|error| HandlerError::Internal(format!("read the authority log: {error:#}")))?;

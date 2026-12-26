@@ -68,6 +68,28 @@ pub fn end_authorized_key_toml(
     node_identity: &NodeIdentity,
     judge: impl FnOnce(&VerifiedAuthorizedKeyGrant) -> Result<()>,
 ) -> Result<EndedAuthorizedKey> {
+    let planned = plan_end_authorized_key_toml(
+        auth_dir,
+        fingerprint,
+        ends_at,
+        authorized_by,
+        node_identity,
+        judge,
+    )?;
+    super::renew::publish_planned(auth_dir, fingerprint, &planned)?;
+    Ok(planned.outcome)
+}
+
+/// [`end_authorized_key_toml`]'s judgement and signed bytes, writing
+/// nothing.
+pub fn plan_end_authorized_key_toml(
+    auth_dir: &Path,
+    fingerprint: &str,
+    ends_at: Option<u64>,
+    authorized_by: &AuthorizedBy,
+    node_identity: &NodeIdentity,
+    judge: impl FnOnce(&VerifiedAuthorizedKeyGrant) -> Result<()>,
+) -> Result<PlannedGrant<EndedAuthorizedKey>> {
     let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
     let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
@@ -109,21 +131,18 @@ pub fn end_authorized_key_toml(
         WildcardPolicy::Reject,
         subject,
     )?;
-    directory.ensure_path_binding()?;
-    publish_authorized_key_bytes(
-        &directory,
-        fingerprint,
-        signed.as_bytes(),
-        Some(Some(existing.source_file_hash.as_str())),
-    )?;
-    Ok(EndedAuthorizedKey {
-        previous_grant_digest: existing.source_file_hash.clone(),
-        grant_digest: lillux::sha256_hex(signed.as_bytes()),
-        previous_ends_at: existing.ends_at,
-        ends_at,
-        principal_class: existing.principal_class,
-        roles: existing.content.roles.clone(),
-        scopes: existing.content.capability_names(),
-        label: existing.content.label,
+    Ok(PlannedGrant {
+        replaces: existing.source_file_hash.clone(),
+        outcome: EndedAuthorizedKey {
+            previous_grant_digest: existing.source_file_hash.clone(),
+            grant_digest: lillux::sha256_hex(signed.as_bytes()),
+            previous_ends_at: existing.ends_at,
+            ends_at,
+            principal_class: existing.principal_class,
+            roles: existing.content.roles.clone(),
+            scopes: existing.content.capability_names(),
+            label: existing.content.label,
+        },
+        bytes: signed.into_bytes(),
     })
 }
