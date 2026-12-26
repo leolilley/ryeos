@@ -7778,7 +7778,7 @@ pub fn project_mount_for_probe(
         cwd_destination: destination,
         canonical_cwd: &canonical_project,
     };
-    let (source_handle, destination, access) = if writable {
+    let (source_handle, destination, access, layer) = if writable {
         let mount = resolve_writable_mount(
             "{project}",
             &WritableMountResolution {
@@ -7794,6 +7794,7 @@ pub fn project_mount_for_probe(
             mount.source_handle,
             mount.destination,
             IsolationMountAccess::Writable,
+            mount_layer(IsolationMountAccess::Writable),
         )
     } else {
         let mut mounts = resolve_readable_mounts(
@@ -7818,6 +7819,8 @@ pub fn project_mount_for_probe(
             mount.source_handle,
             mount.destination,
             IsolationMountAccess::ReadOnly,
+            // The layer the resolver gave this mount, as apply reads it.
+            mount.layer,
         )
     };
     let source_fd = source_handle
@@ -7826,7 +7829,7 @@ pub fn project_mount_for_probe(
     // The handle owns the descriptor the mount names: the caller keeps it
     // alive until the sandbox has been prepared.
     Ok((
-        sandbox_mount(source_fd, destination, access, mount_layer(access)),
+        sandbox_mount(source_fd, destination, access, layer),
         source_handle,
     ))
 }
