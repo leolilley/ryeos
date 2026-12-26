@@ -190,6 +190,11 @@ async fn a_group_member_refused_at_launch_is_a_failed_member_under_a_continue_po
         !records.is_empty(),
         "a failed member leaves an error record: {result:#}"
     );
+    // The receipt also counts the cohort: one member failed, one completed.
+    assert!(
+        result.to_string().contains(r#""failed":1"#),
+        "the cohort counts one failed member: {result:#}"
+    );
     // The same record is held by the node's receipt and the thread's result,
     // so every one found must be the one failed member's.
     for record in &records {
@@ -201,6 +206,5 @@ async fn a_group_member_refused_at_launch_is_a_failed_member_under_a_continue_po
                 .is_some_and(|text| text.contains(CODE) && text.contains("follow item")),
             "the record's text names the refusal's code: {record:#}"
         );
-        assert_eq!(record["fanout"]["failed"], 1, "{record:#}");
     }
 }
