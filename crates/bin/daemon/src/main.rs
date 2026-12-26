@@ -3055,7 +3055,7 @@ impl DaemonSelectedComposition {
     /// and hand the error back, so `ryeos start` and `ryeos node status` name
     /// the cause of a refused start.
     fn fail_startup(&mut self, error: anyhow::Error) -> anyhow::Error {
-        let detail = format!("{error:#}");
+        let detail = StartupRefused::shown(&error);
         self.record_exit("startup_failed", Some(&detail), Some(&error));
         error
     }
@@ -6497,10 +6497,7 @@ async fn run(
     let exit_reason = service_outcome
         .map(ServiceStopOutcome::reason)
         .unwrap_or_else(|| exit_reason(&daemon_result));
-    let exit_detail = daemon_result
-        .as_ref()
-        .err()
-        .map(|error| format!("{error:#}"));
+    let exit_detail = daemon_result.as_ref().err().map(StartupRefused::shown);
     composition.record_exit(
         exit_reason,
         exit_detail.as_deref(),
@@ -10522,8 +10519,10 @@ mod selected_composition_tests {
         };
         assert_eq!(reason, "startup_failed");
         let text = text.unwrap_or_default();
+        // The text a status shows begins with the code, whatever context the
+        // error was wrapped in on its way up.
         assert!(
-            text.contains("fixture_refused: the role file differs"),
+            text.starts_with("fixture_refused: the role file differs"),
             "{text}"
         );
         assert!(text.contains("sign an edit or restore it"), "{text}");

@@ -578,3 +578,34 @@ fn a_role_file_that_is_a_link_or_not_a_file_refuses_the_start_and_one_that_canno
     }
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
+
+#[test]
+fn every_edit_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+    use crate::offline_operation::node_space_edit::EditRefusal;
+    use ryeos_node_runtime::startup_refusal::StartupRefused;
+    let refusals = [
+        EditRefusal::NotLogged {
+            files: vec!["a.yaml".to_owned()],
+        },
+        EditRefusal::Invalid {
+            file: "a.yaml".to_owned(),
+            reason: "why".to_owned(),
+        },
+        EditRefusal::NotGranted {
+            file: "a.yaml".to_owned(),
+            capability: "cap".to_owned(),
+            detail: "who".to_owned(),
+        },
+        EditRefusal::PolicyNotLogged {
+            files: vec!["p.yaml".to_owned()],
+        },
+    ];
+    for refusal in refusals {
+        let code = refusal.code();
+        let error = crate::offline_operation::node_space_edit::refused(refusal)
+            .context("settle authority acts")
+            .context("start");
+        let shown = StartupRefused::shown(&error);
+        assert!(shown.starts_with(code), "{shown}");
+    }
+}
