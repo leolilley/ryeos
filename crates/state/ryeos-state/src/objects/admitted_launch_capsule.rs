@@ -3942,8 +3942,13 @@ mod tests {
                 6 => changed.exact_program_hash = "f".repeat(64),
                 7 => changed.runtime_ref = "runtime:test/other".into(),
                 8 => changed.thread_ceiling = bounded_ceiling(ThreadEffectCeiling::Recorded),
-                9 => changed.evaluator_origin_chain = Some("graph:test/origin".into()),
-                10 => changed.executor_ref = "native:test/other".into(),
+                9 => changed.executor_ref = "native:test/other".into(),
+                10 => {
+                    changed.workspace_input = Some(WorkspaceGenerationPair {
+                        snapshot_hash: "a".repeat(64),
+                        output_capture_hash: None,
+                    })
+                }
                 _ => unreachable!(),
             }
             assert_ne!(
@@ -3952,6 +3957,10 @@ mod tests {
                 "authority change {change}"
             );
         }
+        // Who evaluated the launch is lineage and does not change the answer.
+        let mut other_origin = authority.clone();
+        other_origin.evaluator_origin_chain = Some("graph:test/origin".into());
+        assert_eq!(replay, other_origin.replay_digest().unwrap());
         // The replay identity is its own digest, never the recovery one or the
         // product-build one.
         assert_ne!(replay, authority.digest().unwrap());

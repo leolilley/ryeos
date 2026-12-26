@@ -41,8 +41,9 @@ pub(super) fn replay_accounting_authority(
 
 impl AdmittedLaunchAuthority {
     /// The digest a dispatch effect's subject carries. It differs from
-    /// `digest()` only in the accounting authority; every other field,
-    /// workspace input and lineage included, stays exact. Never a substitute
+    /// `digest()` in the accounting authority and in leaving out the
+    /// evaluator's lineage; every other field, workspace input included, stays
+    /// exact. Never a substitute
     /// for `digest()` in recovery or payment settlement.
     pub fn replay_digest(&self) -> anyhow::Result<String> {
         self.validate()?;
@@ -58,7 +59,6 @@ impl AdmittedLaunchAuthority {
             accounting_authority: Option<ReplayAccountingAuthority<'a>>,
             thread_ceiling: &'a ThreadWorkloadCeiling,
             workspace_input: &'a Option<WorkspaceGenerationPair>,
-            evaluator_origin_chain: &'a Option<String>,
             effective_caps: &'a [String],
             parent_delegation_caps: &'a Option<Vec<String>>,
             runtime_ref: &'a str,
@@ -76,7 +76,9 @@ impl AdmittedLaunchAuthority {
             accounting_scope,
             thread_ceiling,
             workspace_input,
-            evaluator_origin_chain,
+            // Lineage, the thread that evaluated this launch: it names who
+            // asked, not what is run, so a recorded answer is reused across it.
+            evaluator_origin_chain: _,
             effective_caps,
             parent_delegation_caps,
             runtime_ref,
@@ -93,7 +95,6 @@ impl AdmittedLaunchAuthority {
             accounting_authority: accounting_scope.as_ref().map(replay_accounting_authority),
             thread_ceiling,
             workspace_input,
-            evaluator_origin_chain,
             effective_caps,
             parent_delegation_caps,
             runtime_ref,
