@@ -91,8 +91,11 @@ fn left_behind(app_root: &Path) -> (String, serde_json::Value) {
     let record = std::fs::read_to_string(ai.join(format!("node/bundle-admissions/{BUNDLE}.json")))
         .expect("the bundle's admission record")
         .replace(root, "<app-root>");
+    // The record is signed by the node: the signature line carries a time and
+    // the node's signature, the body is what the install admitted.
     let mut record: serde_json::Value =
-        serde_json::from_str(&record).expect("the admission record is JSON");
+        serde_json::from_str(&lillux::signature::strip_signature_lines(&record))
+            .expect("the admission record is JSON");
     record["installer"] = "<first holder>".into();
     (registration, record)
 }
