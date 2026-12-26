@@ -27,7 +27,10 @@ impl std::error::Error for LogRepairRefusal {}
 impl Applier<'_> {
     /// Repair the log as `expect` names, as the signer `admission` judges, by
     /// the signer whose grant is `signer_key` at `signer_digest`, recording
-    /// `act` (the signed request it rests on) in the repair entry.
+    /// `act` (the signed request it rests on) in the repair entry. A request
+    /// whose repair entry already stands, `request_digest`, returns that
+    /// entry and changes nothing.
+    #[allow(clippy::too_many_arguments)]
     pub fn repair_log(
         &self,
         admission: Admission<'_>,
@@ -35,6 +38,7 @@ impl Applier<'_> {
         actor: crate::grant_body::PrincipalId,
         signer_key: &str,
         signer_digest: &str,
+        request_digest: &str,
         act: serde_json::Value,
     ) -> Result<Envelope, LogRepairRefusal> {
         self.held
@@ -43,6 +47,15 @@ impl Applier<'_> {
         let _held = act_lock::take(self.app_root)
             .map_err(|error| LogRepairRefusal::Judged(ActRefusal::Failed(error)))?;
         self.judge(&admission).map_err(LogRepairRefusal::Judged)?;
+        if let Some(made) = crate::authority_log::repair::recorded(self.app_root, request_digest)
+            .map_err(|error| {
+                LogRepairRefusal::Repair(crate::authority_log::repair::RepairRefusal::Failed(
+                    std::sync::Arc::new(error),
+                ))
+            })?
+        {
+            return Ok(made);
+        }
         crate::authority_log::repair::repair(
             self.app_root,
             self.node_key,

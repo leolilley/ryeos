@@ -164,16 +164,26 @@ pub fn repair(
             key: signer_key.to_owned(),
         });
     }
-    let head = scan
-        .head
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .filter(|head| head.verify(&node_key.public_key()).is_ok())
-        .ok_or_else(|| RepairRefusal::NoRepair {
+    let head = match &scan.head {
+        Err(cause) => {
+            return Err(failed(anyhow!("read the authority log's head: {cause}")));
+        }
+        Ok(None) => {
+            return Err(RepairRefusal::NoRepair {
+                code: "authority_log_head_missing",
+                detail: "the log holds no head, so the roles and policies it records cannot be \
+                         known"
+                    .to_owned(),
+            });
+        }
+        Ok(Some(head)) => head,
+    };
+    if head.verify(&node_key.public_key()).is_err() {
+        return Err(RepairRefusal::NoRepair {
             code: "authority_log_head_unsigned",
             detail: "the stored head is not signed by this node".to_owned(),
-        })?;
+        });
+    }
     let (node_roles, node_policies) = maps_at_break(&scan, head)?;
     if let serde_json::Value::Object(map) = &mut act {
         map.insert(
@@ -329,6 +339,29 @@ fn write_repaired(dir: &Path, log: &[u8], head: &SignedHead) -> Result<()> {
     lillux::atomic_write(&dir.join(super::store::LOG_FILE), log)
         .map_err(|error| anyhow!("write the repaired authority log: {error}"))?;
     finish(dir)
+}
+
+/// The repair entry the request with digest `request_digest` already wrote,
+/// after finishing a repair a crash cut before its head. The caller holds the
+/// state lock and the act lock. A log that cannot be read is a failure, never
+/// "not repaired".
+pub fn recorded(app_root: &Path, request_digest: &str) -> Result<Option<Envelope>> {
+    let dir = authority_log_dir(app_root);
+    finish(&dir)?;
+    let scan = super::scan::scan(&dir)?;
+    Ok(scan
+        .kept
+        .iter()
+        .find(|entry| {
+            entry.envelope.kind == REPAIR_KIND
+                && entry
+                    .body
+                    .as_ref()
+                    .and_then(|body| body.act.get("request_digest"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some(request_digest)
+        })
+        .map(|entry| entry.envelope.clone()))
 }
 
 /// Finish a repair a crash interrupted: with the marker present, the head it

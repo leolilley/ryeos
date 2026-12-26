@@ -238,3 +238,88 @@ fn a_repair_a_crash_cut_before_its_head_is_finished_at_the_next_open() {
         4
     );
 }
+
+/// The log and head as a crash between the log's rename and the head's
+/// leaves them: the repaired log, the old head, and the marker.
+fn crash_cut_before_head(node: &Node, request_digest: &str) {
+    planted(node, 0);
+    break_at(node, 4);
+    let (_, old_head) = stored(node);
+    repair(
+        &node.root,
+        &node.key,
+        &expect_of(node),
+        actor(),
+        SIGNER,
+        &digest(9),
+        serde_json::json!({"request_digest": request_digest}),
+        100,
+    )
+    .unwrap();
+    let (log, new_head) = stored(node);
+    let dir = authority_log_dir(&node.root);
+    let marker = serde_json::json!({
+        "log_digest": lillux::cas::sha256_hex(&log),
+        "head": serde_json::from_slice::<serde_json::Value>(&new_head).unwrap(),
+    });
+    std::fs::write(
+        dir.join("repair.json"),
+        serde_json::to_vec(&marker).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("head.json"), &old_head).unwrap();
+}
+
+#[test]
+fn a_rerun_after_a_crash_cut_before_the_head_finds_its_own_repair() {
+    let node = node();
+    crash_cut_before_head(&node, "the request");
+    let made = recorded(&node.root, "the request").unwrap().unwrap();
+    assert_eq!(made.seq, 4);
+    assert_eq!(made.kind, REPAIR_KIND);
+    assert!(!authority_log_dir(&node.root).join("repair.json").exists());
+    let (log, _) = stored(&node);
+    assert!(recorded(&node.root, "another request").unwrap().is_none());
+    assert_eq!(stored(&node).0, log, "looking truncates nothing");
+    assert_eq!(
+        AuthorityLog::open_read(&node.root, &node.vk())
+            .unwrap()
+            .head()
+            .unwrap()
+            .body
+            .seq,
+        4
+    );
+}
+
+#[test]
+fn a_log_that_cannot_be_read_is_a_failure_not_unrepaired() {
+    let node = node();
+    planted(&node, 0);
+    std::fs::remove_file(node.log_path()).unwrap();
+    std::fs::create_dir(node.log_path()).unwrap();
+    assert!(recorded(&node.root, "the request").is_err());
+}
+
+#[test]
+fn a_head_that_does_not_read_keeps_its_cause_and_a_missing_head_is_named() {
+    let node = node();
+    planted(&node, 0);
+    break_at(&node, 4);
+    let expect = expect_of(&node);
+    let head = authority_log_dir(&node.root).join("head.json");
+    std::fs::remove_file(&head).unwrap();
+    let missing = run(&node, &expect).unwrap_err();
+    assert_eq!(missing.code(), "authority_log_head_missing", "{missing}");
+    std::fs::create_dir(&head).unwrap();
+    let unreadable = run(&node, &expect).unwrap_err();
+    assert_eq!(
+        unreadable.code(),
+        "authority_log_repair_failed",
+        "{unreadable}"
+    );
+    assert!(
+        unreadable.to_string().contains("head"),
+        "the cause is kept: {unreadable}"
+    );
+}

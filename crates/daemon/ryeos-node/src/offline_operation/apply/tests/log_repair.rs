@@ -179,3 +179,67 @@ fn a_dropped_withdrawal_leaves_the_grant_ended_and_the_repaired_log_sound() {
             .unwrap();
     assert_eq!(examined.code(), "authority_log_sound");
 }
+
+/// The repair this request makes, written as a crash before its receipt
+/// leaves it: the entry and, when `cut` is set, the old head and the marker
+/// a crash between the log's rename and the head's leaves. The request is
+/// then dropped again and run: it returns the entry it made and truncates
+/// nothing.
+fn rerun_converges(cut: bool) {
+    let fx = fixture();
+    broken_log(&fx);
+    let dir = ryeos_node_runtime::authority_log::authority_log_dir(fx.path());
+    let old_head = std::fs::read(dir.join("head.json")).unwrap();
+    let arguments = repair_arguments(&fx);
+    let request = fx.sign(fx.body("node.authority-log.repair", arguments.clone()));
+    let digest = request.digest().unwrap();
+    let made = ryeos_node_runtime::authority_log::repair::repair(
+        fx.path(),
+        fx.node.signing_key(),
+        &serde_json::from_value(arguments).unwrap(),
+        ryeos_node_runtime::grant_body::test_identity(),
+        &format!("fp:{}", fingerprint(&fx.operator)),
+        &fx.grant_digest_of(&fx.operator),
+        json!({"request_digest": digest}),
+        lillux::time::unix_secs_now(),
+    )
+    .unwrap();
+    assert_eq!(
+        made.kind,
+        ryeos_node_runtime::authority_log::repair::REPAIR_KIND
+    );
+    let log = std::fs::read(log_path(&fx)).unwrap();
+    let head = std::fs::read(dir.join("head.json")).unwrap();
+    if cut {
+        let marker = json!({
+            "log_digest": lillux::cas::sha256_hex(&log),
+            "head": serde_json::from_slice::<Value>(&head).unwrap(),
+        });
+        std::fs::write(
+            dir.join("repair.json"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("head.json"), &old_head).unwrap();
+    }
+    fx.drop_request(&request);
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    assert_eq!(
+        std::fs::read(log_path(&fx)).unwrap(),
+        log,
+        "the rerun truncates nothing"
+    );
+    assert_eq!(std::fs::read(dir.join("head.json")).unwrap(), head);
+    assert!(!dir.join("repair.json").exists());
+}
+
+#[test]
+fn a_rerun_of_a_repair_its_receipt_missed_returns_what_it_made() {
+    rerun_converges(false);
+}
+
+#[test]
+fn a_rerun_after_a_crash_cut_before_the_head_returns_what_it_made() {
+    rerun_converges(true);
+}

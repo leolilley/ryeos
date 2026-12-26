@@ -11,7 +11,7 @@
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use ryeos_node_runtime::act_applier::{Admission, Applier, LogRepairRefusal};
-use ryeos_node_runtime::authority_log::repair::{REPAIR_KIND, RepairExpect};
+use ryeos_node_runtime::authority_log::repair::RepairExpect;
 use ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -49,9 +49,6 @@ pub(super) fn validate(request: &super::contract::RequestBody) -> Result<()> {
 pub(super) fn repair_authority_log(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: LogRepairArguments = ctx.arguments()?;
     arguments.validate()?;
-    if let Some(done) = already_repaired(ctx)? {
-        return Ok(done);
-    }
     let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
         &ctx.request.signer_fingerprint,
@@ -97,6 +94,7 @@ pub(super) fn repair_authority_log(ctx: &HandlerContext<'_>) -> Result<Value> {
         super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
         &signer_key,
         &grant.source_file_hash,
+        ctx.request_digest,
         json!({
             "request": ctx.signed,
             "request_digest": ctx.request_digest,
@@ -111,31 +109,4 @@ pub(super) fn repair_authority_log(ctx: &HandlerContext<'_>) -> Result<Value> {
         "repaired_at": envelope.seq,
         "envelope_hash": envelope.hash()?,
     }))
-}
-
-/// The result of a repair this request already made: its entry stands in the
-/// log, carrying this request's digest.
-fn already_repaired(ctx: &HandlerContext<'_>) -> Result<Option<Value>> {
-    let Ok(log) = ryeos_node_runtime::authority_log::AuthorityLog::open_read(
-        ctx.app_root,
-        &ctx.node.verifying_key().clone(),
-    ) else {
-        return Ok(None);
-    };
-    for entry in log.entries() {
-        let made_here = entry.envelope.kind == REPAIR_KIND
-            && entry
-                .body
-                .as_ref()
-                .and_then(|body| body.act.get("request_digest"))
-                .and_then(Value::as_str)
-                == Some(ctx.request_digest);
-        if made_here {
-            return Ok(Some(json!({
-                "repaired_at": entry.envelope.seq,
-                "envelope_hash": entry.envelope.hash()?,
-            })));
-        }
-    }
-    Ok(None)
 }
