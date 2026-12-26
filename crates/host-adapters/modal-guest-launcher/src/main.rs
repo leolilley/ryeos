@@ -60,7 +60,12 @@ fn run_owner(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout_seconds);
     loop {
         if let Some(status) = child.try_wait().context("wait for the owner")? {
-            return Ok(status.code().or(status.signal()).unwrap_or(1));
+            // An owner ended by a signal reports the shell's 128 + signal,
+            // never a code it could have chosen below 128.
+            return Ok(status
+                .code()
+                .or(status.signal().map(|signal| 128 + signal))
+                .unwrap_or(1));
         }
         if std::time::Instant::now() >= deadline {
             child.kill().context("stop the timed-out owner")?;
@@ -129,5 +134,15 @@ mod tests {
         let sleeper = sealed("/bin/sleep");
         let error = run_owner(&sleeper, &[OsString::from("30")], 0.3).unwrap_err();
         assert!(error.to_string().contains("timed out"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_owner_killed_by_a_signal_is_not_an_owner_that_chose_its_code() {
+        let shell = sealed("/bin/sh");
+        let killed = run_owner(&shell, &["-c".into(), "kill -9 $$".into()], 30.0).unwrap();
+        assert_eq!(killed, 128 + 9);
+        let chose = run_owner(&shell, &["-c".into(), "exit 9".into()], 30.0).unwrap();
+        assert_eq!(chose, 9);
     }
 }
