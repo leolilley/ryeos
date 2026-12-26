@@ -336,12 +336,18 @@ fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()
 }
 
 async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
+    start_node_with(|_| {}).await
+}
+
+async fn start_node_with(
+    tweak: impl FnOnce(&mut tokio::process::Command),
+) -> Result<(DaemonHarness, FastFixture)> {
     DaemonHarness::start_fast_development_hosted_with(
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_claude_code(state_path, fixture)?;
             plant_stub_environment(state_path, fixture)
         },
-        |_| {},
+        tweak,
     )
     .await
 }
@@ -540,6 +546,166 @@ async fn a_held_worker_turn_is_abandoned_and_its_run_cancelled_by_the_documented
         1,
         "the turn is abandoned: {after:?}"
     );
+    drop(guard);
+    Ok(())
+}
+
+/// A dedicated-session command held in the daemon at the stop. The first
+/// command the turn's runtime sends is parked inside its tracked request owner
+/// (a feature-only hold), so the stop lands while it is open. The stop exits 0
+/// with no restart record and no late task, the live tasks as the drain began
+/// name the command, the command executed nothing, and after the documented
+/// start the run ends once with no turn run twice.
+#[cfg(feature = "crash-qualification-test-support")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dedicated_session_command_held_at_the_stop_executes_nothing_and_the_run_ends_once()
+-> Result<()> {
+    let stage = "dedicated_command_held";
+    let (mut gate, mut child) = common::runtime_phase_cut::RuntimePhaseCutGate::pair(stage)?;
+    let (mut daemon, fixture) = start_node_with(|command| {
+        child
+            .configure_command(command, stage)
+            .expect("configure the held-command channel");
+    })
+    .await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "held",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"duration_ms": HOLD_MS, "outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    wait_ready(&daemon, "before the launch").await?;
+    let (status, body) = daemon
+        .post_json(
+            "/execute/launch",
+            json!({
+                "launch_id": format!("L-{:032x}", std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_nanos()),
+                "item_ref": "graph:held",
+                "ref_bindings": {},
+                "project_path": project.path(),
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                )
+                .retain_child_results()?,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "graph launch returned {status}: {body:#}"
+    );
+    let evidence = gate
+        .wait_reached_with_evidence()
+        .await
+        .context("the command did not reach the held boundary")?;
+    assert_eq!(evidence, "tracked=true");
+
+    let app_root = daemon.state_path.to_string_lossy().into_owned();
+    let guard = StopOnDrop {
+        app_root: daemon.state_path.clone(),
+        home: daemon.user_space.path().to_path_buf(),
+    };
+    let stopped = ryeos(
+        &daemon,
+        &["stop", "--timeout-secs", "60", "--app-root", &app_root],
+    )
+    .await?;
+    anyhow::ensure!(
+        stopped.status.success(),
+        "ryeos stop failed: {}{}",
+        String::from_utf8_lossy(&stopped.stdout),
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    let stderr = daemon.stderr_so_far();
+    let live = stderr
+        .lines()
+        .find(|line| line.contains("state tasks live as the drain begins"))
+        .unwrap_or_default();
+    assert!(
+        live.contains("runtime.dedicated_session_command"),
+        "the held command must be live as the drain begins: {live:?}"
+    );
+    for refused in ["late_state_tasks", "native_custody_unresolved"] {
+        assert!(
+            !stderr.contains(refused),
+            "the stop must close clean ({refused})\n{stderr}"
+        );
+    }
+    assert!(
+        common::restart_record::restart_inhibition_in(&daemon.state_path)?.is_none(),
+        "an orderly end must not inhibit restart"
+    );
+    let store = open_daemon_state(&daemon.state_path)?;
+    let events = daemon.principal_events().await;
+    let placements: Vec<String> = events
+        .iter()
+        .filter(|(_, event, _)| event == "hosted_command.contacting")
+        .map(|(thread, _, _)| thread.clone())
+        .collect();
+    assert!(
+        placements.is_empty(),
+        "the held command must have contacted no worker: {placements:?}"
+    );
+    drop(store);
+
+    let bind = daemon.bind.to_string();
+    let uds = daemon.uds_path.to_string_lossy().into_owned();
+    let started = ryeos(
+        &daemon,
+        &[
+            "start",
+            "--app-root",
+            &app_root,
+            "--bind",
+            &bind,
+            "--uds-path",
+            &uds,
+        ],
+    )
+    .await?;
+    anyhow::ensure!(
+        started.status.success(),
+        "ryeos start failed: {}{}",
+        String::from_utf8_lossy(&started.stdout),
+        String::from_utf8_lossy(&started.stderr)
+    );
+    wait_ready(&daemon, "after the start").await?;
+    // The run the held command belonged to ends once under the new
+    // incarnation, and no turn runs twice.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let after = loop {
+        let events: Vec<(String, String)> = daemon
+            .principal_events()
+            .await
+            .into_iter()
+            .map(|(thread, event, _)| (thread, event))
+            .collect();
+        let terminal = events
+            .iter()
+            .filter(|(_, event)| ryeos_api::routes::invokers::stream_helpers::is_terminal(event))
+            .count();
+        if terminal >= 1 {
+            break events;
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "no run ended after the start: {events:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    eprintln!("EVENTS AFTER START: {after:?}");
+    let turns = after
+        .iter()
+        .filter(|(_, event)| event == "hosted_session.turn_started")
+        .count();
+    assert!(turns <= 1, "no turn runs twice: {after:?}");
     drop(guard);
     Ok(())
 }

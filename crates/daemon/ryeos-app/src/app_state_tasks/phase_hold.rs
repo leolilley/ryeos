@@ -12,6 +12,10 @@ use super::AppStateTasks;
 /// The follow child's launch task, admitted and not yet launching.
 pub const FOLLOW_CHILD_LAUNCH_PHASE: &str = "follow_child_launch_held";
 
+/// A dedicated-session command, admitted inside its request owner and not yet
+/// executing.
+pub const DEDICATED_COMMAND_PHASE: &str = "dedicated_command_held";
+
 pub type HoldFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 pub type Hold = fn(&'static str, AppStateTasks) -> HoldFuture;
 

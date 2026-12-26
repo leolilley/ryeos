@@ -1046,6 +1046,15 @@ pub(super) async fn command(
     cap: &CallbackCapability,
 ) -> Result<Value> {
     require_command_authority(state, cap)?;
+    // Feature-only qualification boundary: a selected stop holds this admitted
+    // command until shutdown's join begins, then it answers with an error
+    // having executed nothing.
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::app_state_tasks::phase_hold::reach(
+        ryeos_app::app_state_tasks::phase_hold::DEDICATED_COMMAND_PHASE,
+        &state.state_tasks,
+    )
+    .await?;
     let request: DedicatedSessionCommandRequest = serde_json::from_value(params.clone())?;
     if request.thread_id != cap.thread_id {
         bail!("dedicated-session command is restricted to the callback root");
