@@ -19,16 +19,14 @@ fn unix_now() -> u64 {
 
 /// A node-space role signed by the node key.
 fn plant_role(state: &AppState, name: &str, capabilities: &str, data_period: u64, leaver: &str) {
-    let directory = state.config.app_root.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&directory).unwrap();
     let body = format!(
         "capabilities:{capabilities}\nexpiry_required: false\nnotice_before_end_days: 0\ndata_period_days: {data_period}\nallow_short_notice_end: true\nleaver_role: {leaver}\n"
     );
-    std::fs::write(
-        directory.join(format!("{name}.yaml")),
-        lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
-    )
-    .unwrap();
+    crate::test_support::plant_node_role(
+        state,
+        name,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
 }
 
 /// A grant for `key` naming the role `member` and holding `VAULT` directly,

@@ -524,6 +524,12 @@ jobs:
       - name: Check the ignored-tests guard fails on each way a test goes unaccounted
         run: python3 -B tests/development/test_ignored_tests.py
 
+      - name: Check every service name in test code names a shipped service item
+        run: python3 -B tests/development/service_names.py
+
+      - name: Check the service-names guard fails on a planted stale name
+        run: python3 -B tests/development/test_service_names.py
+
       - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
         run: python3 -B tests/development/test_always_job_selection.py
 

@@ -674,6 +674,96 @@ mod tests {
             .expect("a refused start releases its lifecycle gate");
     }
 
+    /// A fake `ryeosd` beside the test binary, where `resolve_ryeosd` finds
+    /// it first, removed when the test ends.
+    #[cfg(unix)]
+    struct FakeDaemon(PathBuf);
+
+    #[cfg(unix)]
+    impl FakeDaemon {
+        fn install(script: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let path = std::env::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("ryeosd");
+            assert!(
+                !path.exists(),
+                "a ryeosd already stands beside the test binary"
+            );
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Self(path)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for FakeDaemon {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn initialized_root() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundles = tmp.path().join(".ryeos/node/bundles");
+        std::fs::create_dir_all(&bundles).unwrap();
+        std::fs::write(
+            bundles.join("core.yaml"),
+            "# ryeos:signed:test\nkind: node\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(
+            ryeos_engine::roots::RuntimeRoot::new(tmp.path().to_path_buf()).state(),
+        )
+        .unwrap();
+        tmp
+    }
+
+    /// A daemon that is alive but slow to become ready is waited for until the
+    /// bound, and a daemon that is gone is reported at once rather than at the
+    /// bound: only a start that is refused leaves early.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_slow_daemon_gets_the_full_wait_and_one_that_has_gone_does_not() {
+        let slow_root = initialized_root();
+        let env = LocalLifecycleEnv::from_config(
+            crate::NodeConfig::load_local(Some(slow_root.path().to_path_buf())).unwrap(),
+        );
+        let began = Instant::now();
+        let error = {
+            let _daemon = FakeDaemon::install("exec sleep 30");
+            start(&env, Duration::from_secs(3)).await.unwrap_err()
+        };
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("timed out waiting for ryeos daemon lifecycle readiness"),
+            "{text}"
+        );
+        assert!(
+            began.elapsed() >= Duration::from_secs(3),
+            "a live daemon that is not ready yet is waited for the whole bound: {text}"
+        );
+
+        let gone_root = initialized_root();
+        let env = LocalLifecycleEnv::from_config(
+            crate::NodeConfig::load_local(Some(gone_root.path().to_path_buf())).unwrap(),
+        );
+        let began = Instant::now();
+        let error = {
+            let _daemon = FakeDaemon::install("echo 'fixture: refusing to start' >&2; exit 3");
+            start(&env, Duration::from_secs(20)).await.unwrap_err()
+        };
+        let text = format!("{error:#}");
+        assert!(text.contains("exited before lifecycle readiness"), "{text}");
+        assert!(text.contains("fixture: refusing to start"), "{text}");
+        assert!(
+            began.elapsed() < Duration::from_secs(15),
+            "a daemon that has gone is reported before the bound: {text}"
+        );
+    }
+
     fn capacity_summary(
         incarnations_remaining: u64,
         operator_reissue: bool,
