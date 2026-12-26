@@ -15,6 +15,7 @@ mod shipped_profile_authority_change_policy;
 mod shipped_profile_caller_roles;
 mod shipped_profile_candidate_integration_policy;
 mod shipped_profile_client_address_section;
+mod shipped_profile_hosted_section;
 mod shipped_profile_key_custody_policy;
 mod shipped_profile_publication_lane_policy;
 mod shipped_profile_publication_policy;

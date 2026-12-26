@@ -20,7 +20,7 @@ The shipped `release-authority` profile now sets `caller_roles.unknown_key.token
 Detector: `ryeos admission-token` on a new release-authority node answers `admission_token_path_closed`.
 Operator steps:
 - Add a person to a release-authority node with a signed grant naming their key.
-- A holder who wants passes there names the token ceiling as `caller_roles.unknown_key.token` and sets `hosted.admission_enabled: true`, with `ryeos node policy-apply`.
+- A holder who wants passes there names the token ceiling as `caller_roles.unknown_key.token` and sets `hosted.admission_enabled: true` with a bounded `hosted.admission_token_ttl_secs`, with `ryeos node policy-apply`.
 
 ## Cuts
 
