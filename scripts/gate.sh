@@ -365,13 +365,14 @@ crash_phase_test() {
         reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
         child-lineage) echo child_lineage_crash_e2e ;;
         pending-removal) echo pending_removal_crash_e2e ;;
+        supervision) echo supervision ;;
         *) return 1 ;;
     esac
 }
 
 if [[ -n "$crash_archive" ]]; then
     crash_tests=()
-    for phase in directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal; do
+    for phase in directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal supervision; do
         for crash_binary in $(crash_phase_test "$phase"); do
             crash_tests+=(--test "$crash_binary")
         done
@@ -409,10 +410,10 @@ if [[ -n "$crash_run_archive" ]]; then
         -E "$phase_filter" "${partition_args[@]}" --test-threads 1)
     gate_info "qualifying crash phase $crash_phase${crash_partition:+ (partition $crash_partition)}"
     case "$crash_phase" in
-        directive|compaction|child-lineage|pending-removal)
+        compaction|child-lineage|pending-removal)
             "${run_phase[@]}"
             ;;
-        schedule-deploy|reset-scheduler)
+        directive|supervision|schedule-deploy|reset-scheduler)
             RYEOS_TEST_CLI_BINARY="$archive_extract_dir/target/crash-qualification/debug/ryeos" \
                 "${run_phase[@]}"
             ;;
@@ -614,10 +615,29 @@ if [[ "$refresh_bundles" == "1" \
     && "$skip_crash_qualification" != "1" \
     && ${#nextest_args[@]} -eq 0 ]]; then
     crash_qualification_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
+    # The offline reset runs in the CLI process, so the CLI beside ryeosd must
+    # carry the selected scheduler participant and its reset crash cuts. It is
+    # built into its own target directory so the normal CLI beside ryeosd is
+    # not replaced, and the tests are pointed at it explicitly. The schedule
+    # deploy phase also names it: its doctor reader runs the real CLI.
+    gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
+    cli_jobs_args=()
+    [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
+    crash_cli_target="$ROOT/target/crash-qualification"
+    "$CARGO" build -p ryeos-cli \
+        --target-dir "$crash_cli_target" \
+        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
+        "${cli_jobs_args[@]}"
     gate_info "qualifying directive native-resume crash cuts"
-        "$CARGO" nextest run -p ryeosd \
+    RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
         --test directive_crash_recovery_e2e \
+        --test supervision \
+        "${cargo_jobs_args[@]}" --test-threads 1
+
+    gate_info "qualifying directive compaction crash cuts"
+    "$CARGO" nextest run -p ryeosd \
+        --features "$crash_qualification_features" \
         --test directive_compaction_crash_e2e \
         "${cargo_jobs_args[@]}" --test-threads 1
 
@@ -644,19 +664,6 @@ if [[ "$refresh_bundles" == "1" \
     trap - EXIT
     gate_info "retained explicit handoff qualification report: $handoff_report"
 
-    # The offline reset runs in the CLI process, so the CLI beside ryeosd must
-    # carry the selected scheduler participant and its reset crash cuts. It is
-    # built into its own target directory so the normal CLI beside ryeosd is
-    # not replaced, and the tests are pointed at it explicitly. The schedule
-    # deploy phase also names it: its doctor reader runs the real CLI.
-    gate_info "building the crash-qualification ryeos CLI for scheduler reset cuts"
-    cli_jobs_args=()
-    [[ "$build_jobs" != "0" ]] && cli_jobs_args=(-j "$build_jobs")
-    crash_cli_target="$ROOT/target/crash-qualification"
-    "$CARGO" build -p ryeos-cli \
-        --target-dir "$crash_cli_target" \
-        --features scheduling,model-provider-setup,ryeos-scheduler-service/crash-qualification-test-support \
-        "${cli_jobs_args[@]}"
     gate_info "qualifying project schedule deploy crash cuts"
     RYEOS_TEST_CLI_BINARY="$crash_cli_target/debug/ryeos" "$CARGO" nextest run -p ryeosd \
         --features "$crash_qualification_features" \
