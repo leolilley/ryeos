@@ -215,6 +215,12 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         check_settings: check_no_settings,
     },
     BootstrapHandler {
+        name: "lifecycle_node_rename",
+        run: super::maintenance_items::run_node_rename_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
         name: "lifecycle_node_bundle_state_export",
         run: super::state_items::run_node_bundle_state_export_item,
         install_publisher_only: true,
