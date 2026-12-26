@@ -622,30 +622,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/launch_authority.rs
-  function: LaunchInputs::for_launch
-  term: delegated_capabilities(
-  calls: 1
-  callee: launch_authority::delegated_capabilities
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_authority.rs
-  function: disclosure_class_for
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_authority.rs
-  function: require_admitted_operator_or_this_node
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_authority.rs
-  function: require_local_configured_operator
-  term: '"local_operator_required"'
-  calls: 2
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/external_content/content_qualification.rs
   function: prepare_receiver_source
   term: require_admitted_operator(
@@ -705,6 +681,30 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/launch_authority.rs
+  function: LaunchInputs::for_launch
+  term: delegated_capabilities(
+  calls: 1
+  callee: launch_authority::delegated_capabilities
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/operator_authority.rs
+  function: disclosure_class_for
+  term: require_admitted_operator(
+  calls: 1
+  callee: operator_authority::require_admitted_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/operator_authority.rs
+  function: require_admitted_operator_or_this_node
+  term: require_admitted_operator(
+  calls: 1
+  callee: operator_authority::require_admitted_operator
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/operator_authority.rs
+  function: require_local_configured_operator
+  term: '"local_operator_required"'
+  calls: 2
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/project_owner.rs
   function: key_owns_project
