@@ -171,3 +171,26 @@ pub async fn effect_identity_diff(
     .await;
     result.unwrap_or_else(|error| format!("capsule comparison failed: {error:#}"))
 }
+
+/// The origin chain a thread's own admitted capsule carries.
+pub async fn own_origin_chain(
+    harness: &DaemonHarness,
+    thread_id: &str,
+) -> anyhow::Result<Option<String>> {
+    let record = production_service(
+        harness,
+        "service:threads/get",
+        json!({"thread_id": thread_id}),
+    )
+    .await?;
+    let hash = record
+        .pointer("/thread/admitted_launch_capsule_hash")
+        .and_then(Value::as_str)
+        .context("thread capsule hash")?;
+    let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(
+        lillux::CasStore::new(harness.state_path.join(".ryeos/state/objects"))
+            .get_object(hash)?
+            .context("retained capsule")?,
+    )?;
+    Ok(capsule.launch_authority().evaluator_origin_chain)
+}

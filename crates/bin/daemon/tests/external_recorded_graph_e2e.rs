@@ -155,6 +155,13 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     assert_eq!(replayed.record_hash, executed.record_hash);
     assert_eq!(replayed.replayed_from, executed.record_hash);
     assert_eq!(second.pointer("/result/result/result"), Some(first_result));
+    // The launch answered by replay records its own lineage, not the first
+    // run's: its capsule's origin chain never names the first root.
+    assert_ne!(
+        failure_report::own_origin_chain(&fixture.harness, &second_root).await?,
+        Some(first_root.clone()),
+        "the replayed launch carries the original run's origin chain"
+    );
 
     fixture.harness.kill_daemon().await?;
     let replay_children = ordinary_linked_children(&fixture.harness.state_path, &second_root);
