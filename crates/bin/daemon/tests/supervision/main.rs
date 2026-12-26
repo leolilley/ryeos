@@ -5,6 +5,7 @@
 #![cfg(unix)]
 #![recursion_limit = "256"]
 
+mod repeat;
 mod supervision_cli;
 mod supervision_cut_turn_e2e;
 mod supervision_waiting_run_e2e;
