@@ -275,13 +275,25 @@ async fn a_no_key_role_without_the_channel_capability_is_refused_by_the_gate_nam
         // the service itself refuses an occurrence the node never placed.
         write(&[]);
         match call_as_occurrence(&state, &service).await {
-            // The handler's own failure answers `internal` with a fixed line
-            // and logs its cause; the gate's refusal would be a 403.
+            // The handler's own failure reaches a keyless caller redacted to
+            // a stable code and a fixed sentence; its cause goes to the log.
+            // The gate's refusal would be a 403.
             Err(RouteDispatchError::Structured {
                 code, status, body, ..
             }) => {
-                assert_eq!(code, "internal", "{}: {body}", service.service);
+                assert_eq!(code, "service_failed", "{}: {body}", service.service);
                 assert_eq!(status, 500, "{}: {body}", service.service);
+                assert_eq!(
+                    body,
+                    serde_json::json!({
+                        "error": {
+                            "code": "service_failed",
+                            "message": "the service could not complete the request",
+                        }
+                    }),
+                    "{}",
+                    service.service
+                );
             }
             Err(other) => panic!("{}: refused before the service: {other:?}", service.service),
             Ok(other) => panic!(
