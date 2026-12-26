@@ -56,7 +56,7 @@ pub fn verify(
     );
     let db = rusqlite::Connection::open_with_flags(
         state.join(".ryeos/state/runtime.sqlite3"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     let (phase, reservation, occurrence): (String, String, String) = db.query_row(
         "SELECT phase,reservation_json,occurrence_json FROM external_execution_allocation WHERE placement_thread_id=?1", [id],
