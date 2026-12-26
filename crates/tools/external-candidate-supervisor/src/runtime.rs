@@ -2917,10 +2917,11 @@ mod tests {
 
     #[test]
     fn fresh_roots_judge_freshness_with_the_declared_tolerance_for_a_skewed_guest_clock() {
-        let now = lillux::time::timestamp_millis();
         // `offset` is where the controller's deadline stands relative to this
         // guest's wall clock: positive means the guest clock is behind the
-        // controller's, negative that it is ahead by that much.
+        // controller's, negative that it is ahead by that much. The wall clock
+        // is read again for each case, so a slow case cannot move the next
+        // one's offset past the tolerance it is testing.
         for (offset_ms, fresh) in [
             (3_600_000, true),
             (60_000, true),
@@ -2931,7 +2932,7 @@ mod tests {
             (-3_600_000, false),
         ] {
             let root = private_root();
-            let original = bootstrap("skewed-guest", now + offset_ms);
+            let original = bootstrap("skewed-guest", lillux::time::timestamp_millis() + offset_ms);
             let outcome = with_test_native(|_host, native| {
                 match ProtectedSupervisorState::open_or_create(
                     pinned(root.path()),
