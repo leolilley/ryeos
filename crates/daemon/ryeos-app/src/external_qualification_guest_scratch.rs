@@ -54,7 +54,7 @@ pub fn prove_retained_qualification_transport_completed_for_invocation(
     qualification_operation_id: &str,
     limits: ObjectClosureLimits,
 ) -> Result<bool> {
-    let root = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+    let root = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
         state,
         invocation,
         coordinate,
@@ -219,7 +219,7 @@ fn prepare_original_qualification_guest_scratch_under_gate(
     state
         .controller_lifetime
         .ensure_protects_app_root(&state.config.app_root)?;
-    let root = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+    let root = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
         state,
         invocation,
         coordinate,

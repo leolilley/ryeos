@@ -812,7 +812,7 @@ pub(crate) fn qualification_scoped_attempt_proof(
         scenario.recipe_ref.as_deref() == Some(source.canonical_ref.as_str()),
         "projected scoped scenario recipe differs from pinned source"
     );
-    let current = crate::operator_external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
+    let current = crate::external_content::product_qualification::resolve_current_bundle_producer_recipe_for_purpose(
         state,
         purpose,
         &candidate.scenario_id,
@@ -826,7 +826,7 @@ pub(crate) fn qualification_scoped_attempt_proof(
         .scoped_child_attempt_for_owner(owner)?
         .context("qualification verifier has no daemon-owned scoped attempt")?;
     let admitted_stdin =
-        crate::operator_external_content::product_qualification::admitted_root_producer_stdin(
+        crate::external_content::product_qualification::admitted_root_producer_stdin(
             state,
             &owner.thread_id,
             purpose,

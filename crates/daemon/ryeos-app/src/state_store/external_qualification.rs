@@ -297,7 +297,7 @@ impl StateStore {
     pub(crate) fn reserve_qualification_guest_scratch(
         &self,
         state: &crate::state::AppState,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         program: &ryeos_state::external_execution::qualification_session::AdmittedExternalQualificationSessionProgram,
         qualification_operation_id: &str,
         parent: &lillux::PinnedDirectory,
@@ -469,7 +469,7 @@ impl StateStore {
         state: &crate::state::AppState,
         expected: &runtime_db::external_execution::QualificationLocalStartRecord,
         witness: &ryeos_external_execution::guest_inputs::ExternalGuestInputExclusionWitness,
-        admission:crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission:crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -494,7 +494,7 @@ impl StateStore {
         &self,
         state: &crate::state::AppState,
         prepared: &crate::external_qualification_local::PreparedQualificationControllerCanary,
-        admission:crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission:crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let coordinate=crate::qualification_workspace_custody::QualificationWorkspaceCustodyCoordinate::from_start(prepared.record())?;
         let custody = state
@@ -567,7 +567,7 @@ impl StateStore {
         &self,
         state: &crate::state::AppState,
         placement: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -589,7 +589,7 @@ impl StateStore {
         &self,
         state: &crate::state::AppState,
         placement: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<()> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -655,7 +655,7 @@ impl StateStore {
         contract_digest: &str,
         workload_family: &str,
         subject_projection_contract: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -1156,7 +1156,7 @@ impl StateStore {
         state: &crate::state::AppState,
         placement: &str,
         setup_request_digest: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<()> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -1178,7 +1178,7 @@ impl StateStore {
         state: &crate::state::AppState,
         placement: &str,
         request_digest: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<()> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {

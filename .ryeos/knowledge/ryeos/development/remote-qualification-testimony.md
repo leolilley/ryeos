@@ -22,9 +22,9 @@ Code: `crates/state/ryeos-state/src/external_content/products/qualification_test
 (record kinds, acceptance policy, `admit`),
 `crates/state/ryeos-state/src/external_content/qualification_subject.rs`
 (the portable content identity),
-`crates/daemon/ryeos-app/src/operator_external_content/qualification_testimony.rs`
+`crates/daemon/ryeos-app/src/external_content/qualification_testimony.rs`
 (export, accept, selection and binding checks, typed content refusals) and
-`crates/daemon/ryeos-app/src/operator_external_content/content_qualification.rs`
+`crates/daemon/ryeos-app/src/external_content/content_qualification.rs`
 (the receiver's preparation and `validate_remote_purpose`).
 
 ## Doctrine

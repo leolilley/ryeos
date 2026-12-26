@@ -13,8 +13,8 @@ use ryeos_api::handlers::{
     external_content_import, external_content_products, product_qualification_launch,
 };
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::products::ProductRequest;
-use ryeos_app::operator_external_content::{ImportRequest, RetainedProductImportRequest};
+use ryeos_app::external_content::products::ProductRequest;
+use ryeos_app::external_content::{ImportRequest, RetainedProductImportRequest};
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
@@ -401,8 +401,8 @@ fn request() -> ProductRequest {
 
 fn read_request(
     producing_key: &str,
-) -> ryeos_app::operator_external_content::products::ProductReadRequest {
-    ryeos_app::operator_external_content::products::ProductReadRequest {
+) -> ryeos_app::external_content::products::ProductReadRequest {
+    ryeos_app::external_content::products::ProductReadRequest {
         producing_key: producing_key.to_owned(),
         chain_root_id: ROOT.to_owned(),
         thread_id: TERMINAL.to_owned(),
@@ -574,7 +574,7 @@ async fn another_identitys_product_imports_into_the_callers_own_stage() {
 async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
     use ryeos_app::owner_resolvers::RecordOwner;
     let fixture = fixture(false, 4096, true);
-    let key = ryeos_app::operator_external_content::product_witness_key(
+    let key = ryeos_app::external_content::product_witness_key(
         &fixture.state,
         &fixture.witness_hash,
     )
@@ -614,7 +614,7 @@ async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
     .await
     .unwrap();
     assert_eq!(
-        ryeos_app::operator_external_content::product_witness_key(
+        ryeos_app::external_content::product_witness_key(
             &fixture.state,
             &fixture.witness_hash
         )
@@ -648,7 +648,7 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
             continue;
         }
         let qualification = external_content_products::qualify(
-            ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+            ryeos_app::external_content::product_qualification::ProductQualificationRequest {
                 witness_hash: fixture.witness_hash.clone(),
                 witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
                 relationship_name: "runtime_to_consumer".to_owned(),
@@ -674,9 +674,9 @@ async fn product_services_refuse_unadmitted_operator_contexts() {
             continue;
         }
         let composition = external_content_products::compose(
-            ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest {
+            ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest {
                 consumer_ref: "config:test/environment".to_owned(),
-                project_context: Some(ryeos_app::operator_external_content::product_composition::ProductCompositionProjectContext { snapshot_hash: "a".repeat(64) }),
+                project_context: Some(ryeos_app::external_content::product_composition::ProductCompositionProjectContext { snapshot_hash: "a".repeat(64) }),
                 selections: vec![ryeos_state::external_content::products::composition::ProductSelection {
                     declaration_id: "runtime".to_owned(),
                     witness_hash: fixture.witness_hash.clone(),
@@ -854,7 +854,7 @@ async fn qualification_launch_reservation_is_one_shot_when_signed_relationship_r
 
 #[tokio::test]
 async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_authority() {
-    use ryeos_app::operator_external_content::{
+    use ryeos_app::external_content::{
         BindConsumerKind, BindRequest, FilesystemImportRequest, ImportShape, ImportStorage,
     };
     let fixture = fixture_with_remote_owner(false, 4096, true, true);
@@ -929,7 +929,7 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     // through the route in `authority_family_real_product_witness`). A caller
     // the gate admitted, which is all that reaches this call, gets a stage of
     // its own, and the witness stays the remote owner's.
-    let foreign_key = ryeos_app::operator_external_content::acting_key(&foreign).unwrap();
+    let foreign_key = ryeos_app::external_content::acting_key(&foreign).unwrap();
     let foreign_import = external_content_import::handle(
         ImportRequest::RetainedProduct(RetainedProductImportRequest {
             witness_hash: fixture.witness_hash.clone(),
@@ -956,7 +956,7 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
         "the new stage belongs to the caller"
     );
     assert_eq!(
-        ryeos_app::operator_external_content::product_witness_key(
+        ryeos_app::external_content::product_witness_key(
             &fixture.state,
             &fixture.witness_hash
         )
@@ -982,7 +982,7 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
     // capability, so a call that reaches the handler is stopped by the node's
     // own policy, which admits no such root.
     assert!(format!("{ambient:#}").contains("root is not admitted"));
-    let general_bind = ryeos_app::operator_external_content::bind(
+    let general_bind = ryeos_app::external_content::bind(
         Arc::clone(&fixture.state),
         remote,
         BindRequest {
@@ -1077,7 +1077,7 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
         .unwrap();
     drop(guard);
     let read = || {
-        ryeos_app::operator_external_content::require_active_binding(
+        ryeos_app::external_content::require_active_binding(
             &fixture.state,
             &cas,
             &fixture.evidence.manifest_hash,
@@ -1123,7 +1123,7 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
 
 #[test]
 fn selected_launch_is_target_local_without_erasing_remote_principal_origin() {
-    use ryeos_app::operator_external_content::product_composition::admit_root_product_selections;
+    use ryeos_app::external_content::product_composition::admit_root_product_selections;
     use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace, SubjectResolutionAuthority};
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor, TrustClass,
@@ -1317,7 +1317,7 @@ async fn exact_import_refuses_unpublished_wrong_owner_and_wrong_node_witnesses()
     // The gate and the loader read the owner from the same place: the
     // witness's own signed attestation, never the request.
     let key_of = |hash: &str| {
-        ryeos_app::operator_external_content::product_witness_key(&fixture.state, hash).unwrap()
+        ryeos_app::external_content::product_witness_key(&fixture.state, hash).unwrap()
     };
     assert_eq!(
         key_of(&wrong_owner_hash),
@@ -1501,7 +1501,7 @@ fn accept_for(
     ryeos_state::AdmissionResult,
     ryeos_state::external_content::products::publication::VerifiedProductWitness,
 )> {
-    ryeos_app::operator_external_content::product_receipt::accept_product_for_owner(
+    ryeos_app::external_content::product_receipt::accept_product_for_owner(
         &fixture.state,
         owner,
         admission_hash,

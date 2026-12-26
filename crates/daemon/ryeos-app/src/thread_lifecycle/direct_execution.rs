@@ -3322,7 +3322,7 @@ pub fn prepare_bundle_item_plan_for_qualification(
 /// or resource-allocation authority.
 pub fn prepare_external_qualification_local_worker_plan(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 ) -> Result<PreparedItemPlan> {
     with_prepared_external_qualification_local_worker_plan(state, root, |plan, _, _, _, _| Ok(plan))
 }
@@ -3332,7 +3332,7 @@ pub fn prepare_external_qualification_local_worker_plan(
 /// and publish its profile into an already-owned state root in this window.
 pub fn with_prepared_external_qualification_local_worker_plan<T>(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     bind: impl FnOnce(
         PreparedItemPlan,
         &ryeos_engine::kind_registry::PersistentSessionDecl,

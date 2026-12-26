@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::operator_external_content::stranded::{
+use ryeos_app::external_content::stranded::{
     HeadDeclarations, ProjectBinding, ProjectStanding, StrandedReport, active_project_bindings,
     classify, head_declarations, project_standings,
 };

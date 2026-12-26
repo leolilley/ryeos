@@ -7531,11 +7531,11 @@ async fn recover_external_candidate_cleanups_async(
 
 async fn recover_bootstrap_source_cleanups_async(
     state: AppState,
-) -> Result<ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery> {
+) -> Result<ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = lillux::task::spawn_host_task("bootstrap-source-cleanup-recovery", move || {
         let _ = sender
-            .send(ryeos_app::operator_runtime_snapshot::recover_bootstrap_source_cleanups(&state));
+            .send(ryeos_app::runtime_snapshot::recover_bootstrap_source_cleanups(&state));
     })
     .context("start Lillux bootstrap source cleanup recovery owner")?;
     task.detach();
@@ -7585,7 +7585,7 @@ fn log_external_candidate_cleanup_recovery(
 }
 
 fn log_bootstrap_source_cleanup_recovery(
-    report: ryeos_app::operator_runtime_snapshot::BootstrapSourceCleanupRecovery,
+    report: ryeos_app::runtime_snapshot::BootstrapSourceCleanupRecovery,
     pass: &'static str,
 ) {
     if report.discovered != 0 {

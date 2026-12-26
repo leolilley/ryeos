@@ -1011,7 +1011,7 @@ impl StateStore {
     /// before this gate so disclosure performs no provider or chunk I/O.
     pub(crate) fn disclose_to_current_consumer_callback<T>(
         &self,
-        admission: &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         value: T,
     ) -> Result<T> {
         let launch_owner = admission

@@ -134,7 +134,7 @@ fn current_captured_product_source(
         .require::<NodeObjectClosurePolicy>()?
         .closure_limits()?;
     let witness =
-        crate::operator_external_content::product_receipt::load_bounded_current_product_source(
+        crate::external_content::product_receipt::load_bounded_current_product_source(
             state,
             authority,
             guard,
@@ -194,7 +194,7 @@ fn current_bootstrap_source(
             coordinate_digest,
             attestation_hash,
         } => {
-            let current = crate::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
+            let current = crate::guest_runtime_materialization::load_current_guest_owner_materialization(
                 state,
                 context,
                 materialization_binding_id,
@@ -915,7 +915,7 @@ fn create_qualification_occurrence_checked(
             bindings.next().is_none(),
             "materialized qualification binding digest is ambiguous"
         );
-        let current = crate::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
+        let current = crate::guest_runtime_materialization::load_current_guest_owner_materialization(
             state,
             context,
             binding.id(),
@@ -1525,11 +1525,11 @@ fn require_occurrence_shape_matches_scenario(
 pub fn prepare_consumer_verifier_attempt_for_callback(
     state: &AppState,
     token: &str,
-    prepared: &crate::operator_external_content::product_qualification::PreparedRetainedConsumerVerifier,
+    prepared: &crate::external_content::product_qualification::PreparedRetainedConsumerVerifier,
     qualification_operation_id: &str,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
 ) -> Result<PreparedConsumerAttempt> {
-    use crate::operator_external_content::product_qualification::authenticate_consumer_callback_root;
+    use crate::external_content::product_qualification::authenticate_consumer_callback_root;
     use ryeos_external_execution_contract::restored_runtime_measurement::RemoteVerificationPurpose;
     let started_at_ms = lillux::time::timestamp_millis();
     let preparation_timer = lillux::time::MonotonicTimer::start();
@@ -1654,10 +1654,10 @@ pub fn prepare_consumer_verifier_attempt_for_callback(
     );
     let deadline = lillux::time::MonotonicDeadline::after(remaining);
     let archive_member_digests = match prepared.lane() {
-        crate::operator_external_content::product_qualification::PreparedConsumerLane::Worker {
+        crate::external_content::product_qualification::PreparedConsumerLane::Worker {
             ..
         } => None,
-        crate::operator_external_content::product_qualification::PreparedConsumerLane::Probe {
+        crate::external_content::product_qualification::PreparedConsumerLane::Probe {
             ..
         } => Some(
             admitted
@@ -1720,7 +1720,7 @@ pub fn observe_consumer_verifier_attempt_for_callback(
 ) -> Result<ConsumerVerificationObservation> {
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
-    let admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+    let admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
         state, &authority, &guard, limits, token,
         "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
     )?;
@@ -1761,7 +1761,7 @@ pub fn observe_consumer_verifier_attempt_for_callback(
         Ok(Some(record))
     })?;
     let Some(attempt) = attempt else {
-        let final_admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+        let final_admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
             state, &authority, &guard, limits, token,
             "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
         )?;
@@ -1784,7 +1784,7 @@ pub fn observe_consumer_verifier_attempt_for_callback(
     };
     // Keep potentially large CAS reads outside the bearer-store gate, then
     // reauthenticate current root/profile/owner before exposing their bytes.
-    let final_admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+    let final_admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
         state, &authority, &guard, limits, token,
         "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
     )?;
@@ -1812,7 +1812,7 @@ pub fn observe_consumer_verifier_attempt_for_callback(
     };
     // Manifest traversal may outlive the preceding admission. Authenticate
     // again before exposing the journal-owned reference under the bearer gate.
-    let final_admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+    let final_admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
         state, &authority, &guard, limits, token,
         "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
     )?;
@@ -1840,7 +1840,7 @@ pub fn observe_consumer_worker_transcript_chunk_for_callback(
     selection.validate()?;
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
-    let admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+    let admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
         state, &authority, &guard, limits, token,
         "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
     )?;
@@ -1862,7 +1862,7 @@ pub fn observe_consumer_worker_transcript_chunk_for_callback(
     let chunk = crate::qualification_consumer_observation::read_selected_chunk(
         &authority, &guard, &reference, selection,
     )?;
-    let final_admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+    let final_admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
         state, &authority, &guard, limits, token,
         "runtime.consumer_verification_observe", coordinate, qualification_operation_id,
     )?;
@@ -1899,7 +1899,7 @@ fn verify_consumer_occurrence_with_callback(
             };
             let authority = state.state_store.pinned_state_authority()?;
             let guard = authority.acquire_shared_guard()?;
-            let admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+            let admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
                 state,
                 &authority,
                 &guard,
@@ -2007,7 +2007,7 @@ fn verify_consumer_occurrence_with_callback(
             // Root authentication is intentionally repeated and consumed, not
             // cloned from reservation. The transaction checks live occurrence
             // and same-occurrence prerequisite immediately before first contact.
-            let claim_admission = crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+            let claim_admission = crate::external_content::product_qualification::authenticate_consumer_callback_root(
                 state,
                 &authority,
                 &guard,
@@ -2156,7 +2156,7 @@ impl QualificationTerminationInvocation<'_> {
         state: &AppState,
         qualification_operation_id: &str,
     ) -> Result<
-        Option<crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot>,
+        Option<crate::external_content::product_qualification::AuthenticatedConsumerRoot>,
     > {
         match self {
             Self::Gated => Ok(None),
@@ -2167,7 +2167,7 @@ impl QualificationTerminationInvocation<'_> {
             } => {
                 let authority = state.state_store.pinned_state_authority()?;
                 let guard = authority.acquire_shared_guard()?;
-                Ok(Some(crate::operator_external_content::product_qualification::authenticate_consumer_callback_root(
+                Ok(Some(crate::external_content::product_qualification::authenticate_consumer_callback_root(
                     state, &authority, &guard, *limits, token,
                     "runtime.consumer_verification_settle", coordinate, qualification_operation_id,
                 )?))
@@ -2593,7 +2593,7 @@ pub fn verify_retained_materialized_restoration(
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     let source =
-        crate::operator_guest_runtime_materialization::load_retained_guest_owner_materialization(
+        crate::guest_runtime_materialization::load_retained_guest_owner_materialization(
             state,
             owner_principal,
             source_coordinate_digest,
@@ -2755,7 +2755,7 @@ fn produce_checked(
             attestation_hash,
             bootstrap_operation_id: _,
         } => {
-            let current = crate::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
+            let current = crate::guest_runtime_materialization::load_current_guest_owner_materialization(
                 state,
                 context,
                 materialization_binding_id,
@@ -2818,7 +2818,7 @@ fn produce_checked(
     } = &request.source
     {
         let contact_guard = authority.acquire_shared_guard()?;
-        let current = crate::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
+        let current = crate::guest_runtime_materialization::load_current_guest_owner_materialization(
             state,
             context,
             materialization_binding_id,
@@ -3278,7 +3278,7 @@ pub fn continue_staged_create(
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     let retained =
-        crate::operator_guest_runtime_materialization::load_retained_guest_owner_materialization(
+        crate::guest_runtime_materialization::load_retained_guest_owner_materialization(
             state,
             &parent.intent.owner_principal,
             source_coordinate_digest,

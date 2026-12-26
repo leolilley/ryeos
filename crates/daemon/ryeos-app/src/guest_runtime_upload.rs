@@ -21,7 +21,7 @@ use crate::handler_context::HandlerContext;
 use crate::node_config::sections::external_execution::{
     ExternalPlacementBackendContract, ExternalRuntimeQualificationBinding,
 };
-use crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::state::AppState;
 use crate::state_store::RuntimeSnapshotStageLease;
 
@@ -107,7 +107,7 @@ impl GuestRuntimeUploadBinding {
                 // source; the origin's evidence names its local capture.
                 let (witness_hash, witness_source) = if qualification.remote_testimony.is_some() {
                     let remote =
-                        crate::operator_external_content::qualification_testimony::verify_current_remote_runtime_testimony(
+                        crate::external_content::qualification_testimony::verify_current_remote_runtime_testimony(
                             &self.state,
                             qualification,
                             &contract.guest_runtime_manifest_hash,
@@ -121,7 +121,7 @@ impl GuestRuntimeUploadBinding {
                     )
                 } else {
                     let witness =
-                        crate::operator_external_content::product_qualification::verify_current_external_runtime_qualification(
+                        crate::external_content::product_qualification::verify_current_external_runtime_qualification(
                             &self.state,
                             qualification,
                             &contract.guest_runtime_manifest_hash,

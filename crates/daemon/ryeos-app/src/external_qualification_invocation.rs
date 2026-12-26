@@ -40,9 +40,9 @@ impl QualificationInvocation {
         coordinate: &ConsumerRuntimeVerificationCoordinate,
         qualification_operation_id: &str,
     ) -> anyhow::Result<
-        crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     > {
-        use crate::operator_external_content::product_qualification::{
+        use crate::external_content::product_qualification::{
             authenticate_consumer_callback_root, authenticate_consumer_root,
         };
         match &self.owner {

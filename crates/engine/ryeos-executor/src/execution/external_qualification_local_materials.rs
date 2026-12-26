@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
-use ryeos_app::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
 use ryeos_app::temp_dir_guard::TempDirGuard;
 use ryeos_engine::protocols::descriptor::PersistentSessionProtocol;
 use ryeos_state::objects::{

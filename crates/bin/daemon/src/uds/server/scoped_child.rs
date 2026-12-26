@@ -347,7 +347,7 @@ fn handle_blocking(
         // This is the pre-launch expectation retained in the root's sealed
         // qualification purpose. Re-resolve current signed authority so a
         // moved Config fails before START; do not derive it from a child row.
-        let selected = ryeos_app::operator_external_content::product_qualification::
+        let selected = ryeos_app::external_content::product_qualification::
             resolve_current_bundle_producer_recipe_for_purpose(
                 state, &grant.purpose.execution_view()?, &request.scenario_id,
             )?;
@@ -371,13 +371,13 @@ fn handle_blocking(
         // from callback-supplied executable, bytes, or command arguments.
         // Observation of an already-started attempt must instead use its
         // retained journal identity, even if current policy has since moved.
-        let recipe = ryeos_app::operator_external_content::product_qualification::
+        let recipe = ryeos_app::external_content::product_qualification::
             resolve_current_bundle_producer_recipe_for_purpose(
                 state,
                 &grant.purpose.execution_view()?,
                 &request.scenario_id,
             )?;
-        let admitted_stdin = ryeos_app::operator_external_content::product_qualification::
+        let admitted_stdin = ryeos_app::external_content::product_qualification::
             admitted_root_producer_stdin(state, thread_id, &grant.purpose.execution_view()?)?;
         let typed_owner: ryeos_app::runtime_db::LaunchOwner = serde_json::from_str(owner)?;
         let key = ryeos_app::scoped_producer_authority::ScopedProducerAuthorityKey::new(

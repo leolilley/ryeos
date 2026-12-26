@@ -742,7 +742,7 @@ impl DispatchError {
             return crate::execution::external_content::LARGE_OBJECT_QUARANTINED_CODE;
         }
         if selected_qualification_refusal(self).is_some() {
-            return ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::CODE;
+            return ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::CODE;
         }
         if let Some(refusal) = qualification_refusal(self) {
             return refusal.code();
@@ -927,11 +927,11 @@ pub(crate) fn refused_reference_large_object(
 pub(crate) fn selected_qualification_refusal(
     error: &DispatchError,
 ) -> Option<
-    &ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused,
+    &ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused,
 > {
     match error {
         DispatchError::Internal(error) => {
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::find(error)
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::find(error)
         }
         _ => None,
     }
@@ -1033,7 +1033,7 @@ mod tests {
     #[test]
     fn selected_qualification_refusal_is_a_typed_non_retryable_conflict() {
         let refusal = anyhow::Error::new(
-            ryeos_app::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::new(
                 "remote product testimony differs from the selected qualification",
             ),
         )

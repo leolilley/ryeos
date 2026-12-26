@@ -312,7 +312,7 @@ fn seed_auxiliary_qualification_in_context(
         .context("preflight pinned auxiliary checker")?
         .root_admission;
         let mut resolution = admission.resolution_output().clone();
-        let retained = crate::operator_external_content::product_composition::select_products_with_project_context_resolver(
+        let retained = crate::external_content::product_composition::select_products_with_project_context_resolver(
             &fixture.state, &fixture.context, pinned.request_engine,
             &pinned.request_engine.resolution_roots(
                 Some(pinned.project_root.to_path_buf()),
@@ -1324,7 +1324,7 @@ fn a_verifier_launch_cut_at_a_deadline_passes_every_qualification_remeasure() ->
 #[test]
 fn shared_admission_check_admits_the_published_proof_and_refuses_another_product() -> Result<()> {
     ryeos_engine::skip_without_live_bundles!(Ok(()));
-    use crate::operator_external_content::product_receipt::{
+    use crate::external_content::product_receipt::{
         ProductSourceVerification, load_product_source,
     };
     let fixture = fixture()?;
@@ -1668,7 +1668,7 @@ fn bind_pinned_inputs(fixture: &Fixture, pinned: &PinnedFixture) -> Result<()> {
         .iter()
         .map(|input| input.selection.clone())
         .collect::<Vec<_>>();
-    let retained = crate::operator_external_content::product_composition::select_products_with_project_context_resolver(
+    let retained = crate::external_content::product_composition::select_products_with_project_context_resolver(
         &fixture.state, &fixture.context, &pinned.snapshot.engine,
         &pinned.snapshot.engine.resolution_roots(
             Some(pinned.snapshot.path.clone()),
@@ -1775,7 +1775,7 @@ fn seal_complete_launch(
         .iter()
         .map(|input| input.selection.clone())
         .collect::<Vec<_>>();
-    let retained = crate::operator_external_content::product_composition::select_products_with_project_context_resolver(
+    let retained = crate::external_content::product_composition::select_products_with_project_context_resolver(
         &fixture.state, &fixture.context, &pinned.snapshot.engine,
         &pinned.snapshot.engine.resolution_roots(
             Some(pinned.snapshot.path.clone()),

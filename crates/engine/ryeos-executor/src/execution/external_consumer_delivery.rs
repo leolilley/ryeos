@@ -5,7 +5,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context as _, Result, ensure};
-use ryeos_app::operator_external_content::product_qualification::{
+use ryeos_app::external_content::product_qualification::{
     PreparedConsumerLane, PreparedRetainedConsumerVerifier,
 };
 use ryeos_external_execution::restoration_verifier_delivery::{

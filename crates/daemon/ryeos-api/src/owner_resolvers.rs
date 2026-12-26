@@ -83,7 +83,7 @@ fn bootstrap_operation(state: &AppState, id: &str) -> Result<RecordOwner, String
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::bootstrap_operation_key,
+        ryeos_app::runtime_snapshot::bootstrap_operation_key,
     )
 }
 
@@ -92,7 +92,7 @@ fn bootstrap_termination(state: &AppState, id: &str) -> Result<RecordOwner, Stri
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::bootstrap_termination_key,
+        ryeos_app::runtime_snapshot::bootstrap_termination_key,
     )
 }
 
@@ -101,7 +101,7 @@ fn snapshot_operation(state: &AppState, id: &str) -> Result<RecordOwner, String>
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::snapshot_operation_key,
+        ryeos_app::runtime_snapshot::snapshot_operation_key,
     )
 }
 
@@ -110,7 +110,7 @@ fn qualification_operation(state: &AppState, id: &str) -> Result<RecordOwner, St
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::qualification_operation_key,
+        ryeos_app::runtime_snapshot::qualification_operation_key,
     )
 }
 
@@ -119,14 +119,14 @@ fn qualification_termination(state: &AppState, id: &str) -> Result<RecordOwner, 
     operation_owner(
         state,
         id,
-        ryeos_app::operator_runtime_snapshot::qualification_termination_key,
+        ryeos_app::runtime_snapshot::qualification_termination_key,
     )
 }
 
 /// An upload stage, read by its id: the identity the key that opened it acts
 /// for.
 fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::operator_external_content::upload_stage_key(state, id).map_err(internal)? {
+    match ryeos_app::external_content::upload_stage_key(state, id).map_err(internal)? {
         Some(key) => producing_key(state, &key),
         None => Ok(RecordOwner::Absent),
     }
@@ -136,7 +136,7 @@ fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
 /// owns its coordinate acts for, for a local capture and a received product
 /// alike. A hash that names no product witness is absent.
 fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::operator_external_content::product_witness_key(state, hash)
+    match ryeos_app::external_content::product_witness_key(state, hash)
         .map_err(internal)?
     {
         Some(key) => producing_key(state, &key),
@@ -148,7 +148,7 @@ fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> 
 /// identity the key that owns it acts for. A hash that names no qualification
 /// is absent.
 fn qualification(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::operator_external_content::qualification_owner::qualification_owner_key(
+    match ryeos_app::external_content::qualification_owner::qualification_owner_key(
         state, hash,
     )
     .map_err(internal)?
@@ -183,7 +183,7 @@ fn testimony_issuer(state: &AppState, issuer: &str) -> Result<RecordOwner, Strin
 /// A retained binding, read by its hash: the identity the key that authorized
 /// it acts for.
 fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::operator_external_content::retained_binding_key(state, hash)
+    match ryeos_app::external_content::retained_binding_key(state, hash)
         .map_err(internal)?
     {
         Some(key) => producing_key(state, &key),

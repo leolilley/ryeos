@@ -3405,7 +3405,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's operator_external_content::candidate_program) runs after the parse, and its answer is carried by that check's own gate probe
+  not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_local_configured_operator in ryeos-app's external_content::candidate_program) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: external-execution/admit-product-program
   gap: none

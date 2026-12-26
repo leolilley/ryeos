@@ -17,7 +17,7 @@ use super::{
 };
 use crate::handler_context::HandlerContext;
 use crate::managed_external_content_operation::AcquisitionMode;
-use crate::operator_external_content::content_qualification::{
+use crate::external_content::content_qualification::{
     ContentQualificationLaunchRequest, prepare_source,
 };
 use crate::state::AppState;

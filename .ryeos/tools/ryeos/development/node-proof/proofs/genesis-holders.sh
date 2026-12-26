@@ -165,7 +165,7 @@ second_holder_differences() {
     printf '%s\t%s\t%s\t%s\n' sync/jobs/list g01_full refuse:operator_key_required \
         'ryeos-api handlers/sync_jobs_list.rs handle_for_operator: require_admitted_operator; deleted by AR-22c'
     printf '%s\t%s\t%s\t%s\n' external-content/stranded g01_full refuse:local_operator_required \
-        'ryeos-app operator_external_content/stranded.rs active_project_bindings: require_local_configured_operator; deleted by AR-22c'
+        'ryeos-app external_content/stranded.rs active_project_bindings: require_local_configured_operator; deleted by AR-22c'
     printf '%s\t%s\t%s\t%s\n' ui/ryeos-ui/node/machines g01_full refuse:service_refused/the_service_refused_the_request \
         'ryeos-ui handlers/ui_machines.rs handle_machines: seat_auth require_seat_caller; deleted by AR-22c'
     printf '%s\t%s\t%s\t%s\n' ui/sessions/list g01_full refuse:service_refused/the_service_refused_the_request \

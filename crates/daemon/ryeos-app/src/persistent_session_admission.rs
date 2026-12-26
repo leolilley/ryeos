@@ -1304,7 +1304,7 @@ impl VerifiedTrustedPooledSessionInputs {
                 selections.get(id) == Some(&product.selection),
                 "original product inputs differ from sealed selection"
             );
-            crate::operator_external_content::product_composition::verify_witness_projection(
+            crate::external_content::product_composition::verify_witness_projection(
                 &product.selection,
                 &product.witness,
             )?;
@@ -1933,7 +1933,7 @@ fn authenticate_original_selected_product(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     selection: &ryeos_state::external_content::products::composition::ResolvedExternalProductSelection,
 ) -> Result<OriginalSelectedProductInputs> {
-    use crate::operator_external_content::{
+    use crate::external_content::{
         product_composition, product_qualification, product_receipt,
     };
     selection.validate()?;

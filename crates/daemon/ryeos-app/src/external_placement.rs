@@ -2137,7 +2137,7 @@ fn require_current_runtime_content_qualification(
     // launch emitter judge it; the owner step below is what this node's
     // external-content checks still require of a named owner, and only narrows.
     if selected.remote_testimony.is_some() {
-        crate::operator_external_content::qualification_testimony::current_attester_grant(
+        crate::external_content::qualification_testimony::current_attester_grant(
             state,
             &selected.owner_principal,
         )?;
@@ -2150,7 +2150,7 @@ fn require_current_runtime_content_qualification(
     let current = match selected.remote_testimony.as_ref() {
         None => {
             let published =
-                crate::operator_external_content::content_qualification::load_current_qualified_content(
+                crate::external_content::content_qualification::load_current_qualified_content(
                     state,
                     &context,
                     &selected.owner_principal,
@@ -2168,7 +2168,7 @@ fn require_current_runtime_content_qualification(
             }
         }
         Some(_) => {
-            let remote = crate::operator_external_content::qualification_testimony::verify_current_remote_runtime_content_testimony(
+            let remote = crate::external_content::qualification_testimony::verify_current_remote_runtime_content_testimony(
                 state,
                 &context,
                 selected,
@@ -2268,7 +2268,7 @@ fn admit_current_runtime_qualification(
         .context("ordinary external execution lost its selected guest qualification")?;
     let (attestation_hash, evidence, remote_testimony) = if qualification.remote_testimony.is_some()
     {
-        let remote = crate::operator_external_content::qualification_testimony::verify_current_remote_runtime_testimony(
+        let remote = crate::external_content::qualification_testimony::verify_current_remote_runtime_testimony(
             state,
             qualification,
             &contract.guest_runtime_manifest_hash,
@@ -2282,7 +2282,7 @@ fn admit_current_runtime_qualification(
             }),
         )
     } else {
-        let witness = crate::operator_external_content::product_qualification::verify_current_external_runtime_qualification(
+        let witness = crate::external_content::product_qualification::verify_current_external_runtime_qualification(
             state,
             qualification,
             &contract.guest_runtime_manifest_hash,
@@ -2586,7 +2586,7 @@ fn verify_retained_runtime_content(
         .require::<ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy>()?
         .closure_limits()?;
     if retained.remote_testimony.is_some() {
-        return crate::operator_external_content::qualification_testimony::verify_retained_remote_content_testimony_guarded(
+        return crate::external_content::qualification_testimony::verify_retained_remote_content_testimony_guarded(
             state,
             &authority,
             &guard,
@@ -2630,7 +2630,7 @@ fn verify_retained_runtime_proof(
     let guard = authority.acquire_shared_guard()?;
     let product = match &retained.remote_testimony {
         None => {
-            crate::operator_external_content::product_qualification::verify_retained_qualification_guarded(
+            crate::external_content::product_qualification::verify_retained_qualification_guarded(
                 state,
                 &authority,
                 &guard,
@@ -2638,7 +2638,7 @@ fn verify_retained_runtime_proof(
                 &retained.proof,
                 &retained.owner_principal,
             )?;
-            crate::operator_external_content::product_receipt::load_product_source(
+            crate::external_content::product_receipt::load_product_source(
                 state,
                 &authority,
                 &guard,
@@ -2646,11 +2646,11 @@ fn verify_retained_runtime_proof(
                 &retained.owner_principal,
                 &retained.proof.evidence.product_witness_hash,
                 &retained.proof.evidence.witness_source,
-                crate::operator_external_content::product_receipt::ProductSourceVerification::Retained,
+                crate::external_content::product_receipt::ProductSourceVerification::Retained,
             )?
         }
         Some(remote) => {
-            crate::operator_external_content::qualification_testimony::verify_retained_remote_testimony_guarded(
+            crate::external_content::qualification_testimony::verify_retained_remote_testimony_guarded(
                 state,
                 &authority,
                 &guard,
@@ -2950,7 +2950,7 @@ pub(crate) fn preflight_external_qualification_program(
 /// repeat this check against the then-current signed binding.
 pub fn preflight_external_qualification_guest(
     state: &AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 ) -> Result<()> {
     preflight_external_qualification_program(
         state,
@@ -6524,7 +6524,7 @@ pub struct ExternalQualificationStart<'a> {
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     placement: String,
     deadline: lillux::time::MonotonicDeadline,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: Option<ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority>,
     // Original descriptors AND their same materialization holds survive the
     // one-use activation transfer, for the controller exclusion check at Ready.
@@ -6548,7 +6548,7 @@ impl ExternalQualificationStart<'_> {
     pub fn into_authenticated_ready_parts(
         self,
     ) -> (
-        crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+        crate::external_content::product_qualification::PreparedExternalQualificationRoot,
         ryeos_external_execution::guest_inputs::ExternalGuestInputExclusionWitness,
     ) {
         (self.root, self.original_guest_exclusion)
@@ -6632,7 +6632,7 @@ impl ExternalQualificationStart<'_> {
                 !self.deadline.has_elapsed(),
                 "external qualification startup deadline expired before first contact"
             );
-            let refreshed = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+            let refreshed = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
                 self.state,
                 &self.invocation,
                 &self.coordinate,
@@ -6757,7 +6757,7 @@ pub fn prepare_external_qualification_start<'a>(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<ExternalQualificationStart<'a>> {
     prepare_external_qualification_start_for_invocation(
@@ -6777,10 +6777,10 @@ pub fn prepare_external_qualification_start_for_invocation<'a>(
     coordinate: &ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
     qualification_operation_id: &str,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
-    root: crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     guest_inputs: ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<ExternalQualificationStart<'a>> {
-    let refreshed = crate::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+    let refreshed = crate::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
         state,
         invocation,
         coordinate,
@@ -6960,7 +6960,7 @@ pub fn prepare_external_qualification_start_for_invocation<'a>(
 
 fn validate_qualification_guest_input_authority(
     state: &AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     inputs: &ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority,
 ) -> Result<String> {
     use ryeos_external_execution_contract::{
@@ -8303,7 +8303,7 @@ fn require_current_contact_binding<'a>(
 struct QualificationActivationAdmission {
     state: AppState,
     root:
-        crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+        crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 }
 
 pub(crate) struct PreparedExternalPlacement {
@@ -8396,7 +8396,7 @@ impl PreparedExternalPlacement {
     pub(crate) fn claim_qualification(
         self,
         state: &AppState,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         binding: &RetainedExternalExecutionBinding,
     ) -> Result<ExternalPlacementContactDecision> {
         ensure!(

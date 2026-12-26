@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use ryeos_app::external_qualification_invocation::QualificationInvocation;
-use ryeos_app::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
 use ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority;
 use ryeos_external_execution_contract::{
     EXTERNAL_GUEST_INPUT_PROJECTION_SCHEMA, ExternalGuestInputProjection, GuestBaseSnapshotInput,
@@ -117,7 +117,7 @@ pub fn prepare_external_qualification_guest_for_invocation(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     private_parent: &lillux::PinnedDirectory,
 ) -> Result<PreparedExternalQualificationGuest> {
-    let root = ryeos_app::operator_external_content::product_qualification::prepare_external_qualification_root_for_invocation(
+    let root = ryeos_app::external_content::product_qualification::prepare_external_qualification_root_for_invocation(
         state,
         invocation,
         coordinate,

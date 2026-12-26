@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::product_receipt::{
+use ryeos_app::external_content::product_receipt::{
     ProductSourceVerification, load_product_source,
 };
 use ryeos_app::state::AppState;
@@ -159,7 +159,7 @@ pub async fn push_product(
             // The product is read under the key its witness names as owner;
             // whether this caller may push it was judged at the gate against
             // that record.
-            let owner = ryeos_app::operator_external_content::product_witness_key(
+            let owner = ryeos_app::external_content::product_witness_key(
                 &state,
                 &request.witness_hash,
             )?

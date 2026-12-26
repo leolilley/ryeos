@@ -178,7 +178,7 @@ pub enum ScopedProducerScenarioCommands {
         supervisor: IsolationAdmittedCommand,
         launcher: IsolationAdmittedCommand,
         probe_source: Arc<
-            crate::operator_external_content::product_qualification::CapturedMechanismProbeSource,
+            crate::external_content::product_qualification::CapturedMechanismProbeSource,
         >,
     },
 }
@@ -368,7 +368,7 @@ impl ScopedProducerLiveAuthority {
         scenario: &str,
         source: &ProductProducerRecipeSourceIdentity,
     ) -> Result<
-        &crate::operator_external_content::product_qualification::CapturedMechanismProbeSource,
+        &crate::external_content::product_qualification::CapturedMechanismProbeSource,
     > {
         let (retained_source, commands) = self
             .scenario_commands

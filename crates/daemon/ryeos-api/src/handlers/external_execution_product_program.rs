@@ -11,7 +11,7 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
-pub type Request = ryeos_app::operator_external_content::product_program::ProductProgramRequest;
+pub type Request = ryeos_app::external_content::product_program::ProductProgramRequest;
 
 pub const REQUIRED_CAP: &str = "ryeos.execute.service.external-execution/admit-product-program";
 
@@ -19,7 +19,7 @@ pub const REQUIRED_CAP: &str = "ryeos.execute.service.external-execution/admit-p
 /// same preparation and selection admission composition uses. The selections
 /// are admitted but nothing is imported, bound or published.
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let response = ryeos_app::operator_external_content::product_program::admit(
+    let response = ryeos_app::external_content::product_program::admit(
         state,
         ctx,
         req,

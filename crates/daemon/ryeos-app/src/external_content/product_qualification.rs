@@ -127,7 +127,7 @@ pub(super) struct CurrentBundleVerifierIdentity {
 /// facts that result names in a final guarded segment. Such a step can
 /// therefore make qualification fail, but cannot make it accept state that
 /// differs from what it names.
-pub(in crate::operator_external_content) fn with_state_guard<T>(
+pub(in crate::external_content) fn with_state_guard<T>(
     authority: &ryeos_state::PinnedStateAuthority,
     segment: impl FnOnce(&ryeos_state::CasMutationGuard) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -142,7 +142,7 @@ pub(in crate::operator_external_content) fn with_state_guard<T>(
 /// thread retains fork-sensitive descriptor authority, such as a CAS mutation
 /// guard. Process creation would refuse later anyway; refusing here names the
 /// owning phase instead of a composer or parser deep inside it.
-pub(in crate::operator_external_content) fn require_unguarded_resolution(
+pub(in crate::external_content) fn require_unguarded_resolution(
     phase: &str,
 ) -> anyhow::Result<()> {
     if lillux::current_thread_retains_fork_sensitive_descriptors()
@@ -169,29 +169,29 @@ pub struct MeasuredQualificationAuthority {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::operator_external_content) enum CurrentVerifierContent<'a> {
+pub(in crate::external_content) enum CurrentVerifierContent<'a> {
     Root(Option<&'a ResolvedExternalProductSelections>),
     Inherited(&'a ExternalContentRealizationSet),
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::operator_external_content) struct CurrentVerifierContext<'a> {
-    pub(in crate::operator_external_content) content: CurrentVerifierContent<'a>,
-    pub(in crate::operator_external_content) logical_project_root: Option<&'a std::path::Path>,
+pub(in crate::external_content) struct CurrentVerifierContext<'a> {
+    pub(in crate::external_content) content: CurrentVerifierContent<'a>,
+    pub(in crate::external_content) logical_project_root: Option<&'a std::path::Path>,
     /// Binding identity belongs to the authority sealed at verifier admission.
     /// A Bundle-owned executable can still have generation-scoped product
     /// bindings when its relationship Configs came from a pinned project.
-    pub(in crate::operator_external_content) binding_subject_authority:
+    pub(in crate::external_content) binding_subject_authority:
         Option<&'a ryeos_engine::contracts::SubjectResolutionAuthority>,
     /// Exact sealed launch request owning project and engine authority.
-    pub(in crate::operator_external_content) sealed_request:
+    pub(in crate::external_content) sealed_request:
         Option<&'a crate::thread_lifecycle::SealedRootExecutionRequest>,
-    pub(in crate::operator_external_content) project_context_resolver:
+    pub(in crate::external_content) project_context_resolver:
         Option<&'a dyn QualificationProjectContextResolver>,
     /// Fresh selected-slot launch has already passed normal dispatch
     /// preflight. Re-resolve current D1/D2 against that exact retained pinned
     /// admission rather than inventing a projectless context.
-    pub(in crate::operator_external_content) pinned_admission:
+    pub(in crate::external_content) pinned_admission:
         Option<&'a QualificationPinnedAdmissionContext<'a>>,
 }
 
@@ -306,7 +306,7 @@ pub fn finalize_pinned_qualification_launch(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let mut selected_resolution = admission.resolution_output().clone();
-    let retained = crate::operator_external_content::product_composition::
+    let retained = crate::external_content::product_composition::
         select_products_with_project_context_resolver(
             state,
             context,
@@ -1219,7 +1219,7 @@ fn worker_origin_holding(
     })
 }
 
-pub(in crate::operator_external_content) fn require_retained_consumer_content_closure(
+pub(in crate::external_content) fn require_retained_consumer_content_closure(
     authority: &ryeos_state::PinnedStateAuthority,
     guard: &ryeos_state::CasMutationGuard,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
@@ -1805,7 +1805,7 @@ impl PreparedBundleConsumerContentInputs {
         self.runtime_slot.as_ref()
     }
 
-    pub(in crate::operator_external_content) fn publication_mut(
+    pub(in crate::external_content) fn publication_mut(
         &mut self,
     ) -> anyhow::Result<&mut ryeos_state::PendingCasPublication> {
         self.publication
@@ -1860,7 +1860,7 @@ impl PreparedBundleConsumerContentInputs {
         Ok(Some(context))
     }
 
-    pub(in crate::operator_external_content) fn retained_identity(
+    pub(in crate::external_content) fn retained_identity(
         &self,
     ) -> anyhow::Result<ProductQualificationConsumerContentIdentity> {
         let context = self
@@ -1900,7 +1900,7 @@ impl PreparedBundleConsumerContentInputs {
         Ok(identity)
     }
 
-    pub(in crate::operator_external_content) fn into_publication(
+    pub(in crate::external_content) fn into_publication(
         self,
     ) -> anyhow::Result<ryeos_state::PendingCasPublication> {
         self.publication
@@ -2178,7 +2178,7 @@ pub(super) fn prepare_activated_bundle_consumer_content_inputs(
 ///
 /// The retained closure is checked in a guarded segment; current consumer
 /// preparation then runs unguarded because it resolves signed definitions.
-pub(in crate::operator_external_content) fn require_current_consumer_content_for_selection(
+pub(in crate::external_content) fn require_current_consumer_content_for_selection(
     state: &AppState,
     authority: &ryeos_state::PinnedStateAuthority,
     limits: ryeos_state::object_closure::ObjectClosureLimits,
@@ -2206,7 +2206,7 @@ pub(in crate::operator_external_content) fn require_current_consumer_content_for
 
 /// Which node issued the qualification being selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::operator_external_content) enum QualificationOrigin {
+pub(in crate::external_content) enum QualificationOrigin {
     /// This node issued it, so its retained consumer content lives in this
     /// node's CAS and must still be complete there.
     Local,
@@ -4670,7 +4670,7 @@ fn current_verifier_binding_subject_authority<'a>(
 /// excluded exclusive CAS owners, never ordinary publishers, and anything an
 /// exclusive owner removes or changes in the gap is refused by the caller's
 /// guarded re-read rather than accepted from this function's earlier view.
-pub(in crate::operator_external_content) fn resolve_current_bundle_verifier_identity_against_admitted(
+pub(in crate::external_content) fn resolve_current_bundle_verifier_identity_against_admitted(
     state: &AppState,
     authority: &ryeos_state::PinnedStateAuthority,
     context: &HandlerContext,
@@ -5352,7 +5352,7 @@ pub(crate) fn load_current_qualification_with_key(
 /// the verifier, and confines its own state reads to short guarded segments.
 /// `recheck_product` additionally re-reads the product fresh in the final
 /// segment, for callers that load it fresh themselves.
-pub(in crate::operator_external_content) fn verify_loaded_qualification_against_relationship(
+pub(in crate::external_content) fn verify_loaded_qualification_against_relationship(
     state: &AppState,
     context: &HandlerContext,
     authority: &ryeos_state::PinnedStateAuthority,
@@ -5663,7 +5663,7 @@ pub(crate) fn verify_current_external_runtime_qualification(
 /// Final guarded segment for read-only freshness checks whose resolution ran
 /// unguarded: the same qualification must still be the published, unexpired
 /// witness, and, when the caller relied on one, the same fresh product.
-pub(in crate::operator_external_content) fn require_qualification_still_current(
+pub(in crate::external_content) fn require_qualification_still_current(
     state: &AppState,
     authority: &ryeos_state::PinnedStateAuthority,
     limits: ryeos_state::object_closure::ObjectClosureLimits,

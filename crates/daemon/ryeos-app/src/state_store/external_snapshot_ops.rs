@@ -393,7 +393,7 @@ impl StateStore {
     pub(crate) fn reserve_consumer_qualification_termination(
         &self,
         intent: &ryeos_external_execution_contract::runtime_snapshot::RuntimeSnapshotQualificationTerminationIntent,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<
         runtime_db::runtime_snapshot_qualification_termination::QualificationTerminationRecord,
     > {
@@ -418,7 +418,7 @@ impl StateStore {
     pub(crate) fn claim_consumer_qualification_termination(
         &self,
         operation_id: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::runtime_snapshot_qualification_termination::QualificationTerminationClaim>
     {
         let _permit = self.acquire_write_permit()?;
@@ -573,7 +573,7 @@ impl StateStore {
         &self,
         intent: &ryeos_external_execution_contract::restored_runtime_measurement::RestoredVerifierAttemptIntent,
         input: crate::qualification_consumer_input::ConsumerInputRef<'_>,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::restored_verifier_attempt::RestoredVerifierAttemptRecord> {
         input.validate_attempt(intent)?;
         anyhow::ensure!(
@@ -620,7 +620,7 @@ impl StateStore {
     pub(crate) fn claim_consumer_verifier_attempt(
         &self,
         operation_id: &str,
-        admission: crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::restored_verifier_attempt::RestoredVerifierAttemptClaim> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {

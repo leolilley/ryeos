@@ -11,7 +11,7 @@ use ryeos_app::external_placement::{
     inspect_external_qualification_controller_transport,
 };
 use ryeos_app::external_qualification_invocation::QualificationInvocation;
-use ryeos_app::operator_external_content::product_qualification::PreparedExternalQualificationRoot;
+use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
 use ryeos_state::external_execution::ExecutionChannelBinding;
 
 use super::external_qualification_inputs::PreparedExternalQualificationGuest;

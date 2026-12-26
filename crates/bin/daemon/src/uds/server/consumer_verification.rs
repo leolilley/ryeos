@@ -46,7 +46,7 @@ pub(super) async fn inputs(
             ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy
         >()?.closure_limits()?;
         serde_json::to_value(
-            ryeos_app::operator_external_content::product_qualification::consumer_verification_inputs_for_callback(
+            ryeos_app::external_content::product_qualification::consumer_verification_inputs_for_callback(
                 &state, &token, &request.thread_id, &request.selection, limits,
             )?
         ).map_err(Into::into)
@@ -113,10 +113,10 @@ pub(super) async fn start(
         let limits = state.node_policy.require::<
             ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy
         >()?.closure_limits()?;
-        let prepared = ryeos_app::operator_external_content::product_qualification::prepare_retained_consumer_verifier_for_callback(
+        let prepared = ryeos_app::external_content::product_qualification::prepare_retained_consumer_verifier_for_callback(
             &state, &token, &request.coordinate, &request.qualification_operation_id, limits,
         )?;
-        use ryeos_app::operator_external_content::product_qualification::PreparedConsumerLane;
+        use ryeos_app::external_content::product_qualification::PreparedConsumerLane;
         let scratch_name = format!("consumer-delivery-{}", lillux::sha256_hex(&lillux::crypto::generate_random_bytes::<32>()));
         match prepared.lane() {
             PreparedConsumerLane::Worker { requirement } => {
@@ -142,10 +142,10 @@ pub(super) async fn start(
                 // Q does not consume or renew the later diagnostic contact timeout.
                 // The same live callback/root is rechecked after Q; its enclosing
                 // signed lifetime has continued to run throughout this blocking owner.
-                let prepared = ryeos_app::operator_external_content::product_qualification::prepare_retained_consumer_verifier_for_callback(
+                let prepared = ryeos_app::external_content::product_qualification::prepare_retained_consumer_verifier_for_callback(
                     &state, &token, &request.coordinate, &request.qualification_operation_id, limits,
                 )?;
-                let attempt = ryeos_app::operator_runtime_snapshot::prepare_consumer_verifier_attempt_for_callback(
+                let attempt = ryeos_app::runtime_snapshot::prepare_consumer_verifier_attempt_for_callback(
                     &state, &token, &prepared, &request.qualification_operation_id, limits,
                 )?;
                 let deadline = attempt.deadline();
@@ -156,7 +156,7 @@ pub(super) async fn start(
                     &state, &prepared, &input, scratch.owned_scratch_root()?, deadline,
                 )?;
                 let intent = attempt.bind_archive(&archive)?;
-                serde_json::to_value(ryeos_app::operator_runtime_snapshot::verify_consumer_qualification_occurrence_for_callback(
+                serde_json::to_value(ryeos_app::runtime_snapshot::verify_consumer_qualification_occurrence_for_callback(
                     &state, &token, &intent, (&input).into(), &archive, limits, deadline,
                 )?).map_err(Into::into)
             }
@@ -168,10 +168,10 @@ pub(super) async fn start(
                     request.record.as_bytes(),
                 )?;
                 ensure!(
-                    input == ryeos_app::operator_external_content::product_qualification::derive_probe_input_for_callback(&state, &prepared)?,
+                    input == ryeos_app::external_content::product_qualification::derive_probe_input_for_callback(&state, &prepared)?,
                     "probe START input differs from the daemon-derived record"
                 );
-                let attempt = ryeos_app::operator_runtime_snapshot::prepare_consumer_verifier_attempt_for_callback(
+                let attempt = ryeos_app::runtime_snapshot::prepare_consumer_verifier_attempt_for_callback(
                     &state, &token, &prepared, &request.qualification_operation_id, limits,
                 )?;
                 let deadline = attempt.deadline();
@@ -182,7 +182,7 @@ pub(super) async fn start(
                     &prepared, &input, scratch.owned_scratch_root()?, deadline,
                 )?;
                 let intent = attempt.bind_archive(&archive)?;
-                serde_json::to_value(ryeos_app::operator_runtime_snapshot::verify_consumer_qualification_occurrence_for_callback(
+                serde_json::to_value(ryeos_app::runtime_snapshot::verify_consumer_qualification_occurrence_for_callback(
                     &state, &token, &intent, (&input).into(), &archive, limits, deadline,
                 )?).map_err(Into::into)
             }
@@ -208,7 +208,7 @@ pub(super) async fn settle(
         let limits = state.node_policy.require::<
             ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy
         >()?.closure_limits()?;
-        serde_json::to_value(ryeos_app::operator_runtime_snapshot::terminate_consumer_qualification_occurrence_for_callback(
+        serde_json::to_value(ryeos_app::runtime_snapshot::terminate_consumer_qualification_occurrence_for_callback(
             &state, &token, &request.coordinate, &request.qualification_operation_id, limits,
         )?).map_err(Into::into)
     }).await.map_err(|error| anyhow::anyhow!("consumer termination owner did not settle: {error}"))?
@@ -250,14 +250,14 @@ pub(super) async fn observe(
             .closure_limits()?;
         if let Some(selection) = &request.transcript_chunk {
             return serde_json::to_value(
-                ryeos_app::operator_runtime_snapshot::observe_consumer_worker_transcript_chunk_for_callback(
+                ryeos_app::runtime_snapshot::observe_consumer_worker_transcript_chunk_for_callback(
                     &state, &token, &request.coordinate, &request.qualification_operation_id,
                     selection, limits,
                 )?
             ).map_err(Into::into);
         }
         serde_json::to_value(
-            ryeos_app::operator_runtime_snapshot::observe_consumer_verifier_attempt_for_callback(
+            ryeos_app::runtime_snapshot::observe_consumer_verifier_attempt_for_callback(
                 &state,
                 &token,
                 &request.coordinate,

@@ -159,7 +159,7 @@ pub struct PreparedProductQualificationLaunch {
 }
 
 impl PreparedProductQualificationLaunch {
-    pub(in crate::operator_external_content) fn consumer_publication_mut(
+    pub(in crate::external_content) fn consumer_publication_mut(
         &mut self,
     ) -> Result<&mut ryeos_state::PendingCasPublication> {
         match (&mut self.consumer_content, &mut self.probe_publication) {

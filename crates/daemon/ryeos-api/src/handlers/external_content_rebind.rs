@@ -11,8 +11,8 @@ use serde_json::Value;
 use super::external_content_bind::{ConsumerPreparation, prepare_consumer};
 use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::operator_external_content::BindConsumerKind;
-use ryeos_app::operator_external_content::rebind::{BindingsRequest, RebindRequest};
+use ryeos_app::external_content::BindConsumerKind;
+use ryeos_app::external_content::rebind::{BindingsRequest, RebindRequest};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
@@ -27,7 +27,7 @@ pub async fn bindings(
     if req.consumer_kind == BindConsumerKind::ProjectProduct {
         let inventory_state = Arc::clone(&state);
         let response = tokio::task::spawn_blocking(move || {
-            ryeos_app::operator_external_content::rebind::project_inventory(
+            ryeos_app::external_content::rebind::project_inventory(
                 &inventory_state,
                 &ctx,
                 &req,
@@ -59,7 +59,7 @@ pub async fn bindings(
     .await?;
     let inventory_state = Arc::clone(&state);
     let response = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_external_content::rebind::inventory(
+        ryeos_app::external_content::rebind::inventory(
             &inventory_state,
             &ctx,
             &req,
@@ -83,7 +83,7 @@ pub async fn rebind(
     let prior_context = ctx.clone();
     let prior_request = req.clone();
     let prior = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_external_content::rebind::prior_binding(
+        ryeos_app::external_content::rebind::prior_binding(
             &prior_state,
             &prior_context,
             &prior_request,
@@ -105,7 +105,7 @@ pub async fn rebind(
         },
     )
     .await?;
-    let response = ryeos_app::operator_external_content::rebind::rebind(
+    let response = ryeos_app::external_content::rebind::rebind(
         state,
         ctx,
         req,

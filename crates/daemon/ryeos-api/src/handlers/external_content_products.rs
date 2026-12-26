@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub type Request = ryeos_app::operator_external_content::products::ProductRequest;
+pub type Request = ryeos_app::external_content::products::ProductRequest;
 
 /// The caller selects retained authority, never bytes, a path, or a contact
 /// budget. The installed producer binding supplies all provider authority.
@@ -73,7 +73,7 @@ enum BootstrapSourceRequest {
 }
 
 impl From<BootstrapSourceRequest>
-    for ryeos_app::operator_runtime_snapshot::SnapshotBootstrapSource
+    for ryeos_app::runtime_snapshot::SnapshotBootstrapSource
 {
     fn from(source: BootstrapSourceRequest) -> Self {
         match source {
@@ -101,8 +101,8 @@ impl From<BootstrapSourceRequest>
 fn captured_source_occurrence(
     bootstrap_operation_id: Option<String>,
     source_occurrence_id: Option<String>,
-) -> Result<ryeos_app::operator_runtime_snapshot::CapturedSourceOccurrence> {
-    use ryeos_app::operator_runtime_snapshot::CapturedSourceOccurrence;
+) -> Result<ryeos_app::runtime_snapshot::CapturedSourceOccurrence> {
+    use ryeos_app::runtime_snapshot::CapturedSourceOccurrence;
     match (bootstrap_operation_id, source_occurrence_id) {
         (Some(bootstrap_operation_id), None) => Ok(CapturedSourceOccurrence::Bootstrap {
             bootstrap_operation_id,
@@ -125,10 +125,10 @@ pub async fn bootstrap_runtime_source(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::bootstrap_source(
+        ryeos_app::runtime_snapshot::bootstrap_source(
             &state,
             &ctx,
-            ryeos_app::operator_runtime_snapshot::SnapshotBootstrapRequest {
+            ryeos_app::runtime_snapshot::SnapshotBootstrapRequest {
                 binding_id: req.binding_id,
                 source: req.source.into(),
                 maximum_lifetime_seconds: req.maximum_lifetime_seconds,
@@ -146,7 +146,7 @@ pub async fn get_bootstrap_runtime_source(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_bootstrap_source(&state, &req.operation_id)?,
+        ryeos_app::runtime_snapshot::get_bootstrap_source(&state, &req.operation_id)?,
     )?)
 }
 
@@ -156,7 +156,7 @@ pub async fn observe_bootstrap_runtime_source(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_bootstrap_source(&state, &req.operation_id)
+        ryeos_app::runtime_snapshot::observe_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap readiness join failed: {error}"))??;
@@ -169,7 +169,7 @@ pub async fn terminate_bootstrap_runtime_source(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::terminate_bootstrap_source(&state, &req.operation_id)
+        ryeos_app::runtime_snapshot::terminate_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap termination join failed: {error}"))??;
@@ -182,7 +182,7 @@ pub async fn get_bootstrap_runtime_source_termination(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_bootstrap_source_termination(
+        ryeos_app::runtime_snapshot::get_bootstrap_source_termination(
             &state,
             &req.operation_id,
         )?,
@@ -243,7 +243,7 @@ pub async fn create_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::create_qualification_occurrence(
+        ryeos_app::runtime_snapshot::create_qualification_occurrence(
             &state,
             &ctx,
             &req.qualification_binding_id,
@@ -261,7 +261,7 @@ pub async fn verify_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::verify_qualification_occurrence(
+        ryeos_app::runtime_snapshot::verify_qualification_occurrence(
             &state,
             &req.qualification_operation_id,
         )
@@ -277,7 +277,7 @@ pub async fn observe_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_qualification_occurrence(
+        ryeos_app::runtime_snapshot::observe_qualification_occurrence(
             &state,
             &req.qualification_operation_id,
         )
@@ -293,7 +293,7 @@ pub async fn terminate_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::terminate_qualification_occurrence(
+        ryeos_app::runtime_snapshot::terminate_qualification_occurrence(
             &state,
             &req.qualification_operation_id,
         )
@@ -309,7 +309,7 @@ pub async fn get_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_qualification_operation(
+        ryeos_app::runtime_snapshot::get_qualification_operation(
             &state,
             &req.operation_id,
         )?,
@@ -322,7 +322,7 @@ pub async fn get_runtime_snapshot_qualification_termination(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_qualification_termination(
+        ryeos_app::runtime_snapshot::get_qualification_termination(
             &state,
             &req.operation_id,
         )?,
@@ -335,7 +335,7 @@ pub async fn get_runtime_snapshot(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_operation(&state, &req.operation_id)?,
+        ryeos_app::runtime_snapshot::get_operation(&state, &req.operation_id)?,
     )?)
 }
 
@@ -345,7 +345,7 @@ pub async fn observe_runtime_snapshot_readiness(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let observed = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_readiness(&state, &req.operation_id)
+        ryeos_app::runtime_snapshot::observe_readiness(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("runtime snapshot readiness join failed: {error}"))??;
@@ -358,7 +358,7 @@ pub async fn continue_runtime_snapshot_create(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::continue_staged_create(&state, &req.operation_id)
+        ryeos_app::runtime_snapshot::continue_staged_create(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("snapshot create continuation join failed: {error}"))??;
@@ -371,7 +371,7 @@ pub async fn produce_runtime_snapshot(
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        let ceiling = ryeos_app::operator_runtime_snapshot::staging_source_ceiling(&state, &req.binding_id)?;
+        let ceiling = ryeos_app::runtime_snapshot::staging_source_ceiling(&state, &req.binding_id)?;
         let stage = state.state_store.begin_runtime_snapshot_stage()?;
         let (staged_identity, staged_root, source) = match req.source {
             RuntimeSnapshotSourceRequest::CapturedProduct {
@@ -390,7 +390,7 @@ pub async fn produce_runtime_snapshot(
                 (
                     staged.identity().clone(),
                     staged.root().try_clone()?,
-                    ryeos_app::operator_runtime_snapshot::SnapshotProductionSource::CapturedProduct {
+                    ryeos_app::runtime_snapshot::SnapshotProductionSource::CapturedProduct {
                         witness_hash,
                         source: witness_source,
                         occurrence,
@@ -412,7 +412,7 @@ pub async fn produce_runtime_snapshot(
                 (
                     staged.identity().clone(),
                     staged.root().try_clone()?,
-                    ryeos_app::operator_runtime_snapshot::SnapshotProductionSource::BundleMaterialization {
+                    ryeos_app::runtime_snapshot::SnapshotProductionSource::BundleMaterialization {
                         materialization_binding_id,
                         coordinate_digest,
                         attestation_hash,
@@ -421,10 +421,10 @@ pub async fn produce_runtime_snapshot(
                 )
             }
         };
-        let result = ryeos_app::operator_runtime_snapshot::produce(
+        let result = ryeos_app::runtime_snapshot::produce(
             &state,
             &ctx,
-            ryeos_app::operator_runtime_snapshot::SnapshotProductionRequest {
+            ryeos_app::runtime_snapshot::SnapshotProductionRequest {
                 binding_id: req.binding_id,
                 source,
                 staged_identity,
@@ -440,28 +440,28 @@ pub async fn produce_runtime_snapshot(
 
 pub async fn capture(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::capture(state, req).await?,
+        ryeos_app::external_content::products::capture(state, req).await?,
     )?)
 }
 
 pub async fn get(
-    req: ryeos_app::operator_external_content::products::ProductReadRequest,
+    req: ryeos_app::external_content::products::ProductReadRequest,
     _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::get(state, req).await?,
+        ryeos_app::external_content::products::get(state, req).await?,
     )?)
 }
 
 pub async fn qualify(
-    req: ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest,
+    req: ryeos_app::external_content::product_qualification::ProductQualificationRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let project_context_resolver = super::qualification_project_context::resolver(state.as_ref());
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::product_qualification::qualify_with_project_context_resolver(
+        ryeos_app::external_content::product_qualification::qualify_with_project_context_resolver(
             state,
             ctx,
             req,
@@ -472,29 +472,29 @@ pub async fn qualify(
 }
 
 pub async fn derive_consumer_qualification_context(
-    req: ryeos_app::operator_external_content::consumer_qualification_context::QualificationContextDerivation,
+    req: ryeos_app::external_content::consumer_qualification_context::QualificationContextDerivation,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::operator_external_content::consumer_qualification_context::derive_any(
+    ryeos_app::external_content::consumer_qualification_context::derive_any(
         state, ctx, req,
     )
     .await
 }
 
 pub async fn qualify_content(
-    req: ryeos_app::operator_external_content::content_qualification::ContentQualificationProofRequest,
+    req: ryeos_app::external_content::content_qualification::ContentQualificationProofRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::content_qualification::qualify(state, ctx, req)
+        ryeos_app::external_content::content_qualification::qualify(state, ctx, req)
             .await?,
     )?)
 }
 
 pub async fn compose(
-    req: ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest,
+    req: ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
@@ -525,7 +525,7 @@ pub async fn compose(
     .await
     .map_err(|error| anyhow::anyhow!("product consumer preparation failed: {error}"))??;
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::product_composition::compose_selected_products(
+        ryeos_app::external_content::product_composition::compose_selected_products(
             state,
             ctx,
             req,
@@ -810,7 +810,7 @@ pub const COMPOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 
 #[cfg(test)]
 mod tests {
-    use ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest;
+    use ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest;
     use ryeos_engine::contracts::SubjectResolutionAuthority;
     use serde_json::json;
 

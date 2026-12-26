@@ -12,8 +12,8 @@ use ryeos_external_execution_contract::restored_runtime_measurement::ConsumerVer
 use ryeos_state::external_content::products::qualification::ProductQualificationPolicySource;
 use ryeos_state::external_content::qualification_purpose::QualificationLaunchPurpose;
 
-use crate::operator_external_content::product_qualification::launch::require_invocation_lane;
-use crate::operator_external_content::qualification_launch::PreparedQualificationLaunch;
+use crate::external_content::product_qualification::launch::require_invocation_lane;
+use crate::external_content::qualification_launch::PreparedQualificationLaunch;
 use crate::thread_lifecycle::RootExecutionAdmission;
 
 /// The remote scenario a launch will consume and the verifier item it runs.

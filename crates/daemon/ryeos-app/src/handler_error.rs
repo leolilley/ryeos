@@ -206,7 +206,7 @@ pub fn principal_vault_unavailable_error(error: &crate::vault::VaultReadError) -
 /// testimony: 409 because the request is well formed and conflicts with the
 /// testimony the node holds; only a different selection cures it.
 pub fn selected_qualification_handler_error(
-    refusal: &crate::operator_external_content::qualification_testimony::SelectedQualificationRefused,
+    refusal: &crate::external_content::qualification_testimony::SelectedQualificationRefused,
 ) -> HandlerError {
     HandlerError::Structured {
         code: refusal.code().to_owned(),
@@ -268,7 +268,7 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
         return Some(missing.handler_error());
     }
     if let Some(refused) =
-        error.downcast_ref::<crate::operator_external_content::rebind::RebindRefused>()
+        error.downcast_ref::<crate::external_content::rebind::RebindRefused>()
     {
         return Some(refused.handler_error());
     }
@@ -278,12 +278,12 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
         return Some(delegation_handler_error(refusal));
     }
     if let Some(refused) = error
-        .downcast_ref::<crate::operator_external_content::qualification_testimony::SelectedQualificationRefused>()
+        .downcast_ref::<crate::external_content::qualification_testimony::SelectedQualificationRefused>()
     {
         return Some(selected_qualification_handler_error(refused));
     }
     if let Some(immutable) = error
-        .downcast_ref::<crate::operator_external_content::qualification_testimony::AcceptedTestimonyImmutable>()
+        .downcast_ref::<crate::external_content::qualification_testimony::AcceptedTestimonyImmutable>()
     {
         return Some(HandlerError::Structured {
             code: immutable.code().to_owned(),
@@ -499,7 +499,7 @@ mod project_shadow_tests {
     #[test]
     fn selected_qualification_refusal_maps_to_409_non_retryable() {
         let refusal = anyhow::Error::new(
-            crate::operator_external_content::qualification_testimony::SelectedQualificationRefused::new(
+            crate::external_content::qualification_testimony::SelectedQualificationRefused::new(
                 "remote product testimony differs from the selected qualification",
             ),
         )

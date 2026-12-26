@@ -6,7 +6,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use ryeos_api::handlers::external_content_import;
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::{ImportRequest, RetainedBindingImportRequest};
+use ryeos_app::external_content::{ImportRequest, RetainedBindingImportRequest};
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::external_content::{
@@ -480,16 +480,16 @@ async fn bind_through_managed_activation_owner(
             ],
         };
     let state = Arc::new(state);
-    let binding = ryeos_app::operator_external_content::bind_managed_activation_component(
+    let binding = ryeos_app::external_content::bind_managed_activation_component(
         Arc::clone(&state),
         operator.fingerprint().to_owned(),
         &activation,
-        ryeos_app::operator_external_content::BindRequest {
+        ryeos_app::external_content::BindRequest {
             staging_id,
             request_digest,
             manifest_hash: manifest_hash.clone(),
             consumer_ref: Some("tool:test/source".to_owned()),
-            consumer_kind: ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+            consumer_kind: ryeos_app::external_content::BindConsumerKind::InstalledBundle,
             project_identity: None,
             project_snapshot_hash: None,
             project_path: None,
@@ -785,10 +785,10 @@ async fn exact_binding_reuse_preserves_manifest_and_independent_durable_stage() 
         let binding =
             ExternalContentBinding::from_value(&cas.get_object(&binding_hash).unwrap().unwrap())
                 .unwrap();
-        ryeos_app::operator_external_content::release(
+        ryeos_app::external_content::release(
             Arc::clone(&state),
             context.clone(),
-            ryeos_app::operator_external_content::ReleaseRequest {
+            ryeos_app::external_content::ReleaseRequest {
                 binding_subject_id: binding.binding_subject_id,
             },
         )
@@ -972,10 +972,10 @@ async fn release_refuses_a_binding_namespace_at_another_epoch() {
     )
     .unwrap();
     let release = || {
-        ryeos_app::operator_external_content::release(
+        ryeos_app::external_content::release(
             Arc::clone(&state),
             context.clone(),
-            ryeos_app::operator_external_content::ReleaseRequest {
+            ryeos_app::external_content::ReleaseRequest {
                 binding_subject_id: binding.binding_subject_id.clone(),
             },
         )
@@ -1037,7 +1037,7 @@ fn project_consumer(manifest_hash: &str) -> ryeos_engine::resolution::Resolution
 
 fn project_bindings_request(
     project: &ryeos_state::project_identity::ProjectIdentity,
-) -> ryeos_app::operator_external_content::rebind::BindingsRequest {
+) -> ryeos_app::external_content::rebind::BindingsRequest {
     serde_json::from_value(json!({
         "consumer_kind": "project_product",
         "project_identity": project.to_string(),
@@ -1051,7 +1051,7 @@ fn project_bindings_request(
 fn rebind_request(
     prior_binding_hash: &str,
     snapshot_hash: &str,
-) -> ryeos_app::operator_external_content::rebind::RebindRequest {
+) -> ryeos_app::external_content::rebind::RebindRequest {
     serde_json::from_value(json!({
         "prior_binding_hash": prior_binding_hash,
         "project_snapshot_hash": snapshot_hash,
@@ -1071,7 +1071,7 @@ fn rebind_request(
 #[test]
 fn project_bindings_list_one_current_binding_per_project() {
     ryeos_engine::skip_without_live_bundles!();
-    use ryeos_app::operator_external_content::rebind::project_inventory;
+    use ryeos_app::external_content::rebind::project_inventory;
 
     let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =
         fixture_on(false, test_state::build_test_state_with_bundles());
@@ -1114,7 +1114,7 @@ fn project_bindings_list_one_current_binding_per_project() {
 
 #[test]
 fn rebind_refuses_a_project_product_binding_as_not_generation_scoped() {
-    use ryeos_app::operator_external_content::rebind::{RebindRefused, prior_binding};
+    use ryeos_app::external_content::rebind::{RebindRefused, prior_binding};
 
     let (_tmp, _store_owner, state, context, source_binding_hash, _manifest_hash) = fixture(false);
     let bound = publish_binding_for_consumer(
@@ -1134,7 +1134,7 @@ fn rebind_refuses_a_project_product_binding_as_not_generation_scoped() {
 
 #[test]
 fn rebind_refuses_an_installed_bundle_binding_as_not_generation_scoped() {
-    use ryeos_app::operator_external_content::rebind::{RebindRefused, prior_binding};
+    use ryeos_app::external_content::rebind::{RebindRefused, prior_binding};
 
     let (_tmp, _store_owner, state, context, source_binding_hash, _manifest_hash) = fixture(false);
     let error = prior_binding(

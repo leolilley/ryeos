@@ -249,7 +249,7 @@ fn a_session_pinned_by_a_key_the_record_adds_is_listed_with_both_cures_then_refu
 fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
     let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
     let binding = plant_binding(&state, &signer, "tool:test/signer");
-    ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+    ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
         .expect("the key holds the capability the binding was written under");
 
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
@@ -259,7 +259,7 @@ fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
         "ryeos.execute.service.external-content/bindings",
     );
     let refused =
-        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+        ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
             .expect_err("the capability was withdrawn");
     let message = format!("{refused:#}");
     assert!(message.contains(&binding.binding_id), "{message}");
@@ -274,7 +274,7 @@ fn a_binding_over_another_identitys_records_stops_when_the_grant_is_narrowed() {
     let (_tmp, _owner, state, signer, _added) = node_with_signer_and_added_key();
     let other = format!("pid:v1:{}", "7".repeat(64));
     let binding = plant_binding_over(&state, &signer, "tool:test/signer", vec![Some(other)]);
-    ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+    ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
         .expect("scope any reaches another identity's records");
 
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
@@ -285,7 +285,7 @@ fn a_binding_over_another_identitys_records_stops_when_the_grant_is_narrowed() {
         ryeos_node_runtime::grant_body::GrantScope::Own,
     );
     let refused =
-        ryeos_app::operator_external_content::require_current_binding_authorizer(&state, &binding)
+        ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
             .expect_err("scope own no longer reaches the other identity's records");
     assert!(
         format!("{refused:#}").contains(&binding.binding_id),

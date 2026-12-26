@@ -21,7 +21,7 @@ use ryeos_state::external_content::products::producer_recipe::{
 };
 use ryeos_state::external_content::qualification_execution::QualificationExecutionPurposeView;
 
-use crate::operator_external_content::product_qualification::{
+use crate::external_content::product_qualification::{
     CurrentBundleProducerRecipe, resolve_current_bundle_producer_recipe_for_purpose,
 };
 use crate::scoped_producer_authority::{
@@ -88,7 +88,7 @@ pub fn start_scoped_producer(
     // before consuming its live process authority. A validated view is data,
     // and cannot supply a different purpose or producer input for this owner.
     ensure!(
-        crate::operator_external_content::product_qualification::admitted_root_producer_stdin(
+        crate::external_content::product_qualification::admitted_root_producer_stdin(
             state,
             &key.root_thread_id,
             purpose,

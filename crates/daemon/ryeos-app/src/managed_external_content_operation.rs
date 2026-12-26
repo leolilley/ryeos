@@ -541,7 +541,7 @@ fn join_current_runtime_content_record(
     )?;
     let authority = state.state_store.pinned_state_authority()?;
     let cas = authority.cas_store()?;
-    let (binding_hash, binding) = crate::operator_external_content::active_binding_from_store(
+    let (binding_hash, binding) = crate::external_content::active_binding_from_store(
         &state.state_store,
         &cas,
         &component.expected_manifest_hash,
@@ -549,7 +549,7 @@ fn join_current_runtime_content_record(
         state.identity.fingerprint(),
     )?
     .ok_or_else(|| anyhow::anyhow!("runtime activation component has no current active binding"))?;
-    crate::operator_external_content::require_current_binding_authorizer(state, &binding)?;
+    crate::external_content::require_current_binding_authorizer(state, &binding)?;
     if binding_hash != component_receipt.binding_hash {
         bail!("runtime activation receipt does not name the current active binding");
     }

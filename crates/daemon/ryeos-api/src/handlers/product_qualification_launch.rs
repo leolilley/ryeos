@@ -9,7 +9,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::operator_external_content::qualification_launch::{
+use ryeos_app::external_content::qualification_launch::{
     PreparedQualificationLaunch, QualificationLaunchSourceRequest,
 };
 use ryeos_app::state::AppState;
@@ -31,7 +31,7 @@ use crate::routes::response_modes::execute_mode::{
 };
 
 pub type Request =
-    ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationLaunchRequest;
+    ryeos_app::external_content::product_qualification::launch::ProductQualificationLaunchRequest;
 
 const REQUIRED_CAP: &str = "ryeos.execute.service.external-content/launch-product-qualification";
 const CONTENT_REQUIRED_CAP: &str =
@@ -541,7 +541,7 @@ async fn handle_source(
                 "content qualification cannot use product pinned finalization".into(),
             ));
         };
-        ryeos_app::operator_external_content::product_qualification::finalize_pinned_qualification_launch(
+        ryeos_app::external_content::product_qualification::finalize_pinned_qualification_launch(
             &state,
             &ctx,
             product,
@@ -582,7 +582,7 @@ async fn handle_source(
         admitted
     };
     let producer_recipe_sources =
-        ryeos_app::operator_external_content::product_qualification::
+        ryeos_app::external_content::product_qualification::
             resolve_current_bundle_producer_recipes_for_policy(
                 &state,
                 prepared.policy_source(),
@@ -799,7 +799,7 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     availability: ServiceAvailability::DaemonOnly,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
-            let req: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
+            let req: ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
             handle_source(
                 QualificationLaunchSourceRequest::ActivatedContent(req),
                 ctx,
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn content_launch_has_distinct_authority_and_no_product_coordinate_alias() {
-        use ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest;
+        use ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest;
         assert_ne!(DESCRIPTOR.service_ref, CONTENT_DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, CONTENT_DESCRIPTOR.endpoint);
         let coordinates = json!({

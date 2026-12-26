@@ -369,10 +369,10 @@ async fn compose_pinned_release_consumer(
     selections: Vec<ryeos_state::external_content::products::composition::ProductSelection>,
     maximum_bytes: u64,
 ) -> anyhow::Result<()> {
-    let composition = ryeos_app::operator_external_content::product_composition::ComposeRetainedProductsRequest {
+    let composition = ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest {
         consumer_ref,
         project_context: Some(
-            ryeos_app::operator_external_content::product_composition::ProductCompositionProjectContext {
+            ryeos_app::external_content::product_composition::ProductCompositionProjectContext {
                 snapshot_hash,
             },
         ),
@@ -402,7 +402,7 @@ async fn compose_pinned_release_consumer(
     })
     .await
     .context("pinned release product composition worker stopped")??;
-    ryeos_app::operator_external_content::product_composition::compose_selected_products(
+    ryeos_app::external_content::product_composition::compose_selected_products(
         state,
         context,
         composition,
@@ -937,7 +937,7 @@ pub(crate) async fn execute_protected_qualification(
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name,
             consumer_invocation: None,
-            project_context: Some(ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash, project_path: None }),
+            project_context: Some(ryeos_app::external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash, project_path: None }),
             auxiliary_product_selections,
         },
         context,
@@ -1202,10 +1202,10 @@ pub(crate) fn accept_dispatch_products(
         .state_store
         .admitted_launch_capsule(thread_id)?
         .context("release producer has no admitted launch capsule")?;
-    let accepted = ryeos_app::operator_external_content::product_build::accept_terminal(
+    let accepted = ryeos_app::external_content::product_build::accept_terminal(
         state, &capsule, thread_id, &guard,
     )?;
-    ryeos_app::operator_external_content::product_build::verify_current(
+    ryeos_app::external_content::product_build::verify_current(
         state,
         &guard,
         &accepted.to_value()?,
@@ -1223,13 +1223,13 @@ pub(crate) async fn publish_qualification(
     verifier_chain_root_id: String,
     verifier_thread_id: String,
 ) -> anyhow::Result<
-    ryeos_app::operator_external_content::product_qualification::ProductQualificationResponse,
+    ryeos_app::external_content::product_qualification::ProductQualificationResponse,
 > {
     let project_context_resolver = super::qualification_project_context::resolver(state.as_ref());
-    ryeos_app::operator_external_content::product_qualification::qualify_with_project_context_resolver(
+    ryeos_app::external_content::product_qualification::qualify_with_project_context_resolver(
         state,
         context,
-        ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+        ryeos_app::external_content::product_qualification::ProductQualificationRequest {
             witness_hash,
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name,
@@ -1371,7 +1371,7 @@ mod tests {
             witness_source: ProductWitnessSource::LocalCapture {},
             relationship_name: "missing_qualification_relationship".to_owned(),
             consumer_invocation: None,
-            project_context: Some(ryeos_app::operator_external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash: snapshot_hash.clone(), project_path: None }),
+            project_context: Some(ryeos_app::external_content::product_qualification::launch::ProductQualificationProjectContext { snapshot_hash: snapshot_hash.clone(), project_path: None }),
             auxiliary_product_selections: Vec::new(),
         };
         let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();

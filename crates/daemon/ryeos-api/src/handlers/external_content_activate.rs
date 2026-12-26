@@ -69,7 +69,7 @@ struct ActivationDirectories {
 #[derive(Debug)]
 struct ImportedComponent {
     component_id: String,
-    import: ryeos_app::operator_external_content::ImportResponse,
+    import: ryeos_app::external_content::ImportResponse,
 }
 
 #[derive(Clone, Copy)]
@@ -705,7 +705,7 @@ fn completed_activation_receipt_is_reusable(
             activation.document.consumer_ref.clone(),
             activation.publisher_fingerprint.clone(),
         )?;
-        let Some((_, binding)) = ryeos_app::operator_external_content::active_binding_from_store(
+        let Some((_, binding)) = ryeos_app::external_content::active_binding_from_store(
             authority.state_store,
             &cas,
             &component.expected_manifest_hash,
@@ -884,7 +884,7 @@ fn current_activation_binding(
     if cas.get_object(manifest_hash)?.is_none() {
         return Ok(None);
     }
-    ryeos_app::operator_external_content::active_binding_from_store(
+    ryeos_app::external_content::active_binding_from_store(
         state_store,
         cas,
         manifest_hash,
@@ -969,17 +969,17 @@ async fn run_attempt(
 
     let mut receipts = Vec::with_capacity(imported.len());
     for imported in imported {
-        let binding = ryeos_app::operator_external_content::bind_managed_activation_component(
+        let binding = ryeos_app::external_content::bind_managed_activation_component(
             Arc::clone(&state),
             operation.operator_fingerprint.clone(),
             activation,
-            ryeos_app::operator_external_content::BindRequest {
+            ryeos_app::external_content::BindRequest {
                 staging_id: imported.import.staging_id,
                 request_digest: imported.import.request_digest,
                 manifest_hash: imported.import.manifest_hash,
                 consumer_ref: Some(activation.document.consumer_ref.clone()),
                 consumer_kind:
-                    ryeos_app::operator_external_content::BindConsumerKind::InstalledBundle,
+                    ryeos_app::external_content::BindConsumerKind::InstalledBundle,
                 project_identity: None,
                 project_snapshot_hash: None,
                 project_path: None,
@@ -1054,7 +1054,7 @@ fn acquire_and_import(
     }
     let mut imported = Vec::with_capacity(activation.components.len());
     for component in &activation.components {
-        let response = ryeos_app::operator_external_content::import_managed_activation_component(
+        let response = ryeos_app::external_content::import_managed_activation_component(
             state,
             &operation.operator_fingerprint,
             activation,

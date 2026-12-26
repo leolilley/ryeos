@@ -58,7 +58,7 @@ len64	crates/daemon/ryeos-app/src/execution_history_reset/creation_evidence.rs	1
 len64	crates/daemon/ryeos-app/src/external_placement.rs	1
 len64	crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs	1
 len64	crates/daemon/ryeos-app/src/offline_native.rs	1
-len64	crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs	1
+len64	crates/daemon/ryeos-app/src/runtime_snapshot.rs	1
 len64	crates/daemon/ryeos-app/src/persistent_session.rs	1
 len64	crates/daemon/ryeos-app/src/process.rs	1
 len64	crates/daemon/ryeos-app/src/project_registry.rs	1
@@ -193,7 +193,7 @@ tagfmt	crates/daemon/ryeos-app/src/execution_realization.rs	3
 tagfmt	crates/daemon/ryeos-app/src/external_artifacts.rs	1
 tagfmt	crates/daemon/ryeos-app/src/launch_metadata.rs	4
 tagfmt	crates/daemon/ryeos-app/src/object_contracts.rs	1
-tagfmt	crates/daemon/ryeos-app/src/operator_guest_runtime_materialization.rs	1
+tagfmt	crates/daemon/ryeos-app/src/guest_runtime_materialization.rs	1
 tagfmt	crates/daemon/ryeos-app/src/runtime_db/scoped_child_attempt.rs	2
 tagfmt	crates/daemon/ryeos-app/src/state_store/thread_queries.rs	1
 tagfmt	crates/daemon/ryeos-app/src/state_store/validation.rs	1

@@ -2519,7 +2519,7 @@ impl RootExecutionAdmission {
         state: &crate::state::AppState,
         context: &crate::handler_context::HandlerContext,
         acquisition_mode: crate::managed_external_content_operation::AcquisitionMode,
-        prepared: &crate::operator_external_content::content_qualification::PreparedContentQualificationSource,
+        prepared: &crate::external_content::content_qualification::PreparedContentQualificationSource,
         purpose: QualificationLaunchPurpose,
     ) -> Result<Self> {
         self.validate()?;
