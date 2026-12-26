@@ -129,6 +129,10 @@ pub struct ErrorRecord {
     pub step: u32,
     pub node: String,
     pub error: String,
+    /// The failure code of the failed cohort member this record stands for,
+    /// from that member's own outcome. A failure with no typed outcome has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

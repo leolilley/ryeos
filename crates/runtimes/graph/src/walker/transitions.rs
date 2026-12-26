@@ -159,11 +159,13 @@ mod tests {
                 step: 2,
                 node: "fanout".to_string(),
                 error: "first failure".to_string(),
+                code: None,
             },
             ErrorRecord {
                 step: 2,
                 node: "fanout".to_string(),
                 error: "second failure".to_string(),
+                code: None,
             },
         ];
 

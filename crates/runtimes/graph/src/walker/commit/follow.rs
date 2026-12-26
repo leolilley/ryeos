@@ -329,6 +329,7 @@ impl Walker {
             statuses,
             errors,
             budget_exhausted,
+            failed_member,
             collect_key,
             collect_threads_key,
             item_id,
@@ -359,7 +360,21 @@ impl Walker {
             (next, true, false)
         } else {
             match next_on_error {
-                NextOnError::Redirect(target) => (Some(target), false, false),
+                NextOnError::Redirect(target) => {
+                    // The same outcome object a single failed follow leaves, so
+                    // a recovery node branches on `state._outcome.failure_code`
+                    // for one child or many.
+                    if let Some(member) = &failed_member {
+                        if !state.is_object() {
+                            *state = Value::Object(serde_json::Map::new());
+                        }
+                        state
+                            .as_object_mut()
+                            .expect("state was just made an object")
+                            .insert(FAILED_NODE_OUTCOME_KEY.to_owned(), member.clone());
+                    }
+                    (Some(target), false, false)
+                }
                 NextOnError::PolicyContinue => {
                     self.extend_suppressed_errors(suppressed_errors, errors.iter().cloned());
                     (next, true, false)
@@ -475,7 +490,9 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: None,
+                    failure: failed_member
+                        .as_ref()
+                        .and_then(|member| member_failure(member, diagnostic.as_deref())),
                 })
                 .await;
         }
@@ -512,6 +529,23 @@ impl Walker {
             }
         }
     }
+}
+
+/// The failure a graph carries when a cohort member's typed failure ends it:
+/// the member's code and origin, from the same outcome object `state._outcome`
+/// holds, so the two cannot disagree.
+fn member_failure(member: &Value, diagnostic: Option<&str>) -> Option<GraphFailure> {
+    let code = member.get("failure_code")?.as_str()?;
+    let origin = match member.get("failure_origin").and_then(Value::as_str) {
+        Some("author") => ryeos_runtime::FailureOrigin::Author,
+        _ => ryeos_runtime::FailureOrigin::Platform,
+    };
+    Some(GraphFailure {
+        code: code.to_owned(),
+        message: diagnostic.unwrap_or_default().to_owned(),
+        origin,
+        retryable: false,
+    })
 }
 
 /// The structured outcome of a follow the daemon refused before the parent

@@ -198,6 +198,7 @@ impl Walker {
                             step,
                             node: current.to_string(),
                             error: error.clone(),
+                            code: None,
                         })),
                 );
                 // Expression `continue` terminates this graph path. It
@@ -399,6 +400,7 @@ impl Walker {
                         step,
                         node: current.to_string(),
                         error: error.clone(),
+                        code: None,
                     },
                 );
                 match edges::evaluate_next(
@@ -452,6 +454,7 @@ impl Walker {
                                 error: format!(
                                     "expression evaluation failed while continuing after node error: {expression_error}"
                                 ),
+                                code: None,
                             },
                         );
                         self.commit_terminal(CommitTerminalInput {
@@ -599,6 +602,7 @@ impl Walker {
                         step,
                         node: current.to_string(),
                         error: error.clone(),
+                        code: None,
                     },
                 );
                 match edges::evaluate_next(
@@ -651,6 +655,7 @@ impl Walker {
                                 error: format!(
                                     "expression evaluation failed while continuing after node error: {expression_error}"
                                 ),
+                                code: None,
                             },
                         );
                         self.commit_terminal(CommitTerminalInput {
