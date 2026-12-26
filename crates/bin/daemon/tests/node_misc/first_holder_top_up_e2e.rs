@@ -109,6 +109,20 @@ fn drop_scope(app_root: &Path, holder: &str) {
     .unwrap();
 }
 
+/// The first holder's grant, as the earlier release's init left it, is in the
+/// authority log: log the file as it stands, as an offline grant operation does.
+fn log_grant_as_it_stands(app_root: &Path) {
+    let node =
+        lillux::crypto::load_signing_key(&app_root.join(".ryeos/node/identity/private_key.pem"))
+            .expect("the node's key");
+    let holder = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path(),
+    )
+    .expect("the first holder's key");
+    common::fast_fixture::log_grant_as_it_stands(app_root, &holder, &node)
+        .expect("log the first holder's grant");
+}
+
 fn grant_file(app_root: &Path, holder: &str) -> Vec<u8> {
     std::fs::read(
         app_root
@@ -140,6 +154,7 @@ fn a_node_set_up_before_a_command_existed_runs_it_after_the_first_holders_top_up
         "a grant that lacks nothing shows no list: {first}"
     );
     drop_scope(&app_root, &holder);
+    log_grant_as_it_stands(&app_root);
     let before = grant_file(&app_root, &holder);
 
     let refused = reset(&app_root, &home);
