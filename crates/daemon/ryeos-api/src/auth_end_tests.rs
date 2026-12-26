@@ -161,6 +161,40 @@ fn past_the_data_period_the_grant_holds_nothing_and_is_refused_ended() {
     }
 }
 
+/// Revoking is the compromise act, never held back by a role's notice rule:
+/// a grant whose role requires notice before an end, and does not allow a
+/// short one, is revoked at once, and its next request is refused.
+#[test]
+fn a_revocation_is_accepted_at_once_under_a_role_that_requires_notice() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
+    let body = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 14\ndata_period_days: 30\nallow_short_notice_end: false\nleaver_role: none\n";
+    crate::test_support::plant_node_role(
+        &state,
+        "member",
+        &lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
+    );
+    let key = Ed25519SigningKey::from_seed(&[135u8; 32]);
+    let fp = grant_ended(&state, &key, None);
+    send(&state, &key, &fp, "nonce-before-revoke").unwrap();
+
+    let revoked = ryeos_node_runtime::identity::revoke_authorized_key_cascade(
+        &state.config.authorized_keys_dir,
+        &fp,
+        "key compromised",
+        "operator",
+        false,
+        &[],
+        &state.identity,
+    )
+    .expect("a revocation is never refused for notice");
+    assert_eq!(revoked.len(), 1);
+    match send(&state, &key, &fp, "nonce-after-revoke") {
+        Err(RequestAuthError::Grant(error)) => assert_eq!(error.code(), "grant_revoked"),
+        other => panic!("expected grant_revoked, got {other:?}"),
+    }
+}
+
 /// A role in the node's own space counts at the request only as the node's
 /// authority log records it: an older copy the node also signed, put back
 /// while it runs, refuses the request that names the role.
