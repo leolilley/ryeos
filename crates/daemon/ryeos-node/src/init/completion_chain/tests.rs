@@ -913,3 +913,25 @@ fn a_chain_that_cannot_be_read_does_not_refuse_the_start() {
     }
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+#[test]
+fn a_chain_refusal_shows_text_that_begins_with_its_code_through_any_context() {
+    let k = keys();
+    let disk = Disk::new();
+    let pred = root(&k, &registrations(&[("core", 'a')]));
+    disk.publish_root(&pred);
+    let node = k.node.public_key();
+    let operator = k.operator_key();
+    let error = verify_head_chain(
+        disk.onboarding(),
+        &disk.head(),
+        b"not a completion link",
+        &node,
+        &operator,
+        &["node.policy-apply"],
+    )
+    .unwrap_err()
+    .context("settle authority acts");
+    let shown = ryeos_node_runtime::startup_refusal::StartupRefused::shown(&error);
+    assert!(shown.starts_with("completion_chain_broken"), "{shown}");
+}
