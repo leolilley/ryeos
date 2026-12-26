@@ -1513,6 +1513,12 @@ fn materialize_seed_node_policy_generation(
                 selected_profile.name()
             )
         })?;
+    // Init records the profile with its import roots measured against the
+    // app root, which also writes the external-content body in its recorded
+    // form; the seed holds the same form, so a later init sees no difference.
+    let profile = profile
+        .admit_import_roots(state_path)
+        .context("admit the profile's import roots against the node")?;
     let target_dir = state_path.join(AI_DIR).join("node").join("policies");
     fs::create_dir_all(&target_dir).with_context(|| format!("create {}", target_dir.display()))?;
     for (name, policy) in profile.policies() {
