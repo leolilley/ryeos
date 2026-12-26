@@ -930,6 +930,10 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app
 covers = ["ryeos-api", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs"]
 
+[tests.install_one_path_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/bundle_install/install.rs", "crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/init/bundle_judge.rs"]
+
 [tests.set_aside_commands_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/bundle_judge.rs", "crates/engine/ryeos-node-runtime/src/bundle_admission/scan.rs"]
