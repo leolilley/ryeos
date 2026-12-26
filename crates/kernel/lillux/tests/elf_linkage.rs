@@ -120,3 +120,23 @@ fn a_real_dynamic_executable_reads_its_interpreter_and_needs_libc() {
         other => panic!("the test executable reads as {other:?}"),
     }
 }
+
+#[test]
+fn a_file_is_read_by_ranges_never_whole() {
+    use std::io::Write as _;
+    let mut builder = Builder::new();
+    builder.interpreter = Some("/lib64/ld.so");
+    builder.needed = vec!["libc.so.6".into()];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big");
+    let mut file = std::fs::File::create(&path).unwrap();
+    file.write_all(&builder.build()).unwrap();
+    // A sparse tail far larger than any cap: a whole-file read would need
+    // gigabytes, a ranged read never touches it.
+    file.set_len(64 * 1024 * 1024 * 1024).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let ElfLinkage::Dynamic(linkage) = lillux::elf_linkage::read_linkage_from(&file) else {
+        panic!("a dynamic program");
+    };
+    assert_eq!(linkage.needed, ["libc.so.6"]);
+}

@@ -4995,10 +4995,8 @@ impl IsolationRuntime {
             };
 
             let mut system_readable_mounts = Vec::new();
-            if context.filesystem_authority_ceiling
-                == IsolationFilesystemAuthorityCeiling::NodePolicy
             {
-                for path in ["/usr", "/bin", "/lib", "/lib64"] {
+                for path in system_runtime_mount_roots(context.filesystem_authority_ceiling) {
                     let destination = PathBuf::from(path);
                     if destination.exists() {
                         let source =
@@ -7342,6 +7340,19 @@ fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineE
         command: command.to_path_buf(),
         canonical: canonical_command.to_path_buf(),
         rule: crate::error::InterpreterRule::OutsideRuntimeSurfaces,
+    }
+}
+
+/// The host directories every enclosure under node policy binds read-only so
+/// that dynamically linked programs can run. A captured ceiling binds none of
+/// them. The spawn path and the admission check both read this one function.
+pub fn system_runtime_mount_roots(
+    ceiling: IsolationFilesystemAuthorityCeiling,
+) -> &'static [&'static str] {
+    match ceiling {
+        IsolationFilesystemAuthorityCeiling::NodePolicy => &["/usr", "/bin", "/lib", "/lib64"],
+        IsolationFilesystemAuthorityCeiling::CapturedExecution
+        | IsolationFilesystemAuthorityCeiling::CapturedInputs => &[],
     }
 }
 

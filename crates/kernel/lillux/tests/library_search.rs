@@ -5,12 +5,28 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use lillux::library_search::{
-    HostFile, LibraryVerdict, LoaderConfig, LoaderHost, MissingKind, judge, parse_loader_cache,
+    HostFile, LibraryVerdict, LoaderConfig, LoaderHost, MissingKind, parse_loader_cache,
 };
 
 #[path = "support/elf_builder.rs"]
 mod elf_builder;
 use elf_builder::Builder;
+
+struct Owned(Vec<u8>);
+
+impl lillux::elf_linkage::ElfSource for Owned {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> bool {
+        lillux::elf_linkage::SliceSource(&self.0).read_at(offset, buf)
+    }
+}
+
+fn judge(bytes: &[u8], dir: &Path, config: &LoaderConfig, host: &dyn LoaderHost) -> LibraryVerdict {
+    lillux::library_search::judge(&lillux::elf_linkage::SliceSource(bytes), dir, config, host)
+}
 
 #[derive(Default)]
 struct Host {
@@ -24,7 +40,7 @@ impl LoaderHost for Host {
             return HostFile::Unknown;
         }
         match self.files.get(path) {
-            Some(bytes) => HostFile::Present(bytes.clone()),
+            Some(bytes) => HostFile::Present(Box::new(Owned(bytes.clone()))),
             None => HostFile::Absent,
         }
     }

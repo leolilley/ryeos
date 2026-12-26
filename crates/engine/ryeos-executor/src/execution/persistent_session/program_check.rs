@@ -3,22 +3,19 @@
 //! A dynamically linked program needs an interpreter and libraries that the
 //! enclosure it runs in must show. The judgement reads the program's own ELF
 //! tables (never executing anything) and searches the way the glibc loader
-//! does, in the view the session's filesystem authority gives: the host under
-//! node policy, nothing under a captured ceiling (such an enclosure mounts no
-//! system directory). It refuses only when it has read every place and the
-//! interpreter or a needed library is in none; anything it cannot read with
-//! certainty is left to the launch, as before.
+//! does, in the host's filesystem under node policy. A captured ceiling is not
+//! judged (its mounts are resolved at spawn). It refuses only when it has read
+//! every place and the interpreter or a needed library is in none; anything it
+//! cannot read with certainty is left to the launch, as before.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ryeos_engine::isolation::IsolationFilesystemAuthorityCeiling as Ceiling;
+use ryeos_engine::isolation::system_runtime_mount_roots;
 use ryeos_state::objects::SessionProcessEnvironmentValue;
 
-use lillux::library_search::{
-    EmptyView, FilesystemView, LibraryVerdict, LoaderConfig, LoaderHost, MAX_LIBRARY_BYTES,
-    MissingKind, judge,
-};
+use lillux::library_search::{FilesystemView, LibraryVerdict, LoaderConfig, MissingKind, judge};
 
 /// The stable code of a launch refused because the program cannot be loaded.
 pub(crate) const WORKER_PROGRAM_UNRUNNABLE_CODE: &str = "worker_program_unrunnable";
@@ -60,18 +57,24 @@ pub(super) fn refuse_unrunnable_program(
     let Some(program) = program else {
         return Ok(());
     };
+    // The view is judged only where the enclosure's mounts are known here:
+    // the spawn path binds the system runtime directories under node policy
+    // and none under a captured ceiling (`system_runtime_mount_roots`, the one
+    // function both read), but a captured plan's other readable mounts are
+    // resolved at spawn and may hold the interpreter and libraries. So a
+    // captured ceiling is left to the launch, and under node policy the host's
+    // filesystem is the view.
+    if system_runtime_mount_roots(ceiling).is_empty() {
+        return Ok(());
+    }
     // A session that sets the loader's own search path is read by the loader
     // from places this judgement does not see.
     if session_environment.contains_key("LD_LIBRARY_PATH") {
         return Ok(());
     }
-    let Ok(metadata) = std::fs::metadata(program.source_path) else {
-        return Ok(());
-    };
-    if !metadata.is_file() || metadata.len() > MAX_LIBRARY_BYTES {
-        return Ok(());
-    }
-    let Ok(bytes) = std::fs::read(program.source_path) else {
+    // Under node policy the path is what executes, so the path is what is
+    // read; only the ranges the ELF reader asks for are read from it.
+    let Ok(file) = std::fs::File::open(program.source_path) else {
         return Ok(());
     };
     let mut config = LoaderConfig::glibc_defaults();
@@ -82,29 +85,14 @@ pub(super) fn refuse_unrunnable_program(
             .map(PathBuf::from)
             .collect();
     }
-    let view: Box<dyn LoaderHost> = match ceiling {
-        Ceiling::NodePolicy => Box::new(FilesystemView {
-            root: PathBuf::from("/"),
-        }),
-        Ceiling::CapturedExecution | Ceiling::CapturedInputs => {
-            // Captured content may hold libraries the program's own search
-            // paths reach; this judgement does not see those, so it judges
-            // only a program that names none.
-            match lillux::elf_linkage::read_linkage(&bytes) {
-                lillux::elf_linkage::ElfLinkage::Dynamic(linkage)
-                    if linkage.rpath.is_empty()
-                        && linkage.runpath.is_empty()
-                        && config.ld_library_path.is_empty() => {}
-                _ => return Ok(()),
-            }
-            Box::new(EmptyView)
-        }
-    };
     let origin = program
         .source_path
         .parent()
         .unwrap_or(std::path::Path::new("/"));
-    match judge(&bytes, origin, &config, view.as_ref()) {
+    let view = FilesystemView {
+        root: PathBuf::from("/"),
+    };
+    match judge(&file, origin, &config, &view) {
         LibraryVerdict::Missing {
             kind,
             name,

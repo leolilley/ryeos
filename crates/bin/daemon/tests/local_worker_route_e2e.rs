@@ -23,22 +23,9 @@ const ROUTE_B: &str = "directive:test/local_route_b";
 /// Start a node with the fixture routes and plant the directive in a project
 /// the node account can read.
 async fn start_with_route() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
-    start_with_program(None).await
-}
-
-/// The same node with another program behind the route's worker item: the
-/// fixture's static worker when `program` is `None`.
-async fn start_with_program(
-    program: Option<&'static str>,
-) -> (DaemonHarness, FastFixture, tempfile::TempDir) {
-    let plant =
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            let binary = match program {
-                Some(path) => std::path::PathBuf::from(path),
-                None => local_worker_route::worker_binary()?,
-            };
-            local_worker_route::plant(state_path, fixture, &binary)
-        };
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        local_worker_route::plant(state_path, fixture, &local_worker_route::worker_binary()?)
+    };
     let (h, fixture) = DaemonHarness::start_fast_development_with(plant, |cmd| {
         cmd.env(
             "RUST_LOG",
@@ -323,45 +310,6 @@ async fn a_worker_item_whose_program_is_missing_is_refused_typed_at_admission() 
     assert!(
         text.contains(&removed[0].display().to_string()),
         "the refusal names the missing path: {body:#}"
-    );
-    h.stop_gracefully().await.expect("stop the node");
-}
-
-/// A worker item whose program is dynamically linked cannot start under the
-/// route's enclosure, which mounts no system directory. It is refused at
-/// admission with a typed code naming the item and the interpreter it lacks,
-/// not left to fail when it launches.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_worker_item_whose_program_needs_a_loader_the_enclosure_lacks_is_refused_typed() {
-    let (mut h, _fixture, project) = start_with_program(Some("/bin/true")).await;
-    let (status, body) = tokio::time::timeout(
-        std::time::Duration::from_secs(60),
-        h.post_execute(
-            ROUTE_A,
-            project.path().to_str().unwrap(),
-            serde_json::json!({}),
-        ),
-    )
-    .await
-    .expect("the refusal answers within 60s")
-    .expect("post /execute");
-    let text = body.to_string();
-    assert_ne!(
-        status,
-        reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-        "an unloadable program is not a 500: {body:#}"
-    );
-    assert!(
-        text.contains("worker_program_unrunnable"),
-        "the refusal carries the typed code: {status} {body:#}"
-    );
-    assert!(
-        text.contains(&format!("worker:{}/route", local_worker_route::BUNDLE)),
-        "the refusal names the worker item: {body:#}"
-    );
-    assert!(
-        text.contains("program interpreter"),
-        "the refusal names what is missing: {body:#}"
     );
     h.stop_gracefully().await.expect("stop the node");
 }

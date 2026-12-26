@@ -54,30 +54,91 @@ pub enum ElfLinkage {
     Dynamic(DynamicLinkage),
 }
 
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(
-        bytes.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
+/// Where the bytes of one file come from. The reader asks only for the ranges
+/// it needs, so a large program is never read whole.
+pub trait ElfSource {
+    /// The file's length in bytes.
+    fn len(&self) -> u64;
+    /// Fill `buf` from `offset`; `false` when the range is not all there.
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> bool;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+/// Bytes already in memory.
+pub struct SliceSource<'a>(pub &'a [u8]);
+
+impl ElfSource for SliceSource<'_> {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> bool {
+        let Ok(start) = usize::try_from(offset) else {
+            return false;
+        };
+        match start
+            .checked_add(buf.len())
+            .and_then(|end| self.0.get(start..end))
+        {
+            Some(range) => {
+                buf.copy_from_slice(range);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+impl ElfSource for std::fs::File {
+    fn len(&self) -> u64 {
+        self.metadata().map(|meta| meta.len()).unwrap_or(0)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> bool {
+        use std::os::unix::fs::FileExt as _;
+        self.read_exact_at(buf, offset).is_ok()
+    }
+}
+
+fn bytes_at(src: &dyn ElfSource, at: u64, len: usize) -> Option<Vec<u8>> {
+    if at.checked_add(len as u64)? > src.len() {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    src.read_at(at, &mut buf).then_some(buf)
+}
+
+fn u16_at(src: &dyn ElfSource, at: u64) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes_at(src, at, 2)?.try_into().ok()?))
+}
+
+fn u64_at(src: &dyn ElfSource, at: u64) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes_at(src, at, 8)?.try_into().ok()?))
+}
+
+/// A little-endian `u32`/`u64` from a buffer already read.
+fn le32(buf: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
+        buf.get(at..at.checked_add(4)?)?.try_into().ok()?,
     ))
 }
 
-fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+fn le64(buf: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(
-        bytes.get(at..at.checked_add(8)?)?.try_into().ok()?,
+        buf.get(at..at.checked_add(8)?)?.try_into().ok()?,
     ))
 }
 
-/// The NUL-terminated string at `at`, at most `limit` bytes before its end.
-fn c_string(bytes: &[u8], at: usize, limit: usize) -> Option<&str> {
-    let tail = bytes.get(at..)?;
-    let window = &tail[..tail.len().min(limit.min(MAX_NAME_BYTES + 1))];
-    let end = window.iter().position(|byte| *byte == 0)?;
-    std::str::from_utf8(&window[..end]).ok()
+/// The NUL-terminated string at `at`, whose terminator is within `limit` bytes.
+fn c_string(src: &dyn ElfSource, at: u64, limit: u64) -> Option<String> {
+    let window = usize::try_from(limit.min(MAX_NAME_BYTES as u64 + 1))
+        .ok()?
+        .min(usize::try_from(src.len().checked_sub(at)?).ok()?);
+    let buf = bytes_at(src, at, window)?;
+    let end = buf.iter().position(|byte| *byte == 0)?;
+    String::from_utf8(buf[..end].to_vec()).ok()
 }
 
 fn split_paths(value: &str) -> Vec<String> {
@@ -95,19 +156,28 @@ struct Segment {
     filesz: u64,
 }
 
-/// Read what `bytes` asks of a loader.
+/// Read what the bytes `bytes` ask of a loader.
 pub fn read_linkage(bytes: &[u8]) -> ElfLinkage {
-    if bytes.get(..4) != Some(b"\x7fELF".as_slice()) {
+    read_linkage_from(&SliceSource(bytes))
+}
+
+/// Read what a program asks of a loader, reading only the header, the program
+/// headers, the dynamic table and the strings it names.
+pub fn read_linkage_from(src: &dyn ElfSource) -> ElfLinkage {
+    let Some(ident) = bytes_at(src, 0, 6) else {
+        return ElfLinkage::NotElf;
+    };
+    if ident[..4] != *b"\x7fELF" {
         return ElfLinkage::NotElf;
     }
-    if bytes.get(4) != Some(&2) {
+    if ident[4] != 2 {
         return ElfLinkage::Unsupported("not a 64-bit ELF file");
     }
-    if bytes.get(5) != Some(&1) {
+    if ident[5] != 1 {
         return ElfLinkage::Unsupported("not a little-endian ELF file");
     }
     let (Some(phoff), Some(phentsize), Some(phnum)) =
-        (u64_at(bytes, 32), u16_at(bytes, 54), u16_at(bytes, 56))
+        (u64_at(src, 32), u16_at(src, 54), u16_at(src, 56))
     else {
         return ElfLinkage::Malformed("the ELF header is truncated");
     };
@@ -117,36 +187,26 @@ pub fn read_linkage(bytes: &[u8]) -> ElfLinkage {
     if usize::from(phnum) > MAX_PROGRAM_HEADERS {
         return ElfLinkage::Unsupported("too many program headers");
     }
+    let Some(headers) = bytes_at(src, phoff, usize::from(phnum) * 56) else {
+        return ElfLinkage::Malformed("a program header is out of bounds");
+    };
     let mut interpreter = None;
     let mut loads = Vec::new();
     let mut dynamic = None;
-    for index in 0..usize::from(phnum) {
-        let Some(at) = usize::try_from(phoff)
-            .ok()
-            .and_then(|base| base.checked_add(index * 56))
-            .filter(|at| *at <= bytes.len())
-        else {
-            return ElfLinkage::Malformed("a program header is out of bounds");
-        };
+    for entry in headers.chunks_exact(56) {
         let (Some(kind), Some(offset), Some(vaddr), Some(filesz)) = (
-            u32_at(bytes, at),
-            u64_at(bytes, at + 8),
-            u64_at(bytes, at + 16),
-            u64_at(bytes, at + 32),
+            le32(entry, 0),
+            le64(entry, 8),
+            le64(entry, 16),
+            le64(entry, 32),
         ) else {
             return ElfLinkage::Malformed("a program header is out of bounds");
         };
         match kind {
-            PT_INTERP => {
-                let Some(start) = usize::try_from(offset).ok() else {
-                    return ElfLinkage::Malformed("the interpreter is out of bounds");
-                };
-                let limit = usize::try_from(filesz).unwrap_or(usize::MAX);
-                match c_string(bytes, start, limit) {
-                    Some(path) if !path.is_empty() => interpreter = Some(path.to_owned()),
-                    _ => return ElfLinkage::Malformed("the interpreter path is unreadable"),
-                }
-            }
+            PT_INTERP => match c_string(src, offset, filesz) {
+                Some(path) if !path.is_empty() => interpreter = Some(path),
+                _ => return ElfLinkage::Malformed("the interpreter path is unreadable"),
+            },
             PT_LOAD => loads.push(Segment {
                 vaddr,
                 offset,
@@ -167,7 +227,7 @@ pub fn read_linkage(bytes: &[u8]) -> ElfLinkage {
         ..DynamicLinkage::default()
     };
     if let Some(segment) = dynamic
-        && let Err(reason) = read_dynamic(bytes, segment, &loads, &mut linkage)
+        && let Err(reason) = read_dynamic(src, segment, &loads, &mut linkage)
     {
         return ElfLinkage::Malformed(reason);
     }
@@ -179,29 +239,22 @@ pub fn read_linkage(bytes: &[u8]) -> ElfLinkage {
 }
 
 fn read_dynamic(
-    bytes: &[u8],
+    src: &dyn ElfSource,
     dynamic: Segment,
     loads: &[Segment],
     linkage: &mut DynamicLinkage,
 ) -> Result<(), &'static str> {
-    let start =
-        usize::try_from(dynamic.offset).map_err(|_| "the dynamic table is out of bounds")?;
-    let size = usize::try_from(dynamic.filesz).map_err(|_| "the dynamic table is out of bounds")?;
-    let end = start
-        .checked_add(size)
-        .filter(|end| *end <= bytes.len())
-        .ok_or("the dynamic table is out of bounds")?;
+    let size = usize::try_from(dynamic.filesz)
+        .ok()
+        .filter(|size| *size <= MAX_DYNAMIC_ENTRIES * 16 + 16)
+        .ok_or("the dynamic table is too large")?;
+    let table_bytes =
+        bytes_at(src, dynamic.offset, size).ok_or("the dynamic table is out of bounds")?;
     let (mut strtab, mut strsz) = (None, None);
     let (mut needed, mut rpath, mut runpath) = (Vec::new(), None, None);
-    let mut at = start;
-    let mut count = 0usize;
-    while at + 16 <= end {
-        count += 1;
-        if count > MAX_DYNAMIC_ENTRIES {
-            return Err("the dynamic table has too many entries");
-        }
-        let tag = u64_at(bytes, at).ok_or("a dynamic entry is truncated")? as i64;
-        let value = u64_at(bytes, at + 8).ok_or("a dynamic entry is truncated")?;
+    for entry in table_bytes.chunks_exact(16) {
+        let tag = le64(entry, 0).ok_or("a dynamic entry is truncated")? as i64;
+        let value = le64(entry, 8).ok_or("a dynamic entry is truncated")?;
         match tag {
             DT_NULL => break,
             DT_NEEDED => {
@@ -216,7 +269,6 @@ fn read_dynamic(
             DT_RUNPATH => runpath = Some(value),
             _ => {}
         }
-        at += 16;
     }
     if needed.is_empty() && rpath.is_none() && runpath.is_none() {
         return Ok(());
@@ -228,22 +280,20 @@ fn read_dynamic(
         .find(|segment| strtab >= segment.vaddr && strtab - segment.vaddr < segment.filesz)
         .map(|segment| segment.offset + (strtab - segment.vaddr))
         .ok_or("the string table is in no loaded segment")?;
-    let name = |value: u64| -> Result<&str, &'static str> {
+    let name = |value: u64| -> Result<String, &'static str> {
         if value >= strsz {
             return Err("a string table offset is out of bounds");
         }
-        let at = usize::try_from(table + value).map_err(|_| "a string is out of bounds")?;
-        let limit = usize::try_from(strsz - value).unwrap_or(usize::MAX);
-        c_string(bytes, at, limit).ok_or("a string table entry is unreadable")
+        c_string(src, table + value, strsz - value).ok_or("a string table entry is unreadable")
     };
     for value in needed {
-        linkage.needed.push(name(value)?.to_owned());
+        linkage.needed.push(name(value)?);
     }
     if let Some(value) = rpath {
-        linkage.rpath = split_paths(name(value)?);
+        linkage.rpath = split_paths(&name(value)?);
     }
     if let Some(value) = runpath {
-        linkage.runpath = split_paths(name(value)?);
+        linkage.runpath = split_paths(&name(value)?);
     }
     Ok(())
 }

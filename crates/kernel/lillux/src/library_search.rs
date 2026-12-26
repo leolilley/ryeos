@@ -18,18 +18,18 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use crate::elf_linkage::{ElfLinkage, read_linkage};
+use crate::elf_linkage::{ElfLinkage, ElfSource, read_linkage_from};
 
 /// The most objects (the program and the libraries it pulls in) judged.
 pub const MAX_OBJECTS: usize = 128;
-/// The largest library read, in bytes.
-pub const MAX_LIBRARY_BYTES: u64 = 256 * 1024 * 1024;
+/// The largest loader cache read, in bytes.
+pub const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 /// The most cache entries read.
 pub const MAX_CACHE_ENTRIES: usize = 1 << 17;
 
 /// What a view of the filesystem shows at one path.
 pub enum HostFile {
-    Present(Vec<u8>),
+    Present(Box<dyn ElfSource>),
     Absent,
     /// The file could not be read for a reason that says nothing about
     /// whether the loader would find it.
@@ -46,21 +46,37 @@ pub struct FilesystemView {
     pub root: PathBuf,
 }
 
+fn open_regular(full: &Path) -> HostFile {
+    match std::fs::File::open(full) {
+        Ok(file) => match file.metadata() {
+            Ok(meta) if meta.is_file() => HostFile::Present(Box::new(file)),
+            Ok(_) => HostFile::Absent,
+            Err(_) => HostFile::Unknown,
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HostFile::Absent,
+        Err(_) => HostFile::Unknown,
+    }
+}
+
 impl LoaderHost for FilesystemView {
     fn file(&self, path: &Path) -> HostFile {
-        let relative = path.strip_prefix("/").unwrap_or(path);
-        let full = self.root.join(relative);
-        match std::fs::metadata(&full) {
-            Ok(meta) if meta.is_file() && meta.len() <= MAX_LIBRARY_BYTES => {
-                match std::fs::read(&full) {
-                    Ok(bytes) => HostFile::Present(bytes),
-                    Err(_) => HostFile::Unknown,
-                }
-            }
-            Ok(meta) if meta.is_file() => HostFile::Unknown,
-            Ok(_) => HostFile::Absent,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HostFile::Absent,
-            Err(_) => HostFile::Unknown,
+        open_regular(&self.root.join(path.strip_prefix("/").unwrap_or(path)))
+    }
+}
+
+/// The host filesystem seen through a list of mounted roots: a path under one
+/// of them is the host's file, any other path is not there. This is the view of
+/// an enclosure that binds exactly those roots.
+pub struct MountedRoots {
+    pub roots: Vec<PathBuf>,
+}
+
+impl LoaderHost for MountedRoots {
+    fn file(&self, path: &Path) -> HostFile {
+        if self.roots.iter().any(|root| path.starts_with(root)) {
+            open_regular(path)
+        } else {
+            HostFile::Absent
         }
     }
 }
@@ -120,6 +136,14 @@ pub enum LibraryVerdict {
     },
     /// The judgement could not be made with certainty; nothing is refused.
     Uncertain(String),
+}
+
+fn read_all(source: &dyn ElfSource, limit: u64) -> Option<Vec<u8>> {
+    if source.len() > limit {
+        return None;
+    }
+    let mut bytes = vec![0u8; usize::try_from(source.len()).ok()?];
+    source.read_at(0, &mut bytes).then_some(bytes)
 }
 
 /// The libraries the loader cache names, by file name, in cache order.
@@ -197,12 +221,12 @@ struct Object {
 
 /// Judge the program `bytes`, which runs from `program_dir`.
 pub fn judge(
-    bytes: &[u8],
+    program: &dyn ElfSource,
     program_dir: &Path,
     config: &LoaderConfig,
     host: &dyn LoaderHost,
 ) -> LibraryVerdict {
-    let linkage = match read_linkage(bytes) {
+    let linkage = match read_linkage_from(program) {
         ElfLinkage::Static => return LibraryVerdict::Runnable,
         ElfLinkage::Dynamic(linkage) => linkage,
         ElfLinkage::NotElf => return LibraryVerdict::Uncertain("not an ELF file".into()),
@@ -244,7 +268,9 @@ pub fn judge(
         .and_then(|path| Path::new(path).file_name())
         .map(|name| name.to_string_lossy().into_owned());
     let cache = match host.file(&config.cache_path) {
-        HostFile::Present(bytes) => parse_loader_cache(&bytes).map(Some),
+        HostFile::Present(file) => read_all(file.as_ref(), MAX_CACHE_BYTES)
+            .and_then(|bytes| parse_loader_cache(&bytes))
+            .map(Some),
         HostFile::Absent => Some(None),
         HostFile::Unknown => None,
     };
@@ -312,7 +338,7 @@ pub fn judge(
             match located {
                 Some((path, library)) => {
                     found.insert(name.clone());
-                    if let ElfLinkage::Dynamic(linkage) = read_linkage(&library) {
+                    if let ElfLinkage::Dynamic(linkage) = read_linkage_from(library.as_ref()) {
                         if objects >= MAX_OBJECTS {
                             return LibraryVerdict::Uncertain(
                                 "more objects than the judgement reads".into(),
