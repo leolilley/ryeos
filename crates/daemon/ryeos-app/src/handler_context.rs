@@ -1050,15 +1050,20 @@ impl HandlerContext {
         actual_scopes.dedup();
         if actual_scopes != expected_scopes {
             let only = |from: &[String], other: &[String]| {
-                from.iter()
-                    .filter(|scope| !other.contains(scope))
-                    .cloned()
-                    .collect::<Vec<_>>()
+                let held: Vec<&String> =
+                    from.iter().filter(|scope| !other.contains(scope)).collect();
+                format!(
+                    "{} entries, first {:?}",
+                    held.len(),
+                    held.iter().take(6).collect::<Vec<_>>()
+                )
             };
             anyhow::bail!(
-                "handler scopes differ from sealed execution scopes (only in the handler: {:?}; only in the sealed set: {:?})",
-                only(&actual_scopes, &expected_scopes),
+                "handler scopes differ from sealed execution scopes (handler holds {} and the sealed set {}; only in the sealed set: {}; only in the handler: {})",
+                actual_scopes.len(),
+                expected_scopes.len(),
                 only(&expected_scopes, &actual_scopes),
+                only(&actual_scopes, &expected_scopes),
             );
         }
         if !self.verified && self.carries_verified_authority() {
@@ -1945,11 +1950,15 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            refusal.contains("only in the handler: [\"*\"]"),
+            refusal.contains("handler holds 2 and the sealed set 2"),
             "{refusal}"
         );
         assert!(
-            refusal.contains("only in the sealed set: [\"b\"]"),
+            refusal.contains("only in the sealed set: 1 entries, first [\"b\"]"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("only in the handler: 1 entries, first [\"*\"]"),
             "{refusal}"
         );
     }
