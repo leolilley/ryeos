@@ -110,6 +110,7 @@ pub mod qualification_cold_settlement;
 pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
+pub mod queued_acts;
 pub mod reads_projection;
 pub mod record_owner;
 pub mod recording_observation;
