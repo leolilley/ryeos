@@ -5822,7 +5822,7 @@ async fn prepare_managed_launch_authority_in_mode(
         super::admitted_trust::validate_hook_plan_current_trust(engine, current_trust_store, &plan)
             .map_err(BuildAndLaunchError::Internal)?;
 
-        ryeos_app::operator_external_content::product_composition::admit_root_product_selections(
+        ryeos_app::external_content::product_composition::admit_root_product_selections(
             params.state,
             &params.resolved.current_site_id,
             engine,

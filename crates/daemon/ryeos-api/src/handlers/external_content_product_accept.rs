@@ -143,7 +143,7 @@ fn accept_blocking(
     // never short-circuits to an unverified answer. The core reuses an
     // existing acceptance head rather than publishing again.
     let (accepted, product) =
-        ryeos_app::operator_external_content::product_receipt::accept_product_for_owner(
+        ryeos_app::external_content::product_receipt::accept_product_for_owner(
             state,
             &accepted_owner(&holder),
             &req.origin_admission_hash,
