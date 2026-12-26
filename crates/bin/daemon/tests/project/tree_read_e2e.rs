@@ -206,3 +206,39 @@ async fn a_head_is_read_by_its_identitys_keys_and_by_no_other_identity() -> Resu
     }
     Ok(())
 }
+
+/// The service's `max_result_bytes`, as its item declares it.
+const READ_LIMIT: usize = 1_048_576;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blob_over_the_limit_is_refused_naming_its_size_and_one_at_the_limit_is_read()
+-> Result<()> {
+    let harness = start().await?;
+    let operator = harness.user_key.clone().context("operator key")?;
+    let (_live, live_path) = live_project()?;
+    let source = source_project()?;
+    let directory = source.path().join(".ryeos/knowledge/scope");
+    std::fs::write(directory.join("at-limit.md"), vec![b'a'; READ_LIMIT])?;
+    std::fs::write(directory.join("over-limit.md"), vec![b'b'; READ_LIMIT + 1])?;
+    let captured = project_push::capture_ai_only_snapshot(source.path(), None)?;
+    project_push::push_snapshot(&harness, &live_path, &captured).await?;
+
+    // A file of exactly the limit is read whole.
+    let at_limit = json!({"root": root(PROJECT), "path": ".ryeos/knowledge/scope/at-limit.md"});
+    let (status, body) = call(&harness, &operator, "service:blob/read", at_limit).await?;
+    let read = result(status, &body, "blob/read of a blob at the limit")?;
+    assert_eq!(read["size"], READ_LIMIT);
+
+    // One byte more is refused with its size and the limit, and none of its
+    // bytes are sent.
+    let over = json!({"root": root(PROJECT), "path": ".ryeos/knowledge/scope/over-limit.md"});
+    let (status, body) = call(&harness, &operator, "service:blob/read", over).await?;
+    assert!(status.is_client_error(), "{status} {body}");
+    let text = body.to_string();
+    assert!(text.contains("blob_read_over_limit"), "{body}");
+    assert!(text.contains(&(READ_LIMIT + 1).to_string()), "{body}");
+    assert!(text.contains(&READ_LIMIT.to_string()), "{body}");
+    assert!(!text.contains("bbbbbbbb"), "{body}");
+    assert!(!text.contains("\"data\""), "{body}");
+    Ok(())
+}
