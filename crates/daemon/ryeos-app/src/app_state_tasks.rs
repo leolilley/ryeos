@@ -35,13 +35,29 @@ tokio::task_local! {
     static TRACKED: ();
 }
 
+/// How a tracked task is named: the label its spawner gave it, or the source
+/// line that admitted it when none was given.
+enum Label {
+    Named(String),
+    Site(&'static Location<'static>),
+}
+
+impl Label {
+    fn text(&self) -> String {
+        match self {
+            Self::Named(name) => name.clone(),
+            Self::Site(site) => format!("{}:{}", site.file(), site.line()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Counts {
     closed: bool,
     live: usize,
-    /// Where each live member was admitted, by admission order, so a task
-    /// still running at the join deadline can be named.
-    sites: BTreeMap<u64, &'static Location<'static>>,
+    /// What each live member is, by admission order, so a task still running
+    /// at the join deadline can be named.
+    labels: BTreeMap<u64, Label>,
     next_id: u64,
 }
 
@@ -81,7 +97,7 @@ impl Drop for Member {
     fn drop(&mut self) {
         let mut counts = self.0.counts.lock().unwrap_or_else(|p| p.into_inner());
         counts.live = counts.live.saturating_sub(1);
-        counts.sites.remove(&self.1);
+        counts.labels.remove(&self.1);
         if counts.live == 0 {
             self.0.idle.notify_waiters();
         }
@@ -118,7 +134,19 @@ impl AppStateTasks {
     /// Take a place in the tracker, or learn that shutdown has closed it.
     #[track_caller]
     pub fn reserve(&self) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
-        let site = Location::caller();
+        self.admit(Label::Site(Location::caller()))
+    }
+
+    /// As `reserve`, naming the task so a join that ends with it still live
+    /// can say what it is (a UDS request owner is named by its method).
+    pub fn reserve_labelled(
+        &self,
+        label: impl Into<String>,
+    ) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
+        self.admit(Label::Named(label.into()))
+    }
+
+    fn admit(&self, label: Label) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
         let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
         if counts.closed {
             return Err(AppStateTasksClosed);
@@ -126,7 +154,7 @@ impl AppStateTasks {
         counts.live += 1;
         let id = counts.next_id;
         counts.next_id += 1;
-        counts.sites.insert(id, site);
+        counts.labels.insert(id, label);
         drop(counts);
         Ok(AppStateTasksReservation {
             member: Member(Arc::clone(&self.inner), id),
@@ -140,6 +168,19 @@ impl AppStateTasks {
         F::Output: Send + 'static,
     {
         Ok(self.reserve()?.spawn(future))
+    }
+
+    /// `spawn` for a task named by its spawner.
+    pub fn spawn_labelled<F>(
+        &self,
+        label: impl Into<String>,
+        future: F,
+    ) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        Ok(self.reserve_labelled(label)?.spawn(future))
     }
 
     /// Admission stays open through the running-thread drain, so a runtime that
@@ -202,18 +243,45 @@ impl AppStateTasks {
         TRACKED.try_with(|_| ()).is_ok()
     }
 
-    /// The source line that admitted each task still live, in admission order
-    /// (`file:line`). For a log that names what outlived the join; it changes
-    /// nothing about admission or the wait.
-    pub fn live_sites(&self) -> Vec<String> {
+    /// What each task still live is, in admission order: its spawner's label,
+    /// or the `file:line` that admitted it. For a log and a custody record that
+    /// name what outlived the join; it changes nothing about admission or the
+    /// wait.
+    pub fn live_labels(&self) -> Vec<String> {
         self.inner
             .counts
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .sites
+            .labels
             .values()
-            .map(|site| format!("{}:{}", site.file(), site.line()))
+            .map(Label::text)
             .collect()
+    }
+
+    /// The live tasks' labels grouped with a count each, in first-seen order,
+    /// at most `max_groups` groups and then "and N more": a bounded line for a
+    /// record a person reads (`runtime.get_thread x3, runtime.mark_running`).
+    pub fn live_label_summary(&self, max_groups: usize) -> String {
+        let mut groups: Vec<(String, usize)> = Vec::new();
+        for label in self.live_labels() {
+            match groups.iter_mut().find(|(seen, _)| *seen == label) {
+                Some((_, count)) => *count += 1,
+                None => groups.push((label, 1)),
+            }
+        }
+        let hidden = groups.len().saturating_sub(max_groups);
+        let mut parts: Vec<String> = groups
+            .into_iter()
+            .take(max_groups)
+            .map(|(label, count)| match count {
+                1 => label,
+                count => format!("{label} x{count}"),
+            })
+            .collect();
+        if hidden > 0 {
+            parts.push(format!("and {hidden} more"));
+        }
+        parts.join(", ")
     }
 
     pub fn live(&self) -> usize {
@@ -276,7 +344,7 @@ mod tests {
         quick.await.expect("finished");
 
         assert_eq!(owners.close_and_join(Duration::from_millis(20)).await, 1);
-        let sites = owners.live_sites();
+        let sites = owners.live_labels();
         assert_eq!(sites.len(), 1, "only the parked task is named: {sites:?}");
         assert!(
             sites[0].ends_with(&format!("app_state_tasks.rs:{admitted_at}")),
@@ -285,7 +353,48 @@ mod tests {
 
         release.send(()).expect("task is waiting");
         handle.await.expect("task finished");
-        assert!(owners.live_sites().is_empty());
+        assert!(owners.live_labels().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_labelled_task_still_live_at_the_deadline_is_named_by_its_label() {
+        let owners = AppStateTasks::default();
+        let (release, gate) = oneshot::channel::<()>();
+        let handle = owners
+            .spawn_labelled("runtime.spawn_follow_child", async move {
+                let _ = gate.await;
+            })
+            .expect("open tracker admits");
+
+        assert_eq!(owners.close_and_join(Duration::from_millis(20)).await, 1);
+        assert_eq!(owners.live_labels(), vec!["runtime.spawn_follow_child"]);
+
+        release.send(()).expect("task is waiting");
+        handle.await.expect("task finished");
+        assert!(owners.live_labels().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_live_summary_groups_counts_and_caps() {
+        let owners = AppStateTasks::default();
+        let (release, _) = tokio::sync::broadcast::channel::<()>(1);
+        let mut handles = Vec::new();
+        for label in ["a", "b", "a", "c", "a", "d"] {
+            let mut gate = release.subscribe();
+            handles.push(
+                owners
+                    .spawn_labelled(label, async move {
+                        let _ = gate.recv().await;
+                    })
+                    .expect("open tracker admits"),
+            );
+        }
+        assert_eq!(owners.live_label_summary(8), "a x3, b, c, d");
+        assert_eq!(owners.live_label_summary(2), "a x3, b, and 2 more");
+        drop(release);
+        for handle in handles {
+            handle.await.expect("task finished");
+        }
     }
 
     #[cfg(feature = "crash-qualification-test-support")]
