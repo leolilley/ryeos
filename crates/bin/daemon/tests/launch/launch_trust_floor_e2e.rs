@@ -96,6 +96,7 @@ async fn a_project_only_service_is_not_found() {
 
     let (status, body) = h
         .post_execute(
+            // service-name-not-an-item: a service the test plants itself
             "service:planted/configure",
             project.path().to_str().unwrap(),
             serde_json::json!({}),

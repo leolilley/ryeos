@@ -105,7 +105,7 @@ pub async fn freeze(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     let owner = ctx.require_acting_identity(&state.engine.trust_store)?;
-    super::bundle_install::validate_name(&req.bundle_name)
+    ryeos_node::bundle_install::validate_name(&req.bundle_name)
         .map_err(|e| HandlerError::BadRequest(format!("{e:#}")))?;
     let bundle_path = state
         .node_config

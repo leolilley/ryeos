@@ -2,6 +2,7 @@ use super::*;
 use anyhow::ensure;
 
 mod external_projection;
+mod program_identity;
 #[cfg(test)]
 pub(crate) use external_projection::external_direct_program_test_fixture;
 pub(crate) use external_projection::{
@@ -12,6 +13,7 @@ pub use external_projection::{
     PreparedExternalDirectProjectFile, capsule_requires_external_direct,
     external_direct_environment, prepare_external_direct_project_file,
 };
+pub use program_identity::PlanProgram;
 
 fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> anyhow::Error {
     // Lillux's held-launch owner can prove group cleanup before reporting a
@@ -3320,7 +3322,7 @@ pub fn prepare_bundle_item_plan_for_qualification(
 /// or resource-allocation authority.
 pub fn prepare_external_qualification_local_worker_plan(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 ) -> Result<PreparedItemPlan> {
     with_prepared_external_qualification_local_worker_plan(state, root, |plan, _, _, _, _| Ok(plan))
 }
@@ -3330,7 +3332,7 @@ pub fn prepare_external_qualification_local_worker_plan(
 /// and publish its profile into an already-owned state root in this window.
 pub fn with_prepared_external_qualification_local_worker_plan<T>(
     state: &crate::state::AppState,
-    root: &crate::operator_external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: &crate::external_content::product_qualification::PreparedExternalQualificationRoot,
     bind: impl FnOnce(
         PreparedItemPlan,
         &ryeos_engine::kind_registry::PersistentSessionDecl,

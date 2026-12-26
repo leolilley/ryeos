@@ -450,6 +450,7 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
         )));
     }
 
+    let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
     let report = ctx.host.apply_staged_bundle(StagedBundleApply {
         app_root: ctx.app_root,
         state_lock: ctx.state_lock,
@@ -461,8 +462,8 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
         } else {
             StageReplace::No
         },
+        admission: installer.admission(),
     })?;
-    super::bundle_admission::admit_installed(ctx, &arguments.name)?;
 
     // The stage has been applied; failing to remove it is reported, never a
     // failure of the apply.
@@ -727,6 +728,7 @@ fn apply_plan(
             }
             PlannedStage::Staged(verified) => verified,
         };
+        let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
         let report = match ctx.host.apply_staged_bundle(StagedBundleApply {
             app_root: ctx.app_root,
             state_lock: ctx.state_lock,
@@ -740,6 +742,7 @@ fn apply_plan(
             } else {
                 StageReplace::No
             },
+            admission: installer.admission(),
         }) {
             Ok(report) => report,
             Err(error) => {
@@ -767,7 +770,6 @@ fn apply_plan(
                 return partially_applied(ctx, arguments, index, stopped_by);
             }
         };
-        super::bundle_admission::admit_installed(ctx, &stage.name)?;
         // The stage has been applied; failing to remove it is reported, never
         // a failure of the apply.
         let stage_removed = match area.as_ref().map(|area| area.remove(&stage.staged_digest)) {

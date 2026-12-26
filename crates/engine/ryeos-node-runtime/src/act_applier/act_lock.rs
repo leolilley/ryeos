@@ -62,6 +62,9 @@ impl Drop for ActLockGuard {
 /// act to finish. A writer that panicked left nothing half-written the next
 /// writer cannot settle, so its lock is let go as it unwinds.
 pub(super) fn take(app_root: &Path) -> Result<ActLockGuard> {
+    // A root that cannot be canonicalized keys by its path as given, so one
+    // root under two spellings, one of which fails, would get two locks.
+    // Every applier takes its root from the node's config, one spelling.
     let key = std::fs::canonicalize(app_root).unwrap_or_else(|_| app_root.to_path_buf());
     if HELD_HERE.with(|here| here.borrow().contains(&key)) {
         bail!(

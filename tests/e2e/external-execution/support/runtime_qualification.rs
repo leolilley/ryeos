@@ -493,10 +493,10 @@ pub async fn qualify_published_guest_runtime(
         .expect("qualification launch returned no exact verifier thread")
         .to_owned();
     wait_for_completed_thread(state, &verifier_thread_id).await;
-    let qualification = ryeos_app::operator_external_content::product_qualification::qualify(
+    let qualification = ryeos_app::external_content::product_qualification::qualify(
         state.clone(),
         context.clone(),
-        ryeos_app::operator_external_content::product_qualification::ProductQualificationRequest {
+        ryeos_app::external_content::product_qualification::ProductQualificationRequest {
             witness_hash: witness_hash.clone(),
             witness_source: ryeos_state::external_content::products::transfer::ProductWitnessSource::LocalCapture {},
             relationship_name: GUEST_RUNTIME_RELATIONSHIP.into(),
@@ -524,7 +524,7 @@ pub async fn qualify_published_guest_runtime(
     let measured_hash = qualification.qualification_hash.clone();
     let owner = context.fingerprint.clone();
     let measured = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority(
+        ryeos_app::external_content::product_qualification::measure_current_qualification_authority(
             &measured_state,
             &measured_context,
             &measured_authority,
@@ -968,11 +968,11 @@ pub async fn qualify_activated_runtime(
         .expect("content qualification launch returned no exact verifier thread")
         .to_owned();
     wait_for_completed_thread(state, &verifier_thread_id).await;
-    let qualification = ryeos_app::operator_external_content::content_qualification::qualify(
+    let qualification = ryeos_app::external_content::content_qualification::qualify(
         state.clone(),
         context.clone(),
-        ryeos_app::operator_external_content::content_qualification::ContentQualificationProofRequest {
-            launch: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest {
+        ryeos_app::external_content::content_qualification::ContentQualificationProofRequest {
+            launch: ryeos_app::external_content::content_qualification::ContentQualificationLaunchRequest {
                 launch_id,
                 activation_ref: CONTENT_ACTIVATION_REF.to_owned(),
                 declaration_id: CONTENT_DECLARATION_ID.to_owned(),

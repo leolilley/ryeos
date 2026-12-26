@@ -12,7 +12,6 @@ use ryeos_node_runtime::node_config_source::BundleRecord;
 use serde_json::{Value, json};
 
 use super::index_fetch::fetch_verified_index;
-use super::lane_update;
 use super::{
     PullRefusal, PullUpdate, Update, installed_bundles, judge_update_held, plan_entry,
     publisher_admitted, registry_refusal,
@@ -22,6 +21,7 @@ use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_node::bundle_install::lane_update;
 
 /// The most entries the read answers. A longer index is refused, never cut
 /// short: a list that stops part way reads as a complete one.

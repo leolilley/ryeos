@@ -1837,7 +1837,7 @@ pub(super) fn reset_bundle_events(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn purge_quarantined_large_objects(ctx: &HandlerContext<'_>) -> Result<Value> {
     let _: EmptyArguments = ctx.arguments()?;
     let config = config(ctx)?;
-    let purged = ryeos_app::operator_external_content::purge_quarantined_large_objects(
+    let purged = ryeos_app::external_content::purge_quarantined_large_objects(
         &config,
         ctx.state_lock,
         false,
@@ -2481,15 +2481,18 @@ pub(super) fn bundle_replace(ctx: &HandlerContext<'_>) -> Result<Value> {
         }
     };
     let before = registration_digest()?;
-    let mut result = ctx.host.replace_bundle(super::host::BundleReplace {
-        app_root: ctx.app_root,
-        state_lock: ctx.state_lock,
-        node: ctx.node,
-        name: &arguments.name,
-        archive: ctx.inputs.require("archive")?,
-        preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
-    })?;
-    super::bundle_admission::admit_installed(ctx, &arguments.name)?;
+    let installer = super::bundle_admission::OfflineInstaller::of(ctx)?;
+    let mut result = {
+        ctx.host.replace_bundle(super::host::BundleReplace {
+            app_root: ctx.app_root,
+            state_lock: ctx.state_lock,
+            node: ctx.node,
+            name: &arguments.name,
+            archive: ctx.inputs.require("archive")?,
+            preserve_runtime_artifacts: arguments.preserve_runtime_artifacts,
+            admission: installer.admission(),
+        })?
+    };
     // The registration digests before and after, so a receipt reader sees
     // what was replaced without re-deriving it.
     let after = registration_digest()?;

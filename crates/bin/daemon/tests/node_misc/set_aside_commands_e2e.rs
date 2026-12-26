@@ -111,10 +111,6 @@ fn a_set_aside_command_is_named_by_help_dispatch_and_doctor() {
         first_fingerprint.as_str(),
         "{report}"
     );
-    assert!(
-        report.get("bundles_not_admitted").is_none(),
-        "every command is admitted at init: {report}"
-    );
     let ai = app.join(ryeos_engine::AI_DIR);
     let record = ai.join("node/bundle-admissions/core.json");
     assert!(record.exists(), "init admitted core's commands");

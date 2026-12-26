@@ -675,14 +675,12 @@ async fn a_grant_past_its_end_still_lists_as_current_with_its_end_and_the_data_d
 async fn a_row_reads_the_notice_and_the_data_period_from_the_roles_now() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
-    let directory = state.config.app_root.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&directory).unwrap();
     let body = "capabilities: []\nexpiry_required: false\nnotice_before_end_days: 14\ndata_period_days: 30\nallow_short_notice_end: false\nleaver_role: none\n";
-    std::fs::write(
-        directory.join("member.yaml"),
-        lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
-    )
-    .unwrap();
+    test_state::plant_node_role(
+        &state,
+        "member",
+        &lillux::signature::sign_content(body, state.identity.signing_key(), "#", None),
+    );
     let holder = key(64);
     let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
         "holder",

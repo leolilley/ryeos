@@ -48,13 +48,15 @@ pub(super) fn check_policy_files(app_root: &Path, head: Option<&SignedHead>) -> 
     if stray.is_empty() {
         return Ok(());
     }
-    Err(anyhow!(EditRefusal::PolicyNotLogged {
+    Err(super::refused(EditRefusal::PolicyNotLogged {
         files: stray
             .iter()
-            .map(|name| Path::new(NODE_POLICIES_DIR)
-                .join(name)
-                .display()
-                .to_string())
+            .map(|name| {
+                Path::new(NODE_POLICIES_DIR)
+                    .join(name)
+                    .display()
+                    .to_string()
+            })
             .collect(),
     }))
 }

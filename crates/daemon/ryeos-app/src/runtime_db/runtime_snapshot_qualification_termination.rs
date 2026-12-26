@@ -160,9 +160,7 @@ pub(super) fn validate_current(conn: &Connection) -> Result<()> {
 fn require_consumer_termination_admission(
     conn: &Connection,
     intent: &RuntimeSnapshotQualificationTerminationIntent,
-    admission: Option<
-        &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
-    >,
+    admission: Option<&crate::external_content::product_qualification::AuthenticatedConsumerRoot>,
 ) -> Result<()> {
     let Some(admission) = admission else {
         return Ok(());
@@ -210,7 +208,7 @@ impl RuntimeDb {
         &self,
         intent: &RuntimeSnapshotQualificationTerminationIntent,
         admission: Option<
-            &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+            &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         >,
     ) -> Result<QualificationTerminationRecord> {
         self.conn.with_sql(|conn| {
@@ -262,7 +260,7 @@ impl RuntimeDb {
         &self,
         operation_id: &str,
         admission: Option<
-            &crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot,
+            &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
         >,
     ) -> Result<QualificationTerminationClaim> {
         self.conn.with_sql(|conn| {

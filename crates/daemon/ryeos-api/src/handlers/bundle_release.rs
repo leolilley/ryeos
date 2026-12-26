@@ -358,7 +358,7 @@ fn authority_measure_handler(
             .closure_limits()?;
         let qualification_project_context_resolver =
             super::qualification_project_context::resolver(state.as_ref());
-        let portable_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let portable_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -367,7 +367,7 @@ fn authority_measure_handler(
             &request.portable_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let native_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let native_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -376,7 +376,7 @@ fn authority_measure_handler(
             &request.native_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let substrate_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let substrate_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -385,7 +385,7 @@ fn authority_measure_handler(
             &request.substrate_qualification_attestation_hash,
             Some(qualification_project_context_resolver.as_ref()),
         )?;
-        let core_seed_measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+        let core_seed_measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
             &state,
             &context,
             &authority,
@@ -1122,7 +1122,7 @@ fn verified_calibration_product(
     let owner_principal = untrusted.product_coordinate.owner_principal.clone();
     let qualification_project_context_resolver =
         super::qualification_project_context::resolver(state);
-    let measured = ryeos_app::operator_external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
+    let measured = ryeos_app::external_content::product_qualification::measure_current_qualification_authority_with_project_context_resolver(
         state,
         context,
         &authority,

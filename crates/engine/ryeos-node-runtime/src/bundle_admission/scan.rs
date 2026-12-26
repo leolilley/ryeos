@@ -131,6 +131,8 @@ pub struct Scan {
     pub would_admit: Vec<String>,
     /// Bundles whose commands stay set aside.
     pub not_admitted: Vec<BundleNotAdmitted>,
+    /// Bundles with commands whose record already lists them as admitted.
+    pub current: Vec<String>,
 }
 
 /// Read each of `bundles` against the installer acting through `holder_key`.
@@ -152,6 +154,7 @@ pub fn scan_installed_bundles(
         installer: None,
         would_admit: Vec::new(),
         not_admitted: Vec::new(),
+        current: Vec::new(),
     };
     let installer = match installer_if_granted(app_root, node, holder_key, true)? {
         InstallerGrant::Held(installer) => installer,
@@ -190,7 +193,8 @@ pub fn scan_installed_bundles(
             &bundle_root(name),
             node_key,
         )? {
-            AdmissionStatus::NoCommands | AdmissionStatus::Current => {}
+            AdmissionStatus::NoCommands => {}
+            AdmissionStatus::Current => scan.current.push(name.clone()),
             AdmissionStatus::WouldAdmit => scan.would_admit.push(name.clone()),
             AdmissionStatus::CapabilityMissing(reason) => scan
                 .not_admitted

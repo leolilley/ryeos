@@ -10,14 +10,14 @@ const RETENTION: Retention = Retention {
     max_bytes: 1 << 30,
 };
 
-struct Node {
+pub(super) struct Node {
     _dir: tempfile::TempDir,
-    root: PathBuf,
-    lock: StateLock,
-    key: lillux::crypto::Ed25519SigningKey,
+    pub(super) root: PathBuf,
+    pub(super) lock: StateLock,
+    pub(super) key: lillux::crypto::Ed25519SigningKey,
 }
 
-fn node() -> Node {
+pub(super) fn node() -> Node {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let lock = StateLock::acquire(&default_lock_path(&root)).unwrap();
@@ -50,7 +50,7 @@ impl Node {
         AuthorityLog::open(&self.root, &self.lock, &self.key, &RETENTION, now).unwrap()
     }
 
-    fn plant(&self, times: &[u64]) -> AuthorityLog {
+    pub(super) fn plant(&self, times: &[u64]) -> AuthorityLog {
         let mut log = self.open(times.first().copied().unwrap_or(0));
         for (index, time) in times.iter().enumerate() {
             log.append(
@@ -66,11 +66,11 @@ impl Node {
         log
     }
 
-    fn log_path(&self) -> PathBuf {
+    pub(super) fn log_path(&self) -> PathBuf {
         authority_log_dir(&self.root).join("log.jsonl")
     }
 
-    fn vk(&self) -> lillux::crypto::PublicKey {
+    pub(super) fn vk(&self) -> lillux::crypto::PublicKey {
         self.key.public_key()
     }
 }

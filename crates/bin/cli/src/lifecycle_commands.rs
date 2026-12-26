@@ -1051,7 +1051,7 @@ fn run_node_large_object_quarantine_purge_command(
         )
         .context("large-object quarantine purge requires the daemon to be stopped")?;
         serde_json::to_value(
-            ryeos_app::operator_external_content::purge_quarantined_large_objects(
+            ryeos_app::external_content::purge_quarantined_large_objects(
                 &config,
                 &state_lock,
                 true,
@@ -3565,7 +3565,7 @@ fn remote_content_testimonies_check(
     app_root: &std::path::Path,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
-    match ryeos_app::operator_external_content::remote_testimony_inspection::inspect_remote_content_testimonies(app_root) {
+    match ryeos_app::external_content::remote_testimony_inspection::inspect_remote_content_testimonies(app_root) {
         Ok(report) if report.findings.is_empty() => check(
             "remote_content_testimonies",
             NA,
@@ -6763,9 +6763,7 @@ fn node_policy_section_schemas() -> serde_json::Value {
 /// `error` must already carry the node's own profile and host class.
 fn stale_section_schema_detail(error: &anyhow::Error) -> Option<serde_json::Value> {
     use ryeos_node_runtime::node_policy::generation::NodePolicySectionSchemaStale;
-    let stale = error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<NodePolicySectionSchemaStale>())?;
+    let stale = NodePolicySectionSchemaStale::of(error)?;
     let command = stale.cure_command();
     Some(serde_json::json!({
         "code": "node_policy_section_schema_stale",

@@ -230,57 +230,57 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "bootstrap_source_checked",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "continue_staged_create",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "create_qualification_occurrence_checked",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "fetch_bootstrap_source_readiness",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "observe_readiness",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "observe_restored_occurrence",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "produce_checked",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "terminate_qualification_occurrence_under_contact_gate",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "terminate_retained_bootstrap_source",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "verify_consumer_occurrence_with_callback",
     ),
     (
         "placement_credential",
-        "crates/daemon/ryeos-app/src/operator_runtime_snapshot.rs",
+        "crates/daemon/ryeos-app/src/runtime_snapshot.rs",
         "verify_qualification_occurrence_under_contact_gate",
     ),
     (

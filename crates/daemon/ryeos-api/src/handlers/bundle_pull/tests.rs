@@ -630,7 +630,7 @@ fn every_install_judges_its_copys_signers_with_no_manifest_too() {
         vec![publisher_record(ryeos_engine::trust::SignerStatus::Active)],
     )
     .unwrap();
-    crate::handlers::bundle_install::refuse_signers_without_standing(&standing, tree.path())
+    ryeos_node::bundle_install::guards::refuse_signers_without_standing(&standing, tree.path())
         .unwrap();
 
     let revoked = TrustStore::from_registry(
@@ -639,7 +639,7 @@ fn every_install_judges_its_copys_signers_with_no_manifest_too() {
     )
     .unwrap();
     let error =
-        crate::handlers::bundle_install::refuse_signers_without_standing(&revoked, tree.path())
+        ryeos_node::bundle_install::guards::refuse_signers_without_standing(&revoked, tree.path())
             .unwrap_err();
     let refusal = error
         .downcast_ref::<ryeos_node::bundle_staging::apply::ApplyRefusal>()

@@ -203,6 +203,12 @@ pub(crate) const PACKAGE_HANDLERS: &[BootstrapHandler] = &[
         check_settings: check_no_settings,
     },
     BootstrapHandler {
+        name: "lifecycle_node_authority_log_examine",
+        run: super::maintenance_items::run_node_authority_log_examine_item,
+        install_publisher_only: true,
+        check_settings: check_no_settings,
+    },
+    BootstrapHandler {
         name: "lifecycle_node_sign_edit",
         run: super::maintenance_items::run_node_sign_edit_item,
         install_publisher_only: true,

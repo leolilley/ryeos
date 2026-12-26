@@ -455,12 +455,17 @@ fn pass_read_on(
     receiver: &Ed25519SigningKey,
     custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> crate::handler_error::HandlerResult<serde_json::Value> {
-    let context = crate::handler_context::HandlerContext::new(
-        fingerprint(issuer),
-        vec![READ.to_owned()],
-        true,
-    )
-    .with_signed_request_digest(Some("d".repeat(64)));
+    let context = crate::test_support::gated(
+        state,
+        // The gate names a key caller by its canonical `fp:` id.
+        crate::handler_context::HandlerContext::new(
+            format!("fp:{}", fingerprint(issuer)),
+            vec![READ.to_owned()],
+            true,
+        )
+        .with_signed_request_digest(Some("d".repeat(64))),
+        "ryeos.execute.service.identity/authorize-key",
+    );
     let request = crate::handlers::authorize_key::Request {
         public_key: format!(
             "ed25519:{}",

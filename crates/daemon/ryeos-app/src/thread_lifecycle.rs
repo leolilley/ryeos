@@ -57,7 +57,7 @@ mod validation;
 #[cfg(test)]
 pub(crate) use direct_execution::external_direct_program_test_fixture;
 pub use direct_execution::{
-    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PreparedExternalDirectProjectFile,
+    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PlanProgram, PreparedExternalDirectProjectFile,
     PreparedItemPlan, ProcessContainmentRequirement, ProcessContainmentUnavailable,
     RealizationMemberRefused, RunningItem, SpawnItemFailure, SpawnItemFailureDisposition,
     SpawnItemParams, SpawnedItemAwaitingAttachment, SpawnedPersistentSessionAwaitingAttachment,
@@ -2519,7 +2519,7 @@ impl RootExecutionAdmission {
         state: &crate::state::AppState,
         context: &crate::handler_context::HandlerContext,
         acquisition_mode: crate::managed_external_content_operation::AcquisitionMode,
-        prepared: &crate::operator_external_content::content_qualification::PreparedContentQualificationSource,
+        prepared: &crate::external_content::content_qualification::PreparedContentQualificationSource,
         purpose: QualificationLaunchPurpose,
     ) -> Result<Self> {
         self.validate()?;

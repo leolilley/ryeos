@@ -15,11 +15,11 @@ use ryeos_node::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
 use ryeos_node::bundle_staging::{self as staging, StagedBundle};
 use serde_json::{Value, json};
 
-use super::bundle_install::{InstallAuthority, LaneInstall};
 use super::bundle_pull::{
     Pins, PublicKeyDoc, check_signer_standing, export_response, lane_receipt,
     publisher_fingerprint, verify_publication_at,
 };
+use ryeos_node::bundle_install::{InstallAuthority, LaneInstall};
 
 /// The evidence files a publication stage carries. Apply reads only the bytes
 /// the verified stage returned under these names.

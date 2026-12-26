@@ -25,6 +25,16 @@ impl std::fmt::Display for AdmittingWorkerItem {
     }
 }
 
+pub(super) fn classify_unrunnable_program(error: &anyhow::Error) -> Option<DispatchError> {
+    let unrunnable = error.downcast_ref::<super::program_check::ProgramUnrunnable>()?;
+    let item = error.downcast_ref::<AdmittingWorkerItem>()?.0.as_str();
+    Some(DispatchError::LaunchResourceNotFound {
+        code: super::program_check::WORKER_PROGRAM_UNRUNNABLE_CODE.to_owned(),
+        message: format!("worker item `{item}`: {unrunnable}"),
+        binding: Some(item.to_owned()),
+    })
+}
+
 pub(super) fn classify_missing_program(error: &anyhow::Error) -> Option<DispatchError> {
     let (bin, searched) =
         error

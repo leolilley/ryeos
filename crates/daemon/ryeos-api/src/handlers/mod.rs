@@ -71,6 +71,7 @@ pub mod external_execution_status;
 pub mod federated_follow;
 pub mod federation_capabilities;
 pub mod federation_heads_list;
+pub(crate) mod grant_acts;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
 pub mod grants_list;
@@ -81,7 +82,6 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_list;
 pub mod items_revised;
-pub(crate) mod lane_update;
 pub mod launch_cancel;
 pub mod launch_status;
 pub mod maintenance_gc;
@@ -246,6 +246,16 @@ pub fn declared_limits(service_ref: &str) -> &'static [&'static str] {
         .iter()
         .find(|(declared, _)| *declared == service_ref)
         .map_or(&[], |(_, limits)| limits)
+}
+
+/// The services whose handler labels what it returns with the media types its
+/// signed item declares.
+const READS_MEDIA_TYPES: &[&str] = &[blob_read::DESCRIPTOR.service_ref];
+
+/// Whether the handler of `service_ref` reads `media_types` and
+/// `default_media_type` from its signed item.
+pub fn reads_media_types(service_ref: &str) -> bool {
+    READS_MEDIA_TYPES.contains(&service_ref)
 }
 
 pub const ALL: &[ServiceDescriptor] = &[

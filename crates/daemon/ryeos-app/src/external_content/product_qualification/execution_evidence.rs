@@ -1660,7 +1660,7 @@ fn require_inline_child_placement(
 /// Callers must not hold a CAS guard: projector description and participant
 /// re-resolution start handler processes. Retained capsules, histories and
 /// observations are read in their own short guarded segments.
-pub(in crate::operator_external_content) fn verify_current(
+pub(in crate::external_content) fn verify_current(
     state: &AppState,
     authority: &ryeos_state::PinnedStateAuthority,
     context: &HandlerContext,

@@ -115,15 +115,16 @@ impl StagedGuestOwnerRuntimeMaterialization {
     ) -> Result<()> {
         let authority = state.state_store.pinned_state_authority()?;
         let guard = authority.acquire_shared_guard()?;
-        let current = ryeos_app::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
-            state,
-            context,
-            &self.binding_id,
-            &self.coordinate_digest,
-            &self.attestation_hash,
-            &authority,
-            &guard,
-        )?;
+        let current =
+            ryeos_app::guest_runtime_materialization::load_current_guest_owner_materialization(
+                state,
+                context,
+                &self.binding_id,
+                &self.coordinate_digest,
+                &self.attestation_hash,
+                &authority,
+                &guard,
+            )?;
         ensure!(
             current.identity == self.identity,
             "staged materialization authority changed after private reconstruction"
@@ -166,15 +167,16 @@ pub fn stage_current_guest_owner_runtime_materialization(
     );
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
-    let current = ryeos_app::operator_guest_runtime_materialization::load_current_guest_owner_materialization(
-        state,
-        context,
-        materialization_binding_id,
-        coordinate_digest,
-        attestation_hash,
-        &authority,
-        &guard,
-    )?;
+    let current =
+        ryeos_app::guest_runtime_materialization::load_current_guest_owner_materialization(
+            state,
+            context,
+            materialization_binding_id,
+            coordinate_digest,
+            attestation_hash,
+            &authority,
+            &guard,
+        )?;
     let cas = authority.cas_store()?;
     let source = &current.source;
     let product = produce_retained_guest_owner_tree(
@@ -277,7 +279,7 @@ pub fn stage_current_guest_owner_runtime_product(
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     let witness =
-        ryeos_app::operator_external_content::product_receipt::load_bounded_current_product_source(
+        ryeos_app::external_content::product_receipt::load_bounded_current_product_source(
             state,
             &authority,
             &guard,
