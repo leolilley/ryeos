@@ -470,10 +470,18 @@ fn an_ended_placement_is_refused_byte_for_byte_like_an_unplaced_one() {
         .state_store
         .install_unsettled_dedicated_session_allocation("T-placement", "W-ended", "worker-ended")
         .unwrap();
-    for phase in ["terminated", "quarantined"] {
+    // Quarantined first: a terminated allocation is settled and immutable.
+    for phase in ["quarantined", "terminated"] {
         state
             .state_store
             .with_runtime_sql_for_test(|connection| {
+                if phase == "terminated" {
+                    // Termination needs retained evidence the store only takes through its
+                    // own settle path; this test only needs the phase, so the guard goes.
+                    connection.execute_batch(
+                        "DROP TRIGGER external_execution_settlement_evidence_guard",
+                    )?;
+                }
                 connection.execute(
                     "UPDATE external_execution_allocation
                         SET phase=?1,
