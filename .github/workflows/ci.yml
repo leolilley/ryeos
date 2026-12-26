@@ -52,6 +52,16 @@ on:
         required: true
         default: false
         type: boolean
+      routed_probe:
+        description: "Run one routed daemon e2e group on its own, as <bundle_set>/<isolation> (for example development/process_scope); with run_tests=false and merge_gates=false no other job starts. Empty: off"
+        required: false
+        default: ""
+        type: string
+      routed_test:
+        description: "With routed_probe: run only this one test binary of the group, by file name without .rs (empty: every test binary of the group)"
+        required: false
+        default: ""
+        type: string
       process_scope_suite:
         description: "Run only this process-scope e2e suite (empty: every suite)"
         required: false
@@ -203,6 +213,8 @@ jobs:
       e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
       e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
       e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
+      # routed_probe only: the one group (and test) it names, cut from e2e_routed_all.
+      e2e_routed_probe: ${{ steps.probe.outputs.e2e_routed_probe || 'ERROR' }}
       e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
       # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
       # runs the process-scope jobs or the crash qualification chain only when the branch
@@ -225,7 +237,20 @@ jobs:
       ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
       dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
     steps:
+      # The checkout takes 40 s (median of 62 gates on 25 Dec, slowest 73 s) and once hung
+      # for the job's whole 10 minutes (run 51848719809), which ended the gate. Each try is
+      # bounded to 3 minutes and a failed first try is made once more.
       - name: Check out repository history
+        id: checkout
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out repository history (second try)
+        if: ${{ steps.checkout.outcome == 'failure' }}
+        timeout-minutes: 3
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           fetch-depth: 0
@@ -271,12 +296,33 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Cut the routed group a routed_probe names
+        id: probe
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates }}
+        env:
+          ROUTED_PROBE: ${{ inputs.routed_probe }}
+          ROUTED_TEST: ${{ inputs.routed_test }}
+          ROUTED_ALL: ${{ steps.classify.outputs.e2e_routed_all }}
+        run: |
+          set -uo pipefail
+          # One group named <bundle_set>/<isolation>, and (when asked) one test of it. A name that
+          # matches nothing, or a test the group does not hold, fails here with the groups that exist.
+          picked="$(jq -c --arg probe "$ROUTED_PROBE" --arg test "$ROUTED_TEST" '
+            [ .[] | select(((.bundle_set // "") + "/" + (.isolation // "")) == $probe)
+              | if $test == "" then . elif (.tests | index($test)) then .tests = [$test] else empty end ]
+            | if length == 1 then . else error("routed_probe matched \(length) groups") end' <<<"$ROUTED_ALL")" || {
+            echo "::error::routed_probe '$ROUTED_PROBE' (test '$ROUTED_TEST') names no routed group or test. Groups: $(jq -r '[.[] | ((.bundle_set // "") + "/" + (.isolation // "")) + " [" + (.tests | join(" ")) + "]"] | join("; ")' <<<"$ROUTED_ALL")"
+            exit 1
+          }
+          echo "e2e_routed_probe=$picked" >> "$GITHUB_OUTPUT"
+          echo "### Routed probe: $picked" | tee -a "$GITHUB_STEP_SUMMARY"
+
   static-policy:
     name: Static repository policy
     needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -511,8 +557,20 @@ jobs:
       - name: Check the ignored-tests guard fails on each way a test goes unaccounted
         run: python3 -B tests/development/test_ignored_tests.py
 
+      - name: Check every service name in test code names a shipped service item
+        run: python3 -B tests/development/service_names.py
+
+      - name: Check the service-names guard fails on a planted stale name
+        run: python3 -B tests/development/test_service_names.py
+
       - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
         run: python3 -B tests/development/test_always_job_selection.py
+
+      - name: Check a daemon test reaches every package the item kinds it plants run through
+        run: python3 -B tests/development/test_kind_packages.py
+
+      - name: Check a routed_probe dispatch runs one routed daemon e2e group on its own
+        run: python3 -B tests/development/test_routed_probe.py
 
       - name: Check the next verdict takes a merge check's compile only when it proves the same tree and cargo line
         run: python3 -B tests/development/test_reuse_merge_check.py
@@ -723,7 +781,7 @@ jobs:
     needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.dockerfile_apt != 'false') }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.dockerfile_apt != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -782,7 +840,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -856,7 +914,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.browser_policy != 'false') }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.browser_policy != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -923,7 +981,7 @@ jobs:
     needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && (inputs.process_scope_probe || inputs.routed_probe != '') && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -2303,11 +2361,11 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && needs.classify.outputs.e2e_routed_all != '[]' && needs.classify.outputs.e2e_routed_all != 'ERROR' && ((github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_routed != '[]') || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all) }}
+        group: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.routed_probe != '' && !inputs.run_tests && !inputs.merge_gates) && needs.classify.outputs.e2e_routed_probe || ((github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.e2e_routed || needs.classify.outputs.e2e_routed_all)) }}
     env:
       RUST_MIN_STACK: 8388608
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support

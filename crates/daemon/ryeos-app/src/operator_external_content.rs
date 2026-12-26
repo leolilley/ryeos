@@ -1614,10 +1614,8 @@ pub struct UnregisterResponse {
 /// root is never touched. An execution that holds the object refuses it.
 pub async fn unregister(
     state: Arc<AppState>,
-    context: HandlerContext,
     request: UnregisterRequest,
 ) -> anyhow::Result<UnregisterResponse> {
-    crate::operator_authority::require_local_configured_operator(&state, &context)?;
     if !lillux::valid_hash(&request.file_sha256) {
         bail!("unregister names a large object by its 64-hex sha256");
     }
@@ -1639,8 +1637,7 @@ pub async fn unregister(
     })
 }
 
-pub async fn scrub(state: Arc<AppState>, context: HandlerContext) -> anyhow::Result<ScrubResponse> {
-    crate::operator_authority::require_local_configured_operator(&state, &context)?;
+pub async fn scrub(state: Arc<AppState>) -> anyhow::Result<ScrubResponse> {
     let authority = state.state_store.pinned_state_authority()?;
     let _guard = authority.acquire_shared_guard()?;
     let _permit = state
@@ -1767,8 +1764,7 @@ pub async fn release(
     context: HandlerContext,
     request: ReleaseRequest,
 ) -> anyhow::Result<ReleaseResponse> {
-    let operator_fingerprint =
-        crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator_fingerprint = acting_key(&context)?;
     if !lillux::valid_hash(&request.binding_subject_id)
         || request
             .binding_subject_id

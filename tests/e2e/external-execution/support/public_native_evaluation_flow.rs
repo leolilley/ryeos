@@ -154,10 +154,15 @@ pub async fn prepare(
         "consumer snapshot hash is not canonical"
     );
     eprintln!("native prerequisite consumer snapshot={snapshot_hash}");
-    let imported = production_service(harness, "service:external-content/import", json!({
-        "source":"retained_product","witness_hash":witness,"witness_source":{"kind":"local_capture"},
-        "maximum_bytes":evidence.declaration.bounds.maximum_total_bytes,
-    })).await?;
+    let imported = production_service(
+        harness,
+        "service:external-content/import-retained-product",
+        json!({
+            "witness_hash":witness,"witness_source":{"kind":"local_capture"},
+            "maximum_bytes":evidence.declaration.bounds.maximum_total_bytes,
+        }),
+    )
+    .await?;
     ensure!(
         imported["manifest_hash"] == evidence.manifest_hash
             && imported["manifest_kind"] == evidence.manifest_kind
@@ -191,11 +196,10 @@ pub async fn prepare(
     );
     let binding = production_service(
         harness,
-        "service:external-content/bind",
+        "service:external-content/bind-project-product",
         json!({
             "staging_id":imported["staging_id"],"request_digest":imported["request_digest"],
-            "manifest_hash":imported["manifest_hash"],"consumer_kind":"project_product",
-            "project_identity":project_identity,
+            "manifest_hash":imported["manifest_hash"],"project_identity":project_identity,
         }),
     )
     .await?;

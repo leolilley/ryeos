@@ -57,7 +57,7 @@ mod validation;
 #[cfg(test)]
 pub(crate) use direct_execution::external_direct_program_test_fixture;
 pub use direct_execution::{
-    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PreparedExternalDirectProjectFile,
+    ADMITTED_DIRECT_PROJECT_ROOT, ItemReleaseError, PlanProgram, PreparedExternalDirectProjectFile,
     PreparedItemPlan, ProcessContainmentRequirement, ProcessContainmentUnavailable,
     RealizationMemberRefused, RunningItem, SpawnItemFailure, SpawnItemFailureDisposition,
     SpawnItemParams, SpawnedItemAwaitingAttachment, SpawnedPersistentSessionAwaitingAttachment,

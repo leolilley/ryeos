@@ -27,6 +27,7 @@ use anyhow::{Context as _, Result, anyhow};
 use ryeos_node_runtime::act_applier::{Act, ActRefusal, Admission, Applier, FileWrite};
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy;
+use ryeos_node_runtime::startup_refusal::StartupRefused;
 use ryeos_node_runtime::state_lock::HeldStateLock;
 
 use crate::init::genesis::ROLE_CHANGE_SCOPE;
@@ -104,6 +105,23 @@ impl std::fmt::Display for EditRefusal {
 
 impl std::error::Error for EditRefusal {}
 
+/// The start's refusal of what a file says, carried so the daemon stops its
+/// supervisor and leaves the next explicit start free to retry. Every edit
+/// refusal is about a file's content, never about reading it.
+pub(super) fn refused(refusal: EditRefusal) -> anyhow::Error {
+    anyhow::Error::new(StartupRefused::from_error(refusal.code(), refusal))
+}
+
+impl EditRefusal {
+    /// The refusal inside an error from this module, whether carried as a
+    /// start refusal or bare.
+    pub fn of(error: &anyhow::Error) -> Option<&Self> {
+        StartupRefused::find(error)
+            .and_then(StartupRefused::cause::<Self>)
+            .or_else(|| error.chain().find_map(|cause| cause.downcast_ref::<Self>()))
+    }
+}
+
 impl EditRefusal {
     pub fn code(&self) -> &'static str {
         match self {
@@ -157,7 +175,7 @@ pub(crate) fn settle_edits(
         return Ok(Vec::new());
     }
     let head = verified.as_ref().map(line::head_token).ok_or_else(|| {
-        anyhow!(EditRefusal::Invalid {
+        refused(EditRefusal::Invalid {
             file: pending[0].relative.display().to_string(),
             reason: "the node's authority log has no head, so no edit can name one".to_owned(),
         })
@@ -169,7 +187,7 @@ pub(crate) fn settle_edits(
     for edit in pending {
         let file = edit.relative.display().to_string();
         if edit.line.head != head {
-            return Err(anyhow!(EditRefusal::Invalid {
+            return Err(refused(EditRefusal::Invalid {
                 file,
                 reason: format!(
                     "the edit was signed against log head {}, and the log stands at {head}: it is stale or replayed; sign it again",
@@ -183,7 +201,7 @@ pub(crate) fn settle_edits(
             node,
         )?
         .ok_or_else(|| {
-            anyhow!(EditRefusal::NotGranted {
+            refused(EditRefusal::NotGranted {
                 file: file.clone(),
                 capability: ROLE_CHANGE_SCOPE.to_owned(),
                 detail: format!("{} holds no grant on this node", edit.line.fingerprint),
@@ -191,7 +209,7 @@ pub(crate) fn settle_edits(
         })?;
         edit.line
             .verify(&edit.body, &grant.public_key)
-            .map_err(|reason| anyhow!(EditRefusal::Invalid { file, reason }))?;
+            .map_err(|reason| refused(EditRefusal::Invalid { file, reason }))?;
         judged.push((edit, grant));
     }
     let mut accepted = Vec::with_capacity(judged.len());
@@ -199,7 +217,7 @@ pub(crate) fn settle_edits(
         let file = edit.relative.display().to_string();
         let actor = ryeos_node_runtime::identity::identity_of_key(&trust, &edit.line.fingerprint)
             .map_err(|error| {
-            anyhow!(EditRefusal::NotGranted {
+            refused(EditRefusal::NotGranted {
                 file: file.clone(),
                 capability: ROLE_CHANGE_SCOPE.to_owned(),
                 detail: format!("{error:#}"),
@@ -244,7 +262,7 @@ pub(crate) fn settle_edits(
             )
             .map_err(|refusal| match refusal {
                 ActRefusal::Failed(error) => error,
-                ActRefusal::Refused { code, detail } => anyhow!(EditRefusal::NotGranted {
+                ActRefusal::Refused { code, detail } => refused(EditRefusal::NotGranted {
                     file,
                     capability: ROLE_CHANGE_SCOPE.to_owned(),
                     detail: format!("{code}: {detail}"),
@@ -365,16 +383,30 @@ fn edited_files(app_root: &Path, logged: &BTreeMap<String, String>) -> Result<Ve
     for name in &names {
         let relative = Path::new(NODE_ROLES_DIR).join(name);
         let file = relative.display().to_string();
-        let bytes = lillux::read_regular_file_bounded_no_follow(
-            &app_root.join(&relative),
-            ROLE_FILE_MAX_BYTES,
-        )
-        .map_err(|error| {
-            anyhow!(EditRefusal::Invalid {
-                file: file.clone(),
-                reason: format!("it cannot be read as a regular file: {error:#}"),
-            })
-        })?;
+        let path = app_root.join(&relative);
+        // What the file is (a link, not a regular file, too large) is a fact
+        // about the file and refuses the start. Failing to look at it or to
+        // read it is not: the same file may read fine the next time, so that
+        // error stays plain and the supervisor retries it.
+        let metadata = std::fs::symlink_metadata(&path)
+            .with_context(|| format!("inspect {}", path.display()))?;
+        let unfit = if metadata.file_type().is_symlink() {
+            Some("it is a symbolic link".to_owned())
+        } else if !metadata.is_file() {
+            Some("it is not a regular file".to_owned())
+        } else if metadata.len() > ROLE_FILE_MAX_BYTES {
+            Some(format!("it is larger than {ROLE_FILE_MAX_BYTES} bytes"))
+        } else {
+            None
+        };
+        if let Some(reason) = unfit {
+            return Err(refused(EditRefusal::Invalid {
+                file,
+                reason: format!("it cannot be read as a regular role file: {reason}"),
+            }));
+        }
+        let bytes = lillux::read_regular_file_bounded_no_follow(&path, ROLE_FILE_MAX_BYTES)
+            .with_context(|| format!("read {}", path.display()))?;
         let digest = lillux::cas::sha256_hex(&bytes);
         if logged.get(name) == Some(&digest) {
             continue;
@@ -404,7 +436,7 @@ fn edited_files(app_root: &Path, logged: &BTreeMap<String, String>) -> Result<Ve
     }
     if !not_logged.is_empty() {
         not_logged.sort();
-        return Err(anyhow!(EditRefusal::NotLogged { files: not_logged }));
+        return Err(refused(EditRefusal::NotLogged { files: not_logged }));
     }
     Ok(pending)
 }

@@ -2,6 +2,7 @@ use super::*;
 use anyhow::ensure;
 
 mod external_projection;
+mod program_identity;
 #[cfg(test)]
 pub(crate) use external_projection::external_direct_program_test_fixture;
 pub(crate) use external_projection::{
@@ -12,6 +13,7 @@ pub use external_projection::{
     PreparedExternalDirectProjectFile, capsule_requires_external_direct,
     external_direct_environment, prepare_external_direct_project_file,
 };
+pub use program_identity::PlanProgram;
 
 fn persistent_session_spawn_error(error: ryeos_engine::error::EngineError) -> anyhow::Error {
     // Lillux's held-launch owner can prove group cleanup before reporting a

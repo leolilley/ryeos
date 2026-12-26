@@ -113,7 +113,7 @@ pub async fn handle(
         super::grant_terms::caller_authorized_by(&ctx),
         existing.issued.clone(),
     )?;
-    let renewed = ryeos_node_runtime::identity::renew_authorized_key_toml(
+    let planned = ryeos_node_runtime::identity::plan_renew_authorized_key_toml(
         &auth_dir,
         &fingerprint,
         &ctx.fingerprint,
@@ -127,6 +127,29 @@ pub async fn handle(
             None => HandlerError::Internal(format!("{error:#}")),
         },
     )?;
+    // The renewed file is written with its authority log entry as the
+    // renewer's act.
+    let renewed = planned.outcome.clone();
+    super::grant_acts::apply(
+        &state,
+        &ctx,
+        ryeos_node_runtime::act_applier::GRANT_RENEW_KIND,
+        Some(super::grant_terms::identity_of(&state, &fingerprint)?),
+        serde_json::json!({
+            "service": "identity/renew-key",
+            "key": format!("fp:{fingerprint}"),
+            "scopes": renewed.scopes,
+            "expires_at": super::grant_acts::expiry_value(renewed.expires_at),
+            "previous_grant_digest": renewed.previous_grant_digest,
+            "grant_digest": renewed.grant_digest,
+        }),
+        super::grant_acts::GrantWrite {
+            fingerprint: fingerprint.clone(),
+            bytes: planned.bytes,
+            replaces: Some(planned.replaces),
+        },
+    )
+    .await?;
 
     let schedules = super::grant_schedules::reseal_for_renewal(
         &state,
@@ -185,14 +208,28 @@ mod tests {
 
     const SCOPE: &str = "ryeos.execute.service.vault/list";
 
+    const SERVICE: &str = "ryeos.execute.service.identity/renew-key";
+
+    /// The key that issued the lapsed grant.
+    fn granter_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::signing_key_from_seed(&[7; 32])
+    }
+
     fn granter() -> String {
-        format!("fp:{}", "a".repeat(64))
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&granter_key().public_key())
+        )
     }
 
     /// A node state holding one lapsed local-client grant that `granter()`
     /// issued. Returns the state and the grantee's fingerprint.
     fn lapsed_grant() -> (Box<dyn std::any::Any>, Arc<AppState>, String) {
-        let (tmp, owner, state) = crate::test_support::build_test_state();
+        let (tmp, owner, mut state) = crate::test_support::build_test_state();
+        // The granter holds the scope it passed on, as a key of the
+        // operator's record.
+        crate::test_support::add_key_to_operator_record(&mut state, &granter_key());
+        crate::test_support::grant_key(&state, &granter_key(), &[SCOPE]);
         // The fixture directories and store owner live as long as the guard.
         let guard: Box<dyn std::any::Any> = Box::new((owner, tmp));
         let grantee = lillux::crypto::Ed25519SigningKey::generate();
@@ -271,7 +308,7 @@ mod tests {
         let (_guard, state, fingerprint) = lapsed_grant();
         let response = handle(
             request(&fingerprint),
-            context(granter(), &[SCOPE]),
+            crate::test_support::gated(&state, context(granter(), &[SCOPE]), SERVICE),
             state.clone(),
         )
         .await
@@ -337,9 +374,10 @@ mod tests {
             &state.config.app_root,
         )
         .unwrap();
+        crate::test_support::operator_passes_on(&state);
         handle(
             request(&fingerprint),
-            context(operator.principal_id(), &[]),
+            crate::test_support::gated(&state, context(operator.principal_id(), &[]), SERVICE),
             state.clone(),
         )
         .await

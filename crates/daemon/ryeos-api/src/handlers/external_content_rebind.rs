@@ -43,7 +43,6 @@ pub async fn bindings(
         .consumer_ref
         .clone()
         .ok_or_else(|| anyhow::anyhow!("a consumer inventory requires a consumer_ref"))?;
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
     let prepared = prepare_consumer(
         &state,
         &ctx,
@@ -92,7 +91,6 @@ pub async fn rebind(
     })
     .await
     .map_err(|error| anyhow::anyhow!("rebind prior-binding check panicked: {error}"))??;
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
     let prepared = prepare_consumer(
         &state,
         &ctx,

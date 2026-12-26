@@ -2,7 +2,8 @@
 //! applier is where an act is written with its log entry. This guard lists
 //! every product file that still calls one of the writers directly, each
 //! with why; the sweep fails on any file the list does not name, so a new
-//! writer is either routed through the applier or added here on purpose.
+//! writer is either routed through the applier or added here on purpose. A
+//! file's inline test module plants grants for its tests and is not read.
 
 use std::path::{Path, PathBuf};
 
@@ -15,17 +16,110 @@ const WRITER_CALLS: &[&str] = &[
     "revoke_authorized_key(",
     "write_tombstone(",
     "publish_policy_update(",
+    "create_authorized_key_toml(",
+    "create_authorized_key_toml_for_subject(",
+    "renew_authorized_key_toml(",
+    "end_authorized_key_toml(",
+    "run_authorize_client_with_authority(",
 ];
+
+/// A file's product text: the file up to its inline test module, which
+/// plants grants for its tests and writes nothing a node runs.
+fn product_text(path: &Path) -> String {
+    without_test_modules(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+/// `text` with each inline `#[cfg(test)] mod <name> { ... }` removed,
+/// braces and all, so product code after a test module is still read.
+fn without_test_modules(text: &str) -> String {
+    const START: &str = "#[cfg(test)]\nmod ";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(START) {
+        let after = &rest[at + START.len()..];
+        let name_len = after
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let Some(body) = after[name_len..].strip_prefix(" {") else {
+            // `mod name;`: the module is its own file, read on its own.
+            out.push_str(&rest[..at + START.len()]);
+            rest = after;
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        match block_end(body) {
+            Some(end) => rest = &body[end..],
+            // An unclosed module: nothing after it is product code.
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The byte just past the `}` that closes a block whose `{` came before
+/// `body`. Braces in strings, character literals and line comments are not
+/// counted.
+fn block_end(body: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let mut depth = 1usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' if bytes.get(i + 2) == Some(&b'\'') => i += 2,
+            b'\'' if bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 3) == Some(&b'\'') => i += 3,
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+#[test]
+fn product_code_after_a_test_module_is_still_read() {
+    let text = "fn a() {}\n#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod recovery_tests {\n    fn t() { let _ = \"}\"; let _ = '{'; // }\n        write_tombstone(x);\n    }\n}\nfn b() { revoke_authorized_key(y); }\n";
+    let product = without_test_modules(text);
+    assert!(!calls(&product, "write_tombstone("), "{product}");
+    assert!(calls(&product, "revoke_authorized_key("), "{product}");
+}
+
+/// Whether `text` calls `call` itself, not a longer name ending in it.
+fn calls(text: &str, call: &str) -> bool {
+    text.match_indices(call).any(|(at, _)| {
+        !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_')
+    })
+}
 
 /// Every product file that calls a writer directly, and why.
 const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
-        "crates/daemon/ryeos-api/src/auth.rs",
-        "live admission claim; moves with the live grant handlers",
+        "crates/daemon/ryeos-api/src/handlers/admission_claim.rs",
+        "live admission claim; moves with the claim's token admission",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/remote_admit_principal.rs",
-        "live remote admission; moves with the live grant handlers",
+        "crates/daemon/ryeos-api/src/handlers/authorize_client.rs",
+        "standalone dispatch on the stopped node's own lock writes directly until the offline-operation services are admitted as capabilities; a running node's call goes through the applier",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/remote_delegation.rs",
@@ -36,8 +130,8 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "live key revoke; moves with the live grant handlers",
     ),
     (
-        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "a schedule's own grant; moves with the live grant handlers",
+        "crates/daemon/ryeos-api/src/handlers/self_enrol.rs",
+        "live self-enrolment; moves with the live grant handlers",
     ),
     (
         "crates/daemon/ryeos-node/src/init.rs",
@@ -46,10 +140,6 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
     (
         "crates/daemon/ryeos-node/src/init/genesis.rs",
         "the genesis grants, written before any grant can judge an act",
-    ),
-    (
-        "crates/daemon/ryeos-node/src/key_rotation.rs",
-        "offline key rotation re-signs grants under the new key; not yet routed",
     ),
     (
         "crates/daemon/ryeos-node/src/signer_grants.rs",
@@ -80,16 +170,16 @@ const DIRECT_WRITERS: &[(&str, &str)] = &[
         "defines the tombstone writer",
     ),
     (
-        "crates/engine/ryeos-node-runtime/src/identity.rs",
-        "its tests call the grant writers",
-    ),
-    (
         "crates/engine/ryeos-node-runtime/src/node_policy/generation.rs",
         "defines the policy publisher",
     ),
     (
         "crates/engine/ryeos-node-runtime/src/remote_delegation.rs",
         "defines the delegation store",
+    ),
+    (
+        "crates/tools/core-tools/src/actions/authorize.rs",
+        "defines the client grant reconcile the stopped-node authorize writes; a live call plans it for the act applier",
     ),
 ];
 
@@ -120,8 +210,8 @@ fn only_the_named_files_call_a_grant_or_policy_writer_directly() {
     let mut found: Vec<String> = files
         .iter()
         .filter(|path| {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            WRITER_CALLS.iter().any(|call| text.contains(call))
+            let text = product_text(path);
+            WRITER_CALLS.iter().any(|call| calls(&text, call))
         })
         .map(|path| {
             path.strip_prefix(&root)
@@ -155,6 +245,10 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
     (
         "crates/daemon/ryeos-node/src/init.rs",
         "a test tampers with a bundle's role; no product write",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init/bundle_judge.rs",
+        "names the role files a source bundle holds to choose the bundles installed before genesis; reads only",
     ),
     (
         "crates/daemon/ryeos-node/src/init/genesis.rs",
@@ -292,12 +386,12 @@ const UNJUDGED_ADMISSIONS: &[(&str, &[(&str, &str)])] = &[
         "Admission::Gated",
         &[
             (
-                "crates/daemon/ryeos-api/src/bundle_admission.rs",
-                "a live install the service gate admitted",
+                "crates/daemon/ryeos-node/src/bundle_install/request.rs",
+                "a live install the service gate admitted, judged against the installer's grant",
             ),
             (
-                "crates/daemon/ryeos-node/src/init/bundle_admit.rs",
-                "first-run install, judged against the installer's grant",
+                "crates/daemon/ryeos-node/src/init/bundle_judge.rs",
+                "init's install, judged against the first holder's grant",
             ),
         ],
     ),
@@ -335,4 +429,28 @@ fn only_the_named_files_build_an_admission_the_applier_does_not_judge() {
         let named: Vec<&str> = named.iter().map(|(file, _)| *file).collect();
         assert_eq!(found, named, "a new file builds {variant}");
     }
+}
+
+/// The files that may make a live act's admission: only the handler
+/// context's record of the call, so no handler states that its call was a
+/// fresh act, or names a request digest, itself.
+const LIVE_ADMISSION_MAKERS: &[&str] = &["crates/daemon/ryeos-app/src/live_act.rs"];
+
+#[test]
+fn only_the_handler_context_makes_a_live_admission() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut found: Vec<String> = files
+        .iter()
+        .filter(|path| calls(&product_text(path), "LiveAct::from_gate("))
+        .map(|path| {
+            path.strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    assert_eq!(found, LIVE_ADMISSION_MAKERS);
 }

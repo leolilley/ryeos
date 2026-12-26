@@ -149,17 +149,18 @@ pub fn prepare(
     // production definitions. It is not full Codex-bundle qualification.
     let bundle = state_path.join(".ryeos/bundles/codex");
     for relative in [
-        "graphs/codex/guest-runtime-production.yaml",
-        "tools/codex/guest-runtime/produce.yaml",
-        "config/codex/guest-runtime-products.yaml",
+        ".ryeos/graphs/codex/guest-runtime-production.yaml",
+        ".ryeos/tools/codex/guest-runtime/produce.yaml",
+        ".ryeos/config/codex/guest-runtime-products.yaml",
     ] {
-        let body =
-            if qualification.is_some() && relative == "config/codex/guest-runtime-products.yaml" {
-                serde_yaml::to_string(&recipe)?
-            } else {
-                read_source(relative)?
-            };
-        let destination = bundle.join(".ryeos").join(relative);
+        let body = if qualification.is_some()
+            && relative == ".ryeos/config/codex/guest-runtime-products.yaml"
+        {
+            serde_yaml::to_string(&recipe)?
+        } else {
+            read_source(relative.trim_start_matches(".ryeos/"))?
+        };
+        let destination = bundle.join(relative);
         std::fs::create_dir_all(destination.parent().context("fixture source parent")?)?;
         std::fs::write(
             destination,

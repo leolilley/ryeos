@@ -58,7 +58,6 @@ use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::lane_update;
 use super::remote_bundle_install::{
     BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, StageOrigin,
     precheck_install, stage_entries, validate_export_response,
@@ -67,6 +66,7 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
+use ryeos_node::bundle_install::lane_update;
 use ryeos_node_runtime::node_config_source::BundleRecord;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1941,7 +1941,7 @@ async fn pull_publication(
         check_entry_against_publication(&indexed.entry, &verified).map_err(refuse)?;
     }
     let bundle_name = verified.manifest.bundle_name.clone();
-    super::bundle_install::validate_name(&bundle_name)
+    ryeos_node::bundle_install::validate_name(&bundle_name)
         .map_err(|error| refuse(PullRefusal::Malformed(format!("{error:#}"))))?;
 
     // 4. Trust is the node's own: refuse before any blob moves.

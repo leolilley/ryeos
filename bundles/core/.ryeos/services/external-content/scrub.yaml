@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:54Z:a21203d37e6704eb45985efbf63514fc5582234d63418a59fcaae1da582f8099:ed25519.MY/H1pwUZD+Jptgx9raHd74KfpZ6o8FOGlpoVihLEAcvxW37MgF+KhjhIUWcrUCF5RdDavb4AbcZXNUAuuGDDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:39:43Z:6840b33214fe813dbf305e258e4c46e0f51aa37d1ae9625fcde0942ad2bb4fd0:ed25519.rblbce2NIyQdz1y74GXA8aVkgP3ghe3oG+6R1dVaAlpA6Py+gIn3DhcYiSJugPDNydpwvqlrrMJ2oH6SN4SOCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.scrub
 owner:
@@ -6,7 +6,7 @@ owner:
 issues_authority: false
 requires_fresh_act: false
 required_caps: ["ryeos.execute.service.external-content/scrub"]
+exact_grant: true
 schema: {}
 description: "Verify retained large-object bytes, sidecars, and abandoned ingest staging; quarantine objects whose bytes no longer match their hash"
-# Large-object integrity scrub requires the local configured operator.
 disclosure: {}

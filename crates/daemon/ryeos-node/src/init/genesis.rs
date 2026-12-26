@@ -113,11 +113,17 @@ pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
 /// The services whose item declares `exact_grant`: a wildcard entry never
 /// meets them, so a first holder holds each by an exact entry that counts only
 /// when the request shows the `local_socket` fact.
-pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 4] = [
+pub const EXACT_LOCAL_SERVICE_CAPABILITIES: [&str; 10] = [
     "ryeos.execute.service.external-content/stranded",
     "ryeos.execute.service.external-content/import-filesystem",
     "ryeos.execute.service.external-content/capture-product",
     "ryeos.execute.service.bundle/verify",
+    "ryeos.execute.service.external-content/rebind",
+    "ryeos.execute.service.external-content/unregister",
+    "ryeos.execute.service.external-content/scrub",
+    "ryeos.execute.service.external-content/release",
+    "ryeos.execute.service.external-content/bindings",
+    "ryeos.execute.service.external-execution/status",
 ];
 
 /// The scope that admits a node-space role edited by hand on a stopped node,
@@ -704,7 +710,27 @@ pub fn parse_key_custody(word: &str) -> Result<KeyCustody> {
     Ok(custody)
 }
 
-/// Whether an installed bundle provides the role item `role`.
+/// The roles a first run needs installed before genesis can be written: the
+/// roles the first grants name and the roles the node's caller-role policy
+/// names.
+pub(super) fn roles_needed_before_genesis(
+    roles: &GenesisRoles,
+    policies: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<String>> {
+    use ryeos_node_runtime::node_policy::sections::caller_roles;
+    let mut needed = vec![roles.first_holder.clone(), roles.node.clone()];
+    if let Some(body) = policies.get(caller_roles::SECTION_NAME) {
+        let policy = caller_roles::read(body)?;
+        needed.extend(
+            policy
+                .named_roles()
+                .into_iter()
+                .map(|(_, role)| role.to_owned()),
+        );
+    }
+    Ok(needed)
+}
+
 /// Every role the profile's `caller_roles` section names is a role item an
 /// installed bundle provides: a generation naming one the node lacks never
 /// goes live, here at init as at the daemon's start. Runs on every

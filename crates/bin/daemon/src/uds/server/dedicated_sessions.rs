@@ -1022,13 +1022,21 @@ pub(super) async fn wait(
     if request.timeout_ms == 0 || request.timeout_ms > 300_000 {
         bail!("dedicated-session wait timeout is outside its bound");
     }
-    let session = ryeos_app::dedicated_session_service::wait_for_projection_change(
-        state,
-        &request.thread_id,
-        request.observed_updated_at_ms,
-        lillux::time::Duration::from_millis(request.timeout_ms),
-    )
-    .await?;
+    // A wait writes nothing, so shutdown may end it at any moment: it wakes
+    // when the tracker closes, and answers with the typed shutdown refusal
+    // instead of holding the application state to the end of its own timeout.
+    let session = tokio::select! {
+        biased;
+        () = state.state_tasks.closed() => {
+            return Err(anyhow::Error::new(ryeos_app::app_state_tasks::AppStateTasksClosed));
+        }
+        session = ryeos_app::dedicated_session_service::wait_for_projection_change(
+            state,
+            &request.thread_id,
+            request.observed_updated_at_ms,
+            lillux::time::Duration::from_millis(request.timeout_ms),
+        ) => session?,
+    };
     attach_exact_pending_approval(state, session, &request.thread_id)
 }
 

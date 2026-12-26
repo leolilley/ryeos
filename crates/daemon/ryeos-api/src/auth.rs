@@ -484,6 +484,13 @@ fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), Requ
     Ok(())
 }
 
+/// The refusal of a repeated request. The first copy was received and may
+/// have acted although its answer was lost, so the caller reads the result
+/// back instead of sending it again.
+const REPLAYED_REQUEST: &str = "replayed request: this request was already received; if its \
+     answer was lost, read the result back (for a grant, list the grants) instead of sending \
+     it again";
+
 /// Remember `nonce` for `fingerprint`, refusing a request that repeats one.
 fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAuthError> {
     let mut guard = match REPLAY_GUARD.lock() {
@@ -494,7 +501,7 @@ fn record_request_nonce(fingerprint: &str, nonce: &str) -> Result<(), RequestAut
         }
     };
     if !guard.check_and_record(fingerprint, nonce) {
-        return Err("replayed request".into());
+        return Err(REPLAYED_REQUEST.into());
     }
     Ok(())
 }
@@ -1172,7 +1179,7 @@ fn verify_delegated(
         };
         let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
         if !guard.check_and_record(node_fingerprint, request.nonce) {
-            return Err("replayed request".into());
+            return Err(REPLAYED_REQUEST.into());
         }
     }
 

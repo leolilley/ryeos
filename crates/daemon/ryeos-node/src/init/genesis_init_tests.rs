@@ -13,7 +13,7 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn make_opts(state: &Path) -> InitOptions {
+pub(super) fn make_opts(state: &Path) -> InitOptions {
     InitOptions {
         app_root: state.to_path_buf(),
         bind: None,
@@ -857,10 +857,11 @@ fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() 
         let entry = entry.unwrap();
         let name = entry.file_name();
         if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
-            bundle_install::copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+            crate::bundle_install::replace::copy_dir_recursive(&entry.path(), &source.join(&name))
+                .unwrap();
         }
     }
-    bundle_install::copy_dir_recursive(
+    crate::bundle_install::replace::copy_dir_recursive(
         &workspace_root().join("bundles/.ryeos"),
         &source.join(".ryeos"),
     )
@@ -963,8 +964,24 @@ fn init_policy_authority(
         .unwrap()
 }
 
+fn judge_for<'a>(
+    state: &'a std::path::Path,
+    lock: &'a ryeos_node_runtime::state_lock::StateLock,
+    node: &'a lillux::crypto::Ed25519SigningKey,
+    holder: &'a str,
+) -> Result<super::bundle_judge::Judge<'a>> {
+    super::bundle_judge::Judge::new(
+        state,
+        lock,
+        node,
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(state)).unwrap(),
+        holder,
+        init_policy_authority(state).runtime_policy(),
+    )
+}
+
 #[test]
-fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_command_needs() {
+fn a_bundle_whose_installer_lacks_a_capability_a_command_needs_is_refused_and_writes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let report = run_init(&make_opts(&state)).expect("init");
@@ -974,52 +991,43 @@ fn init_leaves_a_bundle_unadmitted_when_its_installer_lacks_a_capability_a_comma
         "core",
     ));
     fs::remove_file(&record).unwrap();
-    let authority = init_policy_authority(&state);
     let identity =
         ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&state),
     )
     .unwrap();
+    let core = std::collections::BTreeSet::from(["core".to_owned()]);
     // The node's own grant holds the node-own role, which carries no
     // command-registration capability.
-    let unadmitted = bundle_admit::admit_installed_bundles(
-        &state,
-        &lock,
-        &node,
-        &identity,
-        identity.fingerprint(),
-        &authority,
-    )
-    .unwrap();
-    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
-    assert_eq!(unadmitted[0].bundle, "core");
+    let node_own = judge_for(&state, &lock, &node, identity.fingerprint()).unwrap();
+    let source = state.join(".ryeos/bundles/core");
+    let judged = format!("{:#}", node_own.judge_source(&source).unwrap_err());
     assert!(
-        unadmitted[0].code == "bundle_command_capability_missing"
-            && unadmitted[0].reason.contains("ryeos.register.command.")
-            && unadmitted[0].repair.contains("ryeos bundle install"),
-        "{unadmitted:?}"
+        judged.contains("bundle_command_capability_missing")
+            && judged.contains("ryeos.register.command."),
+        "{judged}"
+    );
+    let refused = format!("{:#}", node_own.admit(&core).unwrap_err());
+    assert!(
+        refused.contains("bundle_command_capability_missing"),
+        "{refused}"
     );
     assert!(!record.exists(), "a refused bundle writes no record");
     assert!(
         ryeos_node_runtime::bundle_admission::admitted_digests(&state, "core", &key).is_empty()
     );
     // The first holder's grant covers them, so the same call admits.
-    let admitted = bundle_admit::admit_installed_bundles(
-        &state,
-        &lock,
-        &node,
-        &identity,
-        &report.user_key_fingerprint,
-        &authority,
-    )
-    .unwrap();
-    assert!(admitted.is_empty(), "{admitted:?}");
+    let holder = judge_for(&state, &lock, &node, &report.user_key_fingerprint).unwrap();
+    holder
+        .judge_source(&source)
+        .expect("the first holder may install core");
+    holder.admit(&core).expect("the first holder admits core");
     assert!(record.exists());
 }
 
 #[test]
-fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_grant() {
+fn a_first_holder_that_holds_no_grant_cannot_judge_or_admit_a_bundle() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let report = run_init(&make_opts(&state)).expect("init");
@@ -1034,9 +1042,6 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
             .join(format!("{}.toml", report.user_key_fingerprint)),
     )
     .unwrap();
-    let authority = init_policy_authority(&state);
-    let identity =
-        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key(&state)).unwrap();
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
         &ryeos_node_runtime::state_lock::default_lock_path(&state),
     )
@@ -1049,26 +1054,10 @@ fn init_reports_every_command_bundle_unadmitted_when_the_first_holder_holds_no_g
         now: lillux::time::unix_secs_now(),
     };
     let head_before = applier.head().unwrap();
-    let unadmitted = bundle_admit::admit_installed_bundles(
-        &state,
-        &lock,
-        &node,
-        &identity,
-        &report.user_key_fingerprint,
-        &authority,
-    )
-    .unwrap();
-    assert_eq!(unadmitted.len(), 1, "{unadmitted:?}");
-    assert_eq!(unadmitted[0].bundle, "core");
-    assert_eq!(
-        unadmitted[0].code,
-        ryeos_node_runtime::bundle_admission::INSTALLER_GRANT_UNAVAILABLE
-    );
-    assert!(
-        unadmitted[0].reason.contains("holds no grant")
-            && unadmitted[0].repair.contains("no other identity"),
-        "{unadmitted:?}"
-    );
+    let error = judge_for(&state, &lock, &node, &report.user_key_fingerprint)
+        .err()
+        .expect("no grant, no installer");
+    assert!(format!("{error:#}").contains("holds no grant"), "{error:#}");
     assert!(!record.exists(), "no record is written");
     assert_eq!(
         applier.head().unwrap(),
@@ -1170,16 +1159,10 @@ fn a_first_holder_grant_that_states_no_custody_still_admits_core() {
         &ryeos_node_runtime::state_lock::default_lock_path(&state),
     )
     .unwrap();
-    let left = bundle_admit::admit_installed_bundles(
-        &state,
-        &lock,
-        &node,
-        &identity,
-        fingerprint,
-        &init_policy_authority(&state),
-    )
-    .unwrap();
-    assert!(left.is_empty(), "{left:?}");
+    judge_for(&state, &lock, &node, fingerprint)
+        .unwrap()
+        .admit(&std::collections::BTreeSet::from(["core".to_owned()]))
+        .unwrap();
     assert!(record.exists());
 }
 

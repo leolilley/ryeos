@@ -407,12 +407,33 @@ fn application_unavailable(
     )
 }
 
+/// The answer to a callback that arrives after shutdown closed admission, or
+/// that was waiting when it closed: typed, retryable at the next start, and
+/// written before the request did anything durable.
+pub(super) fn shutting_down(
+    request_id: u64,
+    closed: &ryeos_app::app_state_tasks::AppStateTasksClosed,
+) -> RpcResponse {
+    RpcResponse::classified_err(
+        request_id,
+        ryeos_app::app_state_tasks::SHUTDOWN_REFUSAL_CODE,
+        closed.to_string(),
+        true,
+        json!({ "code": ryeos_app::app_state_tasks::SHUTDOWN_REFUSAL_CODE }),
+    )
+}
+
 fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse {
     match result {
         Ok(value) => RpcResponse::ok(request_id, value),
         // `{:#}` walks the anyhow cause chain so callers see the root cause,
         // not only a top-level handler context line.
         Err(err) => {
+            if let Some(closed) =
+                err.downcast_ref::<ryeos_app::app_state_tasks::AppStateTasksClosed>()
+            {
+                return shutting_down(request_id, closed);
+            }
             if let Some(dispatch) =
                 err.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>()
             {

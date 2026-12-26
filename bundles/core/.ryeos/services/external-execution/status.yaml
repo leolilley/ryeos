@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-23T08:05:54Z:3b6892e6db978d2844baa49e8046a91da3eac2cc0ae01f169e60211858677531:ed25519.C6zxK4p/0Kzjk/5WlEPExJ8VGERwDPI6bFTVlXiek7VuZF94B9dYy7mFU629VFuO/gPY89HMYxF27BS5ltl4Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-25T13:46:39Z:e64b7be63d7856dce79893e55314a4d7153b03f19be37f2a521509b5c2232115:ed25519.zFHD7zgGIdvYu3Eaqeq9T8zkhuJIG/5wQzPhIkjfjM03HEp1VF1Jswm0Jtlnf6scRYtbCdy7scXAqcYO8v2yAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.status
 owner:
@@ -8,7 +8,8 @@ requires_fresh_act: false
 state_access: read_only_existing
 record_thread: false
 required_caps: ["ryeos.execute.service.external-execution/status"]
+exact_grant: true
 schema: {}
-description: "List what still holds external capacity or a credential profile on this node: unsettled allocations, open Q local starts and held credential-profile locks, each with its owner, attention (in_use, settling, operator) and the step that releases it. Read only; local configured operator."
-# Requires the local configured operator; no principal is served.
+description: "List what still holds external capacity or a credential profile on this node: unsettled allocations, open Q local starts and held credential-profile locks, each with its owner, attention (in_use, settling, operator) and the step that releases it. Read only; local only."
+# Local only: an exact grant, held over the node's local socket; no principal is served.
 disclosure: {}

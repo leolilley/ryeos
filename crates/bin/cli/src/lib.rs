@@ -4,6 +4,7 @@
 
 pub mod arg_bind;
 mod authority_log_check;
+mod authority_log_examine;
 mod bundle_set_update;
 mod client_handlers;
 pub mod client_key;

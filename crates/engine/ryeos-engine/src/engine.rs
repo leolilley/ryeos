@@ -965,6 +965,8 @@ pub struct Engine {
     /// ordinary item resolution and is admitted only for signed launch-config
     /// inputs, between an active project and installed bundles.
     node_config_root: Option<PathBuf>,
+    /// What the node's authority log head records of its own role files.
+    node_role_record: Option<std::sync::Arc<dyn crate::role_source::NodeRoleRecord>>,
 
     /// Generation guard shared with launch preparation. It is inert for
     /// directly-constructed test engines and active for node engines.
@@ -1625,6 +1627,7 @@ impl Engine {
             bundle_roots,
             registered_bundle_roots: Vec::new(),
             node_config_root: None,
+            node_role_record: None,
             isolation_generation: std::sync::Arc::new(
                 crate::isolation::IsolationRuntime::disabled_for_authoring(),
             ),
@@ -1972,6 +1975,21 @@ impl Engine {
                     .is_some(),
             "registry-owned daemon bundle roots must carry their retained generation identity"
         );
+    }
+
+    /// The record of the node's authority log that a role in the node's own
+    /// space is read against. An engine without one refuses every such role.
+    pub fn with_node_role_record(
+        mut self,
+        record: std::sync::Arc<dyn crate::role_source::NodeRoleRecord>,
+    ) -> Self {
+        self.node_role_record = Some(record);
+        self
+    }
+
+    /// The installed record of the node's authority log, if any.
+    pub fn node_role_record(&self) -> Option<&dyn crate::role_source::NodeRoleRecord> {
+        self.node_role_record.as_deref()
     }
 
     pub fn with_node_config_root(mut self, node_config_root: PathBuf) -> Self {

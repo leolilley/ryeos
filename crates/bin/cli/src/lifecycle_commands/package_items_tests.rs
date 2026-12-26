@@ -235,6 +235,7 @@ fn handler_parser(handler: &str) -> clap::Command {
             crate::lifecycle_commands::NodeSubstrateDigestArgs::command()
         }
         "lifecycle_node_authority_log_check" => crate::authority_log_check::Args::command(),
+        "lifecycle_node_authority_log_examine" => crate::authority_log_examine::Args::command(),
         "lifecycle_node_sign_edit" => crate::node_sign_edit::Args::command(),
         "lifecycle_node_bundle_state_export" => {
             crate::lifecycle_bundle_state::ExportArgs::command()
