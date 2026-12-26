@@ -15,7 +15,7 @@ use super::{
 };
 use crate::state_lock::HeldStateLock;
 
-const LOG_FILE: &str = "log.jsonl";
+pub(super) const LOG_FILE: &str = "log.jsonl";
 const HEAD_FILE: &str = "head.json";
 
 /// The envelope window a head states when the log has none to carry yet.
@@ -78,42 +78,19 @@ impl AuthorityLog {
     }
 
     fn load(app_root: &Path, dir: &Path, node_key: &PublicKey, repair: bool) -> Result<Self> {
-        let log_path = dir.join(LOG_FILE);
-        let text = match std::fs::read(&log_path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                return Err(error).with_context(|| format!("read {}", log_path.display()));
-            }
-        };
-        let complete = match text.iter().rposition(|byte| *byte == b'\n') {
-            Some(last) => last + 1,
-            None => 0,
-        };
-        if complete < text.len() && repair {
+        let scan = super::scan::scan(dir)?;
+        if scan.partial_tail > 0 && repair {
             // A crash cut the last append short: that line was never
             // covered by a head.
+            let log_path = dir.join(LOG_FILE);
             let file = std::fs::OpenOptions::new()
                 .write(true)
                 .open(&log_path)
                 .with_context(|| format!("open {}", log_path.display()))?;
-            file.set_len(complete as u64)?;
+            file.set_len(scan.complete.len() as u64)?;
             file.sync_all()?;
         }
-        let mut entries = Vec::new();
-        for line in text[..complete].split(|byte| *byte == b'\n') {
-            if line.is_empty() {
-                continue;
-            }
-            let entry: Entry = serde_json::from_slice(line).map_err(|error| {
-                anyhow!(LogError::ChainBroken {
-                    seq: entries.last().map_or(0, |entry: &Entry| entry.envelope.seq) + 1,
-                    reason: format!("an entry does not parse: {error}"),
-                })
-            })?;
-            entries.push(entry);
-        }
-        for entry in &entries {
+        for entry in &scan.kept {
             if entry.envelope.kind == CHECKPOINT_KIND
                 && let Some(body) = &entry.body
                 && let Err(error) = serde_json::from_value::<Checkpoint>(body.act.clone())
@@ -125,8 +102,11 @@ impl AuthorityLog {
                 .into());
             }
         }
-        verify_chain(&entries)?;
-        let head = read_head(dir)?;
+        if let Some(broken) = &scan.broken {
+            return Err(broken.error().into());
+        }
+        let entries = scan.kept;
+        let head = scan.head;
         if let Some(head) = &head {
             head.verify(node_key)?;
             let at = entries
@@ -344,7 +324,7 @@ impl AuthorityLog {
     }
 }
 
-fn read_head(dir: &Path) -> Result<Option<SignedHead>> {
+pub(super) fn read_head(dir: &Path) -> Result<Option<SignedHead>> {
     let path = dir.join(HEAD_FILE);
     match std::fs::read(&path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).map_err(|error| {
@@ -370,60 +350,11 @@ pub(super) fn newest_checkpoint(entries: &[Entry]) -> Option<Checkpoint> {
 /// Check every link, every kept body's digest, and that a log starting past
 /// seq 1 holds the checkpoint that names the envelope before its first.
 pub(super) fn verify_chain(entries: &[Entry]) -> Result<(), LogError> {
-    let broken = |seq: u64, reason: &str| LogError::ChainBroken {
-        seq,
-        reason: reason.to_owned(),
-    };
-    let Some(first) = entries.first() else {
-        return Ok(());
-    };
-    if first.envelope.seq == 1 {
-        if first.envelope.prev != GENESIS_PREV {
-            return Err(broken(1, "the first entry does not start the chain"));
-        }
-    } else {
-        let named = entries
-            .iter()
-            .filter(|entry| entry.envelope.kind == CHECKPOINT_KIND)
-            .filter_map(|entry| {
-                serde_json::from_value::<Checkpoint>(entry.body.as_ref()?.act.clone()).ok()
-            })
-            .any(|checkpoint| {
-                checkpoint.trimmed_through + 1 == first.envelope.seq
-                    && checkpoint.trimmed_hash == first.envelope.prev
-            });
-        if !named {
-            return Err(broken(
-                first.envelope.seq,
-                "the log starts past seq 1 and no checkpoint names what it trimmed",
-            ));
-        }
+    match super::scan::first_break(entries) {
+        Some((index, reason)) => Err(LogError::ChainBroken {
+            seq: super::scan::position_of(entries, index),
+            reason,
+        }),
+        None => Ok(()),
     }
-    for (index, entry) in entries.iter().enumerate() {
-        let seq = entry.envelope.seq;
-        if index > 0 {
-            let before = &entries[index - 1].envelope;
-            if seq != before.seq + 1 {
-                return Err(broken(seq, "a sequence number is skipped or repeated"));
-            }
-            let hash = before
-                .hash()
-                .map_err(|_| broken(seq, "the previous envelope has no hash"))?;
-            if entry.envelope.prev != hash {
-                return Err(broken(seq, "the link to the previous envelope differs"));
-            }
-        }
-        if let Some(body) = &entry.body {
-            let digest = body
-                .digest()
-                .map_err(|_| broken(seq, "the body has no digest"))?;
-            if digest != entry.envelope.entry_digest {
-                return Err(broken(seq, "the body is not the one its envelope names"));
-            }
-        }
-        if entry.envelope.kind == CHECKPOINT_KIND && entry.body.is_none() {
-            return Err(broken(seq, "a checkpoint's body is never removed"));
-        }
-    }
-    Ok(())
 }
