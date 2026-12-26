@@ -1808,6 +1808,150 @@ async fn planned_rollover_with_a_settling_follow_child_exits_75_and_the_run_resu
         .expect("stop resumed daemon before the test ends");
 }
 
+/// An orderly stop while a graph's followed child is admitted and has not yet
+/// launched. The launch task parks at a proven boundary inside the tracker,
+/// the stop ends it through the state-task join, and the daemon exits 0 with
+/// no restart refusal and no late task named. The next start resumes the
+/// child and the graph run completes with the child's tool run once.
+#[tokio::test(flavor = "multi_thread")]
+async fn orderly_stop_with_a_follow_child_launch_in_flight_closes_clean_and_the_run_resumes() {
+    let stage = "follow_child_launch_held";
+    let mock = MockProvider::start(vec![
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            plant_vault_with_zen_key(state_path)
+        };
+    let (mut phase_gate, mut phase_child) =
+        RuntimePhaseCutGate::pair(stage).expect("create exact follow-launch gate");
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        phase_child
+            .configure_command(command, stage)
+            .expect("configure exact follow-launch channel");
+        command.env(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_directive_runtime=debug",
+        );
+    })
+    .await
+    .expect("start daemon");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_recovery_directive(project.path(), &fixture.publisher, 2, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::from_millis(200),
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+    plant_follow_parent_graph(project.path(), &fixture.publisher).expect("plant parent graph");
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        harness.post_execute(
+            "graph:follow_parent",
+            project.path().to_str().expect("UTF-8 project path"),
+            json!({}),
+        ),
+    )
+    .await
+    .expect("the parent graph suspends at its follow node")
+    .expect("post the parent graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+
+    let evidence = match phase_gate.wait_reached_with_evidence().await {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the follow child launch did not report the {stage} boundary: {error:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    };
+    assert_eq!(
+        evidence, "tracked=true",
+        "the follow child launch must run inside a task the state-task tracker admitted"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        0,
+        "the held launch must not have started the child's tool"
+    );
+
+    harness
+        .stop_gracefully()
+        .await
+        .expect("an orderly stop with a follow child launch in flight exits 0");
+    let stderr = harness.stderr_so_far();
+    for refused in [
+        "scheduler database close did not complete",
+        "still has service owners",
+        "native custody remains held",
+        "late_state_tasks",
+    ] {
+        assert!(
+            !stderr.contains(refused),
+            "the stop must close clean ({refused})\n--- daemon stderr ---\n{stderr}"
+        );
+    }
+    assert!(
+        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+            .expect("read restart inhibition")
+            .is_none(),
+        "an orderly end must not inhibit restart"
+    );
+
+    harness
+        .respawn_with(|command| {
+            command.env(
+                "RUST_LOG",
+                "info,ryeos_directive_runtime=debug,ryeosd=debug",
+            );
+        })
+        .await
+        .expect("restart after the stop");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let events = harness.principal_events().await;
+        if events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "graph_completed")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the graph run did not complete after the restart; events={events:#?}\n{}",
+            harness.drain_stderr_nonblocking().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the child's tool runs once across the stop and the recovery"
+    );
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop the recovered daemon before the test ends");
+}
+
 /// X-39: an orderly stop while a runtime callback request is in flight. The
 /// request task holds the application state, and with it the live Store and
 /// the scheduler gate, until it returns; shutdown must join it before it closes

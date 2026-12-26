@@ -225,6 +225,10 @@ impl AppStateTasks {
     }
 }
 
+/// Feature-only hold slot for a task the tracker admitted: see the module.
+#[cfg(feature = "crash-qualification-test-support")]
+pub mod phase_hold;
+
 #[cfg(test)]
 mod tests {
     use super::*;
