@@ -135,7 +135,19 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     )?;
     let (second, replayed, second_chain, second_root) =
         ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444502").await?;
-    assert_eq!(replayed.source, RuntimeDispatchSource::EffectRecord);
+    if replayed.source != RuntimeDispatchSource::EffectRecord {
+        anyhow::bail!(
+            "the launch after the restart did not replay (source {:?}; identity {:?} / {:?})\n{}",
+            replayed.source,
+            executed.effect_identity,
+            replayed.effect_identity,
+            failure_report::effect_identity_diff(
+                &fixture.harness.state_path,
+                (&first_chain, &first_root),
+                (&second_chain, &second_root),
+            ),
+        );
+    }
     assert_eq!(replayed.effect_class, RuntimeDispatchEffectClass::Recorded);
     assert_eq!(
         replayed.publication,
