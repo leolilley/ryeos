@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-24T10:27:52Z:ea783a159e7b0b4c056b331cdde2eb4ef40f5106bb29c8187bfdf76af770b6e4:ed25519.Mi8puHiTjdbkiQkAHh4yGuZ3OVM+sNub66cHHec44gt8mXPlchKvySOifSD5ghvHrLPj4ksTbO6kc9YbpDrvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-26T10:06:53Z:6be02392b8184f4f91f35b02a58ac630671273fb2058c2e49a7611566b8a8f10:ed25519.SyUPcSGJpiyGde29m66/Kmx2vEhGAvdRfOAA3+XGXDPCHHx8n42KJkf5pkQ8FRXvxBlwGrpTb0Mt4k2dQa21Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "submit"
 kind: service
@@ -14,15 +14,15 @@ required_caps: ["ryeos.execute.service.commands/submit"]
 # kill need the service's own only. Any other command type is refused here,
 # with the answer the command store's closed set gives later.
 capability_by_value:
-  request_field: command_type
-  applies: always
-  cases:
-    - {value: interrupt, adds: ryeos.act.thread.interrupt, must_be_named: false}
-    - {value: continue, adds: ryeos.act.thread.followup, must_be_named: false}
-    - {value: cancel, adds: nothing}
-    - {value: kill, adds: nothing}
-  other_value: refused
-  absent: refused
+  - request_field: command_type
+    applies: always
+    cases:
+      - {value: interrupt, adds: ryeos.act.thread.interrupt, must_be_named: false}
+      - {value: continue, adds: ryeos.act.thread.followup, must_be_named: false}
+      - {value: cancel, adds: nothing}
+      - {value: kill, adds: nothing}
+    other_value: refused
+    absent: refused
 schema:
   thread_id: string
   command_type: string

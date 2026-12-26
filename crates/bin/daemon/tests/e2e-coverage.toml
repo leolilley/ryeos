@@ -288,8 +288,6 @@ paths = ["bundles/directive/.ryeos/services/models/*"]
 [tests.follow_child_caps_e2e]
 
 [tests.follow_cohort_refusal_e2e]
-covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
-paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
 
 [tests.staged_gates_e2e]
 
@@ -387,8 +385,6 @@ paths = ["tests/e2e/external-execution/support/signed_bundle.rs"]
 authority = true
 
 [tests.first_holder_rename_top_up_e2e]
-covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/bin/cli/src/node_rename_command.rs", "crates/daemon/ryeos-node/src/offline_operation/node_rename.rs"]
 
 [tests.reissue_registrations_e2e]
 
@@ -583,8 +579,6 @@ authority = true
 [tests.sse_thread_events_e2e]
 
 [tests.install_one_path_e2e]
-covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/daemon/ryeos-node/src/bundle_install/install.rs", "crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/init/bundle_judge.rs"]
 
 [tests.set_aside_commands_e2e]
 authority = true

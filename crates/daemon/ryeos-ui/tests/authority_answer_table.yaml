@@ -4325,7 +4325,7 @@ rows:
   differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g02_exact and g08_class now reach the handler, which stops at the thread''s missing model binding.'
   changes_with: AR-16b
-  not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
+  not_reached: the read holds no caller check of its own; the item's owner block on the thread is the one, so a shape whose scope does not reach the thread's owner gets the gate's not_found; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect)
 - kind: service
   id: models/routing
   gap: none

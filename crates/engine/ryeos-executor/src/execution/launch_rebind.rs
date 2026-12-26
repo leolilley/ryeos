@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::launch_preparation::PreparedRuntimeLaunch;
 use crate::dispatch_error::DispatchError;
 
-/// The admitted runtime contract does not let an operator rebind the name, or
+/// The admitted runtime contract does not let a continuation rebind the name, or
 /// the thread is of a kind that cannot be rebound at all.
 pub(crate) const REBIND_NOT_PERMITTED: &str = "ref_binding_rebind_not_permitted";
 /// The source thread cannot continue into a rebound invocation.

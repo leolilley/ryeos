@@ -28,14 +28,21 @@ use stub_rig::{Rig, RigOptions, chain_event_list, launch_graph_on, plant_graph, 
 const SCRIPT: &str = "steps:\n  - text: \"child ran\"\n";
 const CODE: &str = "follow_launch_planted_refusal";
 
+#[derive(Clone, Copy)]
+enum Policy {
+    NodeOnError,
+    Continue,
+    Fail,
+}
+
 /// A parent graph that follows the probe directive over two items. With
 /// `node_on_error` the follow node names a recovery node; without it the
 /// graph's own policy is `continue`.
-fn graph(node_on_error: bool) -> String {
-    let (config_policy, node_target) = if node_on_error {
-        ("", "      on_error: recover\n")
-    } else {
-        ("  on_error: continue\n", "")
+fn graph(policy: Policy) -> String {
+    let (config_policy, node_target) = match policy {
+        Policy::NodeOnError => ("", "      on_error: recover\n"),
+        Policy::Continue => ("  on_error: continue\n", ""),
+        Policy::Fail => ("", ""),
     };
     format!(
         r#"category: test
@@ -65,6 +72,7 @@ config:
       node_type: return
       output:
         branch: "recover"
+        code: "${{state._outcome.failure_code}}"
     done:
       node_type: return
       output:
@@ -74,7 +82,7 @@ config:
     )
 }
 
-async fn run(node_on_error: bool) -> (Rig, Vec<(String, String, Value)>, String, Value) {
+async fn run(policy: Policy) -> (Rig, Vec<(String, String, Value)>, String, Value) {
     let rig = start_rig(
         SCRIPT,
         RigOptions {
@@ -88,7 +96,7 @@ async fn run(node_on_error: bool) -> (Rig, Vec<(String, String, Value)>, String,
     )
     .await
     .expect("start rig");
-    plant_graph(&rig, "cohort_refusal", &graph(node_on_error)).expect("plant graph");
+    plant_graph(&rig, "cohort_refusal", &graph(policy)).expect("plant graph");
     let id = launch_graph_on(&rig, "graph:cohort_refusal", json!({"jobs": ["a", "b"]}))
         .await
         .expect("launch graph");
@@ -106,6 +114,38 @@ async fn run(node_on_error: bool) -> (Rig, Vec<(String, String, Value)>, String,
         .expect("read the graph thread")
         .expect("the graph thread exists");
     (rig, events, graph_thread, result)
+}
+
+/// A graph with no `on_error` anywhere fails: the failure events of the graph's
+/// own thread (not a member's), and the rig.
+async fn run_failing() -> (Rig, Vec<(String, String, Value)>, String, Value) {
+    let rig = start_rig(
+        SCRIPT,
+        RigOptions {
+            graph_vault: true,
+            daemon_env: vec![(
+                ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV.to_owned(),
+                "follow_launch".to_owned(),
+            )],
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    plant_graph(&rig, "cohort_refusal", &graph(Policy::Fail)).expect("plant graph");
+    let id = launch_graph_on(&rig, "graph:cohort_refusal", json!({"jobs": ["a", "b"]}))
+        .await
+        .expect("launch graph");
+    wait_chain_settled(&rig, &id).await;
+    let events = chain_event_list(&rig.h, &id).await;
+    let member_threads: Vec<String> = members(&rig).await.into_iter().map(|(t, _)| t).collect();
+    let graph_failures: Vec<Value> = events
+        .iter()
+        .filter(|(thread, kind, _)| kind == "thread_failed" && !member_threads.contains(thread))
+        .map(|(_, _, payload)| payload.clone())
+        .collect();
+    assert_eq!(graph_failures.len(), 1, "the graph fails once: {events:#?}");
+    (rig, events, id, graph_failures[0].clone())
 }
 
 fn starts_of(events: &[(String, String, Value)], node: &str) -> usize {
@@ -167,18 +207,34 @@ async fn assert_one_refused_one_ran(rig: &Rig) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_group_member_refused_at_launch_takes_the_failed_members_on_error_branch() {
-    let (rig, events, _thread, result) = run(true).await;
+    let (rig, events, _thread, result) = run(Policy::NodeOnError).await;
     assert_one_refused_one_ran(&rig).await;
     // A failed member under a node `on_error` target sends the graph there,
     // once; the branch after the follow does not run.
     assert_eq!(starts_of(&events, "recover"), 1, "{events:#?}");
     assert_eq!(starts_of(&events, "done"), 0, "{events:#?}");
     assert!(result.to_string().contains("recover"), "{result:#}");
+    // The branch reads the refused member's code from `state._outcome`.
+    assert!(
+        result.to_string().contains(&format!(r#""code":"{CODE}""#)),
+        "the on_error branch holds the refused member's code: {result:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_member_refused_at_launch_fails_a_graph_with_no_on_error_carrying_its_code() {
+    let (rig, events, _thread, result) = run_failing().await;
+    assert_one_refused_one_ran(&rig).await;
+    let _ = events;
+    assert!(
+        result.to_string().contains(&format!(r#""code":"{CODE}""#)),
+        "the graph's failure carries the refused member's code: {result:#}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_group_member_refused_at_launch_is_a_failed_member_under_a_continue_policy() {
-    let (rig, events, _thread, result) = run(false).await;
+    let (rig, events, _thread, result) = run(Policy::Continue).await;
     assert_one_refused_one_ran(&rig).await;
     // Under `continue` the graph goes on to `done` with the failed member's
     // slot recorded as an error.

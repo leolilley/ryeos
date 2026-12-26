@@ -1,5 +1,5 @@
 //! `models.options` — the model a thread or item runs with and the model
-//! choices an operator may rebind it to. A read: nothing is chosen, written or
+//! choices a continuation may rebind it to. A read: nothing is chosen, written or
 //! spent here.
 //!
 //! For a thread, `current` is read from the facts sealed in its admitted launch
@@ -102,12 +102,14 @@ pub struct Target {
 /// Why a choice is not enabled. Each is a fixed code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
-    RebindOperatorOnly,
     NotExecutableByCaller,
     BindingUnresolvable,
     ModelTierNotFound,
     ContextWindowBelowCarryMinimum,
     ContinuationRebindNever,
+    /// The thread's sealed contract states the binding with the word read
+    /// before `by_capability`; a rebind of it is refused.
+    ContinuationRebindOldWord,
     BindingUntrusted,
     /// The block carries a value the launch refuses; the code is the launch's
     /// own (`model_target_invalid` or `model_context_window_invalid`).
@@ -123,12 +125,14 @@ pub enum Reason {
 impl Reason {
     pub fn code(self) -> &'static str {
         match self {
-            Reason::RebindOperatorOnly => "rebind_operator_only",
             Reason::NotExecutableByCaller => "not_executable_by_caller",
             Reason::BindingUnresolvable => "binding_unresolvable",
             Reason::ModelTierNotFound => "model_tier_not_found",
             Reason::ContextWindowBelowCarryMinimum => "context_window_below_carry_minimum",
             Reason::ContinuationRebindNever => "continuation_rebind_never",
+            Reason::ContinuationRebindOldWord => {
+                ryeos_app::state_store::CONTINUATION_REBIND_OLD_WORD
+            }
             Reason::BindingUntrusted => "binding_untrusted",
             Reason::Invalid(code) => code,
             Reason::EffortOrderAbsent => "effort_order_absent",
@@ -147,11 +151,21 @@ pub struct RebindRule {
 }
 
 impl RebindRule {
-    /// Whether the runtime's contract lets any caller replace the binding.
+    /// Whether the runtime's contract lets the binding be replaced. Who may
+    /// is the service's to judge, never this rule's.
     pub fn rebindable(&self) -> bool {
         match self.rebind {
-            ContinuationRebind::Never => false,
-            ContinuationRebind::Operator => true,
+            ContinuationRebind::Never | ContinuationRebind::SealedOldWord => false,
+            ContinuationRebind::ByCapability => true,
+        }
+    }
+
+    /// Why the binding cannot be replaced, or `None` when it can.
+    pub fn sealed_reason(&self) -> Option<Reason> {
+        match self.rebind {
+            ContinuationRebind::Never => Some(Reason::ContinuationRebindNever),
+            ContinuationRebind::SealedOldWord => Some(Reason::ContinuationRebindOldWord),
+            ContinuationRebind::ByCapability => None,
         }
     }
 }
@@ -302,22 +316,17 @@ pub fn resolve_block(block: &Value, routing: &Routing) -> Result<Target, Reason>
     }
 }
 
-/// Why a choice is disabled, or `None` when it is enabled. A caller who is not
-/// the operator sees every choice disabled for that one reason; the operator
-/// sees the reason the choice itself carries.
+/// Why a choice is disabled, or `None` when it is enabled: the runtime's
+/// word first, then the choice's own reasons. Every caller the service
+/// admitted sees the same answer; whether a caller may rebind is judged when
+/// a rebind is asked for.
 pub fn reason_for(
-    operator: bool,
     executable: bool,
     target: &Result<Target, Reason>,
     rule: RebindRule,
 ) -> Option<Reason> {
-    match rule.rebind {
-        ContinuationRebind::Never => return Some(Reason::ContinuationRebindNever),
-        ContinuationRebind::Operator => {
-            if !operator {
-                return Some(Reason::RebindOperatorOnly);
-            }
-        }
+    if let Some(reason) = rule.sealed_reason() {
+        return Some(reason);
     }
     let carry_minimum = rule.carry_minimum;
     if !executable {
@@ -449,7 +458,6 @@ fn choice_rows(
     routing: &Routing,
     rule: RebindRule,
     scope: BindingScope<'_>,
-    operator: bool,
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<Vec<Row>, HandlerError> {
@@ -470,7 +478,7 @@ fn choice_rows(
             Err(error) => return Err(error),
         };
         let executable = can_execute(&reference, ctx, state);
-        let mut reason = reason_for(operator, executable, &target, rule);
+        let mut reason = reason_for(executable, &target, rule);
         // An effort the launch would refuse is listed disabled with the
         // launch's code and facts. Only a choice that is otherwise enabled is
         // judged, so a caller shown another reason learns nothing of a provider.
@@ -528,19 +536,15 @@ pub fn answer(
             ));
         }
     };
-    let operator = ryeos_app::operator_authority::disclosure_class_for(state, ctx).is_operator();
-
     if let Some(thread_id) = thread_id {
+        // The item's owner block resolves the thread and the gate has judged
+        // the caller at its owner: a caller whose scope does not reach it was
+        // answered `not_found` before this ran.
         let detail = state
             .state_store
             .get_thread(thread_id)
             .map_err(internal)?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(
-            &state.engine.trust_store,
-            ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, &detail.thread_id)?
-                .as_ref(),
-        )?;
         let no_binding = || {
             typed_refusal(
                 "thread_has_no_model_binding",
@@ -557,7 +561,6 @@ pub fn answer(
                 &routing,
                 sealed.rule,
                 BindingScope::Thread(thread_id),
-                operator,
                 ctx,
                 state,
             )?
@@ -606,7 +609,6 @@ pub fn answer(
         &routing,
         rule,
         BindingScope::Kind(&canonical.kind),
-        operator,
         ctx,
         state,
     )?;
@@ -625,24 +627,9 @@ pub fn answer(
     Ok(response)
 }
 
-/// The refusal of a rebind by a caller who is not the operator. The caller
-/// passes the operator judgement it already made; the refusal carries no
-/// detail of the thread or of any choice.
-pub fn require_operator_rebind(operator: bool) -> Result<(), HandlerError> {
-    if operator {
-        return Ok(());
-    }
-    Err(typed_refusal(
-        Reason::RebindOperatorOnly.code(),
-        403,
-        "only the operator may rebind a model binding",
-    ))
-}
-
-/// Whether the operator's rebind of `thread_id` to `new_ref` at the model
-/// binding names a choice the options read lists as enabled for that thread.
-/// It judges with the same rows and the same reasons the read answers with,
-/// for an operator caller. A thread with no sealed model binding, or whose
+/// Whether a rebind of `thread_id` to `new_ref` at the model binding names a
+/// choice the options read lists as enabled for that thread. It judges with
+/// the same rows and the same reasons the read answers with. A thread with no sealed model binding, or whose
 /// runtime does not let the binding be replaced, offers nothing.
 ///
 /// The refusal is `model_choice_not_offered` (409). It names the opaque option
@@ -672,8 +659,8 @@ pub fn model_choice_offered(
     let Some(sealed) = source.sealed(thread_id)? else {
         return Err(refuse("not_listed"));
     };
-    if !sealed.rule.rebindable() {
-        return Err(refuse(Reason::ContinuationRebindNever.code()));
+    if let Some(reason) = sealed.rule.sealed_reason() {
+        return Err(refuse(reason.code()));
     }
     let routing = source.routing()?;
     let rows = choice_rows(
@@ -681,7 +668,6 @@ pub fn model_choice_offered(
         &routing,
         sealed.rule,
         BindingScope::Thread(thread_id),
-        true,
         ctx,
         state,
     )?;
@@ -938,14 +924,15 @@ pub fn declared_continuation_rebinds(
 /// Judge a requested rebind by what the sealed contract declares for each
 /// requested name, before anything about the request's values is read. A name
 /// declared `never`, or not declared at all, is refused to everyone
-/// (`continuation_rebind_never`); a name declared `operator` is refused to a
-/// caller who is not the operator (`rebind_operator_only`). The judgement is
-/// of the names alone, so a malformed ref, the current binding and an offered
-/// choice all get the same answer.
+/// (`continuation_rebind_never`); a name the thread's contract states with the
+/// old word is refused (`continuation_rebind_old_word`), naming the step; a
+/// name declared `by_capability` passes, since the service the rebind arrives
+/// through has judged who may. The judgement is of the names alone, so a
+/// malformed ref, the current binding and an offered choice all get the same
+/// answer.
 pub fn judge_requested_rebind<'a>(
     declared: Option<&BTreeMap<String, ContinuationRebind>>,
     requested_names: impl IntoIterator<Item = &'a str>,
-    operator: bool,
 ) -> Result<(), HandlerError> {
     for name in requested_names {
         let value = declared
@@ -960,7 +947,15 @@ pub fn judge_requested_rebind<'a>(
                     "this binding cannot be replaced on a continuation",
                 ));
             }
-            ContinuationRebind::Operator => require_operator_rebind(operator)?,
+            ContinuationRebind::SealedOldWord => {
+                return Err(typed_refusal(
+                    Reason::ContinuationRebindOldWord.code(),
+                    409,
+                    "this thread was admitted under a runtime contract whose rebind word is no \
+                     longer read: continue it without a rebind, or launch it afresh",
+                ));
+            }
+            ContinuationRebind::ByCapability => {}
         }
     }
     Ok(())
@@ -1093,43 +1088,41 @@ mod tests {
         let small = resolve_block(&json!({"tier": "small"}), &routing());
         let missing = resolve_block(&json!({"tier": "nope"}), &routing());
         let rule = |minimum: Option<u64>| RebindRule {
-            rebind: ContinuationRebind::Operator,
+            rebind: ContinuationRebind::ByCapability,
             carry_minimum: minimum,
         };
         let min = rule(Some(16000));
-        // A non-operator sees one reason for every choice, good or bad.
-        for target in [&big, &small, &missing] {
-            assert_eq!(
-                reason_for(false, true, target, min),
-                Some(Reason::RebindOperatorOnly)
-            );
-        }
-        assert_eq!(reason_for(true, true, &big, min), None);
+        assert_eq!(reason_for(true, &big, min), None);
         assert_eq!(
-            reason_for(true, true, &small, min),
+            reason_for(true, &small, min),
             Some(Reason::ContextWindowBelowCarryMinimum)
         );
-        assert_eq!(reason_for(true, true, &small, rule(None)), None);
+        assert_eq!(reason_for(true, &small, rule(None)), None);
         assert_eq!(
-            reason_for(true, true, &missing, min),
+            reason_for(true, &missing, min),
             Some(Reason::ModelTierNotFound)
         );
         assert_eq!(
-            reason_for(true, false, &big, min),
+            reason_for(false, &big, min),
             Some(Reason::NotExecutableByCaller)
         );
-        // A binding the runtime signs `never` is not rebindable by anyone, the
-        // operator included: no choice is enabled.
-        let never = RebindRule {
-            rebind: ContinuationRebind::Never,
-            carry_minimum: None,
-        };
-        for target in [&big, &small, &missing] {
-            for operator in [true, false] {
-                assert_eq!(
-                    reason_for(operator, true, target, never),
-                    Some(Reason::ContinuationRebindNever)
-                );
+        // A binding the runtime signs `never`, or a thread's contract sealed
+        // with the old word, is rebindable by no one: no choice is enabled.
+        for (rebind, reason) in [
+            (ContinuationRebind::Never, Reason::ContinuationRebindNever),
+            (
+                ContinuationRebind::SealedOldWord,
+                Reason::ContinuationRebindOldWord,
+            ),
+        ] {
+            let sealed = RebindRule {
+                rebind,
+                carry_minimum: None,
+            };
+            for target in [&big, &small, &missing] {
+                for executable in [true, false] {
+                    assert_eq!(reason_for(executable, target, sealed), Some(reason));
+                }
             }
         }
         // At the minimum exactly, the choice is enabled.
@@ -1137,7 +1130,7 @@ mod tests {
             &json!({"provider": "p", "name": "m", "context_window": 16000}),
             &routing(),
         );
-        assert_eq!(reason_for(true, true, &exact, min), None);
+        assert_eq!(reason_for(true, &exact, min), None);
     }
 
     #[test]
