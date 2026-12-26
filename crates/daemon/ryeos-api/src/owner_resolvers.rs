@@ -136,9 +136,7 @@ fn upload_stage(state: &AppState, id: &str) -> Result<RecordOwner, String> {
 /// owns its coordinate acts for, for a local capture and a received product
 /// alike. A hash that names no product witness is absent.
 fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::external_content::product_witness_key(state, hash)
-        .map_err(internal)?
-    {
+    match ryeos_app::external_content::product_witness_key(state, hash).map_err(internal)? {
         Some(key) => producing_key(state, &key),
         None => Ok(RecordOwner::Absent),
     }
@@ -148,10 +146,8 @@ fn product_witness(state: &AppState, hash: &str) -> Result<RecordOwner, String> 
 /// identity the key that owns it acts for. A hash that names no qualification
 /// is absent.
 fn qualification(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::external_content::qualification_owner::qualification_owner_key(
-        state, hash,
-    )
-    .map_err(internal)?
+    match ryeos_app::external_content::qualification_owner::qualification_owner_key(state, hash)
+        .map_err(internal)?
     {
         Some(key) => producing_key(state, &key),
         None => Ok(RecordOwner::Absent),
@@ -183,9 +179,7 @@ fn testimony_issuer(state: &AppState, issuer: &str) -> Result<RecordOwner, Strin
 /// A retained binding, read by its hash: the identity the key that authorized
 /// it acts for.
 fn retained_binding(state: &AppState, hash: &str) -> Result<RecordOwner, String> {
-    match ryeos_app::external_content::retained_binding_key(state, hash)
-        .map_err(internal)?
-    {
+    match ryeos_app::external_content::retained_binding_key(state, hash).map_err(internal)? {
         Some(key) => producing_key(state, &key),
         None => Ok(RecordOwner::Absent),
     }

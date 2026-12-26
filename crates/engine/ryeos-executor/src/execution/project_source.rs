@@ -476,9 +476,8 @@ impl PreparedExternalProductConsumer {
         context: ryeos_app::handler_context::HandlerContext,
         request: &ryeos_app::external_content::product_composition::ComposeRetainedProductsRequest,
         project_context_resolver: Option<Arc<dyn ryeos_app::external_content::product_qualification::QualificationProjectContextResolver>>,
-    ) -> anyhow::Result<
-        ryeos_app::external_content::product_composition::PreparedProductImports,
-    > {
+    ) -> anyhow::Result<ryeos_app::external_content::product_composition::PreparedProductImports>
+    {
         if self
             ._project_context
             .as_ref()
@@ -1221,8 +1220,7 @@ struct ExecutorQualificationProjectContextResolver {
     state: Arc<AppState>,
 }
 
-impl
-    ryeos_app::external_content::product_qualification::QualificationProjectContextResolver
+impl ryeos_app::external_content::product_qualification::QualificationProjectContextResolver
     for ExecutorQualificationProjectContextResolver
 {
     fn resolve_read_only_snapshot(

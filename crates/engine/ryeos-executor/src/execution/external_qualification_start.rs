@@ -5,13 +5,13 @@
 //! transport completion alone never publishes qualification.
 
 use anyhow::{Result, bail, ensure};
+use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
 use ryeos_app::external_placement::{
     ExternalCandidateCleanupLifeline, ExternalCandidateStartProgress,
     ExternalQualificationControllerTransport, ExternalQualificationStart,
     inspect_external_qualification_controller_transport,
 };
 use ryeos_app::external_qualification_invocation::QualificationInvocation;
-use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
 use ryeos_state::external_execution::ExecutionChannelBinding;
 
 use super::external_qualification_inputs::PreparedExternalQualificationGuest;

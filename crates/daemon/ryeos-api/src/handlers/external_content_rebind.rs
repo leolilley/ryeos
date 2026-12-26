@@ -27,11 +27,7 @@ pub async fn bindings(
     if req.consumer_kind == BindConsumerKind::ProjectProduct {
         let inventory_state = Arc::clone(&state);
         let response = tokio::task::spawn_blocking(move || {
-            ryeos_app::external_content::rebind::project_inventory(
-                &inventory_state,
-                &ctx,
-                &req,
-            )
+            ryeos_app::external_content::rebind::project_inventory(&inventory_state, &ctx, &req)
         })
         .await
         .map_err(|error| {
@@ -105,14 +101,9 @@ pub async fn rebind(
         },
     )
     .await?;
-    let response = ryeos_app::external_content::rebind::rebind(
-        state,
-        ctx,
-        req,
-        prior,
-        prepared.resolution(),
-    )
-    .await?;
+    let response =
+        ryeos_app::external_content::rebind::rebind(state, ctx, req, prior, prepared.resolution())
+            .await?;
     Ok(serde_json::to_value(response)?)
 }
 

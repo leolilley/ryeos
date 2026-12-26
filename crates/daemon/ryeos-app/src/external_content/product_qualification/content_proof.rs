@@ -15,11 +15,11 @@ use super::{
     require_reproducible_current_verifier_lane, require_unguarded_resolution,
     resolve_current_bundle_verifier_identity_against_admitted, with_state_guard,
 };
-use crate::handler_context::HandlerContext;
-use crate::managed_external_content_operation::AcquisitionMode;
 use crate::external_content::content_qualification::{
     ContentQualificationLaunchRequest, prepare_source,
 };
+use crate::handler_context::HandlerContext;
+use crate::managed_external_content_operation::AcquisitionMode;
 use crate::state::AppState;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
 

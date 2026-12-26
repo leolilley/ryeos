@@ -377,8 +377,12 @@ fn handle_blocking(
                 &grant.purpose.execution_view()?,
                 &request.scenario_id,
             )?;
-        let admitted_stdin = ryeos_app::external_content::product_qualification::
-            admitted_root_producer_stdin(state, thread_id, &grant.purpose.execution_view()?)?;
+        let admitted_stdin =
+            ryeos_app::external_content::product_qualification::admitted_root_producer_stdin(
+                state,
+                thread_id,
+                &grant.purpose.execution_view()?,
+            )?;
         let typed_owner: ryeos_app::runtime_db::LaunchOwner = serde_json::from_str(owner)?;
         let key = ryeos_app::scoped_producer_authority::ScopedProducerAuthorityKey::new(
             thread_id.to_owned(),

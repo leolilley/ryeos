@@ -212,8 +212,8 @@ fn require_admission_binding(
     manifest_hash: &str,
     consumer: &ryeos_state::objects::ExternalContentConsumerAuthority,
 ) -> anyhow::Result<ryeos_state::objects::ExternalContentBinding> {
-    crate::external_content::require_active_binding(state, cas, manifest_hash, consumer)
-        .map_err(|error| {
+    crate::external_content::require_active_binding(state, cas, manifest_hash, consumer).map_err(
+        |error| {
             if error
                 .downcast_ref::<crate::external_content::BindingNotActive>()
                 .is_some()
@@ -226,7 +226,8 @@ fn require_admission_binding(
                 .into();
             }
             error
-        })
+        },
+    )
 }
 
 /// The consumer named in refusals: its item ref, or the project identity of a

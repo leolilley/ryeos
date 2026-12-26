@@ -8302,8 +8302,7 @@ fn require_current_contact_binding<'a>(
 
 struct QualificationActivationAdmission {
     state: AppState,
-    root:
-        crate::external_content::product_qualification::PreparedExternalQualificationRoot,
+    root: crate::external_content::product_qualification::PreparedExternalQualificationRoot,
 }
 
 pub(crate) struct PreparedExternalPlacement {

@@ -72,9 +72,7 @@ enum BootstrapSourceRequest {
     },
 }
 
-impl From<BootstrapSourceRequest>
-    for ryeos_app::runtime_snapshot::SnapshotBootstrapSource
-{
+impl From<BootstrapSourceRequest> for ryeos_app::runtime_snapshot::SnapshotBootstrapSource {
     fn from(source: BootstrapSourceRequest) -> Self {
         match source {
             BootstrapSourceRequest::CapturedProduct {
@@ -182,10 +180,7 @@ pub async fn get_bootstrap_runtime_source_termination(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::runtime_snapshot::get_bootstrap_source_termination(
-            &state,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_bootstrap_source_termination(&state, &req.operation_id)?,
     )?)
 }
 
@@ -309,10 +304,7 @@ pub async fn get_runtime_snapshot_qualification(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::runtime_snapshot::get_qualification_operation(
-            &state,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_qualification_operation(&state, &req.operation_id)?,
     )?)
 }
 
@@ -322,10 +314,7 @@ pub async fn get_runtime_snapshot_qualification_termination(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::runtime_snapshot::get_qualification_termination(
-            &state,
-            &req.operation_id,
-        )?,
+        ryeos_app::runtime_snapshot::get_qualification_termination(&state, &req.operation_id)?,
     )?)
 }
 
@@ -476,10 +465,7 @@ pub async fn derive_consumer_qualification_context(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
-    ryeos_app::external_content::consumer_qualification_context::derive_any(
-        state, ctx, req,
-    )
-    .await
+    ryeos_app::external_content::consumer_qualification_context::derive_any(state, ctx, req).await
 }
 
 pub async fn qualify_content(
@@ -488,8 +474,7 @@ pub async fn qualify_content(
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::external_content::content_qualification::qualify(state, ctx, req)
-            .await?,
+        ryeos_app::external_content::content_qualification::qualify(state, ctx, req).await?,
     )?)
 }
 

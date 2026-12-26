@@ -17,11 +17,11 @@ use ryeos_external_execution_contract::MAX_GUEST_SOURCE_BYTES;
 use ryeos_state::external_content::products::transfer::ProductWitnessSource;
 use ryeos_state::external_content::qualification_purpose::QualificationSubject;
 
+use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::handler_context::HandlerContext;
 use crate::node_config::sections::external_execution::{
     ExternalPlacementBackendContract, ExternalRuntimeQualificationBinding,
 };
-use crate::external_content::product_qualification::PreparedExternalQualificationRoot;
 use crate::state::AppState;
 use crate::state_store::RuntimeSnapshotStageLease;
 

@@ -12,9 +12,9 @@ use base64::Engine as _;
 use ryeos_api::handlers::{
     external_content_import, external_content_products, product_qualification_launch,
 };
-use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::external_content::products::ProductRequest;
 use ryeos_app::external_content::{ImportRequest, RetainedProductImportRequest};
+use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
@@ -399,9 +399,7 @@ fn request() -> ProductRequest {
     }
 }
 
-fn read_request(
-    producing_key: &str,
-) -> ryeos_app::external_content::products::ProductReadRequest {
+fn read_request(producing_key: &str) -> ryeos_app::external_content::products::ProductReadRequest {
     ryeos_app::external_content::products::ProductReadRequest {
         producing_key: producing_key.to_owned(),
         chain_root_id: ROOT.to_owned(),
@@ -574,12 +572,10 @@ async fn another_identitys_product_imports_into_the_callers_own_stage() {
 async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
     use ryeos_app::owner_resolvers::RecordOwner;
     let fixture = fixture(false, 4096, true);
-    let key = ryeos_app::external_content::product_witness_key(
-        &fixture.state,
-        &fixture.witness_hash,
-    )
-    .unwrap()
-    .expect("a published witness names the key that owns its coordinate");
+    let key =
+        ryeos_app::external_content::product_witness_key(&fixture.state, &fixture.witness_hash)
+            .unwrap()
+            .expect("a published witness names the key that owns its coordinate");
     let trust = &fixture.state.engine.trust_store;
     let witness_owner = trust.owner_for(&key).unwrap().principal;
     let resolve = ryeos_api::owner_resolvers::registry()
@@ -614,11 +610,8 @@ async fn a_real_product_witness_is_judged_at_the_identity_that_owns_it() {
     .await
     .unwrap();
     assert_eq!(
-        ryeos_app::external_content::product_witness_key(
-            &fixture.state,
-            &fixture.witness_hash
-        )
-        .unwrap(),
+        ryeos_app::external_content::product_witness_key(&fixture.state, &fixture.witness_hash)
+            .unwrap(),
         Some(key),
     );
     assert_eq!(
@@ -956,11 +949,8 @@ async fn admitted_remote_owner_reads_and_stages_own_product_without_ambient_auth
         "the new stage belongs to the caller"
     );
     assert_eq!(
-        ryeos_app::external_content::product_witness_key(
-            &fixture.state,
-            &fixture.witness_hash
-        )
-        .unwrap(),
+        ryeos_app::external_content::product_witness_key(&fixture.state, &fixture.witness_hash)
+            .unwrap(),
         Some(remote.fingerprint.clone()),
     );
     let ambient = external_content_import::handle(

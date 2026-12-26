@@ -142,9 +142,7 @@ pub(in crate::external_content) fn with_state_guard<T>(
 /// thread retains fork-sensitive descriptor authority, such as a CAS mutation
 /// guard. Process creation would refuse later anyway; refusing here names the
 /// owning phase instead of a composer or parser deep inside it.
-pub(in crate::external_content) fn require_unguarded_resolution(
-    phase: &str,
-) -> anyhow::Result<()> {
+pub(in crate::external_content) fn require_unguarded_resolution(phase: &str) -> anyhow::Result<()> {
     if lillux::current_thread_retains_fork_sensitive_descriptors()
         || ryeos_state::recovery::cas_mutation_guard_held_on_current_thread()
     {

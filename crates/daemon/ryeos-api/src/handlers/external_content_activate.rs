@@ -978,8 +978,7 @@ async fn run_attempt(
                 request_digest: imported.import.request_digest,
                 manifest_hash: imported.import.manifest_hash,
                 consumer_ref: Some(activation.document.consumer_ref.clone()),
-                consumer_kind:
-                    ryeos_app::external_content::BindConsumerKind::InstalledBundle,
+                consumer_kind: ryeos_app::external_content::BindConsumerKind::InstalledBundle,
                 project_identity: None,
                 project_snapshot_hash: None,
                 project_path: None,

@@ -926,12 +926,12 @@ pub(crate) fn refused_reference_large_object(
 /// changing the selection, not an internal failure, and keeps its own code.
 pub(crate) fn selected_qualification_refusal(
     error: &DispatchError,
-) -> Option<
-    &ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused,
-> {
+) -> Option<&ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused> {
     match error {
         DispatchError::Internal(error) => {
-            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::find(error)
+            ryeos_app::external_content::qualification_testimony::SelectedQualificationRefused::find(
+                error,
+            )
         }
         _ => None,
     }

@@ -16,10 +16,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::external_content::product_receipt::{
     ProductSourceVerification, load_product_source,
 };
+use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
 use ryeos_state::external_content::products::transfer::ProductWitnessSource;
@@ -159,17 +159,15 @@ pub async fn push_product(
             // The product is read under the key its witness names as owner;
             // whether this caller may push it was judged at the gate against
             // that record.
-            let owner = ryeos_app::external_content::product_witness_key(
-                &state,
-                &request.witness_hash,
-            )?
-            .ok_or_else(|| {
-                ryeos_app::handler_error::typed_refusal(
-                    "product_witness_absent",
-                    404,
-                    "the witness names no published product on this node",
-                )
-            })?;
+            let owner =
+                ryeos_app::external_content::product_witness_key(&state, &request.witness_hash)?
+                    .ok_or_else(|| {
+                        ryeos_app::handler_error::typed_refusal(
+                            "product_witness_absent",
+                            404,
+                            "the witness names no published product on this node",
+                        )
+                    })?;
             gather_local_product(&state, &owner, &request)
         })
         .await

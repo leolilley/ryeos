@@ -160,9 +160,7 @@ pub(super) fn validate_current(conn: &Connection) -> Result<()> {
 fn require_consumer_termination_admission(
     conn: &Connection,
     intent: &RuntimeSnapshotQualificationTerminationIntent,
-    admission: Option<
-        &crate::external_content::product_qualification::AuthenticatedConsumerRoot,
-    >,
+    admission: Option<&crate::external_content::product_qualification::AuthenticatedConsumerRoot>,
 ) -> Result<()> {
     let Some(admission) = admission else {
         return Ok(());

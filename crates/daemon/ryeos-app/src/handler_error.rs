@@ -267,9 +267,7 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     {
         return Some(missing.handler_error());
     }
-    if let Some(refused) =
-        error.downcast_ref::<crate::external_content::rebind::RebindRefused>()
-    {
+    if let Some(refused) = error.downcast_ref::<crate::external_content::rebind::RebindRefused>() {
         return Some(refused.handler_error());
     }
     if let Some(refusal) =

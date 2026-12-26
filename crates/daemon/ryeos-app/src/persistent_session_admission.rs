@@ -1933,9 +1933,7 @@ fn authenticate_original_selected_product(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     selection: &ryeos_state::external_content::products::composition::ResolvedExternalProductSelection,
 ) -> Result<OriginalSelectedProductInputs> {
-    use crate::external_content::{
-        product_composition, product_qualification, product_receipt,
-    };
+    use crate::external_content::{product_composition, product_qualification, product_receipt};
     selection.validate()?;
     // Principal and source are the already-admitted capsule's selection, not
     // caller-provided manifest metadata. Preserve recovery semantics; fresh

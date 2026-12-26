@@ -469,7 +469,7 @@ impl StateStore {
         state: &crate::state::AppState,
         expected: &runtime_db::external_execution::QualificationLocalStartRecord,
         witness: &ryeos_external_execution::guest_inputs::ExternalGuestInputExclusionWitness,
-        admission:crate::external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let _permit = self.acquire_write_permit()?;
         admission.with_live_callback(|| {
@@ -494,7 +494,7 @@ impl StateStore {
         &self,
         state: &crate::state::AppState,
         prepared: &crate::external_qualification_local::PreparedQualificationControllerCanary,
-        admission:crate::external_content::product_qualification::AuthenticatedConsumerRoot,
+        admission: crate::external_content::product_qualification::AuthenticatedConsumerRoot,
     ) -> Result<runtime_db::external_execution::QualificationLocalStartRecord> {
         let coordinate=crate::qualification_workspace_custody::QualificationWorkspaceCustodyCoordinate::from_start(prepared.record())?;
         let custody = state

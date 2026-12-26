@@ -7,8 +7,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
-use ryeos_app::external_qualification_invocation::QualificationInvocation;
 use ryeos_app::external_content::product_qualification::PreparedExternalQualificationRoot;
+use ryeos_app::external_qualification_invocation::QualificationInvocation;
 use ryeos_external_execution::guest_inputs::ExternalGuestInputAuthority;
 use ryeos_external_execution_contract::{
     EXTERNAL_GUEST_INPUT_PROJECTION_SCHEMA, ExternalGuestInputProjection, GuestBaseSnapshotInput,

@@ -208,10 +208,19 @@ pub(super) async fn settle(
         let limits = state.node_policy.require::<
             ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy
         >()?.closure_limits()?;
-        serde_json::to_value(ryeos_app::runtime_snapshot::terminate_consumer_qualification_occurrence_for_callback(
-            &state, &token, &request.coordinate, &request.qualification_operation_id, limits,
-        )?).map_err(Into::into)
-    }).await.map_err(|error| anyhow::anyhow!("consumer termination owner did not settle: {error}"))?
+        serde_json::to_value(
+            ryeos_app::runtime_snapshot::terminate_consumer_qualification_occurrence_for_callback(
+                &state,
+                &token,
+                &request.coordinate,
+                &request.qualification_operation_id,
+                limits,
+            )?,
+        )
+        .map_err(Into::into)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("consumer termination owner did not settle: {error}"))?
 }
 
 fn parse_observe(params: &Value, thread_id: &str) -> Result<ObserveRequest> {

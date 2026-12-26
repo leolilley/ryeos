@@ -258,9 +258,8 @@ fn a_binding_stops_working_when_its_authorizer_loses_the_capability() {
         &key,
         "ryeos.execute.service.external-content/bindings",
     );
-    let refused =
-        ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
-            .expect_err("the capability was withdrawn");
+    let refused = ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
+        .expect_err("the capability was withdrawn");
     let message = format!("{refused:#}");
     assert!(message.contains(&binding.binding_id), "{message}");
     assert!(message.contains(BIND), "{message}");
@@ -284,9 +283,8 @@ fn a_binding_over_another_identitys_records_stops_when_the_grant_is_narrowed() {
         BIND,
         ryeos_node_runtime::grant_body::GrantScope::Own,
     );
-    let refused =
-        ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
-            .expect_err("scope own no longer reaches the other identity's records");
+    let refused = ryeos_app::external_content::require_current_binding_authorizer(&state, &binding)
+        .expect_err("scope own no longer reaches the other identity's records");
     assert!(
         format!("{refused:#}").contains(&binding.binding_id),
         "{refused:#}"

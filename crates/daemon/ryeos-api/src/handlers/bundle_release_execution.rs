@@ -1222,9 +1222,8 @@ pub(crate) async fn publish_qualification(
     relationship_name: String,
     verifier_chain_root_id: String,
     verifier_thread_id: String,
-) -> anyhow::Result<
-    ryeos_app::external_content::product_qualification::ProductQualificationResponse,
-> {
+) -> anyhow::Result<ryeos_app::external_content::product_qualification::ProductQualificationResponse>
+{
     let project_context_resolver = super::qualification_project_context::resolver(state.as_ref());
     ryeos_app::external_content::product_qualification::qualify_with_project_context_resolver(
         state,
