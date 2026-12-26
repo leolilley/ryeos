@@ -19,6 +19,7 @@ mod keyless_answers;
 mod keyless_claim;
 mod keyless_service_refusal;
 mod live_acts_log;
+mod live_revoke_log;
 mod local_grant_reconciliation;
 mod local_only_services;
 mod node_role_log;

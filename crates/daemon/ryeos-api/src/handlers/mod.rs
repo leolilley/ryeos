@@ -151,6 +151,7 @@ pub mod remote_worker_workflows;
 pub mod renew_key;
 pub mod revisions;
 pub mod revoke_key;
+mod revoke_pass;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_deregister;
 #[cfg(feature = "scheduling")]
@@ -172,6 +173,7 @@ pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
 pub mod self_enrol;
+mod self_enrol_act;
 mod self_enrol_open;
 pub(crate) mod service_bounds;
 pub(crate) mod stage_lane;
