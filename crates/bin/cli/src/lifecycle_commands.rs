@@ -20,6 +20,7 @@
 //!   - `ryeos node reset execution-history-scratch` — clear stranded reset scratch
 //!   - `ryeos node reset accounting-ledger` — remove an older-format accounting ledger and its anchor under a signed record
 //!   - `ryeos node reset replay-indexes` — explicit clean-cut replay activation
+//!   - `ryeos node rename` — give a stopped node a new name in its signed public identity
 //!   - `ryeos node reset bundle-events` — retire bundle-event heads written before the owner keyed them
 //!   - `ryeos node reset external-content-bindings` — retire realization bindings
 //!   - `ryeos node large-objects purge-quarantine` — discard large objects scrub quarantined

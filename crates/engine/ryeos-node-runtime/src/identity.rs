@@ -74,8 +74,37 @@ pub struct PublicIdentityDoc {
     pub principal_id: String,
     pub signing_key: String,
     pub created_at: String,
+    /// The node's label, when it has one. Absent or a valid name, never
+    /// `null`, so one document has one encoding. It is under the
+    /// self-signature, so a verifier cannot be handed one with it stripped.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::node_name::deserialize_present_name"
+    )]
+    pub node_name: Option<String>,
     #[serde(rename = "_signature")]
     pub signature: SignatureDoc,
+}
+
+/// The bytes a public identity document's self-signature covers. `node_name`
+/// is part of them only when the document has one, so a document without a
+/// name verifies as it always did.
+fn public_identity_payload(
+    kind: &str,
+    principal_id: &str,
+    signing_key: &str,
+    created_at: &str,
+    node_name: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut body = serde_json::json!({
+        "kind": kind, "principal_id": principal_id,
+        "signing_key": signing_key, "created_at": created_at,
+    });
+    if let Some(name) = node_name {
+        body["node_name"] = serde_json::Value::String(name.to_owned());
+    }
+    Ok(lillux::canonical_json(&body)?.into_bytes())
 }
 
 impl PublicIdentityDoc {
@@ -103,11 +132,16 @@ impl PublicIdentityDoc {
             .context("invalid public node identity self-signature")?;
         // Exactly the existing authoring contract in build_public_identity_at;
         // do not introduce a second signature envelope for host supervision.
-        let payload = lillux::canonical_json(&serde_json::json!({
-            "kind": self.kind, "principal_id": self.principal_id,
-            "signing_key": self.signing_key, "created_at": self.created_at,
-        }))?
-        .into_bytes();
+        if let Some(name) = &self.node_name {
+            crate::node_name::validate_node_name(name)?;
+        }
+        let payload = public_identity_payload(
+            &self.kind,
+            &self.principal_id,
+            &self.signing_key,
+            &self.created_at,
+            self.node_name.as_deref(),
+        )?;
         public
             .verify(&payload, &signature)
             .context("invalid public node identity self-signature")?;
@@ -159,8 +193,59 @@ impl NodeIdentity {
     /// Like [`Self::write_public_identity`] but takes the timestamp explicitly,
     /// for byte-deterministic test fixtures.
     pub fn write_public_identity_at(&self, path: &Path, now: &str) -> Result<()> {
-        let doc = self.build_public_identity_at(now)?;
-        let json = serde_json::to_vec_pretty(&doc)?;
+        self.write_named_public_identity_at(path, now, None)
+    }
+
+    /// Like [`Self::write_public_identity_at`], with the node's name when it
+    /// has one. The name is checked here and signed with the document.
+    pub fn write_named_public_identity_at(
+        &self,
+        path: &Path,
+        now: &str,
+        node_name: Option<&str>,
+    ) -> Result<()> {
+        let doc = self.build_public_identity_at(now, now, node_name)?;
+        self.publish_public_identity(path, &doc)
+    }
+
+    /// Write the document at `path` afresh, carrying over the name the
+    /// document already there has, so signing a node's identity again (a
+    /// repeated first run) never drops the name its owner chose. A missing
+    /// or unreadable document carries no name.
+    pub fn write_public_identity_keeping_name(&self, path: &Path) -> Result<()> {
+        let name = Self::load_public_identity(path)
+            .ok()
+            .and_then(|doc| doc.node_name);
+        self.write_named_public_identity_at(path, &lillux::time::iso8601_now(), name.as_deref())
+    }
+
+    /// Re-sign the document at `path` with `node_name`, keeping its
+    /// `created_at`. The document there must already verify against this
+    /// identity's own key, so a rename never adopts another node's document.
+    /// Returns the name it carried before.
+    pub fn write_renamed_public_identity(
+        &self,
+        path: &Path,
+        node_name: &str,
+    ) -> Result<Option<String>> {
+        let current = Self::load_public_identity(path)?;
+        let fingerprint = current.verified_fingerprint()?;
+        anyhow::ensure!(
+            fingerprint == self.fingerprint,
+            "the public identity document at {} belongs to another key",
+            path.display()
+        );
+        let doc = self.build_public_identity_at(
+            &current.created_at,
+            &lillux::time::iso8601_now(),
+            Some(node_name),
+        )?;
+        self.publish_public_identity(path, &doc)?;
+        Ok(current.node_name)
+    }
+
+    fn publish_public_identity(&self, path: &Path, doc: &PublicIdentityDoc) -> Result<()> {
+        let json = serde_json::to_vec_pretty(doc)?;
         let parent_path = path
             .parent()
             .context("public identity path has no parent")?;
@@ -218,29 +303,38 @@ impl NodeIdentity {
         serde_json::from_slice(&data).context("failed to parse public identity document")
     }
 
-    fn build_public_identity_at(&self, now: &str) -> Result<PublicIdentityDoc> {
+    fn build_public_identity_at(
+        &self,
+        created_at: &str,
+        signed_at: &str,
+        node_name: Option<&str>,
+    ) -> Result<PublicIdentityDoc> {
+        if let Some(name) = node_name {
+            crate::node_name::validate_node_name(name)?;
+        }
         let principal_id = format!("fp:{}", self.fingerprint);
         let signing_key_str = format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(self.verifying_key.raw_bytes())
         );
-        let unsigned = serde_json::json!({
-            "kind": "identity/v1",
-            "principal_id": principal_id,
-            "signing_key": signing_key_str,
-            "created_at": now,
-        });
-        let payload = lillux::canonical_json(&unsigned)?.into_bytes();
+        let payload = public_identity_payload(
+            "identity/v1",
+            &principal_id,
+            &signing_key_str,
+            created_at,
+            node_name,
+        )?;
         let signature = self.signing_key.sign(&payload);
         Ok(PublicIdentityDoc {
             kind: "identity/v1".to_string(),
             principal_id,
             signing_key: signing_key_str,
-            created_at: now.to_string(),
+            created_at: created_at.to_string(),
+            node_name: node_name.map(str::to_owned),
             signature: SignatureDoc {
                 signer: format!("fp:{}", self.fingerprint),
                 sig: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
-                signed_at: now.to_string(),
+                signed_at: signed_at.to_string(),
             },
         })
     }
@@ -430,6 +524,10 @@ pub use ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass;
 pub use crate::grant_file::*;
 
 #[cfg(test)]
+#[path = "identity_node_name_tests.rs"]
+mod node_name_tests;
+
+#[cfg(test)]
 #[path = "identity_grant_end_tests.rs"]
 mod grant_end_tests;
 
@@ -554,7 +652,7 @@ mod tests {
         let key = Ed25519SigningKey::from_seed(&[27; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
         let mut document = node
-            .build_public_identity_at("2026-09-10T00:00:00Z")
+            .build_public_identity_at("2026-09-10T00:00:00Z", "2026-09-10T00:00:00Z", None)
             .unwrap();
         assert_eq!(document.verified_fingerprint().unwrap(), node.fingerprint());
         document.principal_id = format!("fp:{}", "b".repeat(64));

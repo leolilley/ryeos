@@ -52,9 +52,34 @@ async fn valid_token_consumed_and_session_returned() {
     .await;
 
     let val = result.expect("valid token should succeed");
+    // The keyless answer is exactly the session, its redirect and its
+    // cookie, and the cookie is exactly the envelope the route sets.
+    assert_eq!(keys(&val), ["cookie", "redirect", "session_id"], "{val}");
     assert_eq!(val["session_id"], session_id);
     assert_eq!(val["redirect"], "/ui");
-    assert_eq!(val["cookie"]["name"], "ryeos_session");
+    assert_eq!(
+        val["cookie"],
+        serde_json::json!({
+            "name": "ryeos_session",
+            "value": session_id,
+            "http_only": true,
+            "same_site": "Strict",
+            "secure": false,
+            "path": "/ui",
+        }),
+        "{val}"
+    );
+}
+
+fn keys(value: &serde_json::Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
 }
 
 #[tokio::test]
