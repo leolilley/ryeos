@@ -21,6 +21,7 @@ mod keyless_service_refusal;
 mod live_acts_log;
 mod local_grant_reconciliation;
 mod local_only_services;
+mod node_role_log;
 mod node_secret_recipients;
 mod offline_stop_scope;
 mod operator_key_standing;

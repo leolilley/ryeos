@@ -25,8 +25,6 @@ const LISTED_ROLE: &str = "enrolled";
 /// A node-space role holding `capabilities` at scope any, signed by the
 /// node key, so a grant naming it reads it live.
 pub(crate) fn plant_role(state: &AppState, name: &str, capabilities: &[&str], extra: &str) {
-    let directory = state.config.app_root.join(".ryeos/node/roles");
-    std::fs::create_dir_all(&directory).unwrap();
     let entries: String = capabilities
         .iter()
         .map(|capability| format!("\n  - name: {capability}\n    scope: any"))
@@ -34,11 +32,11 @@ pub(crate) fn plant_role(state: &AppState, name: &str, capabilities: &[&str], ex
     let body = format!(
         "capabilities:{entries}\n{extra}expiry_required: true\nnotice_before_end_days: 0\ndata_period_days: 0\nallow_short_notice_end: true\nleaver_role: none\n"
     );
-    std::fs::write(
-        directory.join(format!("{name}.yaml")),
-        lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
-    )
-    .unwrap();
+    crate::test_support::plant_node_role(
+        state,
+        name,
+        &lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
+    );
 }
 
 /// The capability names a grant gives once each role it names is read
